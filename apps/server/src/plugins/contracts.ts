@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type HomeInitResult,
   type HomeResolution,
@@ -6,7 +7,9 @@ import {
   type PluginSource,
   type RefreshPluginManifest,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as RefreshHome from "../refreshHome/home.mjs";
+import { installPlugin, listInstalledPlugins } from "./installer/installer.ts";
 export { bootPlugins } from "./host/PluginHost.ts";
 export { validateManifest } from "./host/manifest.ts";
 
@@ -36,10 +39,10 @@ export function setPluginEnabled(
 }
 
 export function addPlugin(
-  _source: PluginSource,
-  _opts: { readonly hostVersion: string; readonly acceptRisk?: boolean },
+  source: PluginSource,
+  opts: { readonly hostVersion: string; readonly acceptRisk?: boolean },
 ): Promise<PluginInstallRecord> {
-  return Promise.reject(new PluginNotImplementedError({ operation: "addPlugin" }));
+  return Effect.runPromise(installPlugin(source, opts).pipe(Effect.provide(NodeServices.layer)));
 }
 
 export function removePlugin(_pluginId: string): Promise<RemovePluginResult> {
@@ -47,7 +50,7 @@ export function removePlugin(_pluginId: string): Promise<RemovePluginResult> {
 }
 
 export function listPlugins(): Promise<ReadonlyArray<PluginInstallRecord>> {
-  return Promise.reject(new PluginNotImplementedError({ operation: "listPlugins" }));
+  return Effect.runPromise(listInstalledPlugins().pipe(Effect.provide(NodeServices.layer)));
 }
 
 export function resolveRefreshHome(

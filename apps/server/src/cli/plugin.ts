@@ -1,12 +1,12 @@
 import { PluginNotImplementedError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { runPluginAdd } from "../plugins/cli/add.ts";
+import { runPluginList } from "../plugins/cli/list.ts";
 import { baseDirFlag } from "./config.ts";
 
 const addCommand = Command.make("add", {
-  spec: Argument.String("spec").pipe(
-    Argument.withDescription("Plugin package spec, local path, tarball, or GitHub repo."),
-  ),
+  spec: Argument.String("spec").pipe(Argument.withDescription("Path to a local plugin directory.")),
   link: Flag.Boolean("link").pipe(
     Flag.withDescription("Link a local plugin directory instead of copying."),
     Flag.withDefault(false),
@@ -16,12 +16,7 @@ const addCommand = Command.make("add", {
     Flag.withDefault(false),
   ),
   baseDir: baseDirFlag,
-}).pipe(
-  Command.withDescription("Install a Refresh plugin."),
-  Command.withHandler(() =>
-    Effect.fail(new PluginNotImplementedError({ operation: "cli.plugin.add" })),
-  ),
-);
+}).pipe(Command.withDescription("Install a Refresh plugin."), Command.withHandler(runPluginAdd));
 
 const removeCommand = Command.make("remove", {
   id: Argument.String("id").pipe(Argument.withDescription("Plugin identifier to uninstall.")),
@@ -37,9 +32,7 @@ const listCommand = Command.make("list", {
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription("List installed Refresh plugins and their status."),
-  Command.withHandler(() =>
-    Effect.fail(new PluginNotImplementedError({ operation: "cli.plugin.list" })),
-  ),
+  Command.withHandler(runPluginList),
 );
 
 const enableCommand = Command.make("enable", {

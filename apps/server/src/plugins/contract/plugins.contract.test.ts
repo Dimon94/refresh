@@ -31,9 +31,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { makeCli } from "../../binCli.ts";
 import {
-  addPlugin,
   DEFAULT_REFRESH_HOST_VERSION,
-  listPlugins,
   pluginConfigPath,
   pluginDataDir,
   pluginInstallDir,
@@ -176,16 +174,7 @@ describe("C0 plugin host contracts", () => {
           () => setPluginEnabled("fixture.valid", true, DEFAULT_REFRESH_HOST_VERSION),
           "setPluginEnabled",
         );
-        yield* expectNotImplementedAsync(
-          () =>
-            addPlugin(
-              { kind: "local", path: PLUGIN_FIXTURES.valid, link: true },
-              { hostVersion: DEFAULT_REFRESH_HOST_VERSION },
-            ),
-          "addPlugin",
-        );
         yield* expectNotImplementedAsync(() => removePlugin("fixture.valid"), "removePlugin");
-        yield* expectNotImplementedAsync(() => listPlugins(), "listPlugins");
         expectNotImplementedSync(
           () => satisfiesRefreshEngineRange("0.1.0", "^0.1.0"),
           "satisfiesRefreshEngineRange",
@@ -262,9 +251,7 @@ describe("C0 plugin host contracts", () => {
         }
 
         const invocations: ReadonlyArray<ReadonlyArray<string>> = [
-          ["plugin", "add", PLUGIN_FIXTURES.valid, "--link"],
           ["plugin", "remove", "fixture.valid"],
-          ["plugin", "list"],
           ["plugin", "enable", "fixture.valid"],
           ["plugin", "disable", "fixture.valid"],
         ];

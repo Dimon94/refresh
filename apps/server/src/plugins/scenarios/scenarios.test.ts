@@ -5,32 +5,27 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  addPlugin,
   DEFAULT_REFRESH_HOST_VERSION,
   ensureInitializedHome,
-  listPlugins,
   removePlugin,
   resolveRefreshHome,
   setPluginEnabled,
   validateManifest,
   verifyUpstreamBaseline,
 } from "../index.ts";
-import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import { verifyHostUpgrade, verifyPluginIsolation, verifySafeMode } from "../host/host.testkit.ts";
+import { verifyLinkedInstall, verifyRejectedInstalls } from "../installer/installer.testkit.ts";
 
-describe("M1a scenarios index (S1-S9)", () => {
-  it("S1: boots a registered plugin with isolated dataDir and sqlitePath", verifyPluginIsolation);
-
-  it("S2: rejects incompatible or install-failing plugins and rolls back cleanly", async () => {
-    await expect(
-      addPlugin(
-        { kind: "local", path: PLUGIN_FIXTURES.incompatible, link: false },
-        { hostVersion: DEFAULT_REFRESH_HOST_VERSION },
-      ),
-    ).rejects.not.toMatchObject({ _tag: "PluginNotImplementedError" });
-    const installed = await listPlugins();
-    expect(installed).toEqual([]);
+describe("M1a scenarios index", () => {
+  it("S1: links and lists a plugin and boots with isolated dataDir and sqlitePath", async () => {
+    await verifyLinkedInstall();
+    await verifyPluginIsolation();
   });
+
+  it(
+    "S2: rejects incompatible or install-failing plugins and rolls back cleanly",
+    verifyRejectedInstalls,
+  );
 
   it("S3: disables an enabled plugin and re-enables it after compatibility check", async () => {
     const disabled = await setPluginEnabled("fixture.valid", false, DEFAULT_REFRESH_HOST_VERSION);
