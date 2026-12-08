@@ -369,15 +369,10 @@ export const layer = Layer.effect(
 export function bootPlugins(hostVersion: string): Promise<PluginBootReport> {
   return Effect.runPromise(
     Effect.gen(function* () {
-      const refreshHome = Option.getOrUndefined(
-        yield* Config.option(Config.String("REFRESH_HOME")),
-      );
-      const t3Home = Option.getOrUndefined(yield* Config.option(Config.String("T3CODE_HOME")));
-      const explicit = refreshHome?.trim() || t3Home?.trim() || undefined;
-      const baseDir = yield* resolveBaseDir(explicit ?? "~/.refresh");
+      const { baseDir, isExplicit } = yield* resolveBaseDir();
       const devUrl = Option.getOrUndefined(yield* Config.option(Config.URL("VITE_DEV_SERVER_URL")));
       const paths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
-        baseDirIsExplicit: explicit !== undefined,
+        baseDirIsExplicit: isExplicit,
       });
       const host = yield* make(paths.stateDir, hostVersion);
       return yield* host.boot;
