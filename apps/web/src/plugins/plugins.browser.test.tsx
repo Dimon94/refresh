@@ -1,0 +1,363 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { SidebarProvider } from "../components/ui/sidebar";
+import { act, render } from "../../test/render";
+import { resetPluginKeepAliveForTests } from "./keepAlive";
+import { PluginMainPage } from "./PluginMainPage";
+import {
+  getPluginHostSnapshot,
+  resetPluginHostForTests,
+  setPluginHostOverridesForTests,
+} from "./pluginHostStore";
+import { PluginsSettingsPanel } from "./PluginsSettingsPanel";
+import { SidebarPluginsSection } from "./SidebarPluginsSection";
+
+function createPluginTestRouter(initialPath = "/") {
+  const rootRoute = createRootRoute({
+    component: function RootLayout() {
+      return (
+        <SidebarProvider>
+          <div className="flex h-dvh w-full">
+            <aside className="w-60 shrink-0">
+              <SidebarPluginsSection />
+            </aside>
+            <main className="min-w-0 flex-1">
+              <Outlet />
+            </main>
+          </div>
+        </SidebarProvider>
+      );
+    },
+  });
+
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: function HomeRoute() {
+      return <div data-testid="home-view">Home</div>;
+    },
+  });
+
+  const pluginMainRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/plugins/$pluginId",
+    component: function TestPluginMainRoute() {
+      const { pluginId } = pluginMainRoute.useParams();
+      return <PluginMainPage pluginId={pluginId} />;
+    },
+  });
+
+  const settingsPluginsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings/plugins",
+    component: PluginsSettingsPanel,
+  });
+
+  const routeTree = rootRoute.addChildren([indexRoute, pluginMainRoute, settingsPluginsRoute]);
+  return createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+    disableGlobalCatchBoundary: true,
+  });
+}
+
+function pluginTestScope(): Disposable {
+  resetPluginKeepAliveForTests();
+  resetPluginHostForTests();
+  return {
+    [Symbol.dispose]() {
+      resetPluginKeepAliveForTests();
+      resetPluginHostForTests();
+      vi.restoreAllMocks();
+    },
+  };
+}
+
+describe("Refresh web plugin host", () => {
+  it("renders a sidebar entry, navigates to the plugin main page, and keeps state alive across navigation", async () => {
+    using _scope = pluginTestScope();
+    let mountCount = 0;
+
+    function StatefulMainSlot({ pluginId }: { readonly pluginId: string }) {
+      const [count, setCount] = useState(0);
+      const [note, setNote] = useState("");
+      useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return (
+        <div data-testid={`main-slot-${pluginId}`}>
+          <button type="button" data-testid="plugin-counter" onClick={() => setCount((c) => c + 1)}>
+            Count: {count}
+          </button>
+          <input
+            aria-label="Plugin note"
+            data-testid="plugin-note-input"
+            value={note}
+            onChange={(event) => setNote(event.currentTarget.value)}
+          />
+        </div>
+      );
+    }
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.valid",
+            title: "Valid Fixture Plugin",
+            icon: "puzzle",
+            clientUrl: "/plugins/fixture.valid/client/client.mjs",
+            slots: ["sidebar", "main", "config"],
+            status: "enabled",
+          },
+        ],
+      }),
+      importModule: async () => ({
+        slots: {
+          sidebar: () => <span data-testid="sidebar-badge">v1</span>,
+          main: StatefulMainSlot,
+          config: () => null,
+        },
+      }),
+    });
+
+    const router = createPluginTestRouter("/");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    const sidebarEntry = screen.getByRole("button", { name: "Open plugin Valid Fixture Plugin" });
+    await expect.element(sidebarEntry).toBeVisible();
+    await expect.element(screen.getByTestId("sidebar-badge")).toHaveTextContent("v1");
+
+    await sidebarEntry.click();
+
+    await expect.element(screen.getByTestId("main-slot-fixture.valid")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/plugins/fixture.valid");
+    expect(mountCount).toBe(1);
+
+    const counterButton = screen.getByTestId("plugin-counter");
+    await counterButton.click();
+    await counterButton.click();
+    await expect.element(counterButton).toHaveTextContent("Count: 2");
+
+    const noteInput = screen.getByTestId("plugin-note-input");
+    await noteInput.fill("keep-alive-state");
+    await expect.element(noteInput).toHaveValue("keep-alive-state");
+
+    await act(async () => {
+      await router.navigate({ to: "/" });
+    });
+    await expect.element(screen.getByTestId("home-view")).toBeVisible();
+
+    await sidebarEntry.click();
+    await expect.element(screen.getByTestId("main-slot-fixture.valid")).toBeVisible();
+    await expect.element(screen.getByTestId("plugin-counter")).toHaveTextContent("Count: 2");
+    await expect.element(screen.getByTestId("plugin-note-input")).toHaveValue("keep-alive-state");
+    expect(mountCount).toBe(1);
+  });
+
+  it("displays plugin config schema, custom config slot, and safe_disabled reason in Settings", async () => {
+    using _scope = pluginTestScope();
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.valid",
+            title: "Valid Fixture Plugin",
+            clientUrl: "/plugins/fixture.valid/client/client.mjs",
+            slots: ["sidebar", "main", "config"],
+            status: "enabled",
+            configSchema: {
+              enabledFeature: {
+                type: "boolean",
+                label: "Enable feature",
+                description: "Toggle fixture feature",
+                default: true,
+              },
+              apiEndpoint: {
+                type: "string",
+                label: "API endpoint",
+                default: "https://example.invalid",
+              },
+              refreshInterval: {
+                type: "number",
+                label: "Refresh interval",
+                default: 30,
+              },
+              mode: {
+                type: "enum",
+                label: "Mode",
+                options: ["compact", "detailed"],
+                default: "compact",
+              },
+            },
+          },
+          {
+            pluginId: "fixture.broken",
+            title: "Broken Startup Plugin",
+            slots: [],
+            status: "safe_disabled",
+            lastError: "Plugin activation threw: Boom on startup",
+          },
+        ],
+      }),
+      importModule: async () => ({
+        slots: {
+          sidebar: () => null,
+          main: () => null,
+          config: () => <div data-testid="custom-config-slot">Custom config panel</div>,
+        },
+      }),
+    });
+
+    await using screen = await render(<PluginsSettingsPanel />, { router: "/settings/plugins" });
+
+    await expect.element(screen.getByText("Valid Fixture Plugin")).toBeVisible();
+    await expect.element(screen.getByText("Enable feature")).toBeVisible();
+    await expect
+      .element(screen.getByLabelText("API endpoint"))
+      .toHaveValue("https://example.invalid");
+    await expect.element(screen.getByLabelText("Refresh interval")).toHaveValue(30);
+    await expect.element(screen.getByText("Mode")).toBeVisible();
+    await expect
+      .element(screen.getByTestId("custom-config-slot"))
+      .toHaveTextContent("Custom config panel");
+
+    await expect.element(screen.getByText("Broken Startup Plugin")).toBeVisible();
+    await expect.element(screen.getByText("Safe disabled")).toBeVisible();
+    await expect
+      .element(screen.getByText("Plugin activation threw: Boom on startup"))
+      .toBeVisible();
+  });
+
+  it("rejects unknown toolbar slot plugins without loading them and records an error", async () => {
+    using _scope = pluginTestScope();
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const importSpy = vi.fn(async (clientUrl: string) => {
+      if (clientUrl.includes("fixture.sneaky")) {
+        return {
+          slots: {
+            toolbar: () => <div>Should not load</div>,
+          },
+        };
+      }
+      return { slots: {} };
+    });
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.unknown-slot",
+            title: "Unknown Slot Fixture Plugin",
+            clientUrl: "/plugins/fixture.unknown-slot/client/client.mjs",
+            slots: ["toolbar"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.sneaky",
+            title: "Sneaky Toolbar Plugin",
+            clientUrl: "/plugins/fixture.sneaky/client/client.mjs",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+        ],
+      }),
+      importModule: importSpy,
+    });
+
+    const router = createPluginTestRouter("/settings/plugins");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    await expect.element(screen.getByText("Unknown Slot Fixture Plugin")).toBeVisible();
+    await expect.element(screen.getByText("Sneaky Toolbar Plugin")).toBeVisible();
+
+    const manifestError = screen.container.querySelector(
+      '[data-plugin-load-error="fixture.unknown-slot"]',
+    );
+    expect(manifestError?.textContent).toContain("toolbar");
+
+    const moduleError = screen.container.querySelector('[data-plugin-load-error="fixture.sneaky"]');
+    expect(moduleError?.textContent).toContain("toolbar");
+
+    expect(importSpy).not.toHaveBeenCalledWith("/plugins/fixture.unknown-slot/client/client.mjs");
+    expect(
+      screen.container.querySelector('[data-plugin-sidebar-entry="fixture.unknown-slot"]'),
+    ).toBeNull();
+    expect(
+      screen.container.querySelector('[data-plugin-sidebar-entry="fixture.sneaky"]'),
+    ).toBeNull();
+
+    const errors = getPluginHostSnapshot().errors;
+    expect(
+      errors.some(
+        (entry) =>
+          entry.pluginId === "fixture.unknown-slot" &&
+          entry.stage === "manifest" &&
+          entry.message.includes("toolbar"),
+      ),
+    ).toBe(true);
+    expect(
+      errors.some(
+        (entry) =>
+          entry.pluginId === "fixture.sneaky" &&
+          entry.stage === "load" &&
+          entry.message.includes("toolbar"),
+      ),
+    ).toBe(true);
+    expect(consoleErrorSpy).toHaveBeenCalled();
+  });
+
+  it("isolates main slot render errors inside PluginErrorBoundary", async () => {
+    using _scope = pluginTestScope();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.render-throw",
+            title: "Render Throw Fixture Plugin",
+            clientUrl: "/plugins/fixture.render-throw/client/client.mjs",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+        ],
+      }),
+      importModule: async () => ({
+        slots: {
+          sidebar: () => null,
+          main: () => {
+            throw new Error("Simulated main slot render crash");
+          },
+        },
+      }),
+    });
+
+    const router = createPluginTestRouter("/plugins/fixture.render-throw");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    await expect.element(screen.getByText("Plugin render failed")).toBeVisible();
+    await expect.element(screen.getByText("Simulated main slot render crash")).toBeVisible();
+    expect(
+      getPluginHostSnapshot().errors.some(
+        (entry) =>
+          entry.pluginId === "fixture.render-throw" &&
+          entry.stage === "render" &&
+          entry.message.includes("Simulated main slot render crash"),
+      ),
+    ).toBe(true);
+  });
+});

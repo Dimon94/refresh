@@ -1,0 +1,364 @@
+import {
+  pluginApiRoutePath,
+  type PluginConfigField,
+  type PluginConfigSchema,
+  type PluginConfigValue,
+} from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
+import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "../components/settings/settingsLayout";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import { Switch } from "../components/ui/switch";
+import { PluginErrorBoundary } from "./PluginErrorBoundary";
+import {
+  ensurePluginsLoaded,
+  recordPluginRenderError,
+  reloadPlugins,
+  usePluginHostSnapshot,
+} from "./pluginHostStore";
+import type { LoadedPluginEntry } from "./types";
+
+function defaultConfigValues(schema: PluginConfigSchema): Record<string, PluginConfigValue> {
+  const result: Record<string, PluginConfigValue> = {};
+  for (const [key, field] of Object.entries(schema)) {
+    if (field.default !== undefined) {
+      result[key] = field.default;
+      continue;
+    }
+    switch (field.type) {
+      case "boolean":
+        result[key] = false;
+        break;
+      case "string":
+        result[key] = "";
+        break;
+      case "number":
+        result[key] = 0;
+        break;
+      case "enum":
+        result[key] = field.options[0] ?? "";
+        break;
+    }
+  }
+  return result;
+}
+
+function PluginConfigFieldRow({
+  pluginId,
+  fieldKey,
+  field,
+  value,
+  onChange,
+}: {
+  readonly pluginId: string;
+  readonly fieldKey: string;
+  readonly field: PluginConfigField;
+  readonly value: PluginConfigValue;
+  readonly onChange: (next: PluginConfigValue) => void;
+}) {
+  const inputId = `plugin-config-${pluginId}-${fieldKey}`;
+  return (
+    <div
+      data-plugin-config-field={`${pluginId}:${fieldKey}`}
+      className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div className="min-w-0 flex-1">
+        <label htmlFor={inputId} className="text-xs font-medium text-foreground">
+          {field.label}
+        </label>
+        {field.description ? (
+          <p className="mt-0.5 text-2xs text-muted-foreground">{field.description}</p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center">
+        {field.type === "boolean" ? (
+          <Switch
+            id={inputId}
+            checked={Boolean(value)}
+            onCheckedChange={(checked) => onChange(Boolean(checked))}
+            aria-label={field.label}
+          />
+        ) : field.type === "string" ? (
+          <div className="w-56">
+            <Input
+              id={inputId}
+              size="sm"
+              type="text"
+              value={typeof value === "string" ? value : String(value)}
+              onChange={(event) => onChange(event.currentTarget.value)}
+              aria-label={field.label}
+            />
+          </div>
+        ) : field.type === "number" ? (
+          <div className="w-28">
+            <Input
+              id={inputId}
+              size="sm"
+              type="number"
+              value={typeof value === "number" ? String(value) : String(Number(value) || 0)}
+              onChange={(event) => {
+                const parsed = Number(event.currentTarget.value);
+                if (!Number.isNaN(parsed)) onChange(parsed);
+              }}
+              aria-label={field.label}
+            />
+          </div>
+        ) : (
+          <div className="w-40">
+            <Select
+              value={typeof value === "string" ? value : (field.options[0] ?? "")}
+              onValueChange={(next) => {
+                if (typeof next === "string") onChange(next);
+              }}
+            >
+              <SelectTrigger id={inputId} size="sm" aria-label={field.label}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                {field.options.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {option}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PluginConfigForm({
+  pluginId,
+  schema,
+}: {
+  readonly pluginId: string;
+  readonly schema: PluginConfigSchema;
+}) {
+  const [values, setValues] = useState<Record<string, PluginConfigValue>>(() =>
+    defaultConfigValues(schema),
+  );
+  const entries = Object.entries(schema);
+  if (entries.length === 0) return null;
+
+  return (
+    <div
+      data-plugin-config-schema={pluginId}
+      className="mt-3 divide-y divide-border/50 rounded-lg border border-border/60 bg-muted/20 px-3 py-1"
+    >
+      {entries.map(([key, field]) => (
+        <PluginConfigFieldRow
+          key={key}
+          pluginId={pluginId}
+          fieldKey={key}
+          field={field}
+          value={values[key] ?? defaultConfigValues(schema)[key] ?? ""}
+          onChange={(next) => setValues((prev) => ({ ...prev, [key]: next }))}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PluginStatusBadge({ plugin }: { readonly plugin: LoadedPluginEntry }) {
+  if (plugin.loadState === "rejected") {
+    return (
+      <Badge size="sm" variant="error">
+        <T>Rejected</T>
+      </Badge>
+    );
+  }
+  if (plugin.loadState === "error") {
+    return (
+      <Badge size="sm" variant="error">
+        <T>Load error</T>
+      </Badge>
+    );
+  }
+  if (plugin.status === "safe_disabled") {
+    return (
+      <Badge size="sm" variant="warning">
+        <T>Safe disabled</T>
+      </Badge>
+    );
+  }
+  if (plugin.status === "disabled") {
+    return (
+      <Badge size="sm" variant="secondary">
+        <T>Disabled</T>
+      </Badge>
+    );
+  }
+  return (
+    <Badge size="sm" variant="success">
+      <T>Enabled</T>
+    </Badge>
+  );
+}
+
+function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const isHealthyEnabled =
+    plugin.status === "enabled" && plugin.loadState !== "rejected" && plugin.loadState !== "error";
+  const ConfigSlot = isHealthyEnabled ? plugin.module?.slots?.config : undefined;
+  const apiBaseUrl = pluginApiRoutePath(plugin.pluginId);
+  const slotsLabel = plugin.declaredSlots.length > 0 ? plugin.declaredSlots.join(", ") : gt`None`;
+
+  return (
+    <SettingsRow
+      id={`plugin-${plugin.pluginId}`}
+      title={
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <span>{plugin.title}</span>
+          <PluginStatusBadge plugin={plugin} />
+        </span>
+      }
+      description={
+        <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-mono text-2xs">{plugin.pluginId}</span>
+          <span>
+            <T>Slots:</T> {slotsLabel}
+          </span>
+        </span>
+      }
+      control={
+        isHealthyEnabled && plugin.slots.includes("main") ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void navigate({
+                to: "/plugins/$pluginId",
+                params: { pluginId: plugin.pluginId },
+              })
+            }
+          >
+            <ExternalLinkIcon className="size-3.5" />
+            <T>Open</T>
+          </Button>
+        ) : null
+      }
+    >
+      <div data-plugin-settings-entry={plugin.pluginId}>
+        {plugin.status === "safe_disabled" ? (
+          <div
+            role="alert"
+            data-plugin-safe-disabled-reason={plugin.pluginId}
+            className="mt-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning-foreground"
+          >
+            <p className="font-medium">
+              <T>Disabled in safe mode</T>
+            </p>
+            <p className="mt-1 font-mono text-2xs opacity-90">
+              {plugin.lastError ?? gt`Plugin was disabled in safe mode.`}
+            </p>
+          </div>
+        ) : null}
+
+        {plugin.loadError !== undefined ? (
+          <div
+            role="alert"
+            data-plugin-load-error={plugin.pluginId}
+            className="mt-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
+          >
+            <p className="font-medium">
+              <T>Client load rejected</T>
+            </p>
+            <p className="mt-1 font-mono text-2xs opacity-90">{plugin.loadError}</p>
+          </div>
+        ) : null}
+
+        {isHealthyEnabled && plugin.configSchema !== undefined ? (
+          <PluginConfigForm pluginId={plugin.pluginId} schema={plugin.configSchema} />
+        ) : null}
+
+        {ConfigSlot !== undefined ? (
+          <div data-plugin-config-slot={plugin.pluginId} className="mt-3">
+            <PluginErrorBoundary
+              pluginId={plugin.pluginId}
+              slot="config"
+              onError={(error) => recordPluginRenderError(plugin.pluginId, error)}
+            >
+              <ConfigSlot pluginId={plugin.pluginId} title={plugin.title} apiBaseUrl={apiBaseUrl} />
+            </PluginErrorBoundary>
+          </div>
+        ) : null}
+      </div>
+    </SettingsRow>
+  );
+}
+
+export function PluginsSettingsPanel() {
+  const gt = useGT();
+  const { status, hostVersion, plugins, fetchError } = usePluginHostSnapshot();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads active plugin descriptors when the Plugins settings page mounts
+  useEffect(() => {
+    void ensurePluginsLoaded();
+  }, []);
+
+  return (
+    <SettingsPageContainer>
+      <SettingsSection
+        id="installed-plugins"
+        title={gt`Installed plugins`}
+        description={
+          hostVersion !== null
+            ? gt`Refresh plugin host ${{ version: hostVersion }}.`
+            : gt`Manage installed Refresh plugins, configuration, and safe-mode status.`
+        }
+        headerAction={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={status === "loading"}
+            onClick={() => void reloadPlugins()}
+          >
+            <RefreshCwIcon className="size-3.5" />
+            <T>Reload</T>
+          </Button>
+        }
+      >
+        {fetchError !== null ? (
+          <div
+            role="alert"
+            className="mx-4 my-3 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
+          >
+            <p className="font-medium">
+              <T>Could not load plugins</T>
+            </p>
+            <p className="mt-1 font-mono text-2xs opacity-90">{fetchError}</p>
+          </div>
+        ) : status === "loading" && plugins.length === 0 ? (
+          <p className="px-4 py-6 text-sm text-muted-foreground">
+            <T>Loading plugins…</T>
+          </p>
+        ) : plugins.length === 0 ? (
+          <p className="px-4 py-6 text-sm text-muted-foreground">
+            <T>No plugins installed.</T>
+          </p>
+        ) : (
+          plugins.map((plugin) => <PluginSettingsEntryRow key={plugin.pluginId} plugin={plugin} />)
+        )}
+      </SettingsSection>
+    </SettingsPageContainer>
+  );
+}
