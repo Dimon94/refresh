@@ -9032,6 +9032,7 @@
   "3aa5ae4d2926852f": "Unknown plugin load error.",
   "352a0d4e124d481d": "Safe disabled",
   "f4fef5f16f0fce88": "Load error",
+  "615ccfdb87b26a85": "Render error",
   "8aa468a489808339": "Plugin settings",
   "8c56199a15cd9899": "Loading plugin…",
   "3f70ee25d093550e": "Could not load plugins",
@@ -9039,6 +9040,7 @@
   "c9f165c3ef1b15ed": "No installed plugin matches this identifier.",
   "aa733c044627db47": "Plugin disabled in safe mode",
   "4b98be50247d9f02": "Plugin failed to load",
+  "fa27784e94e294f5": "This plugin ran into a display error and was hidden from the sidebar so Refresh stays usable.",
   "ce957da89e6afbb4": "This plugin is currently disabled.",
   "77d7e73459081f7a": "This plugin does not declare a main view slot.",
   "00925ada1ef0b161": "Loading plugin module…",
@@ -9052,6 +9054,9 @@
   "db162d4d701518b5": "Slots:",
   "115c69de3202f664": "Öppna",
   "2271d4adf924189a": "Disabled in safe mode",
+  "8db0ae9a0f000224": "The server disabled this plugin during startup so Refresh could keep running.",
+  "46a33831069da172": "Plugin stopped rendering",
+  "ed94b223bff0eb75": "Tekniska detaljer",
   "a9225d6384db6835": "Client load rejected",
   "c8e5d8e9e51be6fb": "Läs in igen",
   "582e155f909e9bc4": "Loading plugins…",
@@ -9059,6 +9064,8 @@
   "416115cbf9fc7fda": ["Open plugin ", ["title"]],
   "ebf33274ee2bbd52": "Plugins",
   "44b0f2aa247282ee": "This plugin does not render custom main view content.",
+  "7ab0453d63f95c27": ["Plugin \"", ["title"], "\" ran into an error"],
+  "1d6c21904e0a9c5a": "It was hidden from the sidebar so Refresh stays usable. Open Plugin settings for details.",
   "76711c22a3f59fcb": "Urklipps-API:t är inte tillgängligt vid kopiering av felrapporten.",
   "7a679c7892b828b7": "Kunde inte kopiera felrapporten till urklipp.",
   "207c38a9d85f6d9a": "Ett oväntat routerfel uppstod.",
@@ -14404,7 +14411,6 @@
       "v": "v"
     }
   ],
-  "ed94b223bff0eb75": "Tekniska detaljer",
   "9e3dc1ceb802ad3d": "Läser in pull requests",
   "48cc5f346d634d9b": [
     "Läser in ",

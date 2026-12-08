@@ -5,7 +5,11 @@ import {
   type PluginSlotKind,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
 import { useSyncExternalStore } from "react";
+
+import { toastManager } from "../components/ui/toast";
+import { m } from "../i18n/messages";
 
 import {
   ALLOWED_PLUGIN_SLOTS,
@@ -69,6 +73,16 @@ let loadGeneration = 0;
 let inflightLoad: Promise<void> | null = null;
 let overrides: PluginHostOverrides = {};
 const listeners = new Set<() => void>();
+const toastedRenderErrorPluginIds = new Set<string>();
+const activePluginToastIds = new Set<ReturnType<typeof toastManager.add>>();
+
+function clearPluginErrorToasts(): void {
+  toastedRenderErrorPluginIds.clear();
+  for (const toastId of activePluginToastIds) {
+    toastManager.close(toastId);
+  }
+  activePluginToastIds.clear();
+}
 
 function emit(): void {
   for (const listener of listeners) {
@@ -230,6 +244,7 @@ async function runLoad(generation: number): Promise<void> {
 
   const initialErrors: PluginHostErrorRecord[] = [];
   const entries = response.plugins.map((raw) => normalizeEntry(raw, initialErrors));
+  clearPluginErrorToasts();
 
   setSnapshot({
     status: "ready",
@@ -321,13 +336,30 @@ export function reloadPlugins(): Promise<void> {
 export function recordPluginRenderError(pluginId: string, error: unknown): void {
   const message = formatError(error);
   const errorEntry = recordError(pluginId, "render", message);
+  const pluginEntry = snapshot.plugins.find((item) => item.pluginId === pluginId);
   setSnapshot({
     ...snapshot,
     plugins: snapshot.plugins.map((item) =>
-      item.pluginId === pluginId ? { ...item, loadError: message } : item,
+      item.pluginId === pluginId ? { ...item, renderError: message } : item,
     ),
     errors: [...snapshot.errors, errorEntry],
   });
+
+  if (!toastedRenderErrorPluginIds.has(pluginId)) {
+    toastedRenderErrorPluginIds.add(pluginId);
+    const title = pluginEntry?.title ?? pluginId;
+    const toastId = toastManager.add({
+      type: "error",
+      title: m(msg`Plugin "${{ title }}" ran into an error`),
+      description: m(
+        msg`It was hidden from the sidebar so Refresh stays usable. Open Plugin settings for details.`,
+      ),
+      data: {
+        hideCopyButton: true,
+      },
+    });
+    activePluginToastIds.add(toastId);
+  }
 }
 
 export function getPluginHostSnapshot(): PluginHostSnapshot {
@@ -353,5 +385,6 @@ export function resetPluginHostForTests(): void {
   loadGeneration += 1;
   inflightLoad = null;
   overrides = {};
+  clearPluginErrorToasts();
   setSnapshot(INITIAL_SNAPSHOT);
 }

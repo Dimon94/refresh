@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronRightIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -16,6 +16,7 @@ import {
 } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Input } from "../components/ui/input";
 import {
   Select,
@@ -192,6 +193,13 @@ function PluginStatusBadge({ plugin }: { readonly plugin: LoadedPluginEntry }) {
       </Badge>
     );
   }
+  if (plugin.renderError !== undefined) {
+    return (
+      <Badge size="sm" variant="error">
+        <T>Render error</T>
+      </Badge>
+    );
+  }
   if (plugin.status === "safe_disabled") {
     return (
       <Badge size="sm" variant="warning">
@@ -217,7 +225,10 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
   const gt = useGT();
   const navigate = useNavigate();
   const isHealthyEnabled =
-    plugin.status === "enabled" && plugin.loadState !== "rejected" && plugin.loadState !== "error";
+    plugin.status === "enabled" &&
+    plugin.loadState !== "rejected" &&
+    plugin.loadState !== "error" &&
+    plugin.renderError === undefined;
   const ConfigSlot = isHealthyEnabled ? plugin.module?.slots?.config : undefined;
   const apiBaseUrl = pluginApiRoutePath(plugin.pluginId);
   const slotsLabel = plugin.declaredSlots.length > 0 ? plugin.declaredSlots.join(", ") : gt`None`;
@@ -267,9 +278,47 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
             <p className="font-medium">
               <T>Disabled in safe mode</T>
             </p>
-            <p className="mt-1 font-mono text-2xs opacity-90">
+            <p className="mt-1 text-warning-foreground/90">
+              <T>The server disabled this plugin during startup so Refresh could keep running.</T>
+            </p>
+            <p className="mt-1.5 font-mono text-2xs opacity-90">
               {plugin.lastError ?? gt`Plugin was disabled in safe mode.`}
             </p>
+          </div>
+        ) : null}
+
+        {plugin.renderError !== undefined ? (
+          <div
+            role="alert"
+            data-plugin-render-error={plugin.pluginId}
+            className="mt-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
+          >
+            <p className="font-medium">
+              <T>Plugin stopped rendering</T>
+            </p>
+            <p className="mt-1 text-destructive-foreground/90">
+              <T>
+                This plugin ran into a display error and was hidden from the sidebar so Refresh
+                stays usable.
+              </T>
+            </p>
+            <Collapsible defaultOpen={false}>
+              <CollapsibleTrigger
+                data-plugin-render-error-toggle={plugin.pluginId}
+                className="mt-2 inline-flex items-center gap-1 text-2xs font-medium text-destructive-foreground/85 transition-colors hover:text-destructive-foreground data-panel-open:[&_svg]:rotate-90"
+              >
+                <ChevronRightIcon className="size-3 shrink-0 transition-transform" />
+                <T>Technical details</T>
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <pre
+                  data-plugin-render-error-details={plugin.pluginId}
+                  className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-2 font-mono text-2xs opacity-90"
+                >
+                  {plugin.renderError}
+                </pre>
+              </CollapsiblePanel>
+            </Collapsible>
           </div>
         ) : null}
 

@@ -8,23 +8,26 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { SidebarProvider } from "../components/ui/sidebar";
+import { ToastProvider } from "../components/ui/toast";
 import { act, render } from "../../test/render";
 import { resetPluginKeepAliveForTests } from "./keepAlive";
 import { PluginMainPage } from "./PluginMainPage";
 import {
   getPluginHostSnapshot,
+  recordPluginRenderError,
   resetPluginHostForTests,
   setPluginHostOverridesForTests,
 } from "./pluginHostStore";
 import { PluginsSettingsPanel } from "./PluginsSettingsPanel";
 import { SidebarPluginsSection } from "./SidebarPluginsSection";
 
-function createPluginTestRouter(initialPath = "/") {
+function createPluginTestRouter(initialPath = "/", { withToast = false } = {}) {
   const rootRoute = createRootRoute({
     component: function RootLayout() {
-      return (
+      const content = (
         <SidebarProvider>
           <div className="flex h-dvh w-full">
             <aside className="w-60 shrink-0">
@@ -36,6 +39,7 @@ function createPluginTestRouter(initialPath = "/") {
           </div>
         </SidebarProvider>
       );
+      return withToast ? <ToastProvider timeout={0}>{content}</ToastProvider> : content;
     },
   });
 
@@ -359,5 +363,142 @@ describe("Refresh web plugin host", () => {
           entry.message.includes("Simulated main slot render crash"),
       ),
     ).toBe(true);
+  });
+
+  it("S7: hides crashing main-slot plugin from sidebar, fires one global toast, collapses technical error in Settings, and keeps other plugins interactive", async () => {
+    using _scope = pluginTestScope();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    function HealthyMainSlot() {
+      const [clicks, setClicks] = useState(0);
+      return (
+        <div data-testid="healthy-plugin-main">
+          <button
+            type="button"
+            data-testid="healthy-counter"
+            onClick={() => setClicks((c) => c + 1)}
+          >
+            Healthy clicks: {clicks}
+          </button>
+        </div>
+      );
+    }
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.render-throw",
+            title: "Render Throw Fixture Plugin",
+            clientUrl: "/plugins/fixture.render-throw/client/client.mjs",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.healthy",
+            title: "Healthy Companion Plugin",
+            clientUrl: "/plugins/fixture.healthy/client/client.mjs",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.safe-disabled",
+            title: "Safe Disabled Server Plugin",
+            slots: ["sidebar", "main"],
+            status: "safe_disabled",
+            lastError: "Server boot failed: missing capability manifest",
+          },
+        ],
+      }),
+      importModule: async (clientUrl) => {
+        if (clientUrl.includes("fixture.render-throw")) {
+          return {
+            slots: {
+              sidebar: () => null,
+              main: () => {
+                throw new Error("Simulated main slot render crash");
+              },
+            },
+          };
+        }
+        return {
+          slots: {
+            sidebar: () => <span data-testid="healthy-sidebar-tag">ok</span>,
+            main: HealthyMainSlot,
+          },
+        };
+      },
+    });
+
+    const router = createPluginTestRouter("/plugins/fixture.render-throw", { withToast: true });
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    await expect.element(screen.getByText("Plugin render failed")).toBeVisible();
+
+    // Crashed plugin and safe_disabled plugin must not appear in sidebar
+    expect(
+      screen.container.querySelector('[data-plugin-sidebar-entry="fixture.render-throw"]'),
+    ).toBeNull();
+    expect(
+      screen.container.querySelector('[data-plugin-sidebar-entry="fixture.safe-disabled"]'),
+    ).toBeNull();
+
+    // Global toast fires once; repeated render errors for the same plugin do not duplicate toasts
+    const expectedToastTitle = 'Plugin "Render Throw Fixture Plugin" ran into an error';
+    await expect.element(page.getByText(expectedToastTitle)).toBeVisible();
+    const initialToastCount = document.querySelectorAll('[data-slot="toast-title"]').length;
+    expect(initialToastCount).toBe(1);
+
+    await act(async () => {
+      recordPluginRenderError("fixture.render-throw", new Error("Repeated crash signal"));
+    });
+    expect(document.querySelectorAll('[data-slot="toast-title"]').length).toBe(1);
+
+    // Sidebar and healthy plugin remain interactive
+    const healthyEntry = screen.getByRole("button", {
+      name: "Open plugin Healthy Companion Plugin",
+    });
+    await expect.element(healthyEntry).toBeVisible();
+    await healthyEntry.click();
+    await expect.element(screen.getByTestId("healthy-plugin-main")).toBeVisible();
+    await screen.getByTestId("healthy-counter").click();
+    await expect
+      .element(screen.getByTestId("healthy-counter"))
+      .toHaveTextContent("Healthy clicks: 1");
+
+    // Settings page shows plain-language reason with technical details collapsed by default,
+    // and shows the server reason for safe_disabled plugins (S4)
+    await act(async () => {
+      await router.navigate({ to: "/settings/plugins" });
+    });
+
+    await expect.element(screen.getByText("Plugin stopped rendering")).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "This plugin ran into a display error and was hidden from the sidebar so Refresh stays usable.",
+        ),
+      )
+      .toBeVisible();
+
+    const detailsToggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-plugin-render-error-toggle="fixture.render-throw"]',
+    );
+    expect(detailsToggle).not.toBeNull();
+    expect(detailsToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen.container.querySelector('[data-plugin-render-error-details="fixture.render-throw"]'),
+    ).toBeNull();
+
+    await screen.getByRole("button", { name: "Technical details" }).click();
+    expect(detailsToggle?.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(screen.getByText("Repeated crash signal")).toBeVisible();
+
+    // S4: safe_disabled plugin displays server-provided reason in Settings
+    await expect.element(screen.getByText("Safe Disabled Server Plugin")).toBeVisible();
+    await expect
+      .element(screen.getByText("Server boot failed: missing capability manifest"))
+      .toBeVisible();
   });
 });

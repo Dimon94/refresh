@@ -39,6 +39,7 @@ export interface LoadedPluginEntry {
   readonly configSchema?: PluginConfigSchema;
   readonly loadState: PluginLoadState;
   readonly loadError?: string;
+  readonly renderError?: string;
   readonly module?: PluginClientModule;
 }
 

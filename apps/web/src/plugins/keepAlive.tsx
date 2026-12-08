@@ -129,6 +129,7 @@ export function PluginKeepAliveHost() {
         plugin.pluginId === pluginId &&
         plugin.status === "enabled" &&
         plugin.loadState === "loaded" &&
+        plugin.renderError === undefined &&
         plugin.slots.includes("main"),
     );
     return entry !== undefined ? [entry] : [];

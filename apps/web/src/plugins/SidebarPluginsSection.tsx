@@ -36,6 +36,7 @@ export function SidebarPluginsSection() {
       plugin.status === "enabled" &&
       plugin.loadState !== "rejected" &&
       plugin.loadState !== "error" &&
+      plugin.renderError === undefined &&
       plugin.slots.includes("sidebar"),
   );
 

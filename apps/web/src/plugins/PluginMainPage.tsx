@@ -30,6 +30,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
     plugin !== undefined &&
     plugin.status === "enabled" &&
     plugin.loadState === "loaded" &&
+    plugin.renderError === undefined &&
     plugin.slots.includes("main");
   const usePortalHost = canRenderKeepAlive && isPluginKeepAliveHostMounted();
 
@@ -63,6 +64,11 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
           {plugin?.loadState === "rejected" || plugin?.loadState === "error" ? (
             <Badge size="sm" variant="error">
               <T>Load error</T>
+            </Badge>
+          ) : null}
+          {plugin?.renderError !== undefined ? (
+            <Badge size="sm" variant="error">
+              <T>Render error</T>
             </Badge>
           ) : null}
         </div>
@@ -130,6 +136,25 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
               <p className="mt-1 font-mono text-xs opacity-90">
                 {plugin.loadError ?? gt`Unknown plugin load error.`}
               </p>
+            </div>
+          </div>
+        ) : plugin.renderError !== undefined ? (
+          <div className="p-6">
+            <div
+              role="alert"
+              data-plugin-error-boundary={`${plugin.pluginId}:main`}
+              className="rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-sm text-destructive-foreground"
+            >
+              <p className="font-medium">
+                <T>Plugin render failed</T>
+              </p>
+              <p className="mt-1 text-xs opacity-90">
+                <T>
+                  This plugin ran into a display error and was hidden from the sidebar so Refresh
+                  stays usable.
+                </T>
+              </p>
+              <p className="mt-2 font-mono text-xs opacity-90">{plugin.renderError}</p>
             </div>
           </div>
         ) : plugin.status === "disabled" ? (
