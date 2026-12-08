@@ -3,6 +3,7 @@ import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import {
   readInstalledRecords,
   verifyLinkedInstall,
+  verifyPackageSources,
   verifyRejectedInstalls,
   withPluginCli,
 } from "./installer.testkit.ts";
@@ -15,6 +16,11 @@ describe("Refresh plugin installer", () => {
   it(
     "S2: rejects incompatible or failing packages without modifying installed state",
     verifyRejectedInstalls,
+  );
+
+  it(
+    "installs npm, tarball, and git sources using local fixtures and rolls back a failed package",
+    verifyPackageSources,
   );
 
   it("replaces an installed version and records an explicitly accepted compatibility risk", () =>

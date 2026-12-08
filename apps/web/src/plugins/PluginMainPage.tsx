@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { PuzzleIcon, SettingsIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -12,7 +12,7 @@ import {
   parkPluginMainContainer,
   PluginMainSlotContent,
 } from "./keepAlive";
-import { ensurePluginsLoaded, usePluginHostSnapshot } from "./pluginHostStore";
+import { useLoadPluginHost, usePluginHostSnapshot } from "./pluginHostStore";
 
 export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
   const gt = useGT();
@@ -20,10 +20,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const { status, plugins, fetchError } = usePluginHostSnapshot();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads active plugin descriptors when opening a plugin route directly
-  useEffect(() => {
-    void ensurePluginsLoaded();
-  }, []);
+  useLoadPluginHost();
 
   const plugin = plugins.find((entry) => entry.pluginId === pluginId);
   const canRenderKeepAlive =

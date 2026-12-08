@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Exercise the CLI with an isolated process and home.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -16,6 +17,8 @@ const bin = NodeURL.fileURLToPath(new URL("../../bin.ts", import.meta.url));
 export async function withPluginCli(
   check: (fixture: {
     readonly stateDir: string;
+    readonly home: string;
+    readonly cliWithRegistry: (registry: string, ...args: string[]) => Promise<string>;
     readonly cli: (...args: string[]) => Promise<string>;
     readonly cliAtVersion: (version: string, ...args: string[]) => Promise<string>;
   }) => Promise<void>,
@@ -24,7 +27,7 @@ export async function withPluginCli(
     NodePath.join(NodeOS.tmpdir(), "refresh-plugin-cli-"),
   );
   const stateDir = NodePath.join(home.path, ".refresh", "userdata");
-  const cliAtVersion = async (version: string, ...args: string[]) => {
+  const cliWith = async (version: string, registry: string, args: string[]) => {
     const { stdout } = await run(process.execPath, [bin, "plugin", ...args], {
       cwd: home.path,
       env: {
@@ -32,14 +35,19 @@ export async function withPluginCli(
         HOME: home.path,
         USERPROFILE: home.path,
         REFRESH_HOST_VERSION: version,
+        npm_config_registry: registry,
+        npm_config_fetch_retries: "0",
+        GIT_CONFIG_NOSYSTEM: "1",
       },
     });
     return stdout;
   };
   await check({
     stateDir,
-    cli: (...args) => cliAtVersion("0.1.0", ...args),
-    cliAtVersion,
+    home: home.path,
+    cliWithRegistry: (registry, ...args) => cliWith("0.1.0", registry, args),
+    cli: (...args) => cliWith("0.1.0", "http://127.0.0.1:9", args),
+    cliAtVersion: (version, ...args) => cliWith(version, "http://127.0.0.1:9", args),
   });
 }
 
@@ -94,6 +102,103 @@ export const verifyRejectedInstalls = () =>
       expect(await snapshotDirectory(installed)).toEqual(before.installed);
     }
     await expect(cli("list")).resolves.toBe("fixture.valid\t0.1.0\tenabled\n");
+  });
+
+export const verifyPackageSources = () =>
+  withPluginCli(async ({ cli, cliWithRegistry, home, stateDir }) => {
+    const tarball = NodePath.join(home, "valid.tgz");
+    const repo = NodePath.join(home, "local-plugin-repo");
+    await NodeFSP.cp(PLUGIN_FIXTURES.valid, repo, { recursive: true });
+    await run("git", ["-C", repo, "init", "--quiet"], {
+      env: { PATH: process.env.PATH, HOME: home },
+    });
+    await run("git", ["-C", repo, "add", "."], { env: { PATH: process.env.PATH, HOME: home } });
+    await run(
+      "git",
+      [
+        "-C",
+        repo,
+        "-c",
+        "user.name=Refresh",
+        "-c",
+        "user.email=refresh@example.invalid",
+        "commit",
+        "--quiet",
+        "-m",
+        "Fixture",
+      ],
+      { env: { PATH: process.env.PATH, HOME: home } },
+    );
+    const pack = async (directory: string, destination: string) => {
+      const { stdout } = await run("npm", ["pack", "--json", "--ignore-scripts", directory], {
+        cwd: home,
+        env: { PATH: process.env.PATH, HOME: home, npm_config_registry: "http://127.0.0.1:9" },
+      });
+      await NodeFSP.rename(NodePath.join(home, JSON.parse(stdout)[0].filename), destination);
+    };
+    await pack(repo, tarball);
+    const failed = NodePath.join(home, "failed.tgz");
+    await pack(PLUGIN_FIXTURES.installFail, failed);
+
+    const name = "@refresh-fixtures/valid-plugin";
+    const archive = await NodeFSP.readFile(tarball);
+    const registry = NodeHttp.createServer((request, response) => {
+      if (request.url === "/valid.tgz") {
+        response.end(archive);
+        return;
+      }
+      if (decodeURIComponent(request.url ?? "") !== `/${name}`) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          name,
+          "dist-tags": { latest: "0.1.0" },
+          versions: {
+            "0.1.0": {
+              name,
+              version: "0.1.0",
+              dist: {
+                tarball: `http://${request.headers.host}/valid.tgz`,
+              },
+            },
+          },
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => registry.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = registry.address();
+      if (address === null || typeof address === "string")
+        throw new Error("Expected a TCP registry.");
+      const gitSpec = `git+${NodeURL.pathToFileURL(repo).href}`;
+      for (const [spec, source] of [
+        [tarball, { kind: "tarball", pathOrUrl: tarball }],
+        [gitSpec, { kind: "github", repoSpec: gitSpec }],
+        [`${name}@0.1.0`, { kind: "npm", spec: `${name}@0.1.0` }],
+      ] as const) {
+        await expect(
+          cliWithRegistry(`http://127.0.0.1:${address.port}`, "add", spec),
+        ).resolves.toContain("fixture.valid 0.1.0 (enabled)");
+        await expect(readInstalledRecords(stateDir)).resolves.toEqual([
+          expect.objectContaining({ id: "fixture.valid", version: "0.1.0", source }),
+        ]);
+      }
+      const registryPath = pluginRegistryPath(stateDir);
+      const before = await NodeFSP.readFile(registryPath);
+      const installed = await snapshotDirectory(pluginInstallDir(stateDir));
+      await expect(cli("add", failed)).rejects.toMatchObject({
+        stderr: expect.stringContaining("pnpm install exited with code 1"),
+      });
+      await expect(NodeFSP.readFile(registryPath)).resolves.toEqual(before);
+      await expect(snapshotDirectory(pluginInstallDir(stateDir))).resolves.toEqual(installed);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        registry.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   });
 
 export const readInstalledRecords = async (stateDir: string) => {

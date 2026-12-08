@@ -6,11 +6,15 @@ import {
   type ActivePluginDescriptor,
   type ActivePluginsResponse,
   type PluginBootReport,
+  type PluginConfigSchema,
+  type PluginConfigValues,
+  PluginConfigValues as PluginConfigValuesSchema,
   type PluginInstallRecord,
   type PluginSafeModeDisabledRecord,
   type RefreshPluginManifest,
   pluginClientRoutePath,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,7 +33,13 @@ import * as ServerConfig from "../../config.ts";
 import type { PluginServerContext } from "../contracts.ts";
 import { watchEnablementRequests } from "../enablement/commands.ts";
 import * as HostVersion from "../hostVersion.ts";
-import { pluginDataDir, pluginPackageDir, pluginSqlitePath, pluginsRootDir } from "../paths.ts";
+import {
+  pluginConfigPath,
+  pluginDataDir,
+  pluginPackageDir,
+  pluginSqlitePath,
+  pluginsRootDir,
+} from "../paths.ts";
 import { watchPluginRegistry } from "../registry.ts";
 import { isPackageRelativePath, isPluginId, validateManifest } from "./manifest.ts";
 import { readRegistry, writeRegistry } from "./registryFile.ts";
@@ -74,41 +84,55 @@ const describePlugins = ({
   active,
   records,
 }: PluginSnapshot): ReadonlyArray<ActivePluginDescriptor> =>
-  records.flatMap((record): ReadonlyArray<ActivePluginDescriptor> => {
+  records.map((record): ActivePluginDescriptor => {
     const plugin = active.get(record.id);
     if (plugin === undefined) {
-      return record.status === "safe_disabled"
-        ? [
-            {
-              pluginId: record.id,
-              title: record.packageName,
-              slots: [],
-              status: "safe_disabled",
-              lastError: disabledReason(record),
-            },
-          ]
-        : [];
+      return {
+        pluginId: record.id,
+        title: record.packageName,
+        slots: [],
+        status: record.status,
+        ...(record.status === "safe_disabled" ? { lastError: disabledReason(record) } : {}),
+      };
     }
     const { manifest, client } = plugin;
-    return [
-      {
-        pluginId: record.id,
-        title: manifest.title,
-        slots: manifest.slots,
-        status: "enabled",
-        ...(manifest.icon === undefined ? {} : { icon: manifest.icon }),
-        ...(manifest.configSchema === undefined ? {} : { configSchema: manifest.configSchema }),
-        ...(client === undefined
-          ? {}
-          : {
-              clientUrl: pluginClientRoutePath(
-                record.id,
-                client.entry.split("/").map(encodeURIComponent).join("/"),
-              ),
-            }),
-      },
-    ];
+    return {
+      pluginId: record.id,
+      title: manifest.title,
+      slots: manifest.slots,
+      status: "enabled",
+      ...(manifest.icon === undefined ? {} : { icon: manifest.icon }),
+      ...(manifest.configSchema === undefined ? {} : { configSchema: manifest.configSchema }),
+      ...(client === undefined
+        ? {}
+        : {
+            clientUrl: pluginClientRoutePath(
+              record.id,
+              client.entry.split("/").map(encodeURIComponent).join("/"),
+            ),
+          }),
+    };
   });
+
+function configValuesForSchema(schema: PluginConfigSchema, values: PluginConfigValues) {
+  return Object.fromEntries(
+    Object.entries(values).filter(([key, value]) => {
+      const field = Object.hasOwn(schema, key) ? schema[key] : undefined;
+      return field?.type === "enum"
+        ? typeof value === "string" && field.options.includes(value)
+        : field?.type === typeof value;
+    }),
+  );
+}
+
+const configDocument = Schema.fromJsonString(PluginConfigValuesSchema);
+const decodeConfig = Schema.decodeUnknownEffect(configDocument);
+const encodeConfig = Schema.encodeEffect(configDocument);
+
+export class InvalidPluginConfig extends Schema.TaggedError<
+  InvalidPluginConfig,
+  { readonly brand: unique symbol }
+>()("InvalidPluginConfig", {}) {}
 
 const emptyReport: PluginBootReport = { active: [], disabled: [], safeModeDisabled: [] };
 const decodePackageJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -118,6 +142,14 @@ export class PluginHost extends Context.Service<
   {
     readonly boot: Effect.Effect<PluginBootReport>;
     readonly list: Effect.Effect<ActivePluginsResponse>;
+    readonly refresh: Effect.Effect<PluginBootReport>;
+    readonly config: (
+      pluginId: string,
+      values?: PluginConfigValues,
+    ) => Effect.Effect<
+      PluginConfigValues | undefined,
+      InvalidPluginConfig | PlatformError.PlatformError | Schema.SchemaError
+    >;
     readonly setEnabled: (
       pluginId: string,
       enabled: boolean,
@@ -479,8 +511,45 @@ const make = Effect.fn("PluginHost.make")(function* (
     return file.value;
   });
 
+  const config = Effect.fn("PluginHost.config")(
+    function* (pluginId: string, values?: PluginConfigValues) {
+      const schema = (yield* Ref.get(snapshot)).active.get(pluginId)?.manifest.configSchema;
+      if (schema === undefined) return;
+      const filePath = pluginConfigPath(stateDir, pluginId);
+      if (values !== undefined) {
+        if (
+          Object.keys(configValuesForSchema(schema, values)).length !== Object.keys(values).length
+        ) {
+          return yield* new InvalidPluginConfig();
+        }
+        yield* writeFileStringAtomically({ filePath, contents: yield* encodeConfig(values) });
+        return values;
+      }
+      const saved = yield* fs.readFileString(filePath).pipe(
+        Effect.flatMap(decodeConfig),
+        Effect.catchIf(
+          (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+          () => Effect.succeed({}),
+        ),
+      );
+      return configValuesForSchema(schema, saved);
+    },
+    (effect) =>
+      changes
+        .withPermits(1)(effect)
+        .pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        ),
+  );
+
   return PluginHost.of({
     boot,
+    refresh: reconcile.pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    ),
+    config,
     list: Ref.get(snapshot).pipe(
       Effect.map((value) => ({ hostVersion, plugins: describePlugins(value) })),
     ),

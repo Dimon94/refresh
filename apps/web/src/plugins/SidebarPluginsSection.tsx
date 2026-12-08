@@ -2,10 +2,8 @@ import { pluginApiRoutePath } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { PuzzleIcon } from "lucide-react";
-import { useEffect } from "react";
 
 import {
-  SidebarGroup,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -14,7 +12,7 @@ import {
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginKeepAliveHost } from "./keepAlive";
 import {
-  ensurePluginsLoaded,
+  useLoadPluginHost,
   recordPluginRenderError,
   usePluginHostSnapshot,
 } from "./pluginHostStore";
@@ -26,10 +24,7 @@ export function SidebarPluginsSection() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { plugins } = usePluginHostSnapshot();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the server's active plugin descriptors once when the sidebar mounts
-  useEffect(() => {
-    void ensurePluginsLoaded();
-  }, []);
+  useLoadPluginHost();
 
   const sidebarPlugins = plugins.filter(
     (plugin) =>
@@ -44,7 +39,7 @@ export function SidebarPluginsSection() {
     <>
       <PluginKeepAliveHost />
       {sidebarPlugins.length > 0 ? (
-        <SidebarGroup data-sidebar-plugins="true">
+        <div data-sidebar-plugins="true" className="mt-2">
           <h3 className="px-2 pb-1 text-xs font-medium text-sidebar-muted-foreground/80">
             <T>Plugins</T>
           </h3>
@@ -91,7 +86,7 @@ export function SidebarPluginsSection() {
               );
             })}
           </SidebarMenu>
-        </SidebarGroup>
+        </div>
       ) : null}
     </>
   );

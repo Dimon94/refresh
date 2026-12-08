@@ -232,8 +232,14 @@ export function pluginClientRoutePath(pluginId: string, assetPath = ""): string 
     : `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/client`;
 }
 
-export function pluginConfigEndpointPath(pluginId: string): string {
-  return `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/config`;
+export function pluginConfigEndpointPath(pluginId: string) {
+  return `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/config` as const;
+}
+
+export type PluginHostAction = "enable" | "uninstall";
+
+export function pluginHostActionPath(pluginId: string, action: PluginHostAction) {
+  return `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/_host/${action}` as const;
 }
 
 export class PluginNotImplementedError extends Schema.TaggedError<PluginNotImplementedError>()(

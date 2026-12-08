@@ -30,13 +30,30 @@ class PluginNotInstalledError extends Schema.TaggedError<
 
 export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(function* (
   pluginId: string,
-  baseDir?: string,
+  locationOrBaseDir?:
+    | string
+    | {
+        readonly baseDir: string;
+        readonly stateDir: string;
+        readonly disable: (
+          pluginId: string,
+        ) => ReturnType<
+          (typeof import("../host/PluginHost.ts").PluginHost)["Service"]["setEnabled"]
+        >;
+      },
 ) {
   if (!isPluginId(pluginId)) return yield* new InvalidPluginIdError();
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { home, stateDir } = yield* resolveInstallHome(baseDir);
-  yield* acquirePluginInstallLock(home.baseDir, stateDir).pipe(
+  const runtime = typeof locationOrBaseDir === "object" ? locationOrBaseDir : undefined;
+  const location =
+    typeof locationOrBaseDir === "object"
+      ? locationOrBaseDir
+      : yield* resolveInstallHome(locationOrBaseDir).pipe(
+          Effect.map(({ home, stateDir }) => ({ baseDir: home.baseDir, stateDir })),
+        );
+  const { stateDir } = location;
+  yield* acquirePluginInstallLock(location.baseDir, stateDir).pipe(
     Effect.catchTags({
       PlatformError: (error) =>
         error.reason._tag === "NotFound"
@@ -49,13 +66,22 @@ export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(functio
   const record = plugins.find((plugin) => plugin.id === pluginId);
   if (record === undefined) return yield* new PluginNotInstalledError({ pluginId });
   if (record.status === "enabled") {
-    yield* setPluginEnabled(pluginId, false, resolveRefreshHostVersion(), baseDir);
+    if (runtime === undefined) {
+      yield* setPluginEnabled(
+        pluginId,
+        false,
+        resolveRefreshHostVersion(),
+        typeof locationOrBaseDir === "string" ? locationOrBaseDir : undefined,
+      );
+    } else {
+      yield* runtime.disable(pluginId);
+    }
   }
 
   // Retain the staged package if a failed registry write also prevents its restoration.
   let keepStaging = false;
   const staging = yield* Effect.acquireRelease(
-    fs.makeTempDirectory({ directory: home.baseDir, prefix: ".plugin-remove-" }),
+    fs.makeTempDirectory({ directory: location.baseDir, prefix: ".plugin-remove-" }),
     (dir) => (keepStaging ? Effect.void : fs.remove(dir, { recursive: true }).pipe(Effect.orDie)),
   );
   const packageDir = pluginPackageDir(stateDir, pluginId);

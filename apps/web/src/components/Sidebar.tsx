@@ -3556,6 +3556,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarPluginsSection />
           </SidebarGroup>
         }
       >
@@ -4055,7 +4056,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             </DndContext>
           ) : null}
         </SidebarGroup>
-        <SidebarPluginsSection />
       </SidebarContent>
       <SidebarChromeFooter />
     </SidebarFolderDrop>

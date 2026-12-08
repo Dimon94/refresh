@@ -3,6 +3,7 @@ import {
   type PluginConfigField,
   type PluginConfigSchema,
   type PluginConfigValue,
+  type PluginHostAction,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -26,12 +27,17 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
+import { ensureLocalApi } from "../localApi";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import {
-  ensurePluginsLoaded,
+  isPluginUnhealthy,
+  performPluginAction,
+  readPluginConfig,
   recordPluginRenderError,
   reloadPlugins,
+  useLoadPluginHost,
   usePluginHostSnapshot,
+  writePluginConfig,
 } from "./pluginHostStore";
 import type { LoadedPluginEntry } from "./types";
 
@@ -153,28 +159,89 @@ function PluginConfigForm({
   readonly pluginId: string;
   readonly schema: PluginConfigSchema;
 }) {
-  const [values, setValues] = useState<Record<string, PluginConfigValue>>(() =>
-    defaultConfigValues(schema),
-  );
+  const [values, setValues] = useState<Record<string, PluginConfigValue> | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the saved configuration when the row is expanded
+  useEffect(() => {
+    let active = true;
+    void readPluginConfig(pluginId).then(
+      (saved) => {
+        if (active) setValues({ ...defaultConfigValues(schema), ...saved });
+      },
+      () => {
+        if (active) setError(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [pluginId, schema]);
+
   const entries = Object.entries(schema);
   if (entries.length === 0) return null;
+  if (values === null) {
+    return error ? (
+      <p role="alert" className="mt-2 text-xs text-destructive-foreground">
+        <T>Could not read plugin configuration.</T>
+      </p>
+    ) : (
+      <p role="status" className="mt-2 text-xs text-muted-foreground">
+        <T>Loading plugin configuration…</T>
+      </p>
+    );
+  }
+
+  async function save() {
+    if (values === null) return;
+    setSaving(true);
+    setError(false);
+    try {
+      await writePluginConfig(pluginId, values);
+      setDirty(false);
+    } catch {
+      setError(true);
+    }
+    setSaving(false);
+  }
 
   return (
-    <div
+    <form
       data-plugin-config-schema={pluginId}
-      className="mt-3 divide-y divide-border/50 rounded-lg border border-border/60 bg-muted/20 px-3 py-1"
+      className="mt-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
     >
-      {entries.map(([key, field]) => (
-        <PluginConfigFieldRow
-          key={key}
-          pluginId={pluginId}
-          fieldKey={key}
-          field={field}
-          value={values[key] ?? defaultConfigValues(schema)[key] ?? ""}
-          onChange={(next) => setValues((prev) => ({ ...prev, [key]: next }))}
-        />
-      ))}
-    </div>
+      <fieldset className="divide-y divide-border/50" disabled={saving}>
+        {entries.map(([key, field]) => (
+          <PluginConfigFieldRow
+            key={key}
+            pluginId={pluginId}
+            fieldKey={key}
+            field={field}
+            value={values[key] ?? ""}
+            onChange={(next) => {
+              setValues({ ...values, [key]: next });
+              setDirty(true);
+            }}
+          />
+        ))}
+      </fieldset>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 py-2">
+        {error ? (
+          <p role="alert" className="me-auto text-xs text-destructive-foreground">
+            <T>Could not save plugin configuration.</T>
+          </p>
+        ) : null}
+        <Button size="sm" type="submit" disabled={!dirty || saving}>
+          <T>Save configuration</T>
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -240,11 +307,31 @@ function PluginErrorDetails({ error }: { readonly error: string }) {
 function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const isHealthyEnabled =
-    plugin.status === "enabled" &&
-    plugin.loadState !== "rejected" &&
-    plugin.loadState !== "error" &&
-    plugin.renderError === undefined;
+  const [configOpen, setConfigOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PluginHostAction | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const isHealthyEnabled = plugin.status === "enabled" && !isPluginUnhealthy(plugin);
+  const canConfigure =
+    isHealthyEnabled &&
+    (plugin.configSchema !== undefined || plugin.declaredSlots.includes("config"));
+  const configId = `plugin-config-${plugin.pluginId}`;
+
+  async function act(action: PluginHostAction) {
+    setPendingAction(action);
+    setActionError(null);
+    try {
+      const confirmed =
+        action !== "uninstall" ||
+        (await ensureLocalApi().dialogs.confirm(
+          gt`Uninstall "${{ title: plugin.title }}"? Its data will be kept.`,
+        ));
+      if (confirmed) await performPluginAction(plugin.pluginId, action);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
+    setPendingAction(null);
+  }
+
   const ConfigSlot = isHealthyEnabled ? plugin.module?.slots?.config : undefined;
   const apiBaseUrl = pluginApiRoutePath(plugin.pluginId);
   const slotsLabel = plugin.declaredSlots.length > 0 ? plugin.declaredSlots.join(", ") : gt`None`;
@@ -267,21 +354,49 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
         </span>
       }
       control={
-        isHealthyEnabled && plugin.slots.includes("main") ? (
+        <div className="flex flex-wrap gap-2">
+          {isHealthyEnabled && plugin.slots.includes("main") ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void navigate({ to: "/plugins/$pluginId", params: { pluginId: plugin.pluginId } })
+              }
+            >
+              <ExternalLinkIcon className="size-3.5" />
+              <T>Open</T>
+            </Button>
+          ) : null}
+          {canConfigure ? (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-expanded={configOpen}
+              aria-controls={configOpen ? configId : undefined}
+              onClick={() => setConfigOpen(!configOpen)}
+            >
+              {configOpen ? <T>Collapse configuration</T> : <T>Configure</T>}
+            </Button>
+          ) : null}
+          {plugin.status === "safe_disabled" || plugin.status === "disabled" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pendingAction !== null}
+              onClick={() => void act("enable")}
+            >
+              <T>Retry enabling</T>
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="outline"
-            onClick={() =>
-              void navigate({
-                to: "/plugins/$pluginId",
-                params: { pluginId: plugin.pluginId },
-              })
-            }
+            disabled={pendingAction !== null}
+            onClick={() => void act("uninstall")}
           >
-            <ExternalLinkIcon className="size-3.5" />
-            <T>Open</T>
+            <T>Uninstall</T>
           </Button>
-        ) : null
+        </div>
       }
     >
       <div data-plugin-settings-entry={plugin.pluginId}>
@@ -335,19 +450,33 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
           </div>
         ) : null}
 
-        {isHealthyEnabled && plugin.configSchema !== undefined ? (
-          <PluginConfigForm pluginId={plugin.pluginId} schema={plugin.configSchema} />
+        {actionError !== null ? (
+          <div role="alert" className="mt-2 text-xs text-destructive-foreground">
+            <T>Plugin action failed.</T>
+            <PluginErrorDetails error={actionError} />
+          </div>
         ) : null}
 
-        {ConfigSlot !== undefined ? (
-          <div data-plugin-config-slot={plugin.pluginId} className="mt-3">
-            <PluginErrorBoundary
-              pluginId={plugin.pluginId}
-              slot="config"
-              onError={(error) => recordPluginRenderError(plugin.pluginId, error)}
-            >
-              <ConfigSlot pluginId={plugin.pluginId} title={plugin.title} apiBaseUrl={apiBaseUrl} />
-            </PluginErrorBoundary>
+        {canConfigure && configOpen ? (
+          <div id={configId}>
+            {plugin.configSchema !== undefined ? (
+              <PluginConfigForm pluginId={plugin.pluginId} schema={plugin.configSchema} />
+            ) : null}
+            {ConfigSlot !== undefined ? (
+              <div data-plugin-config-slot={plugin.pluginId} className="mt-3">
+                <PluginErrorBoundary
+                  pluginId={plugin.pluginId}
+                  slot="config"
+                  onError={(error) => recordPluginRenderError(plugin.pluginId, error)}
+                >
+                  <ConfigSlot
+                    pluginId={plugin.pluginId}
+                    title={plugin.title}
+                    apiBaseUrl={apiBaseUrl}
+                  />
+                </PluginErrorBoundary>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -359,10 +488,7 @@ export function PluginsSettingsPanel() {
   const gt = useGT();
   const { status, hostVersion, plugins, fetchError } = usePluginHostSnapshot();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads active plugin descriptors when the Plugins settings page mounts
-  useEffect(() => {
-    void ensurePluginsLoaded();
-  }, []);
+  useLoadPluginHost();
 
   return (
     <SettingsPageContainer>

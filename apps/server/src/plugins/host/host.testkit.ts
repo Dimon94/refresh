@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Run the real server against a temporary home.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Start an isolated server and exercise browser fetch inside Playwright.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,10 +11,12 @@ import * as NodeURL from "node:url";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+  type ActivePluginsResponse,
   type PluginInstallRecord,
   type PluginRegistryDocument,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { chromium } from "playwright-core";
 import * as Option from "effect/Option";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { expect } from "vite-plus/test";
@@ -29,6 +32,7 @@ type Fixture = {
   readonly id: string;
   readonly activateSource?: string;
   readonly inspectContext?: boolean;
+  readonly status?: PluginInstallRecord["status"];
 };
 
 const valid = { directory: PLUGIN_FIXTURES.valid, id: "fixture.valid" };
@@ -53,8 +57,10 @@ async function withHost(
   check: (host: {
     readonly stateDir: string;
     readonly get: (path: string, authenticated?: boolean) => Promise<Response>;
-    readonly post: (path: string) => Promise<Response>;
+    readonly post: (path: string, body?: unknown) => Promise<Response>;
+    readonly origin: string;
   }) => Promise<void>,
+  browserOrigin?: string,
 ) {
   const home = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "refresh-plugin-host-")),
@@ -97,7 +103,7 @@ async function withHost(
           packageName: packageJson.name,
           version: packageJson.version,
           source: { kind: "local", path: fixture.directory, link: false },
-          status: "enabled",
+          status: fixture.status ?? "enabled",
         } satisfies PluginInstallRecord;
       }),
     );
@@ -124,7 +130,7 @@ async function withHost(
         "--port",
         String(port),
         "--dev-url",
-        "http://127.0.0.1:9",
+        browserOrigin ?? "http://127.0.0.1:9",
       ],
       {
         cwd: home,
@@ -132,8 +138,11 @@ async function withHost(
           PATH: process.env.PATH,
           HOME: home,
           USERPROFILE: home,
+          npm_config_offline: "true",
+          npm_config_registry: "http://127.0.0.1:9",
           T3CODE_DEV_AUTH_TOKEN: testToken,
           REFRESH_HOST_VERSION: version,
+          ...(browserOrigin === undefined ? {} : { T3CODE_DEV_ALLOWED_ORIGINS: browserOrigin }),
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -169,7 +178,12 @@ async function withHost(
           throw new Error(`Plugin test server exited with code ${code}.\n${stderr}`);
         }),
       ]);
-      const request = (method: "GET" | "POST", path: string, authenticated = true) =>
+      const request = (
+        method: "GET" | "POST",
+        path: string,
+        authenticated = true,
+        body?: unknown,
+      ) =>
         Effect.runPromise(
           HttpClient.execute(
             HttpClientRequest.make(method)(new URL(path, origin), {
@@ -177,7 +191,9 @@ async function withHost(
                 [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
                 ...(authenticated ? { authorization: `Bearer ${testToken}` } : {}),
               },
-            }),
+            }).pipe((request) =>
+              body === undefined ? request : HttpClientRequest.bodyJsonUnsafe(request, body),
+            ),
           ).pipe(
             Effect.map((response) => Option.getOrThrow(HttpClientResponse.toWeb(response))),
             Effect.timeout("5 seconds"),
@@ -186,8 +202,9 @@ async function withHost(
         );
       await check({
         stateDir,
+        origin,
         get: (path, authenticated) => request("GET", path, authenticated),
-        post: (path) => request("POST", path),
+        post: (path, body) => request("POST", path, true, body),
       });
     } finally {
       output.close();
@@ -228,16 +245,112 @@ export const verifyPluginIsolation = () =>
         { pluginId: valid.id, status: "enabled", slots: ["sidebar", "main", "config"], clientUrl },
       ],
     });
-    const client = await get(clientUrl, false);
+    expect((await get(clientUrl, false)).status).toBe(401);
+    const client = await get(clientUrl);
     expect(client.status).toBe(200);
     expect(client.headers.get("content-type")).toMatch(/javascript/);
     expect(await client.text()).toBe(
       await NodeFSP.readFile(NodePath.join(valid.directory, "client.mjs"), "utf8"),
     );
-    expect((await get("/api/plugins/fixture.valid/client/server.mjs", false)).status).toBe(404);
+    expect((await get("/api/plugins/fixture.valid/client/server.mjs")).status).toBe(404);
     expect((await get("/api/plugins/fixture.valid/client/missing.mjs")).status).toBe(404);
     expect((await post(clientUrl)).status).toBe(404);
   });
+
+export const verifyManagement = () =>
+  withHost("0.1.0", [{ ...valid, status: "disabled" }], async ({ get, post, stateDir }) => {
+    const endpoint = "/api/plugins/fixture.valid";
+    const listing = (await (await get("/api/plugins")).json()) as ActivePluginsResponse;
+    expect(listing.plugins).toMatchObject([{ pluginId: valid.id, status: "disabled" }]);
+    expect((await post(`${endpoint}/_host/enable`)).status).toBe(204);
+    const config = `${endpoint}/config`;
+    expect((await get(config, false)).status).toBe(401);
+    const values = {
+      enabledFeature: false,
+      apiEndpoint: "https://example.invalid/saved",
+      refreshInterval: 42,
+      mode: "detailed",
+    };
+    expect((await post(config, { values })).status).toBe(200);
+    expect((await post(config, { values: { ...values, mode: "invalid" } })).status).toBe(400);
+    expect(await (await get(config)).json()).toEqual({ pluginId: valid.id, values });
+    const configPath = NodePath.join(stateDir, "plugins-data", valid.id, "config.json");
+    expect(JSON.parse(await NodeFSP.readFile(configPath, "utf8"))).toEqual(values);
+    expect((await post(`${endpoint}/_host/uninstall`)).status).toBe(204);
+    expect(await (await get("/api/plugins")).json()).toMatchObject({ plugins: [] });
+    expect((await get(`${endpoint}/client/client.mjs`)).status).toBe(404);
+    expect(JSON.parse(await NodeFSP.readFile(configPath, "utf8"))).toEqual(values);
+  });
+
+export async function verifyCrossOriginClient() {
+  const web = NodeHttp.createServer((_request, response) => {
+    response.setHeader("content-type", "text/html");
+    response.end("<!doctype html><title>Refresh web</title>");
+  });
+  await new Promise<void>((resolve) => web.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = web.address();
+    if (address === null || typeof address === "string")
+      throw new Error("Expected a TCP web origin.");
+    const browserOrigin = `http://127.0.0.1:${address.port}`;
+    await withHost(
+      "0.1.0",
+      [valid],
+      async ({ origin }) => {
+        const browser = await chromium.launch();
+        try {
+          const page = await browser.newPage();
+          const corsErrors: string[] = [];
+          page.on("console", (message) => {
+            if (message.type() === "error") corsErrors.push(message.text());
+          });
+          await page.goto(browserOrigin);
+          const asset = await page
+            .evaluate(
+              async ({ origin, token }) => {
+                const headers = { authorization: `Bearer ${token}` };
+                const list = await fetch(`${origin}/api/plugins`, { headers });
+                const { plugins } = (await list.json()) as ActivePluginsResponse;
+                const url = new URL(plugins[0]!.clientUrl!, origin);
+                const unauthenticated = await fetch(url);
+                const authenticated = await fetch(url, { headers });
+                return {
+                  serverOrigin: url.origin,
+                  unauthorized: unauthenticated.status,
+                  client: authenticated.status,
+                  moduleUrl: URL.createObjectURL(await authenticated.blob()),
+                };
+              },
+              { origin, token: testToken },
+            )
+            .catch((cause: unknown) => {
+              throw new Error(corsErrors.join("\n"), { cause });
+            });
+          const { moduleUrl, ...statuses } = asset;
+          // Pass the browser-side import as source so Vite does not rewrite it to an SSR import.
+          const slots = await page.evaluate<string[]>(`import(${JSON.stringify(moduleUrl)}).then(
+            ({ slots }) => Object.keys(slots).sort(),
+          ).finally(() => URL.revokeObjectURL(${JSON.stringify(moduleUrl)}))`);
+          const result = { ...statuses, slots };
+          expect(new URL(page.url()).origin).not.toBe(result.serverOrigin);
+          expect(result).toEqual({
+            serverOrigin: origin,
+            unauthorized: 401,
+            client: 200,
+            slots: ["config", "main", "sidebar"],
+          });
+        } finally {
+          await browser.close();
+        }
+      },
+      browserOrigin,
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      web.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+}
 
 export const verifySafeMode = () =>
   withHost(

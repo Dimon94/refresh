@@ -8,7 +8,9 @@ import { runPluginRemove } from "../plugins/cli/remove.ts";
 import { baseDirFlag } from "./config.ts";
 
 const addCommand = Command.make("add", {
-  spec: Argument.String("spec").pipe(Argument.withDescription("Path to a local plugin directory.")),
+  spec: Argument.String("spec").pipe(
+    Argument.withDescription("Local directory, npm package, tarball, or GitHub repository."),
+  ),
   link: Flag.Boolean("link").pipe(
     Flag.withDescription("Link a local plugin directory instead of copying."),
     Flag.withDefault(false),

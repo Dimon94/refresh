@@ -2,6 +2,9 @@ import {
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   PLUGIN_API_ROUTE_PREFIX,
+  PluginConfigWriteRequest,
+  pluginConfigEndpointPath,
+  pluginHostActionPath,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,8 +13,10 @@ import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Mime from "effect/http/Mime";
 
+import * as ServerConfig from "../../config.ts";
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import * as PluginHost from "../host/PluginHost.ts";
+import { removeInstalledPlugin } from "../installer/remove.ts";
 
 class PluginHandlerError extends Schema.TaggedError<
   PluginHandlerError,
@@ -62,6 +67,7 @@ const dispatchPlugin = Effect.gen(function* () {
 const serveClientFile = Effect.gen(function* () {
   const { method } = yield* HttpServerRequest.HttpServerRequest;
   if (method !== "GET" && method !== "HEAD") return notFound;
+  yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
   const { pluginId, "*": assetPath } = yield* HttpRouter.params;
   if (pluginId === undefined || assetPath === undefined) return notFound;
   const host = yield* PluginHost.PluginHost;
@@ -73,8 +79,71 @@ const serveClientFile = Effect.gen(function* () {
   );
 });
 
+const manageConfig = Effect.fn("PluginHost.manageConfig")(function* (write: boolean) {
+  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+  const { pluginId } = yield* HttpRouter.params;
+  if (pluginId === undefined) return notFound;
+  const host = yield* PluginHost.PluginHost;
+  const body = write
+    ? yield* HttpServerRequest.schemaBodyJson(PluginConfigWriteRequest).pipe(Effect.option)
+    : Option.none();
+  if (write && Option.isNone(body)) return HttpServerResponse.empty({ status: 400 });
+  const values = yield* host
+    .config(pluginId, Option.getOrUndefined(body)?.values)
+    .pipe(Effect.catchTags({ InvalidPluginConfig: () => Effect.succeed(null) }));
+  if (values === null) return HttpServerResponse.empty({ status: 400 });
+  if (values === undefined) return notFound;
+  return HttpServerResponse.jsonUnsafe({ pluginId, values }, { headers: contentHeaders });
+});
+
+const retryEnable = Effect.gen(function* () {
+  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+  const { pluginId } = yield* HttpRouter.params;
+  if (pluginId === undefined) return notFound;
+  const host = yield* PluginHost.PluginHost;
+  return yield* host.setEnabled(pluginId, true).pipe(
+    Effect.as(HttpServerResponse.empty({ status: 204 })),
+    Effect.catchTags({
+      PluginLoadError: (error) =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { detail: error.message },
+            {
+              status: 409,
+              headers: contentHeaders,
+            },
+          ),
+        ),
+    }),
+  );
+});
+
+const uninstall = Effect.gen(function* () {
+  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+  const { pluginId } = yield* HttpRouter.params;
+  if (pluginId === undefined) return notFound;
+  const host = yield* PluginHost.PluginHost;
+  const { baseDir, stateDir } = yield* ServerConfig.ServerConfig;
+  return yield* removeInstalledPlugin(pluginId, {
+    baseDir,
+    stateDir,
+    disable: (id) => host.setEnabled(id, false),
+  }).pipe(
+    Effect.andThen(host.refresh),
+    Effect.as(HttpServerResponse.empty({ status: 204 })),
+    Effect.catchTags({
+      InvalidPluginIdError: () => Effect.succeed(notFound),
+      PluginNotInstalledError: () => Effect.succeed(notFound),
+    }),
+  );
+});
+
 export const layer = Layer.mergeAll(
   HttpRouter.add("GET", PLUGIN_API_ROUTE_PREFIX, listPlugins),
+  HttpRouter.add("GET", pluginConfigEndpointPath(":pluginId"), manageConfig(false)),
+  HttpRouter.add("POST", pluginConfigEndpointPath(":pluginId"), manageConfig(true)),
+  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "enable"), retryEnable),
+  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "uninstall"), uninstall),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatchPlugin),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/*`, dispatchPlugin),

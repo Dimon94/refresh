@@ -1,15 +1,25 @@
 import {
   PLUGIN_API_ROUTE_PREFIX,
   PluginConfigSchema,
+  PluginConfigReadResponse,
+  type PluginConfigValues,
+  type PluginHostAction,
+  type EnvironmentId,
+  pluginConfigEndpointPath,
+  pluginHostActionPath,
   PluginStatus,
   type PluginSlotKind,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { HttpClientRequest } from "effect/http";
+import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
+import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
+import { fetchPluginText, importPluginModule } from "./pluginHttp";
 
 import {
   ALLOWED_PLUGIN_SLOTS,
@@ -58,6 +68,8 @@ const decodeRawPluginsResponse = Schema.decodeUnknownSync(RawPluginsResponseSche
 export interface PluginHostOverrides {
   readonly fetchPlugins?: () => Promise<RawPluginsResponse>;
   readonly importModule?: (clientUrl: string) => Promise<unknown>;
+  readonly readConfig?: (pluginId: string) => Promise<PluginConfigValues>;
+  readonly writeConfig?: (pluginId: string, values: PluginConfigValues) => Promise<void>;
 }
 
 const INITIAL_SNAPSHOT: PluginHostSnapshot = {
@@ -72,12 +84,14 @@ let snapshot: PluginHostSnapshot = INITIAL_SNAPSHOT;
 let loadGeneration = 0;
 let inflightLoad: Promise<void> | null = null;
 let overrides: PluginHostOverrides = {};
+let hostEnvironmentId: EnvironmentId | null = null;
+let openPluginSettings: (() => void) | undefined;
 const listeners = new Set<() => void>();
-const toastedRenderErrorPluginIds = new Set<string>();
+const toastedPluginIds = new Set<string>();
 const activePluginToastIds = new Set<ReturnType<typeof toastManager.add>>();
 
 function clearPluginErrorToasts(): void {
-  toastedRenderErrorPluginIds.clear();
+  toastedPluginIds.clear();
   for (const toastId of activePluginToastIds) {
     toastManager.close(toastId);
   }
@@ -162,20 +176,59 @@ function validateClientModule(
   return { ok: true, module: { slots: validatedSlots } };
 }
 
+function connectedPluginEnvironment() {
+  if (hostEnvironmentId === null) throw new Error("No connected plugin environment.");
+  return hostEnvironmentId;
+}
+
 async function defaultFetchPlugins(): Promise<RawPluginsResponse> {
-  const response = await fetch(PLUGIN_API_ROUTE_PREFIX, {
-    cache: "no-store",
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to fetch plugins (${response.status} ${response.statusText}).`);
-  }
-  const json: unknown = await response.json();
+  const json: unknown = JSON.parse(
+    await fetchPluginText(
+      connectedPluginEnvironment(),
+      HttpClientRequest.get(PLUGIN_API_ROUTE_PREFIX),
+    ),
+  );
   return decodeRawPluginsResponse(json);
 }
 
-async function defaultImportModule(clientUrl: string): Promise<unknown> {
-  return import(/* @vite-ignore */ clientUrl);
+const decodeReadConfig = Schema.decodeUnknownSync(Schema.fromJsonString(PluginConfigReadResponse));
+
+export async function readPluginConfig(pluginId: string): Promise<PluginConfigValues> {
+  if (overrides.readConfig) return overrides.readConfig(pluginId);
+  const text = await fetchPluginText(
+    connectedPluginEnvironment(),
+    HttpClientRequest.get(pluginConfigEndpointPath(pluginId)),
+  );
+  return decodeReadConfig(text).values;
+}
+
+export async function writePluginConfig(
+  pluginId: string,
+  values: PluginConfigValues,
+): Promise<void> {
+  if (overrides.writeConfig) return overrides.writeConfig(pluginId, values);
+  await fetchPluginText(
+    connectedPluginEnvironment(),
+    HttpClientRequest.post(pluginConfigEndpointPath(pluginId)).pipe(
+      HttpClientRequest.bodyJsonUnsafe({ values }),
+    ),
+  );
+}
+
+export async function performPluginAction(
+  pluginId: string,
+  action: PluginHostAction,
+): Promise<void> {
+  const environmentId = connectedPluginEnvironment();
+  await fetchPluginText(
+    environmentId,
+    HttpClientRequest.post(pluginHostActionPath(pluginId, action)),
+  );
+  if (environmentId === hostEnvironmentId) await reloadPlugins();
+}
+
+function defaultImportModule(clientUrl: string): Promise<unknown> {
+  return importPluginModule(connectedPluginEnvironment(), clientUrl);
 }
 
 function normalizeEntry(
@@ -244,8 +297,6 @@ async function runLoad(generation: number): Promise<void> {
 
   const initialErrors: PluginHostErrorRecord[] = [];
   const entries = response.plugins.map((raw) => normalizeEntry(raw, initialErrors));
-  clearPluginErrorToasts();
-
   setSnapshot({
     status: "ready",
     hostVersion: response.hostVersion,
@@ -253,6 +304,10 @@ async function runLoad(generation: number): Promise<void> {
     errors: initialErrors,
     fetchError: null,
   });
+
+  for (const entry of entries) {
+    if (entry.status === "safe_disabled") showPluginErrorToast(entry.pluginId, entry.title, true);
+  }
 
   const toImport = entries.filter(
     (entry) => entry.loadState === "loading" && entry.clientUrl !== undefined,
@@ -305,7 +360,7 @@ async function runLoad(generation: number): Promise<void> {
   );
 }
 
-export function ensurePluginsLoaded(): Promise<void> {
+function ensurePluginsLoaded(): Promise<void> {
   if (snapshot.status === "ready") {
     return inflightLoad ?? Promise.resolve();
   }
@@ -345,21 +400,59 @@ export function recordPluginRenderError(pluginId: string, error: unknown): void 
     errors: [...snapshot.errors, errorEntry],
   });
 
-  if (!toastedRenderErrorPluginIds.has(pluginId)) {
-    toastedRenderErrorPluginIds.add(pluginId);
-    const title = pluginEntry?.title ?? pluginId;
-    const toastId = toastManager.add({
-      type: "error",
-      title: m(msg`Plugin "${{ title }}" ran into an error`),
-      description: m(
-        msg`It was hidden from the sidebar so Refresh stays usable. Open Plugin settings for details.`,
-      ),
-      data: {
-        hideCopyButton: true,
+  showPluginErrorToast(pluginId, pluginEntry?.title ?? pluginId, false);
+}
+
+function showPluginErrorToast(pluginId: string, title: string, safeMode: boolean): void {
+  const key = `${pluginId}:${safeMode ? "boot" : "render"}`;
+  if (toastedPluginIds.has(key)) return;
+  toastedPluginIds.add(key);
+  const toastId = toastManager.add({
+    type: "error",
+    title: m(msg`Plugin "${{ title }}" ran into an error`),
+    description: safeMode
+      ? m(msg`Refresh disabled this plugin during startup.`)
+      : m(
+          msg`It was hidden from the sidebar so Refresh stays usable. Open Plugin settings for details.`,
+        ),
+    actionProps: {
+      children: m(msg`View in settings`),
+      onClick: () => {
+        toastManager.close(toastId);
+        openPluginSettings?.();
       },
-    });
-    activePluginToastIds.add(toastId);
-  }
+    },
+    data: { hideCopyButton: true },
+  });
+  activePluginToastIds.add(toastId);
+}
+
+export function useLoadPluginHost(): void {
+  const router = useRouter();
+  const { environment } = useAccessEnvironment(null);
+  const environmentId = environment?.environmentId ?? null;
+  const connected = environment?.connection.phase === "connected";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the connected host used for plugin requests and toast navigation
+  useEffect(() => {
+    if (environmentId !== hostEnvironmentId) {
+      hostEnvironmentId = environmentId;
+      loadGeneration += 1;
+      inflightLoad = null;
+      clearPluginErrorToasts();
+      setSnapshot(INITIAL_SNAPSHOT);
+    }
+    openPluginSettings = () => void router.navigate({ to: "/settings/plugins" });
+    if (connected || overrides.fetchPlugins) void ensurePluginsLoaded();
+  }, [connected, environmentId, router]);
+}
+
+export function isPluginUnhealthy(plugin: LoadedPluginEntry): boolean {
+  return (
+    plugin.status === "safe_disabled" ||
+    plugin.loadError !== undefined ||
+    plugin.renderError !== undefined
+  );
 }
 
 export function getPluginHostSnapshot(): PluginHostSnapshot {
@@ -385,6 +478,8 @@ export function resetPluginHostForTests(): void {
   loadGeneration += 1;
   inflightLoad = null;
   overrides = {};
+  hostEnvironmentId = null;
+  openPluginSettings = undefined;
   clearPluginErrorToasts();
   setSnapshot(INITIAL_SNAPSHOT);
 }

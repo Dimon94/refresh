@@ -223,6 +223,7 @@ describe("Refresh web plugin host", () => {
           },
         ],
       }),
+      readConfig: async () => ({}),
       importModule: async (clientUrl) => {
         if (clientUrl.includes("fixture.load-error"))
           throw new Error("Client bundle import failed");
@@ -239,6 +240,8 @@ describe("Refresh web plugin host", () => {
     await using screen = await render(<PluginsSettingsPanel />, { router: "/settings/plugins" });
 
     await expect.element(screen.getByText("Valid Fixture Plugin")).toBeVisible();
+    await expect.element(screen.getByText("Enable feature")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Configure", exact: true }).click();
     await expect.element(screen.getByText("Enable feature")).toBeVisible();
     await expect
       .element(screen.getByLabelText("API endpoint"))
@@ -475,12 +478,12 @@ describe("Refresh web plugin host", () => {
     const expectedToastTitle = 'Plugin "Render Throw Fixture Plugin" ran into an error';
     await expect.element(page.getByText(expectedToastTitle)).toBeVisible();
     const initialToastCount = document.querySelectorAll('[data-slot="toast-title"]').length;
-    expect(initialToastCount).toBe(1);
+    expect(initialToastCount).toBe(2);
 
     await act(async () => {
       recordPluginRenderError("fixture.render-throw", new Error("Repeated crash signal"));
     });
-    expect(document.querySelectorAll('[data-slot="toast-title"]').length).toBe(1);
+    expect(document.querySelectorAll('[data-slot="toast-title"]').length).toBe(2);
 
     // Sidebar and healthy plugin remain interactive
     const healthyEntry = screen.getByRole("button", {
@@ -494,10 +497,8 @@ describe("Refresh web plugin host", () => {
       .element(screen.getByTestId("healthy-counter"))
       .toHaveTextContent("Healthy clicks: 1");
 
-    await act(async () => {
-      await router.navigate({ to: "/settings/plugins" });
-    });
-
+    await page.getByRole("button", { name: "View in settings" }).first().click();
+    expect(router.state.location.pathname).toBe("/settings/plugins");
     await expect.element(screen.getByText("Plugin stopped rendering")).toBeVisible();
     await expect
       .element(

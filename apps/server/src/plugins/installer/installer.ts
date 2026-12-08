@@ -24,10 +24,10 @@ import {
 } from "../paths.ts";
 
 class PluginSourceError extends Schema.TaggedError<PluginSourceError>()("PluginSourceError", {
-  kind: Schema.Literals(["npm", "tarball", "github"]),
+  reason: Schema.String,
 }) {
   override get message() {
-    return `Plugin source "${this.kind}" is unsupported. Provide a local plugin directory.`;
+    return this.reason;
   }
 }
 
@@ -95,18 +95,109 @@ export const listInstalledPlugins = Effect.fn("PluginInstaller.list")(function* 
   return (yield* readRegistry(stateDir)).plugins;
 });
 
+export const resolvePluginSource = Effect.fn("PluginInstaller.resolveSource")(function* (
+  spec: string,
+  link: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const isFileSpec = spec.startsWith("file:");
+  const location = isFileSpec ? spec.slice(5) : spec;
+  const isUrl = !isFileSpec && /^[\w+.-]+:\/\//.test(spec);
+  if (
+    !isUrl &&
+    Option.getOrUndefined(yield* fs.stat(location).pipe(Effect.option))?.type === "Directory"
+  ) {
+    return { kind: "local", path: location, link } satisfies PluginSource;
+  }
+  if (link) {
+    return yield* new PluginSourceError({ reason: "--link requires a local plugin directory." });
+  }
+  if (/\.(?:tgz|tar\.gz)(?:[?#].*)?$/i.test(location)) {
+    return {
+      kind: "tarball",
+      pathOrUrl: isUrl ? spec : path.resolve(location),
+    } satisfies PluginSource;
+  }
+  if (
+    /^(?:github:|git[+:@]|ssh:\/\/|https?:\/\/(?:www\.)?github\.com\/)/i.test(spec) ||
+    /^[\w.-]+\/[\w.-]+(?:#.*)?$/.test(spec)
+  ) {
+    return { kind: "github", repoSpec: spec } satisfies PluginSource;
+  }
+  if (isFileSpec || path.isAbsolute(spec) || /^\.\.?[/\\]/.test(spec)) {
+    return { kind: "local", path: location, link } satisfies PluginSource;
+  }
+  return { kind: "npm", spec } satisfies PluginSource;
+});
+
+const decodePackedArchive = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.NonEmptyArray(Schema.Struct({ filename: TrimmedNonEmptyString }))),
+);
+
+const stagePackage = Effect.fn("PluginInstaller.stagePackage")(function* (
+  source: Exclude<PluginSource, { kind: "local" }>,
+  staging: string,
+  candidate: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spec =
+    source.kind === "npm"
+      ? source.spec
+      : source.kind === "tarball"
+        ? source.pathOrUrl
+        : source.repoSpec;
+  const output = yield* spawner.string(
+    ChildProcess.make("npm", ["pack", "--ignore-scripts", "--json", "--", spec], { cwd: staging }),
+  );
+  const [packed] = yield* decodePackedArchive(output);
+  if (packed.filename !== path.basename(packed.filename)) {
+    return yield* new PluginSourceError({ reason: "npm returned an invalid plugin archive name." });
+  }
+  yield* fs.makeDirectory(candidate);
+  const exitCode = yield* spawner.exitCode(
+    ChildProcess.make("tar", ["-xf", packed.filename, "--strip-components=1", "-C", candidate], {
+      cwd: staging,
+    }),
+  );
+  if (exitCode !== 0) {
+    return yield* new PluginSourceError({
+      reason: `Could not extract the plugin archive (tar exited with code ${exitCode}).`,
+    });
+  }
+});
+
 export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
   source: PluginSource,
   opts: { readonly hostVersion: string; readonly acceptRisk?: boolean },
   baseDir?: string,
 ) {
-  if (source.kind !== "local") return yield* new PluginSourceError({ kind: source.kind });
-
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const sourceDir = yield* fs.realPath(source.path);
+  const localDir = source.kind === "local" ? yield* fs.realPath(source.path) : undefined;
+  const { home, stateDir } = yield* resolveInstallHome(baseDir);
+  yield* ServerConfig.initializeRefreshHome(home);
+
+  // Stage on the same filesystem so publishing and restoring a package are renames.
+  let keepStaging = false;
+  const staging = yield* Effect.acquireRelease(
+    fs.makeTempDirectory({ directory: home.baseDir, prefix: ".plugin-stage-" }),
+    (dir) => (keepStaging ? Effect.void : fs.remove(dir, { recursive: true }).pipe(Effect.orDie)),
+  );
+  const candidate = path.join(staging, "package");
+  if (source.kind === "local") {
+    if (source.link) {
+      yield* fs.symlink(localDir!, candidate);
+    } else {
+      yield* fs.copy(localDir!, candidate);
+    }
+  } else {
+    yield* stagePackage(source, staging, candidate);
+  }
   const pkg = yield* fs
-    .readFileString(path.join(sourceDir, "package.json"))
+    .readFileString(path.join(candidate, "package.json"))
     .pipe(Effect.flatMap(decodePackageJson));
   const strict = validateManifest(pkg, opts.hostVersion);
   const validation =
@@ -121,25 +212,12 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
     id,
     packageName,
     version,
-    source: { ...source, path: sourceDir },
+    source: source.kind === "local" ? { ...source, path: localDir! } : source,
     status: "enabled",
     ...(!strict.ok ? { acceptedRisk: true } : {}),
   };
 
-  const { home, stateDir } = yield* resolveInstallHome(baseDir);
-  yield* ServerConfig.initializeRefreshHome(home);
-
-  // Stage on the same filesystem so publishing and restoring a package are renames.
-  let keepStaging = false;
-  const staging = yield* Effect.acquireRelease(
-    fs.makeTempDirectory({ directory: home.baseDir, prefix: ".plugin-stage-" }),
-    (dir) => (keepStaging ? Effect.void : fs.remove(dir, { recursive: true }).pipe(Effect.orDie)),
-  );
-  const candidate = path.join(staging, "package");
-  if (source.link) {
-    yield* fs.symlink(sourceDir, candidate);
-  } else {
-    yield* fs.copy(sourceDir, candidate);
+  if (!(source.kind === "local" && source.link)) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const exitCode = yield* spawner.exitCode(
       ChildProcess.make("pnpm", ["install", "--ignore-workspace"], { cwd: candidate }),
