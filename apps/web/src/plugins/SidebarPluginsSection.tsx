@@ -72,7 +72,7 @@ export function SidebarPluginsSection() {
                         pluginId={plugin.pluginId}
                         slot="sidebar"
                         fallback={null}
-                        onError={(error) => recordPluginRenderError(plugin.pluginId, error)}
+                        onError={(error) => recordPluginRenderError(plugin, error)}
                       >
                         <SidebarSlot
                           pluginId={plugin.pluginId}

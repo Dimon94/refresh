@@ -18,7 +18,14 @@ import { holdServerOwnershipLock } from "../../serverOwnership.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import * as PluginHost from "../host/PluginHost.ts";
 import * as HostVersion from "../hostVersion.ts";
-import { pluginDataDir, pluginInstallDir, pluginPackageDir, pluginSqlitePath } from "../paths.ts";
+import {
+  PLUGIN_LOCKFILE_NAME,
+  pluginDataDir,
+  pluginInstallDir,
+  pluginLockfileSnapshotPath,
+  pluginPackageDir,
+  pluginSqlitePath,
+} from "../paths.ts";
 import { readInstalledRecords, withPluginCli } from "./installer.testkit.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -69,7 +76,7 @@ export function activate(ctx) {
           await cli("add", source);
           const installed = pluginPackageDir(stateDir, id);
           expect(
-            await NodeFSP.readFile(NodePath.join(installed, "pnpm-lock.yaml")),
+            await NodeFSP.readFile(NodePath.join(installed, PLUGIN_LOCKFILE_NAME)),
           ).not.toHaveLength(0);
         }
       });
@@ -93,6 +100,7 @@ export function activate(ctx) {
             fixtures.map(async ({ id }) => {
               const directory = pluginDataDir(stateDir, id);
               const file = pluginSqlitePath(stateDir, id);
+              const snapshot = pluginLockfileSnapshotPath(stateDir, id);
               {
                 using db = new NodeSqlite.DatabaseSync(file);
                 db.exec("CREATE TABLE entries (value TEXT NOT NULL)");
@@ -104,6 +112,8 @@ export function activate(ctx) {
                 id,
                 directory,
                 file,
+                snapshot,
+                lockfile: await NodeFSP.readFile(snapshot),
                 sqliteBytes: await NodeFSP.readFile(file),
                 note,
                 noteBytes: await NodeFSP.readFile(note),
@@ -131,8 +141,22 @@ export function activate(ctx) {
           const baseEntries = await NodeFSP.readdir(baseDir);
           expect(baseEntries).not.toContain(".userdata-plugin-install.lock");
           expect(baseEntries.some((entry) => entry.startsWith(".plugin-remove-"))).toBe(false);
-          for (const { id, directory, file, sqliteBytes, note, noteBytes } of data) {
-            expect((await NodeFSP.readdir(directory)).sort()).toEqual(["note", "plugin.sqlite"]);
+          for (const {
+            id,
+            directory,
+            file,
+            sqliteBytes,
+            note,
+            noteBytes,
+            snapshot,
+            lockfile,
+          } of data) {
+            expect((await NodeFSP.readdir(directory)).sort()).toEqual([
+              "note",
+              "plugin.sqlite",
+              PLUGIN_LOCKFILE_NAME,
+            ]);
+            expect(await NodeFSP.readFile(snapshot)).toEqual(lockfile);
             expect(await NodeFSP.readFile(file)).toEqual(sqliteBytes);
             expect(await NodeFSP.readFile(note)).toEqual(noteBytes);
             using db = new NodeSqlite.DatabaseSync(file, { readOnly: true });

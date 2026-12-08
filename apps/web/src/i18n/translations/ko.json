@@ -8506,7 +8506,8 @@
   "00925ada1ef0b161": "Loading plugin module…",
   "a67c1003273a855d": ["“", ["title"], "”을(를) 제거할까요? 데이터는 유지됩니다."],
   "ba30007427030d21": "없음",
-  "a90fe31c3a50225b": "Installed plugins",
+  "603af18c6d8466c0": [["title"], " 활성화"],
+  "a90fe31c3a50225b": "설치된 플러그인",
   "984a0dde11e166a2": ["Refresh plugin host ", ["version"], "."],
   "40cafdf3a69d16bb": "Manage installed Refresh plugins, configuration, and safe-mode status.",
   "928d66edab16c9f7": "플러그인 설정을 읽을 수 없습니다.",
@@ -8514,7 +8515,7 @@
   "f5d190cd65e2030c": "플러그인 설정을 저장할 수 없습니다.",
   "02b5dbf09ce78ec5": "설정 저장",
   "da048c35113aca82": "Rejected",
-  "1c1ddbbd4567f2ab": "Disabled",
+  "1c1ddbbd4567f2ab": "사용 안 함",
   "a64cd4ce499fb678": "사용",
   "ed94b223bff0eb75": "기술 세부 정보",
   "db162d4d701518b5": "Slots:",
@@ -8532,7 +8533,7 @@
   "582e155f909e9bc4": "Loading plugins…",
   "38323dafff7d21f9": "No plugins installed.",
   "416115cbf9fc7fda": ["Open plugin ", ["title"]],
-  "ebf33274ee2bbd52": "Plugins",
+  "ebf33274ee2bbd52": "플러그인",
   "44b0f2aa247282ee": "This plugin does not render custom main view content.",
   "7ab0453d63f95c27": ["Plugin \"", ["title"], "\" ran into an error"],
   "eae0d21276da2bc1": "Refresh가 시작할 때 이 플러그인을 비활성화했습니다.",
@@ -12543,7 +12544,7 @@
   ],
   "7f07dbeb56cf7789": ["프로젝트를 다시 확인할 수 없습니다. ", ["error"]],
   "37594e7aadec2c39": "휴대폰",
-  "a561dea696a57dbd": "iPhone 및 Android용 T3 Code 앱",
+  "9c0c570c6fe21996": ["iPhone 및 Android용 ", ["product"], " 앱"],
   "d555ef79e7e50037": "T3 Connect 확인",
   "13cf23e550bff7c3": "T3 Connect가 켜져 있지만 앱이 이 컴퓨터에 연결할 수 없습니다.",
   "2a87380f9cfca8b4": "로그인했습니다. 앱이 연결할 수 있도록 이 컴퓨터를 공유하세요.",
@@ -12593,12 +12594,16 @@
   ],
   "e91952ce5869d80c": "지금",
   "216ab7514aea1d61": "에이전트 없이 시작",
-  "b089e0792d542bed": [
-    "T3 Code는 앱 개선을 위해 가명 처리된 제품 사용 데이터를 수집합니다. 거부하려면",
+  "ba2d4953896f0c8f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "는 앱 개선을 위해 가명 처리된 제품 사용 데이터를 수집합니다. 거부하려면",
     " ",
     {
       "t": "a",
-      "i": 1,
+      "i": 2,
       "c": "개인정보처리방침"
     },
     "을 확인하세요."
@@ -12623,10 +12628,14 @@
   "41c978af6006ea19": "ACP Registry의 에이전트 더 보기",
   "2e2db5059c528f47": "둘러보기",
   "53d6f3510e1d2505": "프로젝트 가져오기",
-  "01c6bbc1f4d6794d": [
-    "T3 Code는 ",
+  "f7ade35cf226621b": [
     {
       "i": 1,
+      "v": "v"
+    },
+    "는 ",
+    {
+      "i": 2,
       "v": "v"
     },
     " 세션 기록을 읽어 작업한 폴더와 해당 git 원격 저장소를 찾을 수 있습니다."
@@ -12647,7 +12656,14 @@
     },
     " 기록에서"
   ],
-  "0070a15f6b693068": "휴대폰에서 T3 Code 사용",
+  "2a0e8bdb1deae127": [
+    "휴대폰에서 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 사용"
+  ],
   "37c66042ce1906da": "휴대폰으로 스캔하여 앱을 받으세요.",
   "1b4364ef89b07f35": "T3 Connect를 확인할 수 없습니다.",
   "7b10d40dd15938e5": "휴대폰에서 이 컴퓨터에 연결할 수 있습니다. 같은 계정으로 앱에 로그인하세요.",
@@ -14769,9 +14785,31 @@
   "c1e21a2592faaa88": "입력하여 프로젝트 전체를 검색하세요.",
   "87cdf1594c1d940e": "검색하는 중…",
   "131f2af2717d2232": "잘못된 정규식",
-  "7253ee91bbf3d855": "Unofficial Fork & Upstream License",
+  "adc6e7e131770f06": [["product"], " 정보"],
   "49461c03a91e3313": "Unofficial Fork Notice",
+  "aa21f580745cd562": "번들 ID",
+  "dbe44f8ebfe793a9": "URL 프로토콜",
+  "6aa596e67a7fad66": "CLI",
   "e1499923ea8d2d92": "Refresh is an unofficial fork based on the MIT-licensed T3 Code source code. It is not affiliated with, sponsored by, endorsed by, or maintained by T3 Tools, Inc.",
+  "2c32905617e9a62d": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " / ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
   "a1df42a2165ae462": "Upstream MIT License (T3 Tools Inc.)",
   "c9da72a875e4c67b": "버전을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "739ae9d3715dd287": "버전을 클립보드에 복사하지 못했습니다.",
@@ -20218,7 +20256,7 @@
   "e3c934558953f8ae": "공유 및 액세스",
   "cb42df13dee0dc91": "시크릿",
   "bc8eac5a8919c85d": "유지 관리",
-  "60b330d6c0b5f65c": "Plugins",
+  "60b330d6c0b5f65c": "플러그인",
   "65be55ab7a5695a0": "실험 기능",
   "b9048fe222bb7936": "정보",
   "c9fdb65e43b1029c": "음성",

@@ -53,7 +53,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
           <PuzzleIcon className="size-4 shrink-0 text-muted-foreground" />
           <h1 className="truncate text-sm font-medium">{plugin?.title ?? pluginId}</h1>
           <span className="truncate font-mono text-2xs text-muted-foreground">{pluginId}</span>
-          {plugin?.status === "safe_disabled" ? (
+          {plugin?.status === "safe_disabled" && plugin.renderError === undefined ? (
             <Badge size="sm" variant="warning">
               <T>Safe disabled</T>
             </Badge>
@@ -107,7 +107,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
               <T>No installed plugin matches this identifier.</T>
             </p>
           </div>
-        ) : plugin.status === "safe_disabled" ? (
+        ) : plugin.status === "safe_disabled" && plugin.renderError === undefined ? (
           <div className="p-6">
             <div
               role="alert"

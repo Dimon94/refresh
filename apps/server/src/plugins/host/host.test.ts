@@ -3,10 +3,12 @@ import { expect, it } from "vite-plus/test";
 import incompatible from "../fixtures/incompatible-plugin/package.json" with { type: "json" };
 import unknownSlot from "../fixtures/unknown-slot-plugin/package.json" with { type: "json" };
 import {
+  verifyAcceptedRiskAtBoot,
   verifyCrossOriginClient,
   verifyHostUpgrade,
   verifyManagement,
   verifyPluginIsolation,
+  verifyRenderFailure,
   verifySafeMode,
 } from "./host.testkit.ts";
 import { validateManifest } from "./manifest.ts";
@@ -25,6 +27,11 @@ it(
   verifyManagement,
 );
 it("S5: marks an enabled plugin incompatible after the host upgrades", verifyHostUpgrade);
+it("persists a render failure and ignores reports from before retry", verifyRenderFailure);
+it(
+  "boots CLI installs with accepted compatibility risk and still isolates activation errors",
+  verifyAcceptedRiskAtBoot,
+);
 
 it("validates manifest slots and checks the Refresh engine unless risk is accepted", () => {
   expect(validateManifest(incompatible, "0.1.0")).toEqual({

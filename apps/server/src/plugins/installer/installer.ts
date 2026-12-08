@@ -16,8 +16,10 @@ import { resolveBaseDir } from "../../os-jank.ts";
 import { validateManifest } from "../host/manifest.ts";
 import { readRegistry, writeRegistry } from "../host/registryFile.ts";
 import {
+  PLUGIN_LOCKFILE_NAME,
   pluginDataDir,
   pluginInstallDir,
+  pluginLockfileSnapshotPath,
   pluginPackageDir,
   pluginsDataRootDir,
   pluginsRootDir,
@@ -199,11 +201,9 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
   const pkg = yield* fs
     .readFileString(path.join(candidate, "package.json"))
     .pipe(Effect.flatMap(decodePackageJson));
-  const strict = validateManifest(pkg, opts.hostVersion);
-  const validation =
-    !strict.ok && opts.acceptRisk
-      ? validateManifest(pkg, opts.hostVersion, { acceptRisk: true })
-      : strict;
+  const validation = validateManifest(pkg, opts.hostVersion, {
+    acceptRisk: opts.acceptRisk === true,
+  });
   if (!validation.ok) return yield* new PluginManifestError({ reason: validation.reason });
 
   const { id } = validation.manifest;
@@ -211,21 +211,58 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
   const record: PluginInstallRecord = {
     id,
     packageName,
+    title: validation.manifest.title,
     version,
     source: source.kind === "local" ? { ...source, path: localDir! } : source,
     status: "enabled",
-    ...(!strict.ok ? { acceptedRisk: true } : {}),
+    ...(opts.acceptRisk === true ? { acceptedRisk: true } : {}),
   };
 
-  if (!(source.kind === "local" && source.link)) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const exitCode = yield* spawner.exitCode(
-      ChildProcess.make("pnpm", ["install", "--ignore-workspace"], { cwd: candidate }),
-    );
-    if (exitCode !== 0) return yield* new PluginDependencyInstallError({ pluginId: id, exitCode });
-  }
-
   yield* acquirePluginInstallLock(home.baseDir, stateDir);
+
+  const packageDir = pluginPackageDir(stateDir, id);
+  const snapshotPath = pluginLockfileSnapshotPath(stateDir, id);
+  const candidateLockfile = path.join(candidate, PLUGIN_LOCKFILE_NAME);
+  const installedLockfile = path.join(packageDir, PLUGIN_LOCKFILE_NAME);
+  const readLockfile = (file: string) =>
+    fs.readFileString(file).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+  const registry = yield* readRegistry(stateDir);
+  const previous = registry.plugins.find((plugin) => plugin.id === id);
+  const linked = source.kind === "local" && source.link;
+  const previousCopied =
+    previous !== undefined && !(previous.source.kind === "local" && previous.source.link);
+  const savedLockfile = yield* readLockfile(snapshotPath);
+  const previousLockfile = previousCopied ? yield* readLockfile(installedLockfile) : undefined;
+  const restoreLockfile = savedLockfile ?? previousLockfile;
+  const replaceLockfile = (file: string, contents: string) =>
+    fs
+      .writeFileString(path.join(staging, PLUGIN_LOCKFILE_NAME), contents)
+      .pipe(Effect.andThen(fs.rename(path.join(staging, PLUGIN_LOCKFILE_NAME), file)));
+  const restoreInstalledLockfile =
+    previousCopied && restoreLockfile !== undefined && restoreLockfile !== previousLockfile
+      ? replaceLockfile(installedLockfile, restoreLockfile).pipe(Effect.orDie)
+      : Effect.void;
+  let nextLockfile: string | undefined;
+  if (!linked) {
+    if (restoreLockfile !== undefined) yield* replaceLockfile(candidateLockfile, restoreLockfile);
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* spawner
+      .exitCode(ChildProcess.make("pnpm", ["install", "--ignore-workspace"], { cwd: candidate }))
+      .pipe(
+        Effect.flatMap((exitCode) =>
+          exitCode === 0
+            ? Effect.void
+            : new PluginDependencyInstallError({ pluginId: id, exitCode }),
+        ),
+        Effect.onError(() => restoreInstalledLockfile),
+      );
+    nextLockfile = yield* readLockfile(candidateLockfile);
+  }
 
   const undo: Array<ReturnType<typeof fs.remove>> = [];
   const createDirectory = Effect.fn("PluginInstaller.createDirectory")(function* (dir: string) {
@@ -243,28 +280,36 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
     if (created) undo.push(fs.remove(dir));
   });
 
-  const packageDir = pluginPackageDir(stateDir, id);
   const backup = path.join(staging, "previous");
   yield* Effect.gen(function* () {
-    const registry = yield* readRegistry(stateDir);
     yield* createDirectory(stateDir);
     yield* createDirectory(pluginsRootDir(stateDir));
     yield* createDirectory(pluginInstallDir(stateDir));
     yield* createDirectory(pluginsDataRootDir(stateDir));
     yield* createDirectory(pluginDataDir(stateDir, id));
 
+    if (nextLockfile !== undefined && nextLockfile !== savedLockfile) {
+      yield* replaceLockfile(snapshotPath, nextLockfile);
+      undo.push(
+        savedLockfile === undefined
+          ? fs.remove(snapshotPath)
+          : replaceLockfile(snapshotPath, savedLockfile),
+      );
+    }
     const replaced = yield* moveInstalledPackage(packageDir, backup);
     if (replaced) undo.push(fs.rename(backup, packageDir));
     yield* fs.rename(candidate, packageDir);
     undo.push(fs.remove(packageDir, { recursive: true }));
 
+    const currentRegistry = yield* readRegistry(stateDir);
     yield* writeRegistry(stateDir, [
-      ...registry.plugins.filter((plugin) => plugin.id !== id),
+      ...currentRegistry.plugins.filter((plugin) => plugin.id !== id),
       record,
     ]);
   }).pipe(
     Effect.onError(() =>
       Effect.forEach(undo.reverse(), (rollback) => rollback, { discard: true }).pipe(
+        Effect.andThen(restoreInstalledLockfile),
         Effect.tapError(() =>
           Effect.sync(() => {
             keepStaging = true;

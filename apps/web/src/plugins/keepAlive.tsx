@@ -91,7 +91,7 @@ export function PluginMainSlotContent({ plugin }: { readonly plugin: LoadedPlugi
     <PluginErrorBoundary
       pluginId={plugin.pluginId}
       slot="main"
-      onError={(error) => recordPluginRenderError(plugin.pluginId, error)}
+      onError={(error) => recordPluginRenderError(plugin, error)}
     >
       {MainSlot !== undefined ? (
         <MainSlot pluginId={plugin.pluginId} title={plugin.title} apiBaseUrl={apiBaseUrl} />

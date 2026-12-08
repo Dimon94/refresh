@@ -1,4 +1,11 @@
-import { T, useGT } from "gt-react";
+import {
+  REFRESH_CLI_NAME,
+  REFRESH_DESKTOP_APP_ID,
+  REFRESH_DESKTOP_DEV_SCHEME,
+  REFRESH_DESKTOP_SCHEME,
+  REFRESH_PRODUCT_NAME,
+} from "@t3tools/shared/refreshBrand";
+import { T, useGT, Var } from "gt-react";
 
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -28,7 +35,7 @@ export function AboutSettingsNotice() {
   const gt = useGT();
 
   return (
-    <SettingsSection id="unofficial-fork" title={gt`Unofficial Fork & Upstream License`}>
+    <SettingsSection id="unofficial-fork" title={gt`About ${{ product: REFRESH_PRODUCT_NAME }}`}>
       <SettingsRow
         title={gt`Unofficial Fork Notice`}
         description={
@@ -37,6 +44,28 @@ export function AboutSettingsNotice() {
             affiliated with, sponsored by, endorsed by, or maintained by T3 Tools, Inc.
           </T>
         }
+      />
+      <SettingsRow
+        title={gt`Bundle ID`}
+        description={<code className="font-mono">{REFRESH_DESKTOP_APP_ID}</code>}
+      />
+      <SettingsRow
+        title={gt`URL protocol`}
+        description={
+          <T>
+            <code className="font-mono">
+              <Var>{REFRESH_DESKTOP_SCHEME + "://"}</Var>
+            </code>
+            {" / "}
+            <code className="font-mono">
+              <Var>{REFRESH_DESKTOP_DEV_SCHEME + "://"}</Var>
+            </code>
+          </T>
+        }
+      />
+      <SettingsRow
+        title={gt`CLI`}
+        description={<code className="font-mono">{REFRESH_CLI_NAME}</code>}
       />
       <div className="px-4 py-3">
         <p className="mb-2 text-xs font-medium text-muted-foreground">

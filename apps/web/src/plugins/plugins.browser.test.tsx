@@ -6,11 +6,15 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
+import type { PluginStatus } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
+import { AboutSettingsNotice } from "../components/settings/AboutSettingsNotice";
 import { ToastProvider } from "../components/ui/toast";
 import { act, render } from "../../test/render";
 import { resetPluginKeepAliveForTests } from "./keepAlive";
@@ -24,7 +28,10 @@ import {
 import { PluginsSettingsPanel } from "./PluginsSettingsPanel";
 import { SidebarPluginsSection } from "./SidebarPluginsSection";
 
-function createPluginTestRouter(initialPath = "/", { withToast = false } = {}) {
+function createPluginTestRouter(
+  initialPath = "/",
+  { withToast = false, withSettingsNav = false } = {},
+) {
   const rootRoute = createRootRoute({
     component: function RootLayout() {
       const content = (
@@ -63,7 +70,12 @@ function createPluginTestRouter(initialPath = "/", { withToast = false } = {}) {
   const settingsPluginsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/settings/plugins",
-    component: PluginsSettingsPanel,
+    component: () => (
+      <>
+        {withSettingsNav && <SettingsSidebarNav pathname="/settings/plugins" />}
+        <PluginsSettingsPanel />
+      </>
+    ),
   });
 
   const routeTree = rootRoute.addChildren([indexRoute, pluginMainRoute, settingsPluginsRoute]);
@@ -481,7 +493,11 @@ describe("Refresh web plugin host", () => {
     expect(initialToastCount).toBe(2);
 
     await act(async () => {
-      recordPluginRenderError("fixture.render-throw", new Error("Repeated crash signal"));
+      const crashed = getPluginHostSnapshot().plugins.find(
+        (entry) => entry.pluginId === "fixture.render-throw",
+      );
+      if (!crashed) throw new Error("Missing crashing fixture");
+      recordPluginRenderError(crashed, new Error("Repeated crash signal"));
     });
     expect(document.querySelectorAll('[data-slot="toast-title"]').length).toBe(2);
 
@@ -515,4 +531,121 @@ describe("Refresh web plugin host", () => {
     await details.click();
     await expect.element(renderError.getByText("Repeated crash signal")).toBeVisible();
   });
+
+  it("keeps a crashed sidebar plugin hidden after a fresh load and clears the settings dot only after retry", async () => {
+    using _scope = pluginTestScope();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const pluginId = "fixture.sidebar-crash";
+    let status: PluginStatus = "enabled";
+    let crash = true;
+    let activationId = "before-retry";
+    const configureHost = () =>
+      setPluginHostOverridesForTests({
+        fetchPlugins: async () => ({
+          hostVersion: "0.1.0",
+          plugins: [
+            {
+              pluginId,
+              title: "Sidebar crash fixture",
+              slots: ["sidebar"],
+              status,
+              ...(status === "enabled"
+                ? { activationId, clientUrl: "/fixture/client.mjs" }
+                : { failureStage: "render", lastError: "Sidebar crash" }),
+            },
+          ],
+        }),
+        importModule: async () => ({
+          slots: {
+            sidebar: () => {
+              if (crash) throw new Error("Sidebar crash");
+              return <span>Sidebar fixture recovered</span>;
+            },
+          },
+        }),
+        reportRenderFailure: async (id, failure) => {
+          expect(id).toBe(pluginId);
+          expect(failure).toEqual({ activationId, message: "Sidebar crash" });
+          status = "safe_disabled";
+        },
+        performAction: async (id, action) => {
+          expect(id).toBe(pluginId);
+          expect(action).toBe("enable");
+          expect(status).toBe("safe_disabled");
+          status = "enabled";
+          activationId = "after-retry";
+        },
+      });
+    configureHost();
+    const mount = () =>
+      render(
+        <RouterProvider
+          router={createPluginTestRouter("/settings/plugins", { withSettingsNav: true })}
+        />,
+        { router: false },
+      );
+    const sidebarEntry = page.getByRole("button", { name: "Open plugin Sidebar crash fixture" });
+    await using first = await mount();
+    await expect.element(first.getByText("Plugin stopped rendering")).toBeVisible();
+    await expect.element(first.getByText("Plugin issues")).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(getPluginHostSnapshot().plugins[0]?.status).toBe("safe_disabled"),
+    );
+    await first.unmount();
+    resetPluginHostForTests();
+    configureHost();
+
+    await using second = await mount();
+    await expect.element(second.getByText("Plugin stopped rendering")).toBeVisible();
+    await expect.element(sidebarEntry).not.toBeInTheDocument();
+    await expect.element(second.getByText("Plugin issues")).toBeInTheDocument();
+    await expect
+      .element(second.getByRole("switch", { name: "Enable plugin Sidebar crash fixture" }))
+      .toBeDisabled();
+    crash = false;
+    await second.getByRole("button", { name: "Retry enabling" }).click();
+    await expect.element(second.getByText("Sidebar fixture recovered")).toBeVisible();
+    await expect.element(sidebarEntry).toBeVisible();
+    await expect.element(second.getByText("Plugin issues")).not.toBeInTheDocument();
+  });
+
+  it("reads back host enablement when toggling the native plugin switch off and on", async () => {
+    using _scope = pluginTestScope();
+    let status: PluginStatus = "enabled";
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.0",
+        plugins: [{ pluginId: "fixture.toggle", title: "Toggle fixture", slots: [], status }],
+      }),
+      performAction: async (id, action) => {
+        expect(id).toBe("fixture.toggle");
+        status = action === "enable" ? "enabled" : "disabled";
+      },
+    });
+    const router = createPluginTestRouter("/settings/plugins");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const toggle = screen.getByRole("switch", { name: "Enable plugin Toggle fixture" });
+    await expect.element(toggle).toBeChecked();
+    await toggle.click();
+    await expect.element(screen.getByText("Disabled", { exact: true })).toBeVisible();
+    await expect.element(toggle).not.toBeChecked();
+    expect(status).toBe("disabled");
+    await toggle.click();
+    await expect.element(screen.getByText("Enabled", { exact: true })).toBeVisible();
+    await expect.element(toggle).toBeChecked();
+    expect(status).toBe("enabled");
+  });
+});
+
+it("shows the Refresh bundle ID, URL protocols and CLI in About", async () => {
+  await using screen = await render(<AboutSettingsNotice />);
+  await expect.element(screen.getByText("Bundle ID", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("app.refresh-agents.desktop", { exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByText("URL protocol", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("refresh://", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("refresh-dev://", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("CLI", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("refresh", { exact: true })).toBeVisible();
 });

@@ -10,6 +10,7 @@ import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import * as NetService from "@t3tools/shared/Net";
+import { REFRESH_CLI_NAME } from "@t3tools/shared/refreshBrand";
 import packageJson from "../package.json" with { type: "json" };
 import { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import { authCommand } from "./cli/auth.ts";
@@ -71,7 +72,7 @@ const connectUnavailableCommand = Command.make("connect", {
 );
 
 export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
-  Command.make("refresh", { ...sharedServerCommandFlags }).pipe(
+  Command.make(REFRESH_CLI_NAME, { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
       "Run Refresh in this terminal and open it in your browser. To use it from your other devices, run `refresh up`.",
     ),

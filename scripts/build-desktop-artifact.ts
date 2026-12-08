@@ -17,6 +17,12 @@ import {
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  REFRESH_DESKTOP_APP_ID,
+  REFRESH_DESKTOP_DEV_SCHEME,
+  REFRESH_DESKTOP_SCHEME,
+  REFRESH_PRODUCT_NAME,
+} from "@t3tools/shared/refreshBrand";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
@@ -63,7 +69,6 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "app.refresh-agents.desktop";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -1310,7 +1315,7 @@ export function resolveMacPasskeySigningConfiguration(
   }
 
   return {
-    appId: DESKTOP_APP_ID,
+    appId: REFRESH_DESKTOP_APP_ID,
     teamId,
     rpDomains: uniqueRpDomains,
     provisioningProfilePath,
@@ -2817,7 +2822,7 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "Refresh (Nightly)"
-    : (desktopPackageJson.productName ?? "Refresh");
+    : (desktopPackageJson.productName ?? REFRESH_PRODUCT_NAME);
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2838,7 +2843,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
+    appId: REFRESH_DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "Refresh-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
@@ -2939,8 +2944,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "Refresh",
-          schemes: ["refresh", "refresh-dev"],
+          name: REFRESH_PRODUCT_NAME,
+          schemes: [REFRESH_DESKTOP_SCHEME, REFRESH_DESKTOP_DEV_SCHEME],
         },
         {
           name: "Web site URL",
@@ -2992,14 +2997,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       maintainer: "Refresh Contributors <https://github.com/Dimon94/refresh>",
       protocols: [
         {
-          name: "Refresh",
-          schemes: ["refresh", "refresh-dev"],
+          name: REFRESH_PRODUCT_NAME,
+          schemes: [REFRESH_DESKTOP_SCHEME, REFRESH_DESKTOP_DEV_SCHEME],
         },
       ],
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: "app.refresh-agents.desktop",
+          StartupWMClass: REFRESH_DESKTOP_APP_ID,
         },
       },
     };

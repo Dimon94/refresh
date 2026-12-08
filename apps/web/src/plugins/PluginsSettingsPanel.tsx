@@ -354,7 +354,7 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
         </span>
       }
       control={
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isHealthyEnabled && plugin.slots.includes("main") ? (
             <Button
               size="sm"
@@ -378,7 +378,18 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
               {configOpen ? <T>Collapse configuration</T> : <T>Configure</T>}
             </Button>
           ) : null}
-          {plugin.status === "safe_disabled" || plugin.status === "disabled" ? (
+          <Switch
+            size="sm"
+            checked={plugin.status === "enabled" && plugin.renderError === undefined}
+            disabled={
+              pendingAction !== null ||
+              plugin.status === "safe_disabled" ||
+              plugin.renderError !== undefined
+            }
+            onCheckedChange={(checked) => void act(checked ? "enable" : "disable")}
+            aria-label={gt`Enable plugin ${{ title: plugin.title }}`}
+          />
+          {plugin.status === "safe_disabled" || plugin.renderError !== undefined ? (
             <Button
               size="sm"
               variant="outline"
@@ -400,7 +411,7 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
       }
     >
       <div data-plugin-settings-entry={plugin.pluginId}>
-        {plugin.status === "safe_disabled" ? (
+        {plugin.status === "safe_disabled" && plugin.renderError === undefined ? (
           <div
             role="alert"
             data-plugin-safe-disabled-reason={plugin.pluginId}
@@ -467,7 +478,7 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
                 <PluginErrorBoundary
                   pluginId={plugin.pluginId}
                   slot="config"
-                  onError={(error) => recordPluginRenderError(plugin.pluginId, error)}
+                  onError={(error) => recordPluginRenderError(plugin, error)}
                 >
                   <ConfigSlot
                     pluginId={plugin.pluginId}

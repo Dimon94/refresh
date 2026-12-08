@@ -2,8 +2,10 @@ import {
   PLUGIN_API_ROUTE_PREFIX,
   PluginConfigSchema,
   PluginConfigReadResponse,
+  PluginFailureStage,
   type PluginConfigValues,
   type PluginHostAction,
+  type PluginRenderFailure,
   type EnvironmentId,
   pluginConfigEndpointPath,
   pluginHostActionPath,
@@ -36,9 +38,11 @@ interface RawPluginDescriptor {
   readonly title: string;
   readonly icon?: string;
   readonly clientUrl?: string;
+  readonly activationId?: string;
   readonly slots: ReadonlyArray<string>;
   readonly status: PluginStatus;
   readonly lastError?: string;
+  readonly failureStage?: typeof PluginFailureStage.Type;
   readonly configSchema?: PluginConfigSchema;
 }
 
@@ -52,9 +56,11 @@ const RawPluginDescriptorSchema = Schema.Struct({
   title: Schema.String,
   icon: Schema.optionalKey(Schema.String),
   clientUrl: Schema.optionalKey(Schema.String),
+  activationId: Schema.optionalKey(Schema.String),
   slots: Schema.Array(Schema.String),
   status: PluginStatus,
   lastError: Schema.optionalKey(Schema.String),
+  failureStage: Schema.optionalKey(PluginFailureStage),
   configSchema: Schema.optionalKey(PluginConfigSchema),
 });
 
@@ -70,6 +76,8 @@ export interface PluginHostOverrides {
   readonly importModule?: (clientUrl: string) => Promise<unknown>;
   readonly readConfig?: (pluginId: string) => Promise<PluginConfigValues>;
   readonly writeConfig?: (pluginId: string, values: PluginConfigValues) => Promise<void>;
+  readonly performAction?: (pluginId: string, action: PluginHostAction) => Promise<void>;
+  readonly reportRenderFailure?: (pluginId: string, failure: PluginRenderFailure) => Promise<void>;
 }
 
 const INITIAL_SNAPSHOT: PluginHostSnapshot = {
@@ -85,10 +93,12 @@ let loadGeneration = 0;
 let inflightLoad: Promise<void> | null = null;
 let overrides: PluginHostOverrides = {};
 let hostEnvironmentId: EnvironmentId | null = null;
+let hostConnected = false;
 let openPluginSettings: (() => void) | undefined;
 const listeners = new Set<() => void>();
 const toastedPluginIds = new Set<string>();
 const activePluginToastIds = new Set<ReturnType<typeof toastManager.add>>();
+const pendingRenderReports = new Map<string, Promise<void>>();
 
 function clearPluginErrorToasts(): void {
   toastedPluginIds.clear();
@@ -219,12 +229,30 @@ export async function performPluginAction(
   pluginId: string,
   action: PluginHostAction,
 ): Promise<void> {
-  const environmentId = connectedPluginEnvironment();
-  await fetchPluginText(
-    environmentId,
-    HttpClientRequest.post(pluginHostActionPath(pluginId, action)),
-  );
-  if (environmentId === hostEnvironmentId) await reloadPlugins();
+  const environmentId = hostEnvironmentId;
+  await pendingRenderReports.get(pluginId);
+  if (environmentId !== hostEnvironmentId) throw new Error("Plugin environment changed.");
+  if (overrides.performAction) {
+    await overrides.performAction(pluginId, action);
+  } else {
+    await fetchPluginText(
+      connectedPluginEnvironment(),
+      HttpClientRequest.post(pluginHostActionPath(pluginId, action)),
+    );
+  }
+  if (environmentId !== hostEnvironmentId) return;
+  if (action === "enable") {
+    toastedPluginIds.delete(pluginId);
+    setSnapshot({
+      ...snapshot,
+      plugins: snapshot.plugins.map((plugin) => {
+        if (plugin.pluginId !== pluginId || plugin.status !== "enabled") return plugin;
+        const { renderError: _renderError, ...entry } = plugin;
+        return entry;
+      }),
+    });
+  }
+  await reloadPlugins();
 }
 
 function defaultImportModule(clientUrl: string): Promise<unknown> {
@@ -237,19 +265,23 @@ function normalizeEntry(
 ): LoadedPluginEntry {
   const unknownSlots = raw.slots.filter((slot) => !isAllowedPluginSlot(slot));
   const validSlots = raw.slots.filter(isAllowedPluginSlot);
+  const { activationId, failureStage, lastError, ...descriptor } = raw;
+  const metadata = {
+    ...descriptor,
+    declaredSlots: raw.slots,
+    ...(activationId === undefined ? {} : { activationId }),
+    ...(lastError === undefined
+      ? {}
+      : failureStage === "render"
+        ? { renderError: lastError }
+        : { lastError }),
+  };
   if (unknownSlots.length > 0) {
     const reason = unknownSlotMessage(unknownSlots);
     errors.push(recordError(raw.pluginId, "manifest", reason));
     return {
-      pluginId: raw.pluginId,
-      title: raw.title,
-      ...(raw.icon !== undefined ? { icon: raw.icon } : {}),
-      ...(raw.clientUrl !== undefined ? { clientUrl: raw.clientUrl } : {}),
+      ...metadata,
       slots: [],
-      declaredSlots: raw.slots,
-      status: raw.status,
-      ...(raw.lastError !== undefined ? { lastError: raw.lastError } : {}),
-      ...(raw.configSchema !== undefined ? { configSchema: raw.configSchema } : {}),
       loadState: "rejected",
       loadError: reason,
     };
@@ -257,15 +289,8 @@ function normalizeEntry(
 
   const shouldLoadClient = raw.status === "enabled" && raw.clientUrl !== undefined;
   return {
-    pluginId: raw.pluginId,
-    title: raw.title,
-    ...(raw.icon !== undefined ? { icon: raw.icon } : {}),
-    ...(raw.clientUrl !== undefined ? { clientUrl: raw.clientUrl } : {}),
+    ...metadata,
     slots: validSlots,
-    declaredSlots: raw.slots,
-    status: raw.status,
-    ...(raw.lastError !== undefined ? { lastError: raw.lastError } : {}),
-    ...(raw.configSchema !== undefined ? { configSchema: raw.configSchema } : {}),
     loadState: shouldLoadClient ? "loading" : raw.status === "enabled" ? "loaded" : "idle",
   };
 }
@@ -296,7 +321,19 @@ async function runLoad(generation: number): Promise<void> {
   if (generation !== loadGeneration) return;
 
   const initialErrors: PluginHostErrorRecord[] = [];
-  const entries = response.plugins.map((raw) => normalizeEntry(raw, initialErrors));
+  const entries = response.plugins.map((raw) => {
+    const entry = normalizeEntry(raw, initialErrors);
+    const previous = snapshot.plugins.find((plugin) => plugin.pluginId === raw.pluginId);
+    if (
+      entry.status === "enabled" &&
+      previous?.activationId === entry.activationId &&
+      previous?.renderError !== undefined
+    ) {
+      return { ...entry, loadState: "idle" as const, renderError: previous.renderError };
+    }
+    if (!isPluginUnhealthy(entry)) toastedPluginIds.delete(entry.pluginId);
+    return entry;
+  });
   setSnapshot({
     status: "ready",
     hostVersion: response.hostVersion,
@@ -306,7 +343,11 @@ async function runLoad(generation: number): Promise<void> {
   });
 
   for (const entry of entries) {
-    if (entry.status === "safe_disabled") showPluginErrorToast(entry.pluginId, entry.title, true);
+    if (entry.status === "safe_disabled") {
+      showPluginErrorToast(entry.pluginId, entry.title, entry.renderError === undefined);
+    } else if (entry.status === "enabled" && entry.renderError !== undefined) {
+      persistPluginRenderFailure(entry, entry.renderError);
+    }
   }
 
   const toImport = entries.filter(
@@ -388,10 +429,12 @@ export function reloadPlugins(): Promise<void> {
   return promise;
 }
 
-export function recordPluginRenderError(pluginId: string, error: unknown): void {
+export function recordPluginRenderError(plugin: LoadedPluginEntry, error: unknown): void {
+  const { pluginId, activationId } = plugin;
+  const current = snapshot.plugins.find((item) => item.pluginId === pluginId);
+  if (current?.status !== "enabled" || current.activationId !== activationId) return;
   const message = formatError(error);
   const errorEntry = recordError(pluginId, "render", message);
-  const pluginEntry = snapshot.plugins.find((item) => item.pluginId === pluginId);
   setSnapshot({
     ...snapshot,
     plugins: snapshot.plugins.map((item) =>
@@ -400,13 +443,41 @@ export function recordPluginRenderError(pluginId: string, error: unknown): void 
     errors: [...snapshot.errors, errorEntry],
   });
 
-  showPluginErrorToast(pluginId, pluginEntry?.title ?? pluginId, false);
+  showPluginErrorToast(pluginId, plugin.title, false);
+  persistPluginRenderFailure(plugin, message);
+}
+
+function persistPluginRenderFailure(plugin: LoadedPluginEntry, message: string): void {
+  const { pluginId, activationId } = plugin;
+  if (activationId === undefined || pendingRenderReports.has(pluginId)) return;
+
+  const environmentId = hostEnvironmentId;
+  if (environmentId === null && !overrides.reportRenderFailure) return;
+  const failure = { activationId, message: message.trim().slice(0, 4096).trimEnd() };
+  const report = overrides.reportRenderFailure
+    ? overrides.reportRenderFailure(pluginId, failure)
+    : fetchPluginText(
+        connectedPluginEnvironment(),
+        HttpClientRequest.post(pluginHostActionPath(pluginId, "render-failure")).pipe(
+          HttpClientRequest.bodyJsonUnsafe(failure),
+        ),
+      );
+  const pending = report
+    .then(async () => {
+      if (environmentId === hostEnvironmentId) await reloadPlugins();
+    })
+    .catch((cause: unknown) => {
+      console.error("[refresh/plugins] Could not persist plugin render failure", cause);
+    })
+    .finally(() => {
+      if (pendingRenderReports.get(pluginId) === pending) pendingRenderReports.delete(pluginId);
+    });
+  pendingRenderReports.set(pluginId, pending);
 }
 
 function showPluginErrorToast(pluginId: string, title: string, safeMode: boolean): void {
-  const key = `${pluginId}:${safeMode ? "boot" : "render"}`;
-  if (toastedPluginIds.has(key)) return;
-  toastedPluginIds.add(key);
+  if (toastedPluginIds.has(pluginId)) return;
+  toastedPluginIds.add(pluginId);
   const toastId = toastManager.add({
     type: "error",
     title: m(msg`Plugin "${{ title }}" ran into an error`),
@@ -437,13 +508,20 @@ export function useLoadPluginHost(): void {
   useEffect(() => {
     if (environmentId !== hostEnvironmentId) {
       hostEnvironmentId = environmentId;
+      hostConnected = false;
       loadGeneration += 1;
       inflightLoad = null;
       clearPluginErrorToasts();
+      pendingRenderReports.clear();
       setSnapshot(INITIAL_SNAPSHOT);
     }
     openPluginSettings = () => void router.navigate({ to: "/settings/plugins" });
-    if (connected || overrides.fetchPlugins) void ensurePluginsLoaded();
+    if (connected && !hostConnected && snapshot.status !== "idle") {
+      void reloadPlugins();
+    } else if (connected || overrides.fetchPlugins) {
+      void ensurePluginsLoaded();
+    }
+    hostConnected = connected;
   }, [connected, environmentId, router]);
 }
 
@@ -479,6 +557,8 @@ export function resetPluginHostForTests(): void {
   inflightLoad = null;
   overrides = {};
   hostEnvironmentId = null;
+  hostConnected = false;
+  pendingRenderReports.clear();
   openPluginSettings = undefined;
   clearPluginErrorToasts();
   setSnapshot(INITIAL_SNAPSHOT);

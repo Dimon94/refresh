@@ -3,6 +3,7 @@ import {
   AuthTerminalOperateScope,
   PLUGIN_API_ROUTE_PREFIX,
   PluginConfigWriteRequest,
+  PluginRenderFailure,
   pluginConfigEndpointPath,
   pluginHostActionPath,
 } from "@t3tools/contracts";
@@ -96,12 +97,12 @@ const manageConfig = Effect.fn("PluginHost.manageConfig")(function* (write: bool
   return HttpServerResponse.jsonUnsafe({ pluginId, values }, { headers: contentHeaders });
 });
 
-const retryEnable = Effect.gen(function* () {
+const setEnabled = Effect.fn("PluginHost.manageEnablement")(function* (enabled: boolean) {
   yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
   const { pluginId } = yield* HttpRouter.params;
   if (pluginId === undefined) return notFound;
   const host = yield* PluginHost.PluginHost;
-  return yield* host.setEnabled(pluginId, true).pipe(
+  return yield* host.setEnabled(pluginId, enabled).pipe(
     Effect.as(HttpServerResponse.empty({ status: 204 })),
     Effect.catchTags({
       PluginLoadError: (error) =>
@@ -116,6 +117,21 @@ const retryEnable = Effect.gen(function* () {
         ),
     }),
   );
+});
+
+const reportRenderFailure = Effect.gen(function* () {
+  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+  const { pluginId } = yield* HttpRouter.params;
+  if (pluginId === undefined) return notFound;
+  const failure = yield* HttpServerRequest.schemaBodyJson(PluginRenderFailure).pipe(Effect.option);
+  if (Option.isNone(failure)) return HttpServerResponse.empty({ status: 400 });
+  const host = yield* PluginHost.PluginHost;
+  return yield* host
+    .reportRenderFailure(pluginId, failure.value)
+    .pipe(
+      Effect.as(HttpServerResponse.empty({ status: 204 })),
+      Effect.catchTags({ PluginLoadError: () => Effect.succeed(notFound) }),
+    );
 });
 
 const uninstall = Effect.gen(function* () {
@@ -142,7 +158,9 @@ export const layer = Layer.mergeAll(
   HttpRouter.add("GET", PLUGIN_API_ROUTE_PREFIX, listPlugins),
   HttpRouter.add("GET", pluginConfigEndpointPath(":pluginId"), manageConfig(false)),
   HttpRouter.add("POST", pluginConfigEndpointPath(":pluginId"), manageConfig(true)),
-  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "enable"), retryEnable),
+  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "enable"), setEnabled(true)),
+  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "disable"), setEnabled(false)),
+  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "render-failure"), reportRenderFailure),
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "uninstall"), uninstall),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatchPlugin),

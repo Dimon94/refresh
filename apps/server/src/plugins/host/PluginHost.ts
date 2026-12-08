@@ -10,6 +10,7 @@ import {
   type PluginConfigValues,
   PluginConfigValues as PluginConfigValuesSchema,
   type PluginInstallRecord,
+  type PluginRenderFailure,
   type PluginSafeModeDisabledRecord,
   type RefreshPluginManifest,
   pluginClientRoutePath,
@@ -65,6 +66,7 @@ class PluginLoadError extends Schema.TaggedError<
 }
 
 type ActivePlugin = {
+  readonly activationId: string;
   readonly record: PluginInstallRecord;
   readonly manifest: RefreshPluginManifest;
   readonly routes: ReadonlyMap<string, RouteHandler>;
@@ -89,10 +91,11 @@ const describePlugins = ({
     if (plugin === undefined) {
       return {
         pluginId: record.id,
-        title: record.packageName,
+        title: record.title ?? record.packageName,
         slots: [],
         status: record.status,
         ...(record.status === "safe_disabled" ? { lastError: disabledReason(record) } : {}),
+        ...(record.failureStage === undefined ? {} : { failureStage: record.failureStage }),
       };
     }
     const { manifest, client } = plugin;
@@ -106,6 +109,7 @@ const describePlugins = ({
       ...(client === undefined
         ? {}
         : {
+            activationId: plugin.activationId,
             clientUrl: pluginClientRoutePath(
               record.id,
               client.entry.split("/").map(encodeURIComponent).join("/"),
@@ -153,6 +157,13 @@ export class PluginHost extends Context.Service<
     readonly setEnabled: (
       pluginId: string,
       enabled: boolean,
+    ) => Effect.Effect<
+      PluginInstallRecord,
+      PluginLoadError | PlatformError.PlatformError | Schema.SchemaError
+    >;
+    readonly reportRenderFailure: (
+      pluginId: string,
+      failure: PluginRenderFailure,
     ) => Effect.Effect<
       PluginInstallRecord,
       PluginLoadError | PlatformError.PlatformError | Schema.SchemaError
@@ -298,7 +309,14 @@ const make = Effect.fn("PluginHost.make")(function* (
     }
 
     const client = entry === undefined ? undefined : { packageRoot, entry, serverPath };
-    return { record, manifest, routes, client, scope: pluginScope } satisfies ActivePlugin;
+    return {
+      activationId: NodeCrypto.randomUUID(),
+      record,
+      manifest,
+      routes,
+      client,
+      scope: pluginScope,
+    } satisfies ActivePlugin;
   });
 
   const load = Effect.fn("PluginHost.load")(function* (record: PluginInstallRecord) {
@@ -312,7 +330,9 @@ const make = Effect.fn("PluginHost.make")(function* (
         () => new PluginLoadError({ detail: "Plugin package.json is not valid JSON." }),
       ),
     );
-    const result = validateManifest(pkgJson, hostVersion);
+    const result = validateManifest(pkgJson, hostVersion, {
+      acceptRisk: record.acceptedRisk === true,
+    });
     if (!result.ok) return yield* new PluginLoadError({ detail: result.reason });
     if (result.manifest.id !== record.id) {
       return yield* new PluginLoadError({
@@ -402,26 +422,36 @@ const make = Effect.fn("PluginHost.make")(function* (
     ),
   );
 
-  const setEnabled = Effect.fn("PluginHost.setEnabled")(
-    function* (pluginId: string, enabled: boolean) {
+  const transition = Effect.fn("PluginHost.transition")(
+    function* (pluginId: string, enabled: boolean, failure?: PluginRenderFailure) {
       const registry = yield* readRegistry(stateDir);
       const record = registry.plugins.find((entry) => entry.id === pluginId);
+      const active = new Map((yield* Ref.get(snapshot)).active);
+      const previous = active.get(pluginId);
       if (record === undefined) {
         return yield* new PluginLoadError({ detail: `Plugin "${pluginId}" is not installed.` });
       }
+      if (failure && previous?.activationId !== failure.activationId) return record;
       if (enabled === (record.status === "enabled")) return record;
 
-      const { lastError: _lastError, ...metadata } = record;
-      const next: PluginInstallRecord = { ...metadata, status: enabled ? "enabled" : "disabled" };
+      const { lastError: _lastError, failureStage: _failureStage, ...metadata } = record;
+      const title = previous?.manifest.title ?? metadata.title;
+      const identity = { ...metadata, ...(title === undefined ? {} : { title }) };
+      const next: PluginInstallRecord = failure
+        ? {
+            ...identity,
+            status: "safe_disabled",
+            lastError: failure.message,
+            failureStage: "render",
+          }
+        : { ...identity, status: enabled ? "enabled" : "disabled" };
       const records = registry.plugins.map((entry) => (entry.id === pluginId ? next : entry));
-      const active = new Map((yield* Ref.get(snapshot)).active);
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const loaded = enabled ? yield* restore(load(next)) : undefined;
           yield* writeRegistry(stateDir, records).pipe(
             Effect.onError(() => (loaded ? Scope.close(loaded.scope, Exit.void) : Effect.void)),
           );
-          const previous = active.get(pluginId);
           if (loaded) {
             active.set(pluginId, loaded);
           } else {
@@ -441,6 +471,10 @@ const make = Effect.fn("PluginHost.make")(function* (
           Effect.provideService(Path.Path, path),
         ),
   );
+
+  const setEnabled = (pluginId: string, enabled: boolean) => transition(pluginId, enabled);
+  const reportRenderFailure = (pluginId: string, failure: PluginRenderFailure) =>
+    transition(pluginId, false, failure);
 
   const boot = yield* Effect.cached(
     Effect.gen(function* () {
@@ -554,6 +588,7 @@ const make = Effect.fn("PluginHost.make")(function* (
       Effect.map((value) => ({ hostVersion, plugins: describePlugins(value) })),
     ),
     setEnabled,
+    reportRenderFailure,
     findRoute,
     resolveClientFile,
   });

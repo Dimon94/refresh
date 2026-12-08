@@ -8606,7 +8606,8 @@
   "00925ada1ef0b161": "Loading plugin module…",
   "a67c1003273a855d": ["「", ["title"], "」をアンインストールしますか？データは保持されます。"],
   "ba30007427030d21": "なし",
-  "a90fe31c3a50225b": "Installed plugins",
+  "603af18c6d8466c0": [["title"], " を有効にする"],
+  "a90fe31c3a50225b": "インストール済みプラグイン",
   "984a0dde11e166a2": ["Refresh plugin host ", ["version"], "."],
   "40cafdf3a69d16bb": "Manage installed Refresh plugins, configuration, and safe-mode status.",
   "928d66edab16c9f7": "プラグインの設定を読み込めませんでした。",
@@ -8614,7 +8615,7 @@
   "f5d190cd65e2030c": "プラグインの設定を保存できませんでした。",
   "02b5dbf09ce78ec5": "設定を保存",
   "da048c35113aca82": "Rejected",
-  "1c1ddbbd4567f2ab": "Disabled",
+  "1c1ddbbd4567f2ab": "無効",
   "a64cd4ce499fb678": "有効",
   "ed94b223bff0eb75": "技術的な詳細",
   "db162d4d701518b5": "Slots:",
@@ -8632,7 +8633,7 @@
   "582e155f909e9bc4": "Loading plugins…",
   "38323dafff7d21f9": "No plugins installed.",
   "416115cbf9fc7fda": ["Open plugin ", ["title"]],
-  "ebf33274ee2bbd52": "Plugins",
+  "ebf33274ee2bbd52": "プラグイン",
   "44b0f2aa247282ee": "This plugin does not render custom main view content.",
   "7ab0453d63f95c27": ["Plugin \"", ["title"], "\" ran into an error"],
   "eae0d21276da2bc1": "Refresh は起動時にこのプラグインを無効にしました。",
@@ -12709,7 +12710,7 @@
   ],
   "7f07dbeb56cf7789": ["プロジェクトを再確認できませんでした。", ["error"]],
   "37594e7aadec2c39": "スマートフォン",
-  "a561dea696a57dbd": "iPhone と Android 向けの T3 Code アプリ",
+  "9c0c570c6fe21996": ["iPhone と Android 向けの ", ["product"], " アプリ"],
   "d555ef79e7e50037": "T3 Connect を確認",
   "13cf23e550bff7c3": "T3 Connect はオンですが、アプリからこのコンピューターに接続できません。",
   "2a87380f9cfca8b4": "サインインしました。アプリから接続できるよう、このコンピューターを共有してください。",
@@ -12758,12 +12759,16 @@
   ],
   "e91952ce5869d80c": "たった今",
   "216ab7514aea1d61": "エージェントなしで開始",
-  "b089e0792d542bed": [
-    "T3 Code はアプリの改善のために仮名化された製品の使用状況データを収集します。オプトアウトの方法は",
+  "ba2d4953896f0c8f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " はアプリの改善のために仮名化された製品の使用状況データを収集します。オプトアウトの方法は",
     " ",
     {
       "t": "a",
-      "i": 1,
+      "i": 2,
       "c": "プライバシーポリシー"
     },
     " をご覧ください。"
@@ -12788,10 +12793,14 @@
   "41c978af6006ea19": "ACP Registry のその他のエージェント",
   "2e2db5059c528f47": "参照",
   "53d6f3510e1d2505": "プロジェクトを取り込む",
-  "01c6bbc1f4d6794d": [
-    "T3 Code は、",
+  "f7ade35cf226621b": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " は、",
+    {
+      "i": 2,
       "v": "v"
     },
     " のセッション履歴を読み取り、作業したフォルダとその git リモートを見つけることができます。"
@@ -12812,7 +12821,14 @@
     },
     " の履歴から"
   ],
-  "0070a15f6b693068": "スマートフォンで T3 Code を使う",
+  "2a0e8bdb1deae127": [
+    "スマートフォンで ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " を使う"
+  ],
   "37c66042ce1906da": "スマートフォンでスキャンしてアプリを入手してください。",
   "1b4364ef89b07f35": "T3 Connect を確認できませんでした。",
   "7b10d40dd15938e5": "スマートフォンからこのコンピューターに接続できます。同じアカウントでアプリにサインインしてください。",
@@ -14847,9 +14863,31 @@
   "c1e21a2592faaa88": "入力するとプロジェクト全体を検索します。",
   "87cdf1594c1d940e": "検索しています…",
   "131f2af2717d2232": "無効な正規表現です",
-  "7253ee91bbf3d855": "Unofficial Fork & Upstream License",
+  "adc6e7e131770f06": [["product"], " について"],
   "49461c03a91e3313": "Unofficial Fork Notice",
+  "aa21f580745cd562": "バンドル ID",
+  "dbe44f8ebfe793a9": "URL プロトコル",
+  "6aa596e67a7fad66": "CLI",
   "e1499923ea8d2d92": "Refresh is an unofficial fork based on the MIT-licensed T3 Code source code. It is not affiliated with, sponsored by, endorsed by, or maintained by T3 Tools, Inc.",
+  "2c32905617e9a62d": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " / ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
   "a1df42a2165ae462": "Upstream MIT License (T3 Tools Inc.)",
   "c9da72a875e4c67b": "バージョンをコピーする際にクリップボード API を利用できませんでした。",
   "739ae9d3715dd287": "バージョンをクリップボードにコピーできませんでした。",
@@ -20365,7 +20403,7 @@
   "e3c934558953f8ae": "共有とアクセス",
   "cb42df13dee0dc91": "シークレット",
   "bc8eac5a8919c85d": "メンテナンス",
-  "60b330d6c0b5f65c": "Plugins",
+  "60b330d6c0b5f65c": "プラグイン",
   "65be55ab7a5695a0": "試験的機能",
   "b9048fe222bb7936": "情報",
   "c9fdb65e43b1029c": "音声",

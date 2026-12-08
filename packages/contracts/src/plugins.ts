@@ -119,25 +119,23 @@ export type PluginSource = typeof PluginSource.Type;
 export const PluginStatus = Schema.Literals(["enabled", "disabled", "safe_disabled"]);
 export type PluginStatus = typeof PluginStatus.Type;
 
+export const PluginFailureStage = Schema.Literal("render");
+
 export const PluginInstallRecord = Schema.Struct({
   id: TrimmedNonEmptyString,
   packageName: TrimmedNonEmptyString,
+  title: Schema.optionalKey(TrimmedNonEmptyString),
   version: TrimmedNonEmptyString,
   source: PluginSource,
   status: PluginStatus,
   lastError: Schema.optionalKey(Schema.String),
+  failureStage: Schema.optionalKey(PluginFailureStage),
   acceptedRisk: Schema.optionalKey(Schema.Boolean),
 });
 export type PluginInstallRecord = typeof PluginInstallRecord.Type;
 
 export const PluginSafeModeDisabledRecord = Schema.Struct({
-  id: TrimmedNonEmptyString,
-  packageName: TrimmedNonEmptyString,
-  version: TrimmedNonEmptyString,
-  source: PluginSource,
-  status: PluginStatus,
-  lastError: Schema.optionalKey(Schema.String),
-  acceptedRisk: Schema.optionalKey(Schema.Boolean),
+  ...PluginInstallRecord.fields,
   reason: Schema.String,
 });
 export type PluginSafeModeDisabledRecord = typeof PluginSafeModeDisabledRecord.Type;
@@ -154,9 +152,11 @@ export const ActivePluginDescriptor = Schema.Struct({
   title: TrimmedNonEmptyString,
   icon: Schema.optionalKey(Schema.String),
   clientUrl: Schema.optionalKey(Schema.String),
+  activationId: Schema.optionalKey(Schema.String),
   slots: Schema.Array(PluginSlotKind),
   status: PluginStatus,
   lastError: Schema.optionalKey(Schema.String),
+  failureStage: Schema.optionalKey(PluginFailureStage),
   configSchema: Schema.optionalKey(PluginConfigSchema),
 });
 export type ActivePluginDescriptor = typeof ActivePluginDescriptor.Type;
@@ -236,9 +236,18 @@ export function pluginConfigEndpointPath(pluginId: string) {
   return `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/config` as const;
 }
 
-export type PluginHostAction = "enable" | "uninstall";
+export type PluginHostAction = "enable" | "disable" | "uninstall";
 
-export function pluginHostActionPath(pluginId: string, action: PluginHostAction) {
+export const PluginRenderFailure = Schema.Struct({
+  activationId: TrimmedNonEmptyString,
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+});
+export type PluginRenderFailure = typeof PluginRenderFailure.Type;
+
+export function pluginHostActionPath(
+  pluginId: string,
+  action: PluginHostAction | "render-failure",
+) {
   return `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/_host/${action}` as const;
 }
 

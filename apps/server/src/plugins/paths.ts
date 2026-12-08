@@ -8,6 +8,7 @@ const PLUGIN_INSTALLED_DIR_NAME = "installed";
 const PLUGINS_DATA_DIR_NAME = "plugins-data";
 const PLUGIN_SQLITE_FILE_NAME = "plugin.sqlite";
 const PLUGIN_CONFIG_FILE_NAME = "config.json";
+export const PLUGIN_LOCKFILE_NAME = "pnpm-lock.yaml";
 
 export function pluginsRootDir(stateDir: string): string {
   return NodePath.join(stateDir, PLUGINS_DIR_NAME);
@@ -39,4 +40,8 @@ export function pluginSqlitePath(stateDir: string, pluginId: string): string {
 
 export function pluginConfigPath(stateDir: string, pluginId: string): string {
   return NodePath.join(pluginDataDir(stateDir, pluginId), PLUGIN_CONFIG_FILE_NAME);
+}
+
+export function pluginLockfileSnapshotPath(stateDir: string, pluginId: string): string {
+  return NodePath.join(pluginDataDir(stateDir, pluginId), PLUGIN_LOCKFILE_NAME);
 }

@@ -1,5 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Inspect plugin files written by the isolated CLI.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
+import { PLUGIN_LOCKFILE_NAME, pluginLockfileSnapshotPath, pluginPackageDir } from "../paths.ts";
 import {
   readInstalledRecords,
   verifyLinkedInstall,
@@ -38,5 +42,41 @@ describe("Refresh plugin installer", () => {
       await expect(cli("list")).resolves.toBe(
         "fixture.valid\t0.1.0\tenabled (compatibility risk accepted)\n",
       );
+    }));
+
+  it("restores a plugin's saved pnpm lockfile on failed installation and reinstall", () =>
+    withPluginCli(async ({ cli, home, stateDir }) => {
+      const id = "fixture.valid";
+      const source = NodePath.join(home, "source");
+      await NodeFSP.cp(PLUGIN_FIXTURES.valid, source, { recursive: true });
+      const pkg = NodePath.join(source, "package.json");
+      const manifest = await NodeFSP.readFile(pkg, "utf8");
+      await cli("add", source);
+      const installed = NodePath.join(pluginPackageDir(stateDir, id), PLUGIN_LOCKFILE_NAME);
+      const snapshot = pluginLockfileSnapshotPath(stateDir, id);
+      const original = await NodeFSP.readFile(installed, "utf8");
+      await expect(NodeFSP.readFile(snapshot, "utf8")).resolves.toBe(original);
+
+      const saved = original + "\n# Saved per-plugin lockfile\n";
+      await NodeFSP.writeFile(snapshot, saved);
+      await NodeFSP.writeFile(installed, "# Changed installed lockfile\n");
+      await NodeFSP.writeFile(
+        pkg,
+        JSON.stringify({
+          ...JSON.parse(manifest),
+          scripts: { postinstall: 'node -e "process.exit(1)"' },
+        }),
+      );
+      await expect(cli("add", source)).rejects.toMatchObject({
+        stderr: expect.stringContaining("pnpm install exited with code 1"),
+      });
+      await expect(NodeFSP.readFile(snapshot, "utf8")).resolves.toBe(saved);
+      await expect(NodeFSP.readFile(installed, "utf8")).resolves.toBe(saved);
+
+      await NodeFSP.writeFile(pkg, manifest);
+      await NodeFSP.writeFile(NodePath.join(source, PLUGIN_LOCKFILE_NAME), original);
+      await cli("add", source);
+      await expect(NodeFSP.readFile(installed, "utf8")).resolves.toBe(saved);
+      await expect(NodeFSP.readFile(snapshot, "utf8")).resolves.toBe(saved);
     }));
 });

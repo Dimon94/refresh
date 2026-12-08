@@ -8947,6 +8947,7 @@
   "00925ada1ef0b161": "Loading plugin module…",
   "a67c1003273a855d": ["Uninstall \"", ["title"], "\"? Its data will be kept."],
   "ba30007427030d21": "None",
+  "603af18c6d8466c0": ["Enable plugin ", ["title"]],
   "a90fe31c3a50225b": "Installed plugins",
   "984a0dde11e166a2": ["Refresh plugin host ", ["version"], "."],
   "40cafdf3a69d16bb": "Manage installed Refresh plugins, configuration, and safe-mode status.",
@@ -13058,7 +13059,7 @@
   ],
   "7f07dbeb56cf7789": ["Could not check projects again. ", ["error"]],
   "37594e7aadec2c39": "Phone",
-  "a561dea696a57dbd": "T3 Code app for iPhone and Android",
+  "9c0c570c6fe21996": [["product"], " app for iPhone and Android"],
   "d555ef79e7e50037": "Check T3 Connect",
   "13cf23e550bff7c3": "T3 Connect is on, but the app cannot reach this computer.",
   "2a87380f9cfca8b4": "Signed in. Share this computer so the app can reach it.",
@@ -13108,12 +13109,16 @@
   ],
   "e91952ce5869d80c": "now",
   "216ab7514aea1d61": "Start without an agent",
-  "b089e0792d542bed": [
-    "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the",
+  "ba2d4953896f0c8f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " collects pseudonymous product usage data to improve the app. To opt out, see the",
     " ",
     {
       "t": "a",
-      "i": 1,
+      "i": 2,
       "c": "privacy policy"
     },
     "."
@@ -13141,13 +13146,18 @@
   "41c978af6006ea19": "More agents in the ACP Registry",
   "2e2db5059c528f47": "Browse",
   "53d6f3510e1d2505": "Bring in your projects",
-  "01c6bbc1f4d6794d": [
-    "T3 Code can read your ",
+  "f7ade35cf226621b": [
     {
       "i": 1,
       "v": "v"
     },
-    " session history to find the folders you worked in, and their git remotes."
+    " can read your ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "session history to find the folders you worked in, and their git remotes."
   ],
   "f38cfff76578bff1": "Find my projects",
   "1c90379ba4454864": "Also show my usage stats from these agents, which can read their sign-in to check limits",
@@ -13167,7 +13177,14 @@
     },
     " history"
   ],
-  "0070a15f6b693068": "Use T3 Code on your phone",
+  "2a0e8bdb1deae127": [
+    "Use ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " on your phone"
+  ],
   "37c66042ce1906da": "Scan with your phone to get the app.",
   "1b4364ef89b07f35": "Could not check T3 Connect.",
   "7b10d40dd15938e5": "Your phone can reach this computer. Sign in to the app with the same account.",
@@ -15474,9 +15491,31 @@
   "c1e21a2592faaa88": "Type to search across your project.",
   "87cdf1594c1d940e": "Searching…",
   "131f2af2717d2232": "Invalid regular expression",
-  "7253ee91bbf3d855": "Unofficial Fork & Upstream License",
+  "adc6e7e131770f06": ["About ", ["product"]],
   "49461c03a91e3313": "Unofficial Fork Notice",
+  "aa21f580745cd562": "Bundle ID",
+  "dbe44f8ebfe793a9": "URL protocol",
+  "6aa596e67a7fad66": "CLI",
   "e1499923ea8d2d92": "Refresh is an unofficial fork based on the MIT-licensed T3 Code source code. It is not affiliated with, sponsored by, endorsed by, or maintained by T3 Tools, Inc.",
+  "2c32905617e9a62d": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " / ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
   "a1df42a2165ae462": "Upstream MIT License (T3 Tools Inc.)",
   "c9da72a875e4c67b": "Clipboard API is unavailable while copying version.",
   "739ae9d3715dd287": "Failed to copy version to the clipboard.",

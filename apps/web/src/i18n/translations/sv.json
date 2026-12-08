@@ -9046,7 +9046,8 @@
   "00925ada1ef0b161": "Loading plugin module…",
   "a67c1003273a855d": ["Avinstallera ”", ["title"], "”? Dess data sparas."],
   "ba30007427030d21": "Ingen",
-  "a90fe31c3a50225b": "Installed plugins",
+  "603af18c6d8466c0": ["Aktivera ", ["title"]],
+  "a90fe31c3a50225b": "Installerade insticksprogram",
   "984a0dde11e166a2": ["Refresh plugin host ", ["version"], "."],
   "40cafdf3a69d16bb": "Manage installed Refresh plugins, configuration, and safe-mode status.",
   "928d66edab16c9f7": "Det gick inte att läsa tilläggets konfiguration.",
@@ -9054,7 +9055,7 @@
   "f5d190cd65e2030c": "Det gick inte att spara tilläggets konfiguration.",
   "02b5dbf09ce78ec5": "Spara konfiguration",
   "da048c35113aca82": "Rejected",
-  "1c1ddbbd4567f2ab": "Disabled",
+  "1c1ddbbd4567f2ab": "Inaktiverad",
   "a64cd4ce499fb678": "Aktiverad",
   "ed94b223bff0eb75": "Tekniska detaljer",
   "db162d4d701518b5": "Slots:",
@@ -9072,7 +9073,7 @@
   "582e155f909e9bc4": "Loading plugins…",
   "38323dafff7d21f9": "No plugins installed.",
   "416115cbf9fc7fda": ["Open plugin ", ["title"]],
-  "ebf33274ee2bbd52": "Plugins",
+  "ebf33274ee2bbd52": "Insticksprogram",
   "44b0f2aa247282ee": "This plugin does not render custom main view content.",
   "7ab0453d63f95c27": ["Plugin \"", ["title"], "\" ran into an error"],
   "eae0d21276da2bc1": "Refresh inaktiverade det här tillägget vid start.",
@@ -13208,7 +13209,7 @@
   ],
   "7f07dbeb56cf7789": ["Kunde inte kontrollera projekten igen. ", ["error"]],
   "37594e7aadec2c39": "Telefon",
-  "a561dea696a57dbd": "T3 Code-appen för iPhone och Android",
+  "9c0c570c6fe21996": [["product"], "-appen för iPhone och Android"],
   "d555ef79e7e50037": "Kontrollera T3 Connect",
   "13cf23e550bff7c3": "T3 Connect är på, men appen kan inte nå den här datorn.",
   "2a87380f9cfca8b4": "Inloggad. Dela den här datorn så att appen kan nå den.",
@@ -13258,12 +13259,16 @@
   ],
   "e91952ce5869d80c": "nu",
   "216ab7514aea1d61": "Starta utan agent",
-  "b089e0792d542bed": [
-    "T3 Code samlar in pseudonyma produktanvändningsdata för att förbättra appen. Se",
+  "ba2d4953896f0c8f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " samlar in pseudonyma produktanvändningsdata för att förbättra appen. Se",
     " ",
     {
       "t": "a",
-      "i": 1,
+      "i": 2,
       "c": "integritetspolicyn"
     },
     " för att välja bort det."
@@ -13291,10 +13296,14 @@
   "41c978af6006ea19": "Fler agenter i ACP Registry",
   "2e2db5059c528f47": "Bläddra",
   "53d6f3510e1d2505": "Ta med dina projekt",
-  "01c6bbc1f4d6794d": [
-    "T3 Code kan läsa din sessionshistorik från ",
+  "f7ade35cf226621b": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " kan läsa din sessionshistorik från ",
+    {
+      "i": 2,
       "v": "v"
     },
     " för att hitta mapparna du arbetat i och deras git-remotes."
@@ -13317,7 +13326,14 @@
     },
     "-historik"
   ],
-  "0070a15f6b693068": "Använd T3 Code på telefonen",
+  "2a0e8bdb1deae127": [
+    "Använd ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " på telefonen"
+  ],
   "37c66042ce1906da": "Skanna med telefonen för att skaffa appen.",
   "1b4364ef89b07f35": "Kunde inte kontrollera T3 Connect.",
   "7b10d40dd15938e5": "Din telefon kan nå den här datorn. Logga in i appen med samma konto.",
@@ -15588,9 +15604,31 @@
   "c1e21a2592faaa88": "Skriv för att söka i hela projektet.",
   "87cdf1594c1d940e": "Söker…",
   "131f2af2717d2232": "Ogiltigt reguljärt uttryck",
-  "7253ee91bbf3d855": "Unofficial Fork & Upstream License",
+  "adc6e7e131770f06": ["Om ", ["product"]],
   "49461c03a91e3313": "Unofficial Fork Notice",
+  "aa21f580745cd562": "Paket-ID",
+  "dbe44f8ebfe793a9": "URL-protokoll",
+  "6aa596e67a7fad66": "CLI",
   "e1499923ea8d2d92": "Refresh is an unofficial fork based on the MIT-licensed T3 Code source code. It is not affiliated with, sponsored by, endorsed by, or maintained by T3 Tools, Inc.",
+  "2c32905617e9a62d": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " / ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
   "a1df42a2165ae462": "Upstream MIT License (T3 Tools Inc.)",
   "c9da72a875e4c67b": "Urklipps-API:t är inte tillgängligt vid kopiering av versionen.",
   "739ae9d3715dd287": "Kunde inte kopiera versionen till urklipp.",
@@ -21163,7 +21201,7 @@
   "e3c934558953f8ae": "Delning och åtkomst",
   "cb42df13dee0dc91": "Hemligheter",
   "bc8eac5a8919c85d": "Underhåll",
-  "60b330d6c0b5f65c": "Plugins",
+  "60b330d6c0b5f65c": "Insticksprogram",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Om",
   "c9fdb65e43b1029c": "Röst",

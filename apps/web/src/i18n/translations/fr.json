@@ -9149,7 +9149,8 @@
   "00925ada1ef0b161": "Loading plugin module…",
   "a67c1003273a855d": ["Désinstaller « ", ["title"], " » ? Ses données seront conservées."],
   "ba30007427030d21": "Aucun",
-  "a90fe31c3a50225b": "Installed plugins",
+  "603af18c6d8466c0": ["Activer ", ["title"]],
+  "a90fe31c3a50225b": "Extensions installées",
   "984a0dde11e166a2": ["Refresh plugin host ", ["version"], "."],
   "40cafdf3a69d16bb": "Manage installed Refresh plugins, configuration, and safe-mode status.",
   "928d66edab16c9f7": "Impossible de lire la configuration du plug-in.",
@@ -9157,7 +9158,7 @@
   "f5d190cd65e2030c": "Impossible d’enregistrer la configuration du plug-in.",
   "02b5dbf09ce78ec5": "Enregistrer la configuration",
   "da048c35113aca82": "Rejected",
-  "1c1ddbbd4567f2ab": "Disabled",
+  "1c1ddbbd4567f2ab": "Désactivé",
   "a64cd4ce499fb678": "Activé",
   "ed94b223bff0eb75": "Détails techniques",
   "db162d4d701518b5": "Slots:",
@@ -9175,7 +9176,7 @@
   "582e155f909e9bc4": "Loading plugins…",
   "38323dafff7d21f9": "No plugins installed.",
   "416115cbf9fc7fda": ["Open plugin ", ["title"]],
-  "ebf33274ee2bbd52": "Plugins",
+  "ebf33274ee2bbd52": "Extensions",
   "44b0f2aa247282ee": "This plugin does not render custom main view content.",
   "7ab0453d63f95c27": ["Plugin \"", ["title"], "\" ran into an error"],
   "eae0d21276da2bc1": "Refresh a désactivé ce plug-in au démarrage.",
@@ -13345,7 +13346,7 @@
   ],
   "7f07dbeb56cf7789": ["Impossible de vérifier à nouveau les projets. ", ["error"]],
   "37594e7aadec2c39": "Téléphone",
-  "a561dea696a57dbd": "App T3 Code pour iPhone et Android",
+  "9c0c570c6fe21996": ["App ", ["product"], " pour iPhone et Android"],
   "d555ef79e7e50037": "Vérifier T3 Connect",
   "13cf23e550bff7c3": "T3 Connect est activé, mais l’app ne parvient pas à joindre cet ordinateur.",
   "2a87380f9cfca8b4": "Connecté. Partagez cet ordinateur pour que l’app puisse le joindre.",
@@ -13395,12 +13396,16 @@
   ],
   "e91952ce5869d80c": "maintenant",
   "216ab7514aea1d61": "Commencer sans agent",
-  "b089e0792d542bed": [
-    "T3 Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
+  "ba2d4953896f0c8f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
     " ",
     {
       "t": "a",
-      "i": 1,
+      "i": 2,
       "c": "politique de confidentialité"
     },
     "."
@@ -13428,10 +13433,14 @@
   "41c978af6006ea19": "Plus d’agents dans l’ACP Registry",
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
-  "01c6bbc1f4d6794d": [
-    "T3 Code peut lire votre historique de sessions ",
+  "f7ade35cf226621b": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " peut lire votre historique de sessions ",
+    {
+      "i": 2,
       "v": "v"
     },
     " pour trouver les dossiers dans lesquels vous avez travaillé et leurs remotes git."
@@ -13453,7 +13462,14 @@
       "v": "v"
     }
   ],
-  "0070a15f6b693068": "Utilisez T3 Code sur votre téléphone",
+  "2a0e8bdb1deae127": [
+    "Utilisez ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur votre téléphone"
+  ],
   "37c66042ce1906da": "Scannez avec votre téléphone pour obtenir l’app.",
   "1b4364ef89b07f35": "Impossible de vérifier T3 Connect.",
   "7b10d40dd15938e5": "Votre téléphone peut joindre cet ordinateur. Connectez-vous à l’app avec le même compte.",
@@ -15739,9 +15755,31 @@
   "c1e21a2592faaa88": "Tapez pour rechercher dans tout votre projet.",
   "87cdf1594c1d940e": "Recherche…",
   "131f2af2717d2232": "Expression régulière non valide",
-  "7253ee91bbf3d855": "Unofficial Fork & Upstream License",
+  "adc6e7e131770f06": ["À propos de ", ["product"]],
   "49461c03a91e3313": "Unofficial Fork Notice",
+  "aa21f580745cd562": "Identifiant du bundle",
+  "dbe44f8ebfe793a9": "Protocole d’URL",
+  "6aa596e67a7fad66": "CLI",
   "e1499923ea8d2d92": "Refresh is an unofficial fork based on the MIT-licensed T3 Code source code. It is not affiliated with, sponsored by, endorsed by, or maintained by T3 Tools, Inc.",
+  "2c32905617e9a62d": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " / ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    }
+  ],
   "a1df42a2165ae462": "Upstream MIT License (T3 Tools Inc.)",
   "c9da72a875e4c67b": "L’API Presse-papiers n’est pas disponible pour copier la version.",
   "739ae9d3715dd287": "Impossible de copier la version dans le presse-papiers.",
@@ -21388,7 +21426,7 @@
   "e3c934558953f8ae": "Partage et accès",
   "cb42df13dee0dc91": "Secrets",
   "bc8eac5a8919c85d": "Maintenance",
-  "60b330d6c0b5f65c": "Plugins",
+  "60b330d6c0b5f65c": "Extensions",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "À propos",
   "c9fdb65e43b1029c": "Voix",
