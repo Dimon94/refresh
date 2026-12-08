@@ -41,7 +41,6 @@ import {
   pluginSqlitePath,
   REFRESH_HOST_VERSION_ENV,
   RefreshHostVersion,
-  removePlugin,
   resolveRefreshHostVersion,
   layer as refreshHostVersionLayer,
 } from "../index.ts";
@@ -155,21 +154,6 @@ describe("C0 plugin host contracts", () => {
           }
         };
 
-        const expectNotImplementedAsync = (fn: () => Promise<unknown>, operation: string) =>
-          Effect.gen(function* () {
-            const error = yield* Effect.promise(() =>
-              fn().then(
-                () => undefined,
-                (cause: unknown) => cause,
-              ),
-            );
-            expect(isPluginNotImplementedError(error)).toBe(true);
-            if (isPluginNotImplementedError(error)) {
-              expect(error.operation).toBe(operation);
-            }
-          });
-
-        yield* expectNotImplementedAsync(() => removePlugin("fixture.valid"), "removePlugin");
         expectNotImplementedSync(
           () => satisfiesRefreshEngineRange("0.1.0", "^0.1.0"),
           "satisfiesRefreshEngineRange",
@@ -231,7 +215,7 @@ describe("C0 plugin host contracts", () => {
       }),
     );
 
-    it.effect("exposes plugin --help with add/remove/list/enable/disable and stub handlers", () =>
+    it.effect("exposes plugin --help with add/remove/list/enable/disable", () =>
       Effect.gen(function* () {
         const cli = makeCli({ cloudEnabled: false });
         yield* Command.runWith(cli, { version: "0.1.0" })(["plugin", "--help"]);
@@ -239,15 +223,6 @@ describe("C0 plugin host contracts", () => {
 
         for (const subcommand of ["add", "remove", "list", "enable", "disable"]) {
           expect(helpOutput).toContain(subcommand);
-        }
-
-        const invocations: ReadonlyArray<ReadonlyArray<string>> = [
-          ["plugin", "remove", "fixture.valid"],
-        ];
-
-        for (const args of invocations) {
-          const error = yield* Command.runWith(cli, { version: "0.1.0" })(args).pipe(Effect.flip);
-          expect(isPluginNotImplementedError(error)).toBe(true);
         }
       }),
     );

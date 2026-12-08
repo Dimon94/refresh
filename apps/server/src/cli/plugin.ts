@@ -1,11 +1,10 @@
-import { PluginNotImplementedError } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
 import { runPluginAdd } from "../plugins/cli/add.ts";
 import { disablePlugin } from "../plugins/cli/disable.ts";
 import { enablePlugin } from "../plugins/cli/enable.ts";
 import { runPluginList } from "../plugins/cli/list.ts";
+import { runPluginRemove } from "../plugins/cli/remove.ts";
 import { baseDirFlag } from "./config.ts";
 
 const addCommand = Command.make("add", {
@@ -26,9 +25,7 @@ const removeCommand = Command.make("remove", {
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription("Uninstall a Refresh plugin while preserving its data directory."),
-  Command.withHandler(() =>
-    Effect.fail(new PluginNotImplementedError({ operation: "cli.plugin.remove" })),
-  ),
+  Command.withHandler(runPluginRemove),
 );
 
 const listCommand = Command.make("list", {

@@ -3,7 +3,6 @@ import {
   type HomeInitResult,
   type HomeResolution,
   type PluginInstallRecord,
-  PluginNotImplementedError,
   type PluginSource,
   type RefreshPluginManifest,
 } from "@t3tools/contracts";
@@ -11,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as RefreshHome from "../refreshHome/home.mjs";
 import * as PluginEnablement from "./enablement/setPluginEnabled.ts";
 import { installPlugin, listInstalledPlugins } from "./installer/installer.ts";
+import { removeInstalledPlugin } from "./installer/remove.ts";
 export { bootPlugins } from "./host/PluginHost.ts";
 export { validateManifest } from "./host/manifest.ts";
 
@@ -50,8 +50,10 @@ export function addPlugin(
   return Effect.runPromise(installPlugin(source, opts).pipe(Effect.provide(NodeServices.layer)));
 }
 
-export function removePlugin(_pluginId: string): Promise<RemovePluginResult> {
-  return Promise.reject(new PluginNotImplementedError({ operation: "removePlugin" }));
+export function removePlugin(pluginId: string): Promise<RemovePluginResult> {
+  return Effect.runPromise(
+    removeInstalledPlugin(pluginId).pipe(Effect.provide(NodeServices.layer)),
+  );
 }
 
 export function listPlugins(): Promise<ReadonlyArray<PluginInstallRecord>> {

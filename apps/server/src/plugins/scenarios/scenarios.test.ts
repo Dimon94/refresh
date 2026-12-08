@@ -3,10 +3,12 @@ import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  addPlugin,
   DEFAULT_REFRESH_HOST_VERSION,
   ensureInitializedHome,
+  listPlugins,
   removePlugin,
   resolveRefreshHome,
   validateManifest,
@@ -16,8 +18,10 @@ import {
   verifyDisableAndEnable,
   verifySafeModeRecovery,
 } from "../enablement/enablement.testkit.ts";
+import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import { verifyPluginIsolation, verifySafeMode } from "../host/host.testkit.ts";
 import { verifyLinkedInstall, verifyRejectedInstalls } from "../installer/installer.testkit.ts";
+import { pluginDataDir } from "../paths.ts";
 
 describe("M1a scenarios index", () => {
   it("S1: links and lists a plugin and boots with isolated dataDir and sqlitePath", async () => {
@@ -39,11 +43,37 @@ describe("M1a scenarios index", () => {
 
   it("S5: re-enables a safe-disabled plugin after it is repaired", verifySafeModeRecovery);
 
-  it("S6: removes enabled, disabled, and safe_disabled plugins while preserving plugin dataDir", async () => {
-    const removed = await removePlugin("fixture.valid");
-    expect(removed.removed).toBe(true);
-    expect(removed.dataDirPreserved.length).toBeGreaterThan(0);
-  });
+  effectIt.effect("S6: removes a linked plugin and returns its preserved dataDir", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { join } = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "refresh-s6-" });
+      const baseDir = join(home, ".refresh");
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("REFRESH_HOME", baseDir);
+      try {
+        const { id } = yield* Effect.promise(() =>
+          addPlugin(
+            { kind: "local", path: PLUGIN_FIXTURES.valid, link: true },
+            { hostVersion: DEFAULT_REFRESH_HOST_VERSION },
+          ),
+        );
+        const dataDir = pluginDataDir(join(baseDir, "userdata"), id);
+        const marker = join(dataDir, "saved");
+        yield* fs.writeFileString(marker, "plugin data");
+
+        expect(yield* Effect.promise(() => removePlugin(id))).toEqual({
+          removed: true,
+          dataDirPreserved: dataDir,
+        });
+        expect(yield* Effect.promise(() => listPlugins())).toEqual([]);
+        expect(yield* fs.readFileString(marker)).toBe("plugin data");
+        expect(yield* fs.exists(join(PLUGIN_FIXTURES.valid, "package.json"))).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it("S7: rejects unknown slot toolbar and isolates main slot render failures", () => {
     const result = validateManifest(

@@ -53,13 +53,41 @@ const decodePackageIdentity = Schema.decodeUnknownEffect(
   Schema.Struct({ name: TrimmedNonEmptyString, version: TrimmedNonEmptyString }),
 );
 
-const resolveInstallHome = Effect.fn("PluginInstaller.resolveHome")(function* (baseDir?: string) {
+export const resolveInstallHome = Effect.fn("PluginInstaller.resolveHome")(function* (
+  baseDir?: string,
+) {
   const home = yield* resolveBaseDir(baseDir);
   const devUrl = Option.getOrUndefined(yield* Config.option(Config.URL("VITE_DEV_SERVER_URL")));
   const { stateDir } = yield* ServerConfig.deriveServerPaths(home.baseDir, devUrl, {
     baseDirIsExplicit: home.isExplicit,
   });
   return { home, stateDir };
+});
+
+export const acquirePluginInstallLock = Effect.fn("PluginInstaller.acquireLock")(function* (
+  baseDir: string,
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const lockPath = path.join(baseDir, `.${path.basename(stateDir)}-plugin-install.lock`);
+  yield* Effect.acquireRelease(fs.makeDirectory(lockPath), () =>
+    fs.remove(lockPath, { recursive: true }).pipe(Effect.orDie),
+  );
+});
+
+export const moveInstalledPackage = Effect.fn("PluginInstaller.moveInstalledPackage")(function* (
+  packageDir: string,
+  destination: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.rename(packageDir, destination).pipe(
+    Effect.as(true),
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(error),
+    }),
+  );
 });
 
 export const listInstalledPlugins = Effect.fn("PluginInstaller.list")(function* (baseDir?: string) {
@@ -119,10 +147,7 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
     if (exitCode !== 0) return yield* new PluginDependencyInstallError({ pluginId: id, exitCode });
   }
 
-  const lockPath = path.join(home.baseDir, `.${path.basename(stateDir)}-plugin-install.lock`);
-  yield* Effect.acquireRelease(fs.makeDirectory(lockPath), () =>
-    fs.remove(lockPath, { recursive: true }).pipe(Effect.orDie),
-  );
+  yield* acquirePluginInstallLock(home.baseDir, stateDir);
 
   const undo: Array<ReturnType<typeof fs.remove>> = [];
   const createDirectory = Effect.fn("PluginInstaller.createDirectory")(function* (dir: string) {
@@ -150,13 +175,7 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
     yield* createDirectory(pluginsDataRootDir(stateDir));
     yield* createDirectory(pluginDataDir(stateDir, id));
 
-    const replaced = yield* fs.rename(packageDir, backup).pipe(
-      Effect.as(true),
-      Effect.catchTags({
-        PlatformError: (error) =>
-          error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(error),
-      }),
-    );
+    const replaced = yield* moveInstalledPackage(packageDir, backup);
     if (replaced) undo.push(fs.rename(backup, packageDir));
     yield* fs.rename(candidate, packageDir);
     undo.push(fs.remove(packageDir, { recursive: true }));
