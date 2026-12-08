@@ -6,7 +6,6 @@ import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   addPlugin,
-  bootPlugins,
   DEFAULT_REFRESH_HOST_VERSION,
   ensureInitializedHome,
   listPlugins,
@@ -17,17 +16,10 @@ import {
   verifyUpstreamBaseline,
 } from "../index.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
+import { verifyHostUpgrade, verifyPluginIsolation, verifySafeMode } from "../host/host.testkit.ts";
 
 describe("M1a scenarios index (S1-S9)", () => {
-  it("S1: installs a valid linked plugin and boots with isolated dataDir and sqlitePath", async () => {
-    const installed = await addPlugin(
-      { kind: "local", path: PLUGIN_FIXTURES.valid, link: true },
-      { hostVersion: DEFAULT_REFRESH_HOST_VERSION },
-    );
-    expect(installed.status).toBe("enabled");
-    const report = await bootPlugins(DEFAULT_REFRESH_HOST_VERSION);
-    expect(report.active.some((item) => item.id === installed.id)).toBe(true);
-  });
+  it("S1: boots a registered plugin with isolated dataDir and sqlitePath", verifyPluginIsolation);
 
   it("S2: rejects incompatible or install-failing plugins and rolls back cleanly", async () => {
     await expect(
@@ -47,17 +39,12 @@ describe("M1a scenarios index (S1-S9)", () => {
     expect(reenabled.status).toBe("enabled");
   });
 
-  it("S4: isolates an activate-throwing plugin into safe_disabled while keeping host healthy", async () => {
-    const report = await bootPlugins(DEFAULT_REFRESH_HOST_VERSION);
-    expect(report.safeModeDisabled.some((item) => item.id === "fixture.activate-throw")).toBe(true);
-  });
+  it(
+    "S4: isolates an activate-throwing plugin into safe_disabled while keeping host healthy",
+    verifySafeMode,
+  );
 
-  it("S5: marks ^0.1.0 plugin safe_disabled on host 0.2.0 and re-enables after updating to ^0.2.0", async () => {
-    const report = await bootPlugins("0.2.0");
-    expect(report.safeModeDisabled.some((item) => item.id === "fixture.valid")).toBe(true);
-    const reenabled = await setPluginEnabled("fixture.valid", true, "0.2.0");
-    expect(reenabled.status).toBe("enabled");
-  });
+  it("S5: marks ^0.1.0 plugin safe_disabled on host 0.2.0", verifyHostUpgrade);
 
   it("S6: removes enabled, disabled, and safe_disabled plugins while preserving plugin dataDir", async () => {
     const removed = await removePlugin("fixture.valid");

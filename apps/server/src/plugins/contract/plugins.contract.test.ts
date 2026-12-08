@@ -32,7 +32,6 @@ import { Command } from "effect/cli";
 import { makeCli } from "../../binCli.ts";
 import {
   addPlugin,
-  bootPlugins,
   DEFAULT_REFRESH_HOST_VERSION,
   listPlugins,
   pluginConfigPath,
@@ -47,7 +46,6 @@ import {
   removePlugin,
   resolveRefreshHostVersion,
   setPluginEnabled,
-  validateManifest,
   layer as refreshHostVersionLayer,
 } from "../index.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
@@ -174,14 +172,6 @@ describe("C0 plugin host contracts", () => {
             }
           });
 
-        expectNotImplementedSync(
-          () => validateManifest({}, DEFAULT_REFRESH_HOST_VERSION),
-          "validateManifest",
-        );
-        yield* expectNotImplementedAsync(
-          () => bootPlugins(DEFAULT_REFRESH_HOST_VERSION),
-          "bootPlugins",
-        );
         yield* expectNotImplementedAsync(
           () => setPluginEnabled("fixture.valid", true, DEFAULT_REFRESH_HOST_VERSION),
           "setPluginEnabled",

@@ -1,13 +1,14 @@
 import {
   type HomeInitResult,
   type HomeResolution,
-  type PluginBootReport,
   type PluginInstallRecord,
   PluginNotImplementedError,
   type PluginSource,
   type RefreshPluginManifest,
 } from "@t3tools/contracts";
 import * as RefreshHome from "../refreshHome/home.mjs";
+export { bootPlugins } from "./host/PluginHost.ts";
+export { validateManifest } from "./host/manifest.ts";
 
 export interface PluginServerContext {
   readonly pluginId: string;
@@ -24,18 +25,6 @@ export type ValidateManifestResult =
 export interface RemovePluginResult {
   readonly removed: true;
   readonly dataDirPreserved: string;
-}
-
-export function validateManifest(
-  _pkgJson: unknown,
-  _hostVersion: string,
-  _opts?: { readonly acceptRisk?: boolean },
-): ValidateManifestResult {
-  throw new PluginNotImplementedError({ operation: "validateManifest" });
-}
-
-export function bootPlugins(_hostVersion: string): Promise<PluginBootReport> {
-  return Promise.reject(new PluginNotImplementedError({ operation: "bootPlugins" }));
 }
 
 export function setPluginEnabled(
