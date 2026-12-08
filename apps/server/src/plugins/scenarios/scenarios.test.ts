@@ -9,11 +9,14 @@ import {
   ensureInitializedHome,
   removePlugin,
   resolveRefreshHome,
-  setPluginEnabled,
   validateManifest,
   verifyUpstreamBaseline,
 } from "../index.ts";
-import { verifyHostUpgrade, verifyPluginIsolation, verifySafeMode } from "../host/host.testkit.ts";
+import {
+  verifyDisableAndEnable,
+  verifySafeModeRecovery,
+} from "../enablement/enablement.testkit.ts";
+import { verifyPluginIsolation, verifySafeMode } from "../host/host.testkit.ts";
 import { verifyLinkedInstall, verifyRejectedInstalls } from "../installer/installer.testkit.ts";
 
 describe("M1a scenarios index", () => {
@@ -27,19 +30,14 @@ describe("M1a scenarios index", () => {
     verifyRejectedInstalls,
   );
 
-  it("S3: disables an enabled plugin and re-enables it after compatibility check", async () => {
-    const disabled = await setPluginEnabled("fixture.valid", false, DEFAULT_REFRESH_HOST_VERSION);
-    expect(disabled.status).toBe("disabled");
-    const reenabled = await setPluginEnabled("fixture.valid", true, DEFAULT_REFRESH_HOST_VERSION);
-    expect(reenabled.status).toBe("enabled");
-  });
+  it("S3: disables and re-enables a plugin in the running host", verifyDisableAndEnable);
 
   it(
     "S4: isolates an activate-throwing plugin into safe_disabled while keeping host healthy",
     verifySafeMode,
   );
 
-  it("S5: marks ^0.1.0 plugin safe_disabled on host 0.2.0", verifyHostUpgrade);
+  it("S5: re-enables a safe-disabled plugin after it is repaired", verifySafeModeRecovery);
 
   it("S6: removes enabled, disabled, and safe_disabled plugins while preserving plugin dataDir", async () => {
     const removed = await removePlugin("fixture.valid");

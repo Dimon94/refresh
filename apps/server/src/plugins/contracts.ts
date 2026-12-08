@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as RefreshHome from "../refreshHome/home.mjs";
+import * as PluginEnablement from "./enablement/setPluginEnabled.ts";
 import { installPlugin, listInstalledPlugins } from "./installer/installer.ts";
 export { bootPlugins } from "./host/PluginHost.ts";
 export { validateManifest } from "./host/manifest.ts";
@@ -31,11 +32,15 @@ export interface RemovePluginResult {
 }
 
 export function setPluginEnabled(
-  _pluginId: string,
-  _enabled: boolean,
-  _hostVersion: string,
+  pluginId: string,
+  enabled: boolean,
+  hostVersion: string,
 ): Promise<PluginInstallRecord> {
-  return Promise.reject(new PluginNotImplementedError({ operation: "setPluginEnabled" }));
+  return Effect.runPromise(
+    PluginEnablement.setPluginEnabled(pluginId, enabled, hostVersion).pipe(
+      Effect.provide(NodeServices.layer),
+    ),
+  );
 }
 
 export function addPlugin(

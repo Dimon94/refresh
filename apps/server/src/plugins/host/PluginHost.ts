@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -14,19 +15,25 @@ import {
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
 import { resolveBaseDir } from "../../os-jank.ts";
 import type { PluginServerContext } from "../contracts.ts";
+import { watchEnablementRequests } from "../enablement/commands.ts";
 import * as HostVersion from "../hostVersion.ts";
-import { pluginDataDir, pluginPackageDir, pluginSqlitePath } from "../paths.ts";
+import { pluginDataDir, pluginPackageDir, pluginSqlitePath, pluginsRootDir } from "../paths.ts";
+import { watchPluginRegistry } from "../registry.ts";
 import { isPackageRelativePath, isPluginId, validateManifest } from "./manifest.ts";
 import { readRegistry, writeRegistry } from "./registryFile.ts";
 
@@ -55,7 +62,56 @@ type ActivePlugin = {
   readonly manifest: RefreshPluginManifest;
   readonly routes: ReadonlyMap<string, RouteHandler>;
   readonly client: ClientPackage | undefined;
+  readonly scope: Scope.Closeable;
 };
+
+type PluginSnapshot = {
+  readonly active: ReadonlyMap<string, ActivePlugin>;
+  readonly records: ReadonlyArray<PluginInstallRecord>;
+};
+
+const disabledReason = (record: PluginInstallRecord) =>
+  record.lastError ?? "Plugin was previously disabled in safe mode.";
+
+const describePlugins = ({
+  active,
+  records,
+}: PluginSnapshot): ReadonlyArray<ActivePluginDescriptor> =>
+  records.flatMap((record): ReadonlyArray<ActivePluginDescriptor> => {
+    const plugin = active.get(record.id);
+    if (plugin === undefined) {
+      return record.status === "safe_disabled"
+        ? [
+            {
+              pluginId: record.id,
+              title: record.packageName,
+              slots: [],
+              status: "safe_disabled",
+              lastError: disabledReason(record),
+            },
+          ]
+        : [];
+    }
+    const { manifest, client } = plugin;
+    return [
+      {
+        pluginId: record.id,
+        title: manifest.title,
+        slots: manifest.slots,
+        status: "enabled",
+        ...(manifest.icon === undefined ? {} : { icon: manifest.icon }),
+        ...(manifest.configSchema === undefined ? {} : { configSchema: manifest.configSchema }),
+        ...(client === undefined
+          ? {}
+          : {
+              clientUrl: pluginClientRoutePath(
+                record.id,
+                client.entry.split("/").map(encodeURIComponent).join("/"),
+              ),
+            }),
+      },
+    ];
+  });
 
 const emptyReport: PluginBootReport = { active: [], disabled: [], safeModeDisabled: [] };
 const decodePackageJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -65,6 +121,13 @@ export class PluginHost extends Context.Service<
   {
     readonly boot: Effect.Effect<PluginBootReport>;
     readonly list: Effect.Effect<ActivePluginsResponse>;
+    readonly setEnabled: (
+      pluginId: string,
+      enabled: boolean,
+    ) => Effect.Effect<
+      PluginInstallRecord,
+      PluginLoadError | PlatformError.PlatformError | Schema.SchemaError
+    >;
     readonly findRoute: (
       pluginId: string,
       subPath: string,
@@ -84,14 +147,16 @@ const errorMessage = (error: unknown) => {
   return typeof error === "string" ? error : "Plugin code failed.";
 };
 
-const make = Effect.fn("PluginHost.make")(function* (stateDir: string, hostVersion: string) {
+const make = Effect.fn("PluginHost.make")(function* (
+  stateDir: string,
+  hostVersion: string,
+  watch = false,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Scope.Scope;
-  const snapshot = yield* Ref.make<{
-    readonly active: ReadonlyMap<string, ActivePlugin>;
-    readonly plugins: ReadonlyArray<ActivePluginDescriptor>;
-  }>({ active: new Map(), plugins: [] });
+  const snapshot = yield* Ref.make<PluginSnapshot>({ active: new Map(), records: [] });
+  const changes = yield* Semaphore.make(1);
 
   const isWithin = (root: string, file: string) => {
     const relative = path.relative(root, file);
@@ -131,6 +196,7 @@ const make = Effect.fn("PluginHost.make")(function* (stateDir: string, hostVersi
     record: PluginInstallRecord,
     manifest: RefreshPluginManifest,
     packageRoot: string,
+    pluginScope: Scope.Closeable,
   ) {
     const serverPath =
       manifest.server === undefined
@@ -162,12 +228,17 @@ const make = Effect.fn("PluginHost.make")(function* (stateDir: string, hostVersi
       },
     });
     if (serverPath !== undefined) {
+      const entryRevision = NodeCrypto.createHash("sha256")
+        .update(yield* fs.readFile(serverPath))
+        .digest("hex");
+      const serverUrl = NodeURL.pathToFileURL(serverPath);
+      serverUrl.searchParams.set("refresh", entryRevision);
       yield* Effect.uninterruptibleMask((restore) =>
         restore(
           Effect.tryPromise({
             try: async () => {
               const module: { readonly activate?: (context: PluginServerContext) => unknown } =
-                await import(NodeURL.pathToFileURL(serverPath).href);
+                await import(serverUrl.href);
               if (!registering) return;
               if (typeof module.activate !== "function") {
                 throw new Error("Plugin server module must export activate(ctx).");
@@ -191,14 +262,14 @@ const make = Effect.fn("PluginHost.make")(function* (stateDir: string, hostVersi
             registering = false;
             // Failed activation never publishes its staged routes.
             const cleanup = disposeCallbacks(record.id, callbacks);
-            return exit._tag === "Success" ? Scope.addFinalizer(scope, cleanup) : cleanup;
+            return exit._tag === "Success" ? Scope.addFinalizer(pluginScope, cleanup) : cleanup;
           }),
         ),
       );
     }
 
     const client = entry === undefined ? undefined : { packageRoot, entry, serverPath };
-    return { record, manifest, routes, client } satisfies ActivePlugin;
+    return { record, manifest, routes, client, scope: pluginScope } satisfies ActivePlugin;
   });
 
   const load = Effect.fn("PluginHost.load")(function* (record: PluginInstallRecord) {
@@ -219,74 +290,67 @@ const make = Effect.fn("PluginHost.make")(function* (stateDir: string, hostVersi
         detail: "Plugin manifest id does not match its install record.",
       });
     }
-    return yield* activatePlugin(record, result.manifest, packageRoot);
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const pluginScope = yield* Scope.fork(scope);
+        return yield* restore(
+          activatePlugin(record, result.manifest, packageRoot, pluginScope),
+        ).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) ? Scope.close(pluginScope, exit) : Effect.void,
+          ),
+        );
+      }),
+    );
   });
 
-  const boot = yield* Effect.cached(
+  const reconcile = changes.withPermits(1)(
     Effect.gen(function* () {
       const registry = yield* readRegistry(stateDir);
-      const active = new Map<string, ActivePlugin>();
-      const disabled: PluginInstallRecord[] = [];
-      const safeModeDisabled: PluginSafeModeDisabledRecord[] = [];
-      const plugins: ActivePluginDescriptor[] = [];
-      const changed = new Map<string, PluginInstallRecord>();
-
-      for (const record of registry.plugins) {
-        if (record.status === "disabled") {
-          disabled.push(record);
-          continue;
-        }
-
-        if (record.status === "enabled") {
-          const loaded = yield* load(record).pipe(Effect.result);
-          if (loaded._tag === "Success") {
-            const plugin = loaded.success;
-            active.set(record.id, plugin);
-            plugins.push({
-              pluginId: record.id,
-              title: plugin.manifest.title,
-              slots: plugin.manifest.slots,
-              status: "enabled",
-              ...(plugin.manifest.icon === undefined ? {} : { icon: plugin.manifest.icon }),
-              ...(plugin.manifest.configSchema === undefined
-                ? {}
-                : { configSchema: plugin.manifest.configSchema }),
-              ...(plugin.client === undefined
-                ? {}
-                : {
-                    clientUrl: pluginClientRoutePath(
-                      record.id,
-                      plugin.client.entry.split("/").map(encodeURIComponent).join("/"),
-                    ),
-                  }),
-            });
-            continue;
-          }
-          const reason = loaded.failure.message;
-          changed.set(record.id, { ...record, status: "safe_disabled", lastError: reason });
-          yield* Effect.logWarning("Refresh plugin entered safe mode", {
-            pluginId: record.id,
-            reason,
-          });
-        }
-
-        const safeRecord = changed.get(record.id) ?? record;
-        const reason = safeRecord.lastError ?? "Plugin was previously disabled in safe mode.";
-        safeModeDisabled.push({ ...safeRecord, reason });
-        plugins.push({
-          pluginId: record.id,
-          title: record.packageName,
-          slots: [],
-          status: "safe_disabled",
-          lastError: reason,
+      const enabled = new Set(
+        registry.plugins.filter((record) => record.status === "enabled").map((record) => record.id),
+      );
+      const active = new Map((yield* Ref.get(snapshot)).active);
+      const removed: ActivePlugin[] = [];
+      for (const [id, plugin] of active) {
+        if (enabled.has(id)) continue;
+        active.delete(id);
+        removed.push(plugin);
+      }
+      if (removed.length > 0) {
+        yield* Ref.set(snapshot, { active: new Map(active), records: registry.plugins });
+        yield* Effect.forEach(removed, (plugin) => Scope.close(plugin.scope, Exit.void), {
+          discard: true,
         });
       }
 
-      if (changed.size > 0) {
-        yield* writeRegistry(
-          stateDir,
-          registry.plugins.map((record) => changed.get(record.id) ?? record),
-        ).pipe(
+      const records: PluginInstallRecord[] = [];
+      const safeModeDisabled: PluginSafeModeDisabledRecord[] = [];
+      let changed = false;
+      for (const record of registry.plugins) {
+        let next = record;
+        if (record.status === "enabled" && !active.has(record.id)) {
+          const loaded = yield* load(record).pipe(Effect.result);
+          if (loaded._tag === "Success") {
+            active.set(record.id, loaded.success);
+          } else {
+            const reason = loaded.failure.message;
+            next = { ...record, status: "safe_disabled", lastError: reason };
+            changed = true;
+            yield* Effect.logWarning("Refresh plugin entered safe mode", {
+              pluginId: record.id,
+              reason,
+            });
+          }
+        }
+        records.push(next);
+        if (next.status === "safe_disabled") {
+          safeModeDisabled.push({ ...next, reason: disabledReason(next) });
+        }
+      }
+
+      if (changed) {
+        yield* writeRegistry(stateDir, records).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Failed to persist Refresh plugin safe mode", {
               error: error.message,
@@ -294,20 +358,89 @@ const make = Effect.fn("PluginHost.make")(function* (stateDir: string, hostVersi
           ),
         );
       }
-      yield* Ref.set(snapshot, { active, plugins });
+      yield* Ref.set(snapshot, { active, records });
       return {
         active: Array.from(active.values(), (plugin) => plugin.record),
-        disabled,
+        disabled: records.filter((record) => record.status === "disabled"),
         safeModeDisabled,
       };
     }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
       Effect.catch((error) =>
         Effect.logWarning("Failed to read Refresh plugin registry", { error: error.message }).pipe(
           Effect.as(emptyReport),
         ),
       ),
+    ),
+  );
+
+  const setEnabled = Effect.fn("PluginHost.setEnabled")(
+    function* (pluginId: string, enabled: boolean) {
+      const registry = yield* readRegistry(stateDir);
+      const record = registry.plugins.find((entry) => entry.id === pluginId);
+      if (record === undefined) {
+        return yield* new PluginLoadError({ detail: `Plugin "${pluginId}" is not installed.` });
+      }
+      if (enabled === (record.status === "enabled")) return record;
+
+      const { lastError: _lastError, ...metadata } = record;
+      const next: PluginInstallRecord = { ...metadata, status: enabled ? "enabled" : "disabled" };
+      const records = registry.plugins.map((entry) => (entry.id === pluginId ? next : entry));
+      const active = new Map((yield* Ref.get(snapshot)).active);
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const loaded = enabled ? yield* restore(load(next)) : undefined;
+          yield* writeRegistry(stateDir, records).pipe(
+            Effect.onError(() => (loaded ? Scope.close(loaded.scope, Exit.void) : Effect.void)),
+          );
+          const previous = active.get(pluginId);
+          if (loaded) {
+            active.set(pluginId, loaded);
+          } else {
+            active.delete(pluginId);
+          }
+          yield* Ref.set(snapshot, { active, records });
+          if (previous) yield* Scope.close(previous.scope, Exit.void);
+          return next;
+        }),
+      );
+    },
+    (effect) =>
+      changes
+        .withPermits(1)(effect)
+        .pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        ),
+  );
+
+  const boot = yield* Effect.cached(
+    Effect.gen(function* () {
+      const report = yield* reconcile;
+      if (watch) {
+        yield* Effect.gen(function* () {
+          const pending = yield* Queue.sliding<void>(1);
+          yield* fs.makeDirectory(pluginsRootDir(stateDir), { mode: 0o700, recursive: true });
+          yield* watchPluginRegistry(stateDir, () => Queue.offerUnsafe(pending, undefined));
+          yield* watchEnablementRequests(stateDir, ({ pluginId, enabled }) =>
+            setEnabled(pluginId, enabled),
+          );
+          yield* Queue.offer(pending, undefined);
+          yield* Queue.take(pending).pipe(
+            Effect.andThen(reconcile),
+            Effect.forever,
+            Effect.forkIn(scope),
+          );
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Failed to start Refresh plugin watchers", { error: error.message }),
+          ),
+        );
+      }
+      return report;
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(Scope.Scope, scope),
     ),
   );
 
@@ -351,7 +484,10 @@ const make = Effect.fn("PluginHost.make")(function* (stateDir: string, hostVersi
 
   return PluginHost.of({
     boot,
-    list: Ref.get(snapshot).pipe(Effect.map(({ plugins }) => ({ hostVersion, plugins }))),
+    list: Ref.get(snapshot).pipe(
+      Effect.map((value) => ({ hostVersion, plugins: describePlugins(value) })),
+    ),
+    setEnabled,
     findRoute,
     resolveClientFile,
   });
@@ -362,9 +498,19 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const version = yield* HostVersion.RefreshHostVersion;
-    return yield* make(config.stateDir, version.version);
+    return yield* make(config.stateDir, version.version, true);
   }),
 );
+
+export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(function* (
+  stateDir: string,
+  hostVersion: string,
+  pluginId: string,
+  enabled: boolean,
+) {
+  const host = yield* make(stateDir, hostVersion);
+  return yield* host.setEnabled(pluginId, enabled);
+});
 
 export function bootPlugins(hostVersion: string): Promise<PluginBootReport> {
   return Effect.runPromise(

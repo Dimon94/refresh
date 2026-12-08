@@ -1,7 +1,10 @@
 import { PluginNotImplementedError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
 import { runPluginAdd } from "../plugins/cli/add.ts";
+import { disablePlugin } from "../plugins/cli/disable.ts";
+import { enablePlugin } from "../plugins/cli/enable.ts";
 import { runPluginList } from "../plugins/cli/list.ts";
 import { baseDirFlag } from "./config.ts";
 
@@ -40,9 +43,7 @@ const enableCommand = Command.make("enable", {
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription("Enable a disabled or safe-mode-disabled Refresh plugin."),
-  Command.withHandler(() =>
-    Effect.fail(new PluginNotImplementedError({ operation: "cli.plugin.enable" })),
-  ),
+  Command.withHandler(({ id, baseDir }) => enablePlugin(id, Option.getOrUndefined(baseDir))),
 );
 
 const disableCommand = Command.make("disable", {
@@ -50,9 +51,7 @@ const disableCommand = Command.make("disable", {
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription("Disable an enabled Refresh plugin."),
-  Command.withHandler(() =>
-    Effect.fail(new PluginNotImplementedError({ operation: "cli.plugin.disable" })),
-  ),
+  Command.withHandler(({ id, baseDir }) => disablePlugin(id, Option.getOrUndefined(baseDir))),
 );
 
 export const pluginCommand = Command.make("plugin").pipe(

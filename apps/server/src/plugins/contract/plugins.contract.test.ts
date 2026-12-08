@@ -43,7 +43,6 @@ import {
   RefreshHostVersion,
   removePlugin,
   resolveRefreshHostVersion,
-  setPluginEnabled,
   layer as refreshHostVersionLayer,
 } from "../index.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
@@ -170,10 +169,6 @@ describe("C0 plugin host contracts", () => {
             }
           });
 
-        yield* expectNotImplementedAsync(
-          () => setPluginEnabled("fixture.valid", true, DEFAULT_REFRESH_HOST_VERSION),
-          "setPluginEnabled",
-        );
         yield* expectNotImplementedAsync(() => removePlugin("fixture.valid"), "removePlugin");
         expectNotImplementedSync(
           () => satisfiesRefreshEngineRange("0.1.0", "^0.1.0"),
@@ -188,10 +183,6 @@ describe("C0 plugin host contracts", () => {
           plugins: [],
         }).pipe(Effect.flip);
         expect(isPluginNotImplementedError(writeErr)).toBe(true);
-        const watchErr = yield* PluginRegistry.watchPluginRegistry("/tmp/state", () => {}).pipe(
-          Effect.flip,
-        );
-        expect(isPluginNotImplementedError(watchErr)).toBe(true);
       }),
     );
 
@@ -252,8 +243,6 @@ describe("C0 plugin host contracts", () => {
 
         const invocations: ReadonlyArray<ReadonlyArray<string>> = [
           ["plugin", "remove", "fixture.valid"],
-          ["plugin", "enable", "fixture.valid"],
-          ["plugin", "disable", "fixture.valid"],
         ];
 
         for (const args of invocations) {
