@@ -34,7 +34,6 @@ import {
   addPlugin,
   bootPlugins,
   DEFAULT_REFRESH_HOST_VERSION,
-  ensureInitializedHome,
   listPlugins,
   pluginConfigPath,
   pluginDataDir,
@@ -46,7 +45,6 @@ import {
   REFRESH_HOST_VERSION_ENV,
   RefreshHostVersion,
   removePlugin,
-  resolveRefreshHome,
   resolveRefreshHostVersion,
   setPluginEnabled,
   validateManifest,
@@ -198,16 +196,6 @@ describe("C0 plugin host contracts", () => {
         );
         yield* expectNotImplementedAsync(() => removePlugin("fixture.valid"), "removePlugin");
         yield* expectNotImplementedAsync(() => listPlugins(), "listPlugins");
-        expectNotImplementedSync(() => resolveRefreshHome({}), "resolveRefreshHome");
-        yield* expectNotImplementedAsync(
-          () =>
-            ensureInitializedHome({
-              baseDir: "/tmp/refresh-test",
-              isExplicit: true,
-              legacySourceDir: "/tmp/t3-test",
-            }),
-          "ensureInitializedHome",
-        );
         expectNotImplementedSync(
           () => satisfiesRefreshEngineRange("0.1.0", "^0.1.0"),
           "satisfiesRefreshEngineRange",

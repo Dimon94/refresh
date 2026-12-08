@@ -1,3 +1,8 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   addPlugin,
@@ -77,11 +82,43 @@ describe("M1a scenarios index (S1-S9)", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("S8: resolves Refresh home precedence and copies ~/.t3 only on default first launch", async () => {
-    const resolution = resolveRefreshHome({ HOME: "/tmp/refresh-s8-home" });
-    const result = await ensureInitializedHome(resolution);
-    expect(["migrated", "fresh", "existing"]).toContain(result.state);
-  });
+  effectIt.effect(
+    "S8: resolves Refresh home precedence and copies ~/.t3 only on default first launch",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { join } = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "refresh-s8-" });
+        const env = { HOME: home };
+        const legacy = join(home, ".t3");
+        const bytes = [0, 0xc3, 0xa9, 0xff];
+        yield* fs.makeDirectory(legacy);
+        yield* fs.writeFile(join(legacy, "state"), new Uint8Array(bytes));
+
+        const explicit = join(home, "refresh-dev");
+        const dev = resolveRefreshHome({ ...env, REFRESH_HOME: explicit });
+        expect(yield* Effect.promise(() => ensureInitializedHome(dev))).toEqual({
+          state: "fresh",
+          baseDir: explicit,
+        });
+        expect(yield* fs.readDirectory(explicit)).toEqual([]);
+        expect((yield* fs.readDirectory(home)).sort()).toEqual([".t3", "refresh-dev"]);
+
+        const target = join(home, ".refresh");
+        const defaultHome = resolveRefreshHome(env);
+        expect(yield* Effect.promise(() => ensureInitializedHome(defaultHome))).toEqual({
+          state: "migrated",
+          baseDir: target,
+          copiedFrom: legacy,
+        });
+        expect(Array.from(yield* fs.readFile(join(target, "state")))).toEqual(bytes);
+        expect(yield* Effect.promise(() => ensureInitializedHome(defaultHome))).toEqual({
+          state: "existing",
+          baseDir: target,
+        });
+        expect(Array.from(yield* fs.readFile(join(legacy, "state")))).toEqual(bytes);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it("S9: verifies Refresh branding and fails upstream baseline check on unregistered paths", () => {
     const result = verifyUpstreamBaseline(

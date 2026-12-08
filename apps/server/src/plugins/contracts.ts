@@ -7,6 +7,7 @@ import {
   type PluginSource,
   type RefreshPluginManifest,
 } from "@t3tools/contracts";
+import * as RefreshHome from "../refreshHome/home.mjs";
 
 export interface PluginServerContext {
   readonly pluginId: string;
@@ -61,14 +62,14 @@ export function listPlugins(): Promise<ReadonlyArray<PluginInstallRecord>> {
 }
 
 export function resolveRefreshHome(
-  _env: Record<string, string | undefined>,
-  _cliBaseDir?: string,
+  env: Record<string, string | undefined>,
+  cliBaseDir?: string,
 ): HomeResolution {
-  throw new PluginNotImplementedError({ operation: "resolveRefreshHome" });
+  return RefreshHome.resolveRefreshHome(env, cliBaseDir);
 }
 
-export function ensureInitializedHome(_resolution: HomeResolution): Promise<HomeInitResult> {
-  return Promise.reject(new PluginNotImplementedError({ operation: "ensureInitializedHome" }));
+export function ensureInitializedHome(resolution: HomeResolution): Promise<HomeInitResult> {
+  return RefreshHome.ensureInitializedHome(resolution);
 }
 
 export {
