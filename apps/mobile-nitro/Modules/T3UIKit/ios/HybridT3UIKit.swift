@@ -1451,7 +1451,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
       return search(controller.presentedViewController)
     }
     for scene in UIApplication.shared.connectedScenes {
-      for window in (scene as? UIWindowScene)?.windows ?? [] {
+      guard let scene = scene as? UIWindowScene else { continue }
+      // A runtime reload mounts a new window while the old runtime's is still in the scene, tabs
+      // and all. The scene delegate holds the mounted one.
+      let mounted = (scene.delegate as? UIWindowSceneDelegate)?.window ?? nil
+      for window in mounted.map({ [$0] }) ?? scene.windows {
         if let found = search(window.rootViewController) { return found }
       }
     }
