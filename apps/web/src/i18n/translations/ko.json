@@ -8517,7 +8517,7 @@
   "8db0ae9a0f000224": "The server disabled this plugin during startup so Refresh could keep running.",
   "46a33831069da172": "Plugin stopped rendering",
   "ed94b223bff0eb75": "기술 세부 정보",
-  "a9225d6384db6835": "Client load rejected",
+  "e001e2a12dbf2b99": "Refresh에서 이 플러그인을 불러오지 못했습니다.",
   "c8e5d8e9e51be6fb": "새로 고침",
   "582e155f909e9bc4": "Loading plugins…",
   "38323dafff7d21f9": "No plugins installed.",

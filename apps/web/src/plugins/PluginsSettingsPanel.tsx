@@ -221,6 +221,22 @@ function PluginStatusBadge({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   );
 }
 
+function PluginErrorDetails({ error }: { readonly error: string }) {
+  return (
+    <Collapsible>
+      <CollapsibleTrigger className="mt-2 inline-flex items-center gap-1 text-2xs font-medium opacity-85 transition-opacity hover:opacity-100 data-panel-open:[&_svg]:rotate-90">
+        <ChevronRightIcon className="size-3 shrink-0 transition-transform" />
+        <T>Technical details</T>
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-current/10 px-2.5 py-2 font-mono text-2xs opacity-90">
+          {error}
+        </pre>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
 function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -281,9 +297,9 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
             <p className="mt-1 text-warning-foreground/90">
               <T>The server disabled this plugin during startup so Refresh could keep running.</T>
             </p>
-            <p className="mt-1.5 font-mono text-2xs opacity-90">
-              {plugin.lastError ?? gt`Plugin was disabled in safe mode.`}
-            </p>
+            {plugin.lastError !== undefined ? (
+              <PluginErrorDetails error={plugin.lastError} />
+            ) : null}
           </div>
         ) : null}
 
@@ -302,23 +318,7 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
                 stays usable.
               </T>
             </p>
-            <Collapsible defaultOpen={false}>
-              <CollapsibleTrigger
-                data-plugin-render-error-toggle={plugin.pluginId}
-                className="mt-2 inline-flex items-center gap-1 text-2xs font-medium text-destructive-foreground/85 transition-colors hover:text-destructive-foreground data-panel-open:[&_svg]:rotate-90"
-              >
-                <ChevronRightIcon className="size-3 shrink-0 transition-transform" />
-                <T>Technical details</T>
-              </CollapsibleTrigger>
-              <CollapsiblePanel>
-                <pre
-                  data-plugin-render-error-details={plugin.pluginId}
-                  className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-2 font-mono text-2xs opacity-90"
-                >
-                  {plugin.renderError}
-                </pre>
-              </CollapsiblePanel>
-            </Collapsible>
+            <PluginErrorDetails error={plugin.renderError} />
           </div>
         ) : null}
 
@@ -329,9 +329,9 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
             className="mt-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
           >
             <p className="font-medium">
-              <T>Client load rejected</T>
+              <T>Refresh could not load this plugin.</T>
             </p>
-            <p className="mt-1 font-mono text-2xs opacity-90">{plugin.loadError}</p>
+            <PluginErrorDetails error={plugin.loadError} />
           </div>
         ) : null}
 

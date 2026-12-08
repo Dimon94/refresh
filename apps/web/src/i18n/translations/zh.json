@@ -8319,7 +8319,7 @@
   "8db0ae9a0f000224": "服务端在启动时禁用了此插件，以保证 Refresh 正常运行。",
   "46a33831069da172": "插件已停止渲染",
   "ed94b223bff0eb75": "技术详情",
-  "a9225d6384db6835": "Client load rejected",
+  "e001e2a12dbf2b99": "Refresh 无法加载此插件。",
   "c8e5d8e9e51be6fb": "重新加载",
   "582e155f909e9bc4": "Loading plugins…",
   "38323dafff7d21f9": "No plugins installed.",

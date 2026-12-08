@@ -117,7 +117,7 @@ describe("C0 plugin host contracts", () => {
       slots: ["sidebar", "main", "config"],
       status: "enabled",
     });
-    expect(descriptor.clientUrl).toBe("/plugins/fixture.valid/client/index.js");
+    expect(descriptor.clientUrl).toBe("/api/plugins/fixture.valid/client/index.js");
 
     expect(
       decodeConfigRead({
@@ -207,10 +207,12 @@ describe("C0 plugin host contracts", () => {
         );
 
         expect(PLUGIN_API_ROUTE_PREFIX).toBe("/api/plugins");
-        expect(PLUGIN_CLIENT_ROUTE_PREFIX).toBe("/plugins");
+        expect(PLUGIN_CLIENT_ROUTE_PREFIX).toBe("/api/plugins");
         expect(PLUGIN_ACTIVE_LIST_ENDPOINT).toBe("/api/plugins");
         expect(pluginApiRoutePath("demo", "/ping")).toBe("/api/plugins/demo/ping");
-        expect(pluginClientRoutePath("demo", "/index.js")).toBe("/plugins/demo/client/index.js");
+        expect(pluginClientRoutePath("demo", "/index.js")).toBe(
+          "/api/plugins/demo/client/index.js",
+        );
         expect(pluginConfigEndpointPath("demo")).toBe("/api/plugins/demo/config");
       }),
     );

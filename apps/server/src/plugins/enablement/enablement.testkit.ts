@@ -216,7 +216,7 @@ export const verifyDisableAndEnable = () =>
     expect(await fixture.getRecord()).toMatchObject({ id, status: "disabled" });
     expect(await NodeFSP.readFile(fixture.disposed, "utf8")).toBe("1\n");
     expect((await get(route)).status).toBe(404);
-    expect((await get("/plugins/fixture.valid/client/client.mjs")).status).toBe(404);
+    expect((await get("/api/plugins/fixture.valid/client/client.mjs")).status).toBe(404);
 
     await fixture.changeEngine("^9.0.0");
     await expect(fixture.toggle("enable")).rejects.toThrow("plugin requires ^9.0.0");
@@ -227,7 +227,7 @@ export const verifyDisableAndEnable = () =>
     expect((await fixture.toggle("enable")).stdout).toContain("fixture.valid: enabled");
     expect(await fixture.getRecord()).toMatchObject({ id, status: "enabled" });
     expect(await (await get(route)).json()).toEqual({ pid, activation: 2 });
-    expect((await get("/plugins/fixture.valid/client/client.mjs")).status).toBe(200);
+    expect((await get("/api/plugins/fixture.valid/client/client.mjs")).status).toBe(200);
     await fixture.toggle("enable");
     expect(await (await get(route)).json()).toEqual({ pid, activation: 2 });
     expect(await NodeFSP.readFile(fixture.disposed, "utf8")).toBe("1\n");

@@ -120,7 +120,7 @@ describe("Refresh web plugin host", () => {
             pluginId: "fixture.valid",
             title: "Valid Fixture Plugin",
             icon: "puzzle",
-            clientUrl: "/plugins/fixture.valid/client/client.mjs",
+            clientUrl: "/api/plugins/fixture.valid/client/client.mjs",
             slots: ["sidebar", "main", "config"],
             status: "enabled",
           },
@@ -169,8 +169,9 @@ describe("Refresh web plugin host", () => {
     expect(mountCount).toBe(1);
   });
 
-  it("displays plugin config schema, custom config slot, and safe_disabled reason in Settings", async () => {
+  it("displays plugin configuration and keeps startup and load diagnostics collapsed in Settings", async () => {
     using _scope = pluginTestScope();
+    vi.spyOn(console, "error").mockImplementation(() => {});
     setPluginHostOverridesForTests({
       fetchPlugins: async () => ({
         hostVersion: "0.1.15",
@@ -178,7 +179,7 @@ describe("Refresh web plugin host", () => {
           {
             pluginId: "fixture.valid",
             title: "Valid Fixture Plugin",
-            clientUrl: "/plugins/fixture.valid/client/client.mjs",
+            clientUrl: "/api/plugins/fixture.valid/client/client.mjs",
             slots: ["sidebar", "main", "config"],
             status: "enabled",
             configSchema: {
@@ -213,15 +214,26 @@ describe("Refresh web plugin host", () => {
             status: "safe_disabled",
             lastError: "Plugin activation threw: Boom on startup",
           },
+          {
+            pluginId: "fixture.load-error",
+            title: "Broken Client Plugin",
+            clientUrl: "/api/plugins/fixture.load-error/client/client.mjs",
+            slots: ["main"],
+            status: "enabled",
+          },
         ],
       }),
-      importModule: async () => ({
-        slots: {
-          sidebar: () => null,
-          main: () => null,
-          config: () => <div data-testid="custom-config-slot">Custom config panel</div>,
-        },
-      }),
+      importModule: async (clientUrl) => {
+        if (clientUrl.includes("fixture.load-error"))
+          throw new Error("Client bundle import failed");
+        return {
+          slots: {
+            sidebar: () => null,
+            main: () => null,
+            config: () => <div data-testid="custom-config-slot">Custom config panel</div>,
+          },
+        };
+      },
     });
 
     await using screen = await render(<PluginsSettingsPanel />, { router: "/settings/plugins" });
@@ -239,9 +251,20 @@ describe("Refresh web plugin host", () => {
 
     await expect.element(screen.getByText("Broken Startup Plugin")).toBeVisible();
     await expect.element(screen.getByText("Safe disabled")).toBeVisible();
-    await expect
-      .element(screen.getByText("Plugin activation threw: Boom on startup"))
-      .toBeVisible();
+    await expect.element(screen.getByText("Load error")).toBeVisible();
+
+    for (const [summary, diagnostic] of [
+      ["Disabled in safe mode", "Plugin activation threw: Boom on startup"],
+      ["Refresh could not load this plugin.", "Client bundle import failed"],
+    ] as const) {
+      const alert = screen.getByRole("alert").filter({ hasText: summary });
+      const details = alert.getByRole("button", { name: "Technical details" });
+      await expect.element(alert.getByText(summary)).toBeVisible();
+      await expect.element(details).toHaveAttribute("aria-expanded", "false");
+      await expect.element(alert.getByText(diagnostic)).not.toBeInTheDocument();
+      await details.click();
+      await expect.element(alert.getByText(diagnostic)).toBeVisible();
+    }
   });
 
   it("rejects unknown toolbar slot plugins without loading them and records an error", async () => {
@@ -265,14 +288,14 @@ describe("Refresh web plugin host", () => {
           {
             pluginId: "fixture.unknown-slot",
             title: "Unknown Slot Fixture Plugin",
-            clientUrl: "/plugins/fixture.unknown-slot/client/client.mjs",
+            clientUrl: "/api/plugins/fixture.unknown-slot/client/client.mjs",
             slots: ["toolbar"],
             status: "enabled",
           },
           {
             pluginId: "fixture.sneaky",
             title: "Sneaky Toolbar Plugin",
-            clientUrl: "/plugins/fixture.sneaky/client/client.mjs",
+            clientUrl: "/api/plugins/fixture.sneaky/client/client.mjs",
             slots: ["sidebar", "main"],
             status: "enabled",
           },
@@ -287,15 +310,19 @@ describe("Refresh web plugin host", () => {
     await expect.element(screen.getByText("Unknown Slot Fixture Plugin")).toBeVisible();
     await expect.element(screen.getByText("Sneaky Toolbar Plugin")).toBeVisible();
 
-    const manifestError = screen.container.querySelector(
-      '[data-plugin-load-error="fixture.unknown-slot"]',
+    const loadErrors = screen.getByRole("alert").filter({
+      hasText: "Refresh could not load this plugin.",
+    });
+    await expect.element(loadErrors.nth(1)).toBeVisible();
+    expect(loadErrors.length).toBe(2);
+    for (const alert of loadErrors.all()) {
+      await alert.getByRole("button", { name: "Technical details" }).click();
+      await expect.element(alert.getByText(/Unknown plugin slot.*toolbar/)).toBeVisible();
+    }
+
+    expect(importSpy).not.toHaveBeenCalledWith(
+      "/api/plugins/fixture.unknown-slot/client/client.mjs",
     );
-    expect(manifestError?.textContent).toContain("toolbar");
-
-    const moduleError = screen.container.querySelector('[data-plugin-load-error="fixture.sneaky"]');
-    expect(moduleError?.textContent).toContain("toolbar");
-
-    expect(importSpy).not.toHaveBeenCalledWith("/plugins/fixture.unknown-slot/client/client.mjs");
     expect(
       screen.container.querySelector('[data-plugin-sidebar-entry="fixture.unknown-slot"]'),
     ).toBeNull();
@@ -334,7 +361,7 @@ describe("Refresh web plugin host", () => {
           {
             pluginId: "fixture.render-throw",
             title: "Render Throw Fixture Plugin",
-            clientUrl: "/plugins/fixture.render-throw/client/client.mjs",
+            clientUrl: "/api/plugins/fixture.render-throw/client/client.mjs",
             slots: ["sidebar", "main"],
             status: "enabled",
           },
@@ -391,14 +418,14 @@ describe("Refresh web plugin host", () => {
           {
             pluginId: "fixture.render-throw",
             title: "Render Throw Fixture Plugin",
-            clientUrl: "/plugins/fixture.render-throw/client/client.mjs",
+            clientUrl: "/api/plugins/fixture.render-throw/client/client.mjs",
             slots: ["sidebar", "main"],
             status: "enabled",
           },
           {
             pluginId: "fixture.healthy",
             title: "Healthy Companion Plugin",
-            clientUrl: "/plugins/fixture.healthy/client/client.mjs",
+            clientUrl: "/api/plugins/fixture.healthy/client/client.mjs",
             slots: ["sidebar", "main"],
             status: "enabled",
           },
@@ -467,8 +494,6 @@ describe("Refresh web plugin host", () => {
       .element(screen.getByTestId("healthy-counter"))
       .toHaveTextContent("Healthy clicks: 1");
 
-    // Settings page shows plain-language reason with technical details collapsed by default,
-    // and shows the server reason for safe_disabled plugins (S4)
     await act(async () => {
       await router.navigate({ to: "/settings/plugins" });
     });
@@ -482,23 +507,11 @@ describe("Refresh web plugin host", () => {
       )
       .toBeVisible();
 
-    const detailsToggle = screen.container.querySelector<HTMLButtonElement>(
-      '[data-plugin-render-error-toggle="fixture.render-throw"]',
-    );
-    expect(detailsToggle).not.toBeNull();
-    expect(detailsToggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(
-      screen.container.querySelector('[data-plugin-render-error-details="fixture.render-throw"]'),
-    ).toBeNull();
-
-    await screen.getByRole("button", { name: "Technical details" }).click();
-    expect(detailsToggle?.getAttribute("aria-expanded")).toBe("true");
-    await expect.element(screen.getByText("Repeated crash signal")).toBeVisible();
-
-    // S4: safe_disabled plugin displays server-provided reason in Settings
-    await expect.element(screen.getByText("Safe Disabled Server Plugin")).toBeVisible();
-    await expect
-      .element(screen.getByText("Server boot failed: missing capability manifest"))
-      .toBeVisible();
+    const renderError = screen.getByRole("alert").filter({ hasText: "Plugin stopped rendering" });
+    const details = renderError.getByRole("button", { name: "Technical details" });
+    await expect.element(details).toHaveAttribute("aria-expanded", "false");
+    await expect.element(renderError.getByText("Repeated crash signal")).not.toBeInTheDocument();
+    await details.click();
+    await expect.element(renderError.getByText("Repeated crash signal")).toBeVisible();
   });
 });

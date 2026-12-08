@@ -62,6 +62,8 @@ const dispatchPlugin = Effect.gen(function* () {
 });
 
 const serveClientFile = Effect.gen(function* () {
+  const { method } = yield* HttpServerRequest.HttpServerRequest;
+  if (method !== "GET" && method !== "HEAD") return notFound;
   const { pluginId, "*": assetPath } = yield* HttpRouter.params;
   if (pluginId === undefined || assetPath === undefined) return notFound;
   const host = yield* PluginHost.PluginHost;
@@ -75,7 +77,7 @@ const serveClientFile = Effect.gen(function* () {
 
 export const layer = Layer.mergeAll(
   HttpRouter.add("GET", PLUGIN_ACTIVE_LIST_ENDPOINT, listPlugins),
+  HttpRouter.add("*", `${PLUGIN_CLIENT_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatchPlugin),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/*`, dispatchPlugin),
-  HttpRouter.add("GET", `${PLUGIN_CLIENT_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
 );

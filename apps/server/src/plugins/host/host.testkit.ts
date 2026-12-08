@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { expect } from "vite-plus/test";
 
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
@@ -53,6 +53,7 @@ async function withHost(
   check: (host: {
     readonly stateDir: string;
     readonly get: (path: string, authenticated?: boolean) => Promise<Response>;
+    readonly post: (path: string) => Promise<Response>;
   }) => Promise<void>,
 ) {
   const home = await NodeFSP.realpath(
@@ -85,6 +86,8 @@ async function withHost(
               "export function activate(ctx) {",
               `export function activate(ctx) {
             ctx.registerHttpRoute("/context", () => Response.json(Object.keys(ctx).sort()));
+            ctx.registerHttpRoute("/client/client.mjs", () => Response.json({ pluginRoute: true }));
+            ctx.registerHttpRoute("/client/missing.mjs", () => Response.json({ pluginRoute: true }));
           `,
             ),
           );
@@ -166,21 +169,25 @@ async function withHost(
           throw new Error(`Plugin test server exited with code ${code}.\n${stderr}`);
         }),
       ]);
-      await check({
-        stateDir,
-        get: (path, authenticated = true) =>
-          Effect.runPromise(
-            HttpClient.get(new URL(path, origin), {
+      const request = (method: "GET" | "POST", path: string, authenticated = true) =>
+        Effect.runPromise(
+          HttpClient.execute(
+            HttpClientRequest.make(method)(new URL(path, origin), {
               headers: {
                 [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
                 ...(authenticated ? { authorization: `Bearer ${testToken}` } : {}),
               },
-            }).pipe(
-              Effect.map((response) => Option.getOrThrow(HttpClientResponse.toWeb(response))),
-              Effect.timeout("5 seconds"),
-              Effect.provide(FetchHttpClient.layer),
-            ),
+            }),
+          ).pipe(
+            Effect.map((response) => Option.getOrThrow(HttpClientResponse.toWeb(response))),
+            Effect.timeout("5 seconds"),
+            Effect.provide(FetchHttpClient.layer),
           ),
+        );
+      await check({
+        stateDir,
+        get: (path, authenticated) => request("GET", path, authenticated),
+        post: (path) => request("POST", path),
       });
     } finally {
       output.close();
@@ -193,7 +200,7 @@ async function withHost(
 }
 
 export const verifyPluginIsolation = () =>
-  withHost("0.1.0", [{ ...valid, inspectContext: true }], async ({ get, stateDir }) => {
+  withHost("0.1.0", [{ ...valid, inspectContext: true }], async ({ get, post, stateDir }) => {
     expect((await get("/api/plugins/fixture.valid/ping", false)).status).toBe(401);
     expect((await get("/api/plugins", false)).status).toBe(401);
     const ping = await get("/api/plugins/fixture.valid/ping");
@@ -214,7 +221,7 @@ export const verifyPluginIsolation = () =>
     ]);
     const listing = await get("/api/plugins");
     expect(listing.status).toBe(200);
-    const clientUrl = "/plugins/fixture.valid/client/client.mjs";
+    const clientUrl = "/api/plugins/fixture.valid/client/client.mjs";
     expect(await listing.json()).toMatchObject({
       hostVersion: "0.1.0",
       plugins: [
@@ -227,7 +234,9 @@ export const verifyPluginIsolation = () =>
     expect(await client.text()).toBe(
       await NodeFSP.readFile(NodePath.join(valid.directory, "client.mjs"), "utf8"),
     );
-    expect((await get("/plugins/fixture.valid/client/server.mjs", false)).status).toBe(404);
+    expect((await get("/api/plugins/fixture.valid/client/server.mjs", false)).status).toBe(404);
+    expect((await get("/api/plugins/fixture.valid/client/missing.mjs")).status).toBe(404);
+    expect((await post(clientUrl)).status).toBe(404);
   });
 
 export const verifySafeMode = () =>

@@ -10054,7 +10054,7 @@
   "8db0ae9a0f000224": "The server disabled this plugin during startup so Refresh could keep running.",
   "46a33831069da172": "Plugin stopped rendering",
   "ed94b223bff0eb75": "Szczegóły techniczne",
-  "a9225d6384db6835": "Client load rejected",
+  "e001e2a12dbf2b99": "Refresh nie mógł załadować tej wtyczki.",
   "c8e5d8e9e51be6fb": "Przeładuj",
   "582e155f909e9bc4": "Loading plugins…",
   "38323dafff7d21f9": "No plugins installed.",
