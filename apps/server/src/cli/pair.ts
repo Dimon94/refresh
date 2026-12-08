@@ -18,6 +18,7 @@ import {
   readTailscaleServeRootHolder,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -271,13 +272,14 @@ interface DiscoveredPairTarget {
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
 ) {
-  const home = yield* resolveBaseDir(explicitBaseDir);
   const hasExplicitBaseDir = explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0;
-  // Bare pairing in a linked worktree must avoid opening the daily app's database.
-  const worktreeHome = home.isExplicit
-    ? undefined
-    : yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
-  const baseDir = worktreeHome ?? home.baseDir;
+  const refreshHome = yield* Config.option(Config.String("REFRESH_HOME"));
+  // An inherited T3CODE_HOME must not point a linked worktree at the live database.
+  const worktreeHome =
+    hasExplicitBaseDir || Option.exists(refreshHome, (value) => value.trim().length > 0)
+      ? undefined
+      : yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
+  const baseDir = worktreeHome ?? (yield* resolveBaseDir(explicitBaseDir)).baseDir;
 
   const checkedStatePaths: Array<string> = [];
   for (const variant of ["userdata", "dev"] as const) {

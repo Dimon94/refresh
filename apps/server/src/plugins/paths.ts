@@ -2,12 +2,12 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodePath from "node:path";
 
-export const PLUGINS_DIR_NAME = "plugins";
+const PLUGINS_DIR_NAME = "plugins";
 export const PLUGIN_REGISTRY_FILE_NAME = "registry.json";
-export const PLUGIN_INSTALLED_DIR_NAME = "installed";
-export const PLUGINS_DATA_DIR_NAME = "plugins-data";
-export const PLUGIN_SQLITE_FILE_NAME = "plugin.sqlite";
-export const PLUGIN_CONFIG_FILE_NAME = "config.json";
+const PLUGIN_INSTALLED_DIR_NAME = "installed";
+const PLUGINS_DATA_DIR_NAME = "plugins-data";
+const PLUGIN_SQLITE_FILE_NAME = "plugin.sqlite";
+const PLUGIN_CONFIG_FILE_NAME = "config.json";
 
 export function pluginsRootDir(stateDir: string): string {
   return NodePath.join(stateDir, PLUGINS_DIR_NAME);

@@ -217,8 +217,6 @@ export const UpstreamBaselineFile = Schema.Struct({
 export type UpstreamBaselineFile = typeof UpstreamBaselineFile.Type;
 
 export const PLUGIN_API_ROUTE_PREFIX = "/api/plugins" as const;
-export const PLUGIN_CLIENT_ROUTE_PREFIX = PLUGIN_API_ROUTE_PREFIX;
-export const PLUGIN_ACTIVE_LIST_ENDPOINT = PLUGIN_API_ROUTE_PREFIX;
 
 export function pluginApiRoutePath(pluginId: string, subPath = ""): string {
   const normalizedSubPath = subPath.replace(/^\/+/, "");
@@ -230,8 +228,8 @@ export function pluginApiRoutePath(pluginId: string, subPath = ""): string {
 export function pluginClientRoutePath(pluginId: string, assetPath = ""): string {
   const normalizedAssetPath = assetPath.replace(/^\/+/, "");
   return normalizedAssetPath.length > 0
-    ? `${PLUGIN_CLIENT_ROUTE_PREFIX}/${pluginId}/client/${normalizedAssetPath}`
-    : `${PLUGIN_CLIENT_ROUTE_PREFIX}/${pluginId}/client`;
+    ? `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/client/${normalizedAssetPath}`
+    : `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/client`;
 }
 
 export function pluginConfigEndpointPath(pluginId: string): string {

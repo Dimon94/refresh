@@ -8,10 +8,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as RefreshHome from "../refreshHome/home.mjs";
-import * as PluginEnablement from "./enablement/setPluginEnabled.ts";
 import { installPlugin, listInstalledPlugins } from "./installer/installer.ts";
 import { removeInstalledPlugin } from "./installer/remove.ts";
-export { bootPlugins } from "./host/PluginHost.ts";
 export { validateManifest } from "./host/manifest.ts";
 
 export interface PluginServerContext {
@@ -29,18 +27,6 @@ export type ValidateManifestResult =
 export interface RemovePluginResult {
   readonly removed: true;
   readonly dataDirPreserved: string;
-}
-
-export function setPluginEnabled(
-  pluginId: string,
-  enabled: boolean,
-  hostVersion: string,
-): Promise<PluginInstallRecord> {
-  return Effect.runPromise(
-    PluginEnablement.setPluginEnabled(pluginId, enabled, hostVersion).pipe(
-      Effect.provide(NodeServices.layer),
-    ),
-  );
 }
 
 export function addPlugin(

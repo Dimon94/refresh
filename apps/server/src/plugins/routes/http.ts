@@ -1,9 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
-  PLUGIN_ACTIVE_LIST_ENDPOINT,
   PLUGIN_API_ROUTE_PREFIX,
-  PLUGIN_CLIENT_ROUTE_PREFIX,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -76,8 +74,8 @@ const serveClientFile = Effect.gen(function* () {
 });
 
 export const layer = Layer.mergeAll(
-  HttpRouter.add("GET", PLUGIN_ACTIVE_LIST_ENDPOINT, listPlugins),
-  HttpRouter.add("*", `${PLUGIN_CLIENT_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
+  HttpRouter.add("GET", PLUGIN_API_ROUTE_PREFIX, listPlugins),
+  HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatchPlugin),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/*`, dispatchPlugin),
 );

@@ -5,9 +5,7 @@ import {
   ActivePluginDescriptor,
   isPluginNotImplementedError,
   PatchRegistryEntry,
-  PLUGIN_ACTIVE_LIST_ENDPOINT,
   PLUGIN_API_ROUTE_PREFIX,
-  PLUGIN_CLIENT_ROUTE_PREFIX,
   pluginApiRoutePath,
   PluginBootReport,
   pluginClientRoutePath,
@@ -36,7 +34,6 @@ import {
   pluginDataDir,
   pluginInstallDir,
   pluginPackageDir,
-  PluginRegistry,
   pluginRegistryPath,
   pluginSqlitePath,
   REFRESH_HOST_VERSION_ENV,
@@ -139,37 +136,18 @@ describe("C0 plugin host contracts", () => {
     ).toBe(1);
   });
 
+  it("returns PluginNotImplementedError from the frozen shared semver stub", () => {
+    try {
+      satisfiesRefreshEngineRange("0.1.0", "^0.1.0");
+      expect.unreachable("Expected satisfiesRefreshEngineRange to throw PluginNotImplementedError");
+    } catch (error) {
+      expect(isPluginNotImplementedError(error) ? error.operation : undefined).toBe(
+        "satisfiesRefreshEngineRange",
+      );
+    }
+  });
+
   it.layer(cliTestLayer)((it) => {
-    it.effect("returns PluginNotImplementedError from every frozen signature stub", () =>
-      Effect.gen(function* () {
-        const expectNotImplementedSync = (fn: () => unknown, operation: string) => {
-          try {
-            fn();
-            expect.unreachable(`Expected ${operation} to throw PluginNotImplementedError`);
-          } catch (error) {
-            expect(isPluginNotImplementedError(error)).toBe(true);
-            if (isPluginNotImplementedError(error)) {
-              expect(error.operation).toBe(operation);
-            }
-          }
-        };
-
-        expectNotImplementedSync(
-          () => satisfiesRefreshEngineRange("0.1.0", "^0.1.0"),
-          "satisfiesRefreshEngineRange",
-        );
-
-        const readErr = yield* PluginRegistry.readPluginRegistry("/tmp/state").pipe(Effect.flip);
-        expect(isPluginNotImplementedError(readErr)).toBe(true);
-        const writeErr = yield* PluginRegistry.writePluginRegistry("/tmp/state", {
-          schemaVersion: 1,
-          updatedAt: "2026-12-08T00:00:00Z",
-          plugins: [],
-        }).pipe(Effect.flip);
-        expect(isPluginNotImplementedError(writeErr)).toBe(true);
-      }),
-    );
-
     it.effect("freezes hostVersion single source, state paths, and route constants", () =>
       Effect.gen(function* () {
         expect(DEFAULT_REFRESH_HOST_VERSION).toBe("0.1.0");
@@ -207,8 +185,6 @@ describe("C0 plugin host contracts", () => {
         );
 
         expect(PLUGIN_API_ROUTE_PREFIX).toBe("/api/plugins");
-        expect(PLUGIN_CLIENT_ROUTE_PREFIX).toBe("/api/plugins");
-        expect(PLUGIN_ACTIVE_LIST_ENDPOINT).toBe("/api/plugins");
         expect(pluginApiRoutePath("demo", "/ping")).toBe("/api/plugins/demo/ping");
         expect(pluginClientRoutePath("demo", "/index.js")).toBe(
           "/api/plugins/demo/client/index.js",

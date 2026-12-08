@@ -1,13 +1,7 @@
-import {
-  type PluginInstallRecord,
-  PluginNotImplementedError,
-  type PluginRegistryDocument,
-} from "@t3tools/contracts";
-import * as Context from "effect/Context";
+import type { PluginInstallRecord } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
@@ -21,36 +15,6 @@ export interface PluginRegistryChangeEvent {
   readonly updatedAt: string;
   readonly plugins: ReadonlyArray<PluginInstallRecord>;
 }
-
-export class PluginRegistryStore extends Context.Service<
-  PluginRegistryStore,
-  {
-    readonly read: (
-      stateDir: string,
-    ) => Effect.Effect<PluginRegistryDocument, PluginNotImplementedError>;
-    readonly write: (
-      stateDir: string,
-      document: PluginRegistryDocument,
-    ) => Effect.Effect<void, PluginNotImplementedError>;
-    readonly watch: (
-      stateDir: string,
-      onChange: (event: PluginRegistryChangeEvent) => void,
-    ) => ReturnType<typeof watchPluginRegistry>;
-  }
->()("t3/plugins/registry/PluginRegistryStore") {}
-
-export const readPluginRegistry = Effect.fn("PluginRegistryStore.read")(function* (
-  _stateDir: string,
-): Effect.fn.Return<PluginRegistryDocument, PluginNotImplementedError> {
-  return yield* new PluginNotImplementedError({ operation: "PluginRegistryStore.read" });
-});
-
-export const writePluginRegistry = Effect.fn("PluginRegistryStore.write")(function* (
-  _stateDir: string,
-  _document: PluginRegistryDocument,
-): Effect.fn.Return<void, PluginNotImplementedError> {
-  return yield* new PluginNotImplementedError({ operation: "PluginRegistryStore.write" });
-});
 
 export const watchPluginDirectory = Effect.fn("PluginRegistryStore.watchDirectory")(function* <R>(
   directory: string,
@@ -97,12 +61,3 @@ export const watchPluginRegistry = Effect.fn("PluginRegistryStore.watch")(functi
       : Effect.void,
   );
 });
-
-export const layerStub = Layer.succeed(
-  PluginRegistryStore,
-  PluginRegistryStore.of({
-    read: readPluginRegistry,
-    write: writePluginRegistry,
-    watch: watchPluginRegistry,
-  }),
-);

@@ -2,7 +2,6 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeURL from "node:url";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type ActivePluginDescriptor,
   type ActivePluginsResponse,
@@ -12,7 +11,6 @@ import {
   type RefreshPluginManifest,
   pluginClientRoutePath,
 } from "@t3tools/contracts";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -28,7 +26,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
-import { resolveBaseDir } from "../../os-jank.ts";
 import type { PluginServerContext } from "../contracts.ts";
 import { watchEnablementRequests } from "../enablement/commands.ts";
 import * as HostVersion from "../hostVersion.ts";
@@ -511,17 +508,3 @@ export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")
   const host = yield* make(stateDir, hostVersion);
   return yield* host.setEnabled(pluginId, enabled);
 });
-
-export function bootPlugins(hostVersion: string): Promise<PluginBootReport> {
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const { baseDir, isExplicit } = yield* resolveBaseDir();
-      const devUrl = Option.getOrUndefined(yield* Config.option(Config.URL("VITE_DEV_SERVER_URL")));
-      const paths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
-        baseDirIsExplicit: isExplicit,
-      });
-      const host = yield* make(paths.stateDir, hostVersion);
-      return yield* host.boot;
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-}

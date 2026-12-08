@@ -1,5 +1,5 @@
 import {
-  PLUGIN_ACTIVE_LIST_ENDPOINT,
+  PLUGIN_API_ROUTE_PREFIX,
   PluginConfigSchema,
   PluginStatus,
   type PluginSlotKind,
@@ -163,7 +163,7 @@ function validateClientModule(
 }
 
 async function defaultFetchPlugins(): Promise<RawPluginsResponse> {
-  const response = await fetch(PLUGIN_ACTIVE_LIST_ENDPOINT, {
+  const response = await fetch(PLUGIN_API_ROUTE_PREFIX, {
     cache: "no-store",
     credentials: "same-origin",
   });
