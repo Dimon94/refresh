@@ -93,6 +93,10 @@ describe("M1a scenarios index (S1-S9)", () => {
       },
       ["apps/server/src/binCli.ts"],
     );
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({
+      ok: false,
+      unregistered: ["apps/server/src/binCli.ts"],
+      missingExitCondition: [],
+    });
   });
 });

@@ -6,7 +6,6 @@ import {
   PluginNotImplementedError,
   type PluginSource,
   type RefreshPluginManifest,
-  type UpstreamBaseline,
 } from "@t3tools/contracts";
 
 export interface PluginServerContext {
@@ -25,14 +24,6 @@ export interface RemovePluginResult {
   readonly removed: true;
   readonly dataDirPreserved: string;
 }
-
-export type VerifyUpstreamBaselineResult =
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly unregistered: ReadonlyArray<string>;
-      readonly missingExitCondition: ReadonlyArray<string>;
-    };
 
 export function validateManifest(
   _pkgJson: unknown,
@@ -80,9 +71,7 @@ export function ensureInitializedHome(_resolution: HomeResolution): Promise<Home
   return Promise.reject(new PluginNotImplementedError({ operation: "ensureInitializedHome" }));
 }
 
-export function verifyUpstreamBaseline(
-  _baseline: UpstreamBaseline,
-  _modifiedUpstreamPaths: ReadonlyArray<string>,
-): VerifyUpstreamBaselineResult {
-  throw new PluginNotImplementedError({ operation: "verifyUpstreamBaseline" });
-}
+export {
+  verifyUpstreamBaseline,
+  type VerifyUpstreamBaselineResult,
+} from "./baseline/verifyUpstreamBaseline.ts";

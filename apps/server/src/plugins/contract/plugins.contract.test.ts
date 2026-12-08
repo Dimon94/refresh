@@ -50,7 +50,6 @@ import {
   resolveRefreshHostVersion,
   setPluginEnabled,
   validateManifest,
-  verifyUpstreamBaseline,
   layer as refreshHostVersionLayer,
 } from "../index.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
@@ -208,19 +207,6 @@ describe("C0 plugin host contracts", () => {
               legacySourceDir: "/tmp/t3-test",
             }),
           "ensureInitializedHome",
-        );
-        expectNotImplementedSync(
-          () =>
-            verifyUpstreamBaseline(
-              {
-                upstreamRepo: "pingdotgg/t3code",
-                upstreamCommit: "3e9ce2748b9bccd10cd839a2ccbf1d28728054cd",
-                syncedAt: "2026-12-08T00:00:00Z",
-                patches: [],
-              },
-              [],
-            ),
-          "verifyUpstreamBaseline",
         );
         expectNotImplementedSync(
           () => satisfiesRefreshEngineRange("0.1.0", "^0.1.0"),
