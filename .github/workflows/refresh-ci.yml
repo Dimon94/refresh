@@ -43,6 +43,9 @@ jobs:
       - name: Typecheck
         run: vp run typecheck
 
+      - name: Install Playwright Chromium
+        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+
       - name: Plugin host tests
         run: vp run --filter t3 test src/plugins
 
