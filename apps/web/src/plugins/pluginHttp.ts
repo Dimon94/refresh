@@ -2,6 +2,7 @@ import { EnvironmentRegistry, EnvironmentSupervisor } from "@t3tools/client-runt
 import { executeConnectedEnvironmentRawHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { REFRESH_DESKTOP_PLUGIN_MODULE_PATH } from "@t3tools/shared/refreshBrand";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -68,6 +69,14 @@ export async function importPluginModule(
     }),
   );
   if ("nativeUrl" in result) return import(/* @vite-ignore */ result.nativeUrl);
+  if (!/^https?:$/.test(window.location.protocol)) {
+    // The desktop CSP allows only same-origin scripts, so the desktop protocol serves the module.
+    const response = await fetch(REFRESH_DESKTOP_PLUGIN_MODULE_PATH, {
+      method: "POST",
+      body: result.contents,
+    });
+    return import(/* @vite-ignore */ new URL(await response.text(), window.location.href).href);
+  }
   // Native module requests cannot carry the paired environment's authorization headers.
   const url = URL.createObjectURL(new Blob([result.contents], { type: "text/javascript" }));
   try {
