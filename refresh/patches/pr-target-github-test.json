@@ -1,0 +1,7 @@
+{
+  "id": "pr-target-github-test",
+  "upstreamPath": "packages/source-control-github/src/server/GitHubSourceControlProvider.test.ts",
+  "summary": "Replay both mistaken upstream destinations and allow the fork destination.",
+  "reason": "Prevent accidental publication from Refresh to the public upstream repository.",
+  "exitCondition": "Remove when the upstream implementation enforces a repository's configured pull request destination before publishing."
+}

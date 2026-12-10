@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -163,6 +164,7 @@ function harness(input: {
   >;
   readonly localBranches?: ReadonlyArray<string>;
   readonly resolved?: string;
+  readonly pullRequestRepository?: string;
   readonly gitFailure?: unknown;
   readonly originUrls?: string;
 }) {
@@ -208,7 +210,12 @@ function harness(input: {
         Effect.succeed(
           args.args[0] === "remote"
             ? processOutput(input.remotes)
-            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
+            : args.args.includes("t3.pullRequestRepository")
+              ? processOutput(
+                  input.pullRequestRepository ?? "",
+                  input.pullRequestRepository ? 0 : 1,
+                )
+              : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
         ),
     },
   });
@@ -554,6 +561,55 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
 });
 
 describe("GitHubSourceControlProvider writes", () => {
+  it.effect.each([
+    { head: "t3/plugin-host-capabilities", resolved: undefined },
+    { head: "feature/map-DD-778", resolved: undefined },
+    { head: "feature/map-DD-778", resolved: "remote.origin.gh-resolved base" },
+  ])("checks the destination of $head before publishing ($resolved)", ({ head, resolved }) => {
+    const paths: string[] = [];
+    const { layer } = harness({
+      remotes: remotesOutput(
+        ["origin", "https://github.com/Dimon94/refresh.git"],
+        ["upstream", "https://github.com/pingdotgg/t3code.git"],
+      ),
+      ...(resolved === undefined ? {} : { resolved }),
+      pullRequestRepository: "github.com/Dimon94/refresh",
+      api: {
+        rest: (input) =>
+          Effect.sync(() => {
+            paths.push(input.path);
+            return restResponse({ number: 1 }, 201);
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
+      yield* fs.writeFileString(bodyFile, "Test description");
+      const gh = yield* GitHubSourceControlProvider.make;
+      const result = yield* gh
+        .createChangeRequest({
+          cwd: "/repo",
+          baseRefName: "main",
+          headSelector: head,
+          title: "Test title",
+          bodyFile,
+        })
+        .pipe(Effect.result);
+      if (resolved === undefined) {
+        assert.deepStrictEqual(paths, []);
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) {
+          assert.include(result.failure.detail, "github.com/pingdotgg/t3code");
+          assert.include(result.failure.detail, "github.com/Dimon94/refresh");
+        }
+      } else {
+        assert.isTrue(Result.isSuccess(result));
+        assert.deepStrictEqual(paths, ["repos/dimon94/refresh/pulls"]);
+      }
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
+  });
+
   it.effect("creates a cross-repository pull request with an owner:branch head", () => {
     const requests: Array<GitHubRest.GitHubRestInput> = [];
     const { layer } = harness({

@@ -1,0 +1,7 @@
+{
+  "id": "pr-target-provider-registry",
+  "upstreamPath": "apps/server/src/sourceControl/SourceControlProviderRegistry.ts",
+  "summary": "Bind target validation to the same provider context as pull request creation.",
+  "reason": "Prevent accidental publication from Refresh to the public upstream repository.",
+  "exitCondition": "Remove when the upstream implementation enforces a repository's configured pull request destination before publishing."
+}

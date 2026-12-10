@@ -895,6 +895,12 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const sourceControlProvider = (cwd: string) => sourceControlProviders.resolve({ cwd });
+  const validateChangeRequestTarget = Effect.fn("GitManager.validateChangeRequestTarget")(
+    function* (cwd: string) {
+      const provider = yield* sourceControlProvider(cwd);
+      yield* provider.validateChangeRequestTarget?.({ cwd }) ?? Effect.void;
+    },
+  );
   // A pull request URL on a forge's own public host (a TanStack Source PR in a checkout whose
   // origin is GitHub) is read by that forge, not the one the checkout's remotes name.
   const changeRequestProvider = Effect.fn("GitManager.changeRequestProvider")(function* (
@@ -3509,6 +3515,7 @@ export const make = Effect.gen(function* () {
       request.headBranch === undefined
         ? request
         : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
+    yield* validateChangeRequestTarget(input.cwd);
     const opening =
       input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
     const opened = yield* input.pushHooks === undefined
@@ -4660,6 +4667,7 @@ export const make = Effect.gen(function* () {
           (input.action === "create_pr" &&
             (!initialStatus.hasUpstream || (yield* createPrNeedsPush(input.cwd, initialStatus))));
         const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
+        if (wantsPr) yield* validateChangeRequestTarget(input.cwd);
 
         if (input.featureBranch && !wantsCommit) {
           return yield* new GitManagerError({

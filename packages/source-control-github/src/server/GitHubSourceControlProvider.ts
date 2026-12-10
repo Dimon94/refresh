@@ -648,6 +648,38 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const resolveChangeRequestRepository = Effect.fn(
+    "GitHubSourceControlProvider.resolveChangeRequestRepository",
+  )(function* (input: {
+    readonly cwd: string;
+    readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
+  }) {
+    const config = yield* gitRead(input.cwd, [
+      "config",
+      "--local",
+      "--get",
+      "t3.pullRequestRepository",
+    ]).pipe(Effect.mapError((cause) => failure("Could not read t3.pullRequestRepository.", cause)));
+    if (config.exitCode === 1) return yield* resolveRepository(input);
+    if (config.exitCode !== 0) return yield* failure("Could not read t3.pullRequestRepository.");
+
+    const expected = parseGitHubRepositorySelector(config.stdout.trim(), "github.com");
+    if (expected === null) {
+      return yield* failure(
+        "Set t3.pullRequestRepository to host/owner/repo before opening a pull request.",
+      );
+    }
+    const actual = yield* resolveRepository(input);
+    const target = `${actual.host}/${actual.owner}/${actual.name}`;
+    const allowed = `${expected.host}/${expected.owner}/${expected.name}`;
+    if (target.toLowerCase() !== allowed.toLowerCase()) {
+      return yield* failure(
+        `Pull request blocked: GitHub would target ${target}. This checkout permits only ${allowed}.`,
+      );
+    }
+    return actual;
+  });
+
   const client = yield* GraphQLClient.make(
     GraphQLGroup.make(LenientPullRequestsByHead, PullRequestByNumber).middleware(
       GitHubGraphQlClient.GitHubGraphQlAuth,
@@ -1190,9 +1222,18 @@ export const make = Effect.gen(function* () {
       );
     }),
     createsDraftChangeRequests: true,
+    validateChangeRequestTarget: Effect.fn(
+      "GitHubSourceControlProvider.validateChangeRequestTarget",
+    )(
+      function* (input) {
+        yield* resolveChangeRequestRepository(input);
+      },
+      (effect, input) =>
+        effect.pipe(Effect.mapError(providerError("validateChangeRequestTarget", input.cwd))),
+    ),
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const locator = yield* resolveRepository(input);
+        const locator = yield* resolveChangeRequestRepository(input);
         const body = yield* fileSystem
           .readFileString(input.bodyFile)
           .pipe(

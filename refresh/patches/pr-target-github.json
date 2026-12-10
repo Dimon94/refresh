@@ -1,0 +1,7 @@
+{
+  "id": "pr-target-github",
+  "upstreamPath": "packages/source-control-github/src/server/GitHubSourceControlProvider.ts",
+  "summary": "Enforce the configured repository before posting a GitHub pull request.",
+  "reason": "Prevent accidental publication from Refresh to the public upstream repository.",
+  "exitCondition": "Remove when the upstream implementation enforces a repository's configured pull request destination before publishing."
+}

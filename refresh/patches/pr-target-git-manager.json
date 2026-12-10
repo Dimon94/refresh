@@ -1,0 +1,7 @@
+{
+  "id": "pr-target-git-manager",
+  "upstreamPath": "apps/server/src/git/GitManager.ts",
+  "summary": "Validate the pull request target before publishing a branch.",
+  "reason": "Prevent accidental publication from Refresh to the public upstream repository.",
+  "exitCondition": "Remove when the upstream implementation enforces a repository's configured pull request destination before publishing."
+}

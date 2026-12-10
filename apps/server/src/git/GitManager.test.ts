@@ -90,6 +90,7 @@ interface FakeProviderScenario {
   kind?: string;
   /** False for a host that opens every change request ready for review. */
   createsDraftChangeRequests?: boolean;
+  rejectChangeRequestTarget?: boolean;
   /** The companion repository of a host with private change requests. */
   privateRemote?: { readonly url: string; readonly repository: string };
   /** Runs as the host names its companion: after the early look at the hooks, before the push. */
@@ -475,6 +476,19 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
     service: {
       kind,
       createsDraftChangeRequests: scenario.createsDraftChangeRequests ?? true,
+      ...(scenario.rejectChangeRequestTarget
+        ? {
+            validateChangeRequestTarget: ({ cwd }) =>
+              Effect.fail(
+                new SourceControlProviderFailure({
+                  provider: kind,
+                  operation: "validateChangeRequestTarget",
+                  cwd,
+                  detail: "Pull request blocked: GitHub would target the upstream repository.",
+                }),
+              ),
+          }
+        : {}),
       ...(scenario.privateRemote === undefined
         ? {}
         : {
@@ -3360,7 +3374,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   describe("createPullRequest and the repository's push hooks", () => {
     /** A feature branch with one unpushed commit, and hooks kept in the checkout as husky does. */
     const hookedRepo = Effect.fn(function* (
-      host: Pick<FakeProviderScenario, "privateRemote" | "onPrivateRemote"> = {},
+      host: Pick<
+        FakeProviderScenario,
+        "privateRemote" | "onPrivateRemote" | "rejectChangeRequestTarget"
+      > = {},
     ) {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -3406,8 +3423,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             Effect.die(new Error(`Expected a refusal for the hooks, got ${error.message}`)),
           ),
         );
-      return { repoDir, remoteDir, writeHook, hooksRun, pushed, create, refused };
+      return { repoDir, remoteDir, writeHook, hooksRun, pushed, create, refused, manager };
     });
+
+    it.effect("rejects an unexpected PR target before publishing the branch", () =>
+      Effect.gen(function* () {
+        const repo = yield* hookedRepo({ rejectChangeRequestTarget: true });
+        const fromMcp = yield* repo.create().pipe(Effect.flip);
+        expect(fromMcp).toMatchObject({ operation: "validateChangeRequestTarget" });
+        expect(yield* repo.pushed).toBe(false);
+
+        const fromGitActions = yield* runStackedAction(repo.manager, {
+          cwd: repo.repoDir,
+          action: "create_pr",
+        }).pipe(Effect.flip);
+        expect(fromGitActions).toMatchObject({ operation: "validateChangeRequestTarget" });
+        expect(yield* repo.pushed).toBe(false);
+      }),
+    );
 
     it.effect("runs them for a caller that needs no approval", () =>
       Effect.gen(function* () {

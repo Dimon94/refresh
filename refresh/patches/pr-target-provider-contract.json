@@ -1,0 +1,7 @@
+{
+  "id": "pr-target-provider-contract",
+  "upstreamPath": "packages/source-control-core/src/server/SourceControlProvider.ts",
+  "summary": "Let the forge validate the pull request target before a push.",
+  "reason": "Prevent accidental publication from Refresh to the public upstream repository.",
+  "exitCondition": "Remove when the upstream implementation enforces a repository's configured pull request destination before publishing."
+}

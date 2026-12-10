@@ -1,0 +1,7 @@
+{
+  "id": "pr-target-agents",
+  "upstreamPath": "AGENTS.md",
+  "summary": "Set the PR destination for the Refresh fork.",
+  "reason": "Agents need to verify the fork as the PR target before calling a forge tool.",
+  "exitCondition": "Remove when every supported PR creation tool enforces the repository's configured destination before publishing."
+}
