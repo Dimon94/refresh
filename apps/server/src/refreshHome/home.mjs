@@ -35,13 +35,7 @@ function makeRefreshHome(
     }
   }
 
-  function copyWritableDirectory(
-    source,
-    target,
-    excludeDatabases,
-    homeScopes,
-    parents = new Set(),
-  ) {
+  function copyWritableDirectory(source, target, excludeDatabases, layout, parents = new Set()) {
     if (parents.has(source)) throw new Error(`Circular legacy storage link at ${source}.`);
     const links = [];
     const here = { real: source, target };
@@ -65,12 +59,15 @@ function makeRefreshHome(
         }
         if (!fs.lstatSync(entry).isSymbolicLink()) return true;
         const link = fs.readlinkSync(entry);
-        const inside = mappedPath(path.resolve(path.dirname(entry), link), here);
+        const requested = path.resolve(path.dirname(entry), link);
+        const inside = mappedPath(requested, here);
         if (inside !== undefined && !path.isAbsolute(link)) return true;
         const real = inside === undefined ? fs.realpathSync(entry) : entry;
         const mapped =
+          layout.databaseTargets.get(requested) ??
           inside ??
-          [here, ...homeScopes]
+          layout.databaseTargets.get(real) ??
+          [here, ...layout.scopes]
             .map((scope) => mappedPath(real, scope))
             .find((candidate) => candidate !== undefined);
         links.push({ real, destination, mapped });
@@ -86,7 +83,7 @@ function makeRefreshHome(
         fs.symlinkSync(link, destination, type);
       } else {
         if (fs.statSync(real).isDirectory()) {
-          copyWritableDirectory(real, destination, false, homeScopes, nextParents);
+          copyWritableDirectory(real, destination, false, layout, nextParents);
         } else {
           fs.cpSync(real, destination, copyOptions);
         }
@@ -199,9 +196,18 @@ function makeRefreshHome(
           filter: (entry) =>
             path.dirname(entry) !== source || !writableDirectories.has(path.basename(entry)),
         });
-        const scopes = [...directories, { real: source, target: copy }];
+        const databaseTargets = new Map();
+        for (const { entry, source, target } of databases) {
+          if (source === null) continue;
+          if (!databaseTargets.has(source)) databaseTargets.set(source, target);
+          databaseTargets.set(entry, target);
+        }
+        const layout = {
+          databaseTargets,
+          scopes: [...directories, { real: source, target: copy }],
+        };
         for (const { real, target, databases } of directories) {
-          copyWritableDirectory(real, target, databases, scopes);
+          copyWritableDirectory(real, target, databases, layout);
         }
         for (const { entry, source } of databases) {
           if (resolveDatabase(fs, entry) !== source) {
