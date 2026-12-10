@@ -1816,7 +1816,7 @@ export const make = Effect.gen(function* () {
     revokeConnectDevice,
     connectDevicesShowingCode,
     issuePairingCredential,
-    issueStartupPairingCredential: () => issueStartupPairingCredential(),
+    issueStartupPairingCredential,
     listPairingLinks,
     revokePairingLink,
     issueSession,
