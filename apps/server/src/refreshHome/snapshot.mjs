@@ -3,7 +3,19 @@ import * as NodeModule from "node:module";
 const unavailableLockModule = 69;
 const lockModuleVersion = "3.3.6";
 
-function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version, unavailable) {
+export function resolveLegacyDatabase(fs, entry) {
+  return fs.lstatSync(entry, { throwIfNoEntry: false }) === undefined
+    ? null
+    : fs.realpathSync(entry);
+}
+
+function snapshotLegacyDatabases(
+  { files, rawDir, moduleFrom },
+  require,
+  version,
+  unavailable,
+  resolveDatabase,
+) {
   const fs = require("node:fs");
   const path = require("node:path");
   const { platform, arch } = require("node:process");
@@ -35,7 +47,7 @@ function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version
   };
   const copyJournals = (source, target) => {
     for (const suffix of ["-wal", "-journal"]) {
-      if (fs.statSync(source + suffix, { throwIfNoEntry: false })) {
+      if (fs.lstatSync(source + suffix, { throwIfNoEntry: false })) {
         fs.copyFileSync(source + suffix, target + suffix, fs.constants.COPYFILE_EXCL);
       }
     }
@@ -165,23 +177,33 @@ function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version
 
   const lockDatabase = platform === "win32" ? windowsLock() : posixLock();
   const snapshots = new Map();
+  const present = files.filter(({ source }) => source !== null);
+  const checkInventory = () => {
+    for (const { entry, source } of files) {
+      if (resolveDatabase(fs, entry) !== source) {
+        throw new Error(`The legacy database inventory changed at ${entry}.`);
+      }
+    }
+  };
   fs.mkdirSync(rawDir, { mode: 0o700 });
   try {
-    for (const [source] of files) {
+    for (const { source } of present) {
       if (!snapshots.has(source)) {
         const raw = path.join(rawDir, snapshots.size + ".sqlite");
         snapshots.set(source, { raw, lock: lockDatabase(source) });
       }
     }
+    checkInventory();
     for (const [source, { raw, lock }] of snapshots) {
       copyOpened(raw, lock.read);
       copyJournals(source, raw);
       rejectSuperJournal(raw);
     }
+    checkInventory();
   } finally {
     for (const { lock } of snapshots.values()) lock.close();
   }
-  for (const [source, target] of files) {
+  for (const { source, target } of present) {
     const { raw } = snapshots.get(source);
     const database = new DatabaseSync(raw);
     try {
@@ -195,7 +217,7 @@ function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version
 
 export const snapshotWorkerSource =
   `(${snapshotLegacyDatabases.toString()})(JSON.parse(process.argv[1]), require, ` +
-  `${JSON.stringify(lockModuleVersion)}, ${unavailableLockModule})`;
+  `${JSON.stringify(lockModuleVersion)}, ${unavailableLockModule}, ${resolveLegacyDatabase.toString()})`;
 
 export { lockModuleVersion, unavailableLockModule };
 
@@ -205,5 +227,6 @@ export function runSnapshotWorker(args) {
     NodeModule.createRequire(import.meta.url),
     lockModuleVersion,
     unavailableLockModule,
+    resolveLegacyDatabase,
   );
 }

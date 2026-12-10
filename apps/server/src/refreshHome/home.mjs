@@ -3,10 +3,19 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
-import { snapshotWorkerSource, unavailableLockModule } from "./snapshot.mjs";
+import { resolveLegacyDatabase, snapshotWorkerSource, unavailableLockModule } from "./snapshot.mjs";
 
 // The SSH device bootstrap ships this factory to hosts without a Refresh install.
-function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, moduleFrom) {
+function makeRefreshHome(
+  fs,
+  os,
+  path,
+  childProcess,
+  workerSource,
+  runtime,
+  moduleFrom,
+  resolveDatabase,
+) {
   const databaseDirectories = ["userdata", "dev"];
   const writableDirectories = new Set([...databaseDirectories, "device"]);
   const databaseNames = ["state.sqlite", "statev2.sqlite"];
@@ -19,47 +28,65 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
     preserveTimestamps: true,
     force: false,
   };
-  const isDatabaseFile = (name) =>
-    databaseFiles.has(name) ||
-    databaseNames.some(
-      (database) =>
-        name.startsWith(database) && /^-mj[0-9a-f]{9}$/i.test(name.slice(database.length)),
-    );
+  function mappedPath(entry, { real, target }) {
+    const relative = path.relative(real, entry);
+    if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+      return path.join(target, relative);
+    }
+  }
 
-  function copyWritableDirectory(source, target, excludeDatabases, parents = new Set()) {
+  function copyWritableDirectory(
+    source,
+    target,
+    excludeDatabases,
+    homeScopes,
+    parents = new Set(),
+  ) {
     if (parents.has(source)) throw new Error(`Circular legacy storage link at ${source}.`);
     const links = [];
+    const here = { real: source, target };
     fs.cpSync(source, target, {
       ...copyOptions,
       filter: (entry, destination) => {
-        if (
-          excludeDatabases &&
-          path.dirname(entry) === source &&
-          isDatabaseFile(path.basename(entry))
-        ) {
-          return false;
+        if (excludeDatabases && path.dirname(entry) === source) {
+          const name = path.basename(entry);
+          if (databaseFiles.has(name)) return false;
+          const isSuperJournal = databaseNames.some(
+            (database) =>
+              name.startsWith(database) &&
+              /^-mj[0-9A-F]{6}9[0-9A-F]{2}$/.test(name.slice(database.length)),
+          );
+          if (
+            isSuperJournal &&
+            fs.lstatSync(entry, { throwIfNoEntry: false })?.isFile() !== false
+          ) {
+            return false;
+          }
         }
         if (!fs.lstatSync(entry).isSymbolicLink()) return true;
         const link = fs.readlinkSync(entry);
-        const fromRoot = path.relative(source, path.resolve(path.dirname(entry), link));
-        const staysInside =
-          fromRoot !== ".." && !fromRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(fromRoot);
-        if (staysInside && !path.isAbsolute(link)) return true;
-        links.push({ entry, destination, fromRoot: staysInside ? fromRoot : undefined });
+        const inside = mappedPath(path.resolve(path.dirname(entry), link), here);
+        if (inside !== undefined && !path.isAbsolute(link)) return true;
+        const real = inside === undefined ? fs.realpathSync(entry) : entry;
+        const mapped =
+          inside ??
+          [here, ...homeScopes]
+            .map((scope) => mappedPath(real, scope))
+            .find((candidate) => candidate !== undefined);
+        links.push({ real, destination, mapped });
         return false;
       },
     });
 
     const nextParents = new Set([...parents, source]);
-    for (const { entry, destination, fromRoot } of links) {
-      if (fromRoot !== undefined) {
-        const link = path.relative(path.dirname(destination), path.join(target, fromRoot)) || ".";
-        const type = fs.statSync(entry, { throwIfNoEntry: false })?.isDirectory() ? "dir" : "file";
+    for (const { real, destination, mapped } of links) {
+      if (mapped !== undefined) {
+        const link = path.relative(path.dirname(destination), mapped) || ".";
+        const type = fs.statSync(real, { throwIfNoEntry: false })?.isDirectory() ? "dir" : "file";
         fs.symlinkSync(link, destination, type);
       } else {
-        const real = fs.realpathSync(entry);
         if (fs.statSync(real).isDirectory()) {
-          copyWritableDirectory(real, destination, false, nextParents);
+          copyWritableDirectory(real, destination, false, homeScopes, nextParents);
         } else {
           fs.cpSync(real, destination, copyOptions);
         }
@@ -152,30 +179,34 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
             },
           ];
         });
-        const snapshotPaths = [];
-        for (const { real, target, databases } of directories) {
-          if (!databases) continue;
-          for (const name of databaseNames) {
-            const entry = path.join(real, name);
-            if (fs.lstatSync(entry, { throwIfNoEntry: false }) !== undefined) {
-              const database = fs.realpathSync(entry);
+        const databases = databaseDirectories.flatMap((directory) =>
+          databaseNames.map((name) => {
+            const entry = path.join(source, directory, name);
+            const database = resolveDatabase(fs, entry);
+            if (database !== null) {
               if (!fs.statSync(database).isFile())
                 throw new Error(`Expected a database at ${entry}.`);
-              fs.mkdirSync(target, { recursive: true, mode: 0o700 });
-              snapshotPaths.push([database, path.join(target, name)]);
+              fs.mkdirSync(path.join(copy, directory), { recursive: true, mode: 0o700 });
             }
-          }
-        }
-        if (snapshotPaths.length > 0) {
-          snapshotDatabases(snapshotPaths, staging, installLockModule);
+            return { entry, source: database, target: path.join(copy, directory, name) };
+          }),
+        );
+        if (databases.some(({ source }) => source !== null)) {
+          snapshotDatabases(databases, staging, installLockModule);
         }
         fs.cpSync(source, copy, {
           ...copyOptions,
           filter: (entry) =>
             path.dirname(entry) !== source || !writableDirectories.has(path.basename(entry)),
         });
+        const scopes = [...directories, { real: source, target: copy }];
         for (const { real, target, databases } of directories) {
-          copyWritableDirectory(real, target, databases);
+          copyWritableDirectory(real, target, databases, scopes);
+        }
+        for (const { entry, source } of databases) {
+          if (resolveDatabase(fs, entry) !== source) {
+            throw new Error(`The legacy database inventory changed at ${entry}.`);
+          }
         }
         if (operations.directoryExists(baseDir)) return existing;
         try {
@@ -218,6 +249,7 @@ export const { resolveRefreshHome, ensureInitializedHomeSync } = makeRefreshHome
       ? NodePath.join(desktopServerArchive, "apps/server/package.json")
       : NodePath.resolve(NodePath.dirname(__filename), "../../server/package.json")
     : new URL(import.meta.url),
+  resolveLegacyDatabase,
 );
 
 export async function ensureInitializedHome(resolution) {
@@ -227,4 +259,4 @@ export async function ensureInitializedHome(resolution) {
 export const refreshHomeScript = () =>
   `(${makeRefreshHome.toString()})(require('node:fs'), require('node:os'), require('node:path'), require('node:child_process'), ` +
   `${JSON.stringify(snapshotWorkerSource)}, { sea: false, unavailableLockModule: ${unavailableLockModule} }, ` +
-  `require('node:path').resolve('__refresh-home__.cjs'))`;
+  `require('node:path').resolve('__refresh-home__.cjs'), ${resolveLegacyDatabase.toString()})`;

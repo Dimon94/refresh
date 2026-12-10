@@ -30,10 +30,15 @@ describe("Refresh home", () => {
         yield* fs.symlink(join(legacy, "rotated-log"), join(legacy, "previous-log"));
         yield* fs.writeFile(join(legacy, relative), bytes);
         yield* fs.symlink("settings.json", join(relocated, "settings-alias"));
+        yield* fs.symlink(join(legacy, relative), join(relocated, "settings-absolute-alias"));
         const worktree = join(legacy, "worktrees", "project");
         yield* fs.makeDirectory(worktree, { recursive: true });
         yield* fs.writeFileString(join(worktree, "entry"), "contents");
         yield* fs.symlink("entry", join(worktree, "alias"));
+        yield* fs.writeFileString(join(relocated, "state.sqlite-mjABCDEF012"), "regular file");
+        yield* fs.writeFileString(join(relocated, "state.sqlite-mjABCDEF912"), "transient journal");
+        yield* fs.makeDirectory(join(relocated, "statev2.sqlite-mjABCDEF912"));
+        yield* fs.writeFileString(join(relocated, "statev2.sqlite-mjABCDEF912", "entry"), "keep");
         const resolution = resolveRefreshHome({ HOME: home });
 
         expect(yield* Effect.promise(() => ensureInitializedHome(resolution))).toEqual({
@@ -50,7 +55,17 @@ describe("Refresh home", () => {
         expect(yield* fs.readFileString(join(target, "userdata", "settings-alias"))).toBe(
           "new Refresh state",
         );
+        expect(yield* fs.readFileString(join(target, "userdata", "settings-absolute-alias"))).toBe(
+          "new Refresh state",
+        );
         expect(yield* fs.readLink(join(target, "worktrees", "project", "alias"))).toBe("entry");
+        expect(yield* fs.readFileString(join(target, "userdata", "state.sqlite-mjABCDEF012"))).toBe(
+          "regular file",
+        );
+        expect(yield* fs.exists(join(target, "userdata", "state.sqlite-mjABCDEF912"))).toBe(false);
+        expect(
+          yield* fs.readFileString(join(target, "userdata", "statev2.sqlite-mjABCDEF912", "entry")),
+        ).toBe("keep");
 
         expect(yield* Effect.promise(() => ensureInitializedHome(resolution))).toEqual({
           state: "existing",
