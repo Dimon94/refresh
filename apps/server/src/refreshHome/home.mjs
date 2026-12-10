@@ -66,6 +66,9 @@ function makeRefreshHome(
         const mapped =
           layout.databaseTargets.get(requested) ??
           inside ??
+          layout.writableScopes
+            .map((scope) => mappedPath(requested, scope))
+            .find((candidate) => candidate !== undefined) ??
           layout.databaseTargets.get(real) ??
           [here, ...layout.scopes]
             .map((scope) => mappedPath(real, scope))
@@ -181,11 +184,14 @@ function makeRefreshHome(
             const entry = path.join(source, directory, name);
             const database = resolveDatabase(fs, entry);
             if (database !== null) {
-              if (!fs.statSync(database).isFile())
-                throw new Error(`Expected a database at ${entry}.`);
               fs.mkdirSync(path.join(copy, directory), { recursive: true, mode: 0o700 });
             }
-            return { entry, source: database, target: path.join(copy, directory, name) };
+            return {
+              entry,
+              source: database?.path ?? null,
+              identity: database?.identity ?? null,
+              target: path.join(copy, directory, name),
+            };
           }),
         );
         if (databases.some(({ source }) => source !== null)) {
@@ -205,12 +211,17 @@ function makeRefreshHome(
         const layout = {
           databaseTargets,
           scopes: [...directories, { real: source, target: copy }],
+          writableScopes: directories.map(({ name, target }) => ({
+            real: path.join(source, name),
+            target,
+          })),
         };
         for (const { real, target, databases } of directories) {
           copyWritableDirectory(real, target, databases, layout);
         }
-        for (const { entry, source } of databases) {
-          if (resolveDatabase(fs, entry) !== source) {
+        for (const { entry, source, identity } of databases) {
+          const current = resolveDatabase(fs, entry);
+          if ((current?.path ?? null) !== source || (current?.identity ?? null) !== identity) {
             throw new Error(`The legacy database inventory changed at ${entry}.`);
           }
         }
