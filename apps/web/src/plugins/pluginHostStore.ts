@@ -390,8 +390,15 @@ async function runLoad(generation: number, catalog?: RawPluginsResponse): Promis
 
   const initialErrors: PluginHostErrorRecord[] = [];
   const entries = response.plugins.map((raw) => {
-    const entry = normalizeEntry(raw, initialErrors);
     const previous = snapshot.plugins.find((plugin) => plugin.pluginId === raw.pluginId);
+    const normalized = normalizeEntry(raw, initialErrors);
+    const previousSchema = previous?.configSchema;
+    const entry =
+      catalog !== undefined &&
+      previousSchema !== undefined &&
+      JSON.stringify(previousSchema) === JSON.stringify(normalized.configSchema)
+        ? { ...normalized, configSchema: previousSchema }
+        : normalized;
     if (
       entry.status === "enabled" &&
       previous?.activationId === entry.activationId &&
