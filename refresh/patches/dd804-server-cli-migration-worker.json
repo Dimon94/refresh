@@ -1,0 +1,7 @@
+{
+  "id": "dd804-server-cli-migration-worker",
+  "upstreamPath": "apps/server/src/binMain.ts",
+  "summary": "Dispatch the isolated Refresh home snapshot worker in packaged CLI binaries.",
+  "reason": "A single-executable CLI must dispatch the snapshot worker itself to obtain SQLite file locks in a separate process.",
+  "exitCondition": "Remove when the Refresh first-launch migration no longer needs a native snapshot worker in the CLI."
+}

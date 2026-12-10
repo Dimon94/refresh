@@ -50,7 +50,7 @@ describe("Refresh home", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("migrates committed WAL data for both current state and rollback", () =>
+  it.effect("retries a busy WAL and migrates both databases without changing the source", () =>
     Effect.gen(function* () {
       const { fs, join, home, legacy, target } = yield* withHome();
       const userdata = join(legacy, "userdata");
@@ -64,24 +64,33 @@ describe("Refresh home", () => {
           INSERT INTO data VALUES (1);
         `);
       }
-      const originalV1 = yield* fs.readFile(rollbackPath);
-      using v2 = new NodeSqlite.DatabaseSync(join(userdata, "statev2.sqlite"));
-      v2.exec(`
-        PRAGMA journal_mode = WAL;
-        CREATE TABLE data (version INTEGER);
-        PRAGMA wal_checkpoint(TRUNCATE);
-        INSERT INTO data VALUES (2);
-        BEGIN IMMEDIATE;
-        UPDATE data SET version = 99;
-      `);
-      const sourceFiles = yield* fs.readDirectory(userdata);
-
       const resolution = resolveRefreshHome({ HOME: home });
+      const currentPath = join(userdata, "statev2.sqlite");
+      {
+        using v2 = new NodeSqlite.DatabaseSync(currentPath);
+        v2.exec(`
+          PRAGMA journal_mode = WAL;
+          CREATE TABLE data (version INTEGER);
+          PRAGMA wal_checkpoint(TRUNCATE);
+          INSERT INTO data VALUES (2);
+          BEGIN IMMEDIATE;
+          UPDATE data SET version = 99;
+        `);
+        yield* Effect.promise(() =>
+          expect(ensureInitializedHome(resolution)).rejects.toThrow("The migration can be retried"),
+        );
+        expect(yield* fs.readDirectory(home)).toEqual([".t3"]);
+        v2.exec("ROLLBACK;");
+      }
+      const sourceFiles = yield* fs.readDirectory(userdata);
+      const originalV1 = yield* fs.readFile(rollbackPath);
+      const originalV2 = yield* fs.readFile(currentPath);
       expect((yield* Effect.promise(() => ensureInitializedHome(resolution))).state).toBe(
         "migrated",
       );
       expect((yield* fs.readDirectory(userdata)).sort()).toEqual(sourceFiles.sort());
       expect(yield* fs.readFile(rollbackPath)).toEqual(originalV1);
+      expect(yield* fs.readFile(currentPath)).toEqual(originalV2);
       const replica = join(target, "userdata");
       expect((yield* fs.readDirectory(replica)).sort()).toEqual(["state.sqlite", "statev2.sqlite"]);
       using copyV1 = new NodeSqlite.DatabaseSync(join(replica, "state.sqlite"), { readOnly: true });
@@ -89,8 +98,7 @@ describe("Refresh home", () => {
       expect(copyV1.prepare("SELECT version FROM data").get()?.version).toBe(1);
       expect(copyV2.prepare("SELECT version FROM data").get()?.version).toBe(2);
       copyV2.exec("UPDATE data SET version = 3;");
-      v2.exec("ROLLBACK;");
-      expect(v2.prepare("SELECT version FROM data").get()?.version).toBe(2);
+      expect(yield* fs.readFile(currentPath)).toEqual(originalV2);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

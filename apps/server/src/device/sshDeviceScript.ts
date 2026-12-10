@@ -1,6 +1,7 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 import { refreshHomeScript } from "../refreshHome/home.mjs";
+import { lockModuleVersion } from "../refreshHome/snapshot.mjs";
 
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
@@ -29,6 +30,7 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
+const lockModuleVersion = ${JSON.stringify(lockModuleVersion)};
 const { resolveRefreshHome, ensureInitializedHomeSync } = ${refreshHomeScript()};
 ` +
   deviceToolMaintenanceScript +
@@ -109,6 +111,16 @@ async function acquireLock(lock, complete = () => false) {
     }
   }
 }
+function installPackage(staging, name, version, options = []) {
+  const result = run('npm', ['install', '--prefix', staging, '--no-fund', '--no-audit', ...options, name + '@' + version], { timeout: 600000, maxBuffer: 8 * 1024 * 1024 });
+  if (result.status !== 0) throw Error('Installing ' + name + ': ' + (result.error?.message || result.stderr?.slice(-2000)));
+}
+function installSnapshotLock(staging) {
+  const tool = path.join(staging, 'snapshot-tool');
+  fs.mkdirSync(tool, { mode: 0o700 });
+  installPackage(tool, 'koffi', lockModuleVersion, ['--ignore-scripts', '--cache', path.join(tool, 'npm-cache')]);
+  return path.join(tool, 'package.json');
+}
 async function install(name, version, entry) {
   const dir = path.join(root, 'tools', name + '@' + version);
   const file = path.join(dir, 'node_modules', name, entry);
@@ -122,8 +134,7 @@ async function install(name, version, entry) {
   try {
     if (complete()) return file;
     staging = fs.mkdtempSync(path.join(path.dirname(dir), '.install-'));
-    const result = run('npm', ['install', '--prefix', staging, '--no-fund', '--no-audit', name + '@' + version], { timeout: 600000, maxBuffer: 8 * 1024 * 1024 });
-    if (result.status !== 0) throw Error('Installing ' + name + ': ' + (result.error?.message || result.stderr?.slice(-2000)));
+    installPackage(staging, name, version);
     if (!fs.existsSync(path.join(staging, 'node_modules', name, entry))) throw Error('Missing installed entry for ' + name);
     fs.writeFileSync(path.join(staging, '.install-complete'), version);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -167,7 +178,7 @@ async function install(name, version, entry) {
   if (mode === 'stop' || mode === 'stop-agent') {
     if (!fs.existsSync(state)) return;
   } else {
-    ensureInitializedHomeSync(home);
+    ensureInitializedHomeSync(home, installSnapshotLock);
   }
   fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
