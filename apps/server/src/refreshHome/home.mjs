@@ -7,10 +7,59 @@ import { snapshotWorkerSource, unavailableLockModule } from "./snapshot.mjs";
 
 // The SSH device bootstrap ships this factory to hosts without a Refresh install.
 function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, moduleFrom) {
+  const databaseDirectories = ["userdata", "dev"];
+  const writableDirectories = new Set([...databaseDirectories, "device"]);
   const databaseNames = ["state.sqlite", "statev2.sqlite"];
   const databaseFiles = new Set(
     databaseNames.flatMap((name) => [name, `${name}-wal`, `${name}-shm`, `${name}-journal`]),
   );
+  const copyOptions = {
+    recursive: true,
+    verbatimSymlinks: true,
+    preserveTimestamps: true,
+    force: false,
+  };
+
+  function copyWritableDirectory(source, target, excludeDatabases, parents = new Set()) {
+    if (parents.has(source)) throw new Error(`Circular legacy storage link at ${source}.`);
+    const links = [];
+    fs.cpSync(source, target, {
+      ...copyOptions,
+      filter: (entry, destination) => {
+        if (
+          excludeDatabases &&
+          path.dirname(entry) === source &&
+          databaseFiles.has(path.basename(entry))
+        ) {
+          return false;
+        }
+        if (!fs.lstatSync(entry).isSymbolicLink()) return true;
+        const link = fs.readlinkSync(entry);
+        const fromRoot = path.relative(source, path.resolve(path.dirname(entry), link));
+        const staysInside =
+          fromRoot !== ".." && !fromRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(fromRoot);
+        if (staysInside && !path.isAbsolute(link)) return true;
+        links.push({ entry, destination, fromRoot: staysInside ? fromRoot : undefined });
+        return false;
+      },
+    });
+
+    const nextParents = new Set([...parents, source]);
+    for (const { entry, destination, fromRoot } of links) {
+      if (fromRoot !== undefined) {
+        const link = path.relative(path.dirname(destination), path.join(target, fromRoot)) || ".";
+        const type = fs.statSync(entry, { throwIfNoEntry: false })?.isDirectory() ? "dir" : "file";
+        fs.symlinkSync(link, destination, type);
+      } else {
+        const real = fs.realpathSync(entry);
+        if (fs.statSync(real).isDirectory()) {
+          copyWritableDirectory(real, destination, false, nextParents);
+        } else {
+          fs.cpSync(real, destination, copyOptions);
+        }
+      }
+    }
+  }
 
   function snapshotDatabases(files, staging, installLockModule) {
     const run = (moduleFrom) => {
@@ -73,7 +122,7 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
     ensureInitializedHomeSync({ baseDir, isExplicit, legacySourceDir }, installLockModule) {
       const existing = { state: "existing", baseDir };
       if (operations.directoryExists(baseDir)) return existing;
-      if (isExplicit || !operations.directoryExists(legacySourceDir)) {
+      if (isExplicit || fs.lstatSync(legacySourceDir, { throwIfNoEntry: false }) === undefined) {
         const created = fs.mkdirSync(baseDir, { recursive: true, mode: 0o700 });
         return created === undefined ? existing : { state: "fresh", baseDir };
       }
@@ -82,36 +131,46 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
       try {
         const copy = path.join(staging, "home");
         const source = fs.realpathSync(legacySourceDir);
-        const userdata = path.join(source, "userdata");
-        const snapshotPaths = databaseNames.flatMap((name) => {
-          const sourcePath = path.join(userdata, name);
-          return fs.statSync(sourcePath, { throwIfNoEntry: false }) === undefined
-            ? []
-            : [[fs.realpathSync(sourcePath), path.join(copy, "userdata", name)]];
+        operations.directoryExists(source);
+        const directories = [...writableDirectories].flatMap((name) => {
+          const entry = path.join(source, name);
+          if (fs.lstatSync(entry, { throwIfNoEntry: false }) === undefined) return [];
+          const real = fs.realpathSync(entry);
+          operations.directoryExists(real);
+          return [
+            {
+              name,
+              real,
+              target: path.join(copy, name),
+              databases: databaseDirectories.includes(name),
+            },
+          ];
         });
-        if (snapshotPaths.length > 0) {
-          fs.mkdirSync(path.join(copy, "userdata"), { recursive: true, mode: 0o700 });
-          try {
-            snapshotDatabases(snapshotPaths, staging, installLockModule);
-          } catch (cause) {
-            throw new Error(
-              "Could not snapshot the legacy Refresh databases. The migration can be retried. " +
-                "Close the legacy instance before retrying. For a read-only backup, retry from a " +
-                "private writable copy of the complete offline home, including its database journals. " +
-                cause.message,
-              { cause },
-            );
+        const snapshotPaths = [];
+        for (const { real, target, databases } of directories) {
+          if (!databases) continue;
+          for (const name of databaseNames) {
+            const entry = path.join(real, name);
+            if (fs.lstatSync(entry, { throwIfNoEntry: false }) !== undefined) {
+              const database = fs.realpathSync(entry);
+              if (!fs.statSync(database).isFile())
+                throw new Error(`Expected a database at ${entry}.`);
+              fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+              snapshotPaths.push([database, path.join(target, name)]);
+            }
           }
         }
+        if (snapshotPaths.length > 0) {
+          snapshotDatabases(snapshotPaths, staging, installLockModule);
+        }
         fs.cpSync(source, copy, {
-          recursive: true,
-          dereference: true,
-          preserveTimestamps: true,
-          force: false,
+          ...copyOptions,
           filter: (entry) =>
-            (path.dirname(entry) !== userdata || !databaseFiles.has(path.basename(entry))) &&
-            (!fs.lstatSync(entry).isSymbolicLink() || fs.existsSync(entry)),
+            path.dirname(entry) !== source || !writableDirectories.has(path.basename(entry)),
         });
+        for (const { real, target, databases } of directories) {
+          copyWritableDirectory(real, target, databases);
+        }
         if (operations.directoryExists(baseDir)) return existing;
         try {
           fs.renameSync(copy, baseDir);
@@ -120,6 +179,15 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
           throw error;
         }
         return { state: "migrated", baseDir, copiedFrom: legacySourceDir };
+      } catch (cause) {
+        throw new Error(
+          "Could not migrate the legacy Refresh home. The migration can be retried. " +
+            "Check that the legacy storage is available and close the legacy instance before retrying. " +
+            "For a read-only backup, retry from a private writable copy of the complete offline home, " +
+            "including its database journals. " +
+            cause.message,
+          { cause },
+        );
       } finally {
         fs.rmSync(staging, { recursive: true, force: true });
       }
@@ -128,6 +196,10 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
   return operations;
 }
 
+// Windows packages server dependencies in a separate archive beside app.asar.
+const desktopServerArchive = process.resourcesPath
+  ? NodePath.join(process.resourcesPath, "server.asar")
+  : undefined;
 export const { resolveRefreshHome, ensureInitializedHomeSync } = makeRefreshHome(
   NodeFS,
   NodeOS,
@@ -136,7 +208,9 @@ export const { resolveRefreshHome, ensureInitializedHomeSync } = makeRefreshHome
   snapshotWorkerSource,
   { sea: NodeSea.isSea(), unavailableLockModule },
   typeof __filename === "string"
-    ? NodePath.resolve(NodePath.dirname(__filename), "../../server/package.json")
+    ? desktopServerArchive && NodeFS.existsSync(desktopServerArchive)
+      ? NodePath.join(desktopServerArchive, "apps/server/package.json")
+      : NodePath.resolve(NodePath.dirname(__filename), "../../server/package.json")
     : new URL(import.meta.url),
 );
 
