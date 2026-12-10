@@ -12,6 +12,9 @@ import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthTokenExchangeGrantType,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   pluginHostActionPath,
@@ -44,6 +47,7 @@ import {
 } from "../paths.ts";
 
 const testToken = "refresh-plugin-host-test-session-token";
+const desktopFixtureToken = "fixture-desktop-private-bootstrap";
 const bin = NodeURL.fileURLToPath(new URL("../../bin.ts", import.meta.url));
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -88,17 +92,20 @@ export async function withHost(
     readonly home: string;
     readonly logs: () => string;
     readonly outsideMcpAuthorization: () => Promise<string>;
+    readonly startupCredential: () => Promise<string>;
   }) => Promise<void>,
   {
     browserOrigin,
     settings,
     replayAgent,
     captureReplayMcp,
+    ownerBootstrap,
   }: {
     browserOrigin?: string;
     settings?: Partial<ServerSettings>;
     replayAgent?: URL;
     captureReplayMcp?: true;
+    ownerBootstrap?: true;
   } = {},
 ) {
   const home = await NodeFSP.realpath(
@@ -243,6 +250,7 @@ export async function withHost(
           String(port),
           "--dev-url",
           browserOrigin ?? "http://127.0.0.1:9",
+          ...(ownerBootstrap ? ["--mode", "web", "--bootstrap-fd", "0"] : []),
         ],
         {
           cwd: home,
@@ -252,12 +260,25 @@ export async function withHost(
             USERPROFILE: home,
             npm_config_offline: "true",
             npm_config_registry: "http://127.0.0.1:9",
-            T3CODE_DEV_AUTH_TOKEN: testToken,
+            ...(ownerBootstrap ? {} : { T3CODE_DEV_AUTH_TOKEN: testToken }),
             REFRESH_HOST_VERSION: version,
             ...(browserOrigin === undefined ? {} : { T3CODE_DEV_ALLOWED_ORIGINS: browserOrigin }),
           },
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: "pipe",
         },
+      );
+      child.stdin.end(
+        ownerBootstrap
+          ? JSON.stringify({
+              mode: "desktop",
+              noBrowser: true,
+              port,
+              host: "127.0.0.1",
+              tailscaleServeEnabled: false,
+              tailscaleServePort: 443,
+              desktopBootstrapToken: desktopFixtureToken,
+            }) + "\n"
+          : undefined,
       );
       let stderr = "";
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
@@ -327,30 +348,38 @@ export async function withHost(
             Effect.provide(FetchHttpClient.layer),
           ),
         );
+      const runAuth = <A, E>(
+        use: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
+      ) =>
+        Effect.runPromise(
+          EnvironmentAuth.EnvironmentAuth.use(use).pipe(
+            Effect.provide(
+              EnvironmentAuth.layerRuntime.pipe(
+                Layer.provide(ServerConfig.layerTest(home, baseDir)),
+                Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+              ),
+            ),
+          ),
+        );
       await check({
         stateDir,
         origin,
         home,
         logs: () => server.logs(),
         outsideMcpAuthorization: () =>
-          Effect.runPromise(
-            Effect.gen(function* () {
-              const auth = yield* EnvironmentAuth.EnvironmentAuth;
-              const session = yield* auth.issueMcpClientSession({
+          runAuth((auth) =>
+            auth
+              .issueMcpClientSession({
                 label: "Plugin host fixture",
                 access: "read-only",
                 peerLink: false,
                 client: { deviceType: "bot" },
-              });
-              return `Bearer ${session.token}`;
-            }).pipe(
-              Effect.provide(
-                EnvironmentAuth.layerRuntime.pipe(
-                  Layer.provide(ServerConfig.layerTest(home, baseDir)),
-                  Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
-                ),
-              ),
-            ),
+              })
+              .pipe(Effect.map((session) => `Bearer ${session.token}`)),
+          ),
+        startupCredential: () =>
+          runAuth((auth) =>
+            auth.issueStartupPairingCredential().pipe(Effect.map((issued) => issued.credential)),
           ),
         cli: async (...args) => {
           const { stdout } = await run(process.execPath, [bin, ...args, "--base-dir", baseDir], {
@@ -450,6 +479,110 @@ export const verifyPluginIsolation = () =>
     expect((await get("/api/plugins/fixture.valid/client/missing.mjs")).status).toBe(404);
     expect((await post(clientUrl)).status).toBe(404);
   });
+
+export const verifyLocalGate0Approval = () =>
+  withHost(
+    "0.1.0",
+    [
+      valid,
+      {
+        ...valid,
+        id: "venture-os",
+        activateSource: `
+          export function activate(ctx) {
+            const decide = async (request, match, host) => {
+              const body = await request.json();
+              const approval = host?.gate0Approval ?? null;
+              const credentials = ["authorization", "cookie", "dpop"].filter(name => request.headers.has(name));
+              return Response.json({ body, approval, credentials }, {
+                status: body.decision === "go" && !approval ? 403 : 200,
+              });
+            };
+            ctx.registerHttpRoute("opportunities/:id", (_request, match) => Response.json(match.params));
+            ctx.registerHttpRoute("opportunities/:id/decide", decide);
+            ctx.registerHttpRoute("opportunities/:id/inspect", decide);
+          }
+        `,
+      },
+    ],
+    async ({ origin, startupCredential, cli, outsideMcpAuthorization }) => {
+      const post = (path: string, body: object, headers: Record<string, string> = {}) =>
+        fetch(origin + path, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        });
+      const asBrowser = async (credential: string) => {
+        const response = await post("/api/auth/browser-session", { credential });
+        expect(response.status).toBe(200);
+        return { cookie: response.headers.getSetCookie()[0]!.split(";", 1)[0]! };
+      };
+      const owner = await asBrowser(await startupCredential());
+      const tokenResponse = await fetch(origin + "/oauth/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: AuthTokenExchangeGrantType,
+          subject_token: desktopFixtureToken,
+          subject_token_type: AuthEnvironmentBootstrapTokenType,
+          requested_token_type: AuthAccessTokenType,
+        }),
+      });
+      expect(tokenResponse.status).toBe(200);
+      const { access_token } = (await tokenResponse.json()) as { access_token: string };
+      const desktop = { authorization: `Bearer ${access_token}` };
+      const pairing = JSON.parse(await cli("auth", "pairing", "create", "--json")) as {
+        credential: string;
+      };
+      const ordinary = await asBrowser(pairing.credential);
+      const forgedSubject = (
+        await cli(
+          "auth",
+          "session",
+          "issue",
+          "--subject",
+          "desktop-bootstrap",
+          "--scope",
+          "terminal:operate",
+          "--scope",
+          "relay:configure",
+          "--token-only",
+        )
+      ).trim();
+      const impersonator = { authorization: `Bearer ${forgedSubject}` };
+      const path = "/api/plugins/venture-os/opportunities/fixture-7";
+      const go = { decision: "go", actor: "dimon", gate0Approval: { opportunityId: "forged" } };
+      const read = (headers: Record<string, string>) => fetch(origin + path, { headers });
+      const decide = (headers: Record<string, string>) => post(path + "/decide", go, headers);
+
+      expect((await decide(owner)).status).toBe(403);
+      expect((await read(owner)).status).toBe(200);
+      expect((await decide(desktop)).status).toBe(403);
+      expect((await read(ordinary)).status).toBe(200);
+      expect((await decide(ordinary)).status).toBe(403);
+      expect((await read(impersonator)).status).toBe(200);
+      expect((await decide(impersonator)).status).toBe(403);
+      expect((await decide({ authorization: await outsideMcpAuthorization() })).status).toBe(401);
+      expect(
+        (await post(path.replace("fixture-7", "fixture-8") + "/decide", go, owner)).status,
+      ).toBe(403);
+      expect((await post(path + "/inspect", go, owner)).status).toBe(403);
+      const results = await Promise.all([decide(owner), decide(owner)]);
+      expect(results.map((response) => response.status).sort()).toEqual([200, 403]);
+      expect(await results.find((response) => response.ok)!.json()).toEqual({
+        body: go,
+        approval: { opportunityId: "fixture-7", action: "gate0.go" },
+        credentials: [],
+      });
+
+      expect((await read(desktop)).status).toBe(200);
+      const cancelled = await post(path + "/decide", { decision: "cancel" }, desktop);
+      expect(await cancelled.json()).toMatchObject({ approval: null });
+      expect((await decide(desktop)).status).toBe(403);
+      expect((await read(desktop)).status).toBe(200);
+      expect((await decide(desktop)).status).toBe(200);
+    },
+    { ownerBootstrap: true },
+  );
 
 export const verifyManagement = () =>
   withHost("0.1.0", [{ ...valid, status: "disabled" }], async ({ get, post, stateDir }) => {

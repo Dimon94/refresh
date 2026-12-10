@@ -205,6 +205,7 @@ export class PluginHost extends Context.Service<
       | {
           readonly handler: PluginRouteHandler;
           readonly match: Parameters<PluginRouteHandler>[1];
+          readonly pattern: string;
         }
       | undefined
     >;
@@ -742,7 +743,7 @@ const make = Effect.fn("PluginHost.make")(function* (
     const match = plugin === undefined ? undefined : matchRoute(plugin.routes, subPath);
     if (match === undefined) return;
     const { route, ...params } = match;
-    return { handler: route.handler, match: params };
+    return { handler: route.handler, match: params, pattern: route.path };
   });
 
   const resolveClientFile = Effect.fn("PluginHost.resolveClientFile")(function* (

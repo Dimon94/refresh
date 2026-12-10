@@ -7,15 +7,23 @@ import {
   pluginConfigEndpointPath,
   pluginHostActionPath,
 } from "@t3tools/contracts";
+import * as ByteSize from "effect/ByteSize";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  HttpIncomingMessage,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import * as Mime from "effect/http/Mime";
 
 import * as ServerConfig from "../../config.ts";
-import { authenticateRawRouteWithScope } from "../../http.ts";
+import { API_MAX_BODY_BYTES, authenticateRawRouteWithScope } from "../../http.ts";
+import type { PluginRouteHostContext } from "../contracts.ts";
 import * as PluginHost from "../host/PluginHost.ts";
 
 class PluginHandlerError extends Schema.TaggedError<
@@ -33,14 +41,21 @@ const contentHeaders = {
 const conflict = (detail: string) =>
   HttpServerResponse.jsonUnsafe({ detail }, { status: 409, headers: contentHeaders });
 
+const gate0Go = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ decision: Schema.Literal("go") })),
+);
+const utf8 = new TextDecoder();
+
 const listPlugins = Effect.gen(function* () {
   yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
   const host = yield* PluginHost.PluginHost;
   return HttpServerResponse.jsonUnsafe(yield* host.list, { headers: contentHeaders });
 });
 
-const dispatchPlugin = Effect.gen(function* () {
-  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+const dispatchPlugin = Effect.fn("PluginHttp.dispatchPlugin")(function* (
+  pendingGo: Cache.Cache<string, true>,
+) {
+  const session = yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
   const { pluginId, "*": subPath = "" } = yield* HttpRouter.params;
   if (pluginId === undefined) return notFound;
   const host = yield* PluginHost.PluginHost;
@@ -48,13 +63,45 @@ const dispatchPlugin = Effect.gen(function* () {
   if (matched === undefined) return notFound;
   const request = yield* HttpServerRequest.HttpServerRequest;
   const webRequest = yield* HttpServerRequest.toWeb(request);
-  return yield* Effect.tryPromise({
+  const opportunityId =
+    session.localApprovalSession && pluginId === "venture-os" ? matched.match.params.id : undefined;
+  let body: ArrayBuffer | undefined;
+  let hostContext: PluginRouteHostContext | undefined;
+  if (
+    opportunityId !== undefined &&
+    request.method === "POST" &&
+    matched.pattern === "opportunities/:id/decide"
+  ) {
+    const buffered = yield* request.arrayBuffer.pipe(
+      Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
+      Effect.option,
+    );
+    if (Option.isNone(buffered)) {
+      return HttpServerResponse.empty({ status: 413, headers: contentHeaders });
+    }
+    body = buffered.value;
+    const available = yield* Cache.invalidateWhen(
+      pendingGo,
+      `${session.sessionId}:${opportunityId}`,
+      () => true,
+    );
+    if (available && Option.isSome(gate0Go(utf8.decode(body)))) {
+      hostContext = { gate0Approval: { opportunityId, action: "gate0.go" } };
+    }
+  }
+  const response = yield* Effect.tryPromise({
     try: async () => {
       const headers = new Headers(webRequest.headers);
       headers.delete("authorization");
       headers.delete("cookie");
       headers.delete("dpop");
-      const response = await matched.handler(new Request(webRequest, { headers }), matched.match);
+      const pluginRequest = new Request(webRequest, {
+        headers,
+        ...(body !== undefined ? { body } : {}),
+      });
+      const response = await (hostContext
+        ? matched.handler(pluginRequest, matched.match, hostContext)
+        : matched.handler(pluginRequest, matched.match));
       return HttpServerResponse.setHeaders(HttpServerResponse.fromWeb(response), contentHeaders);
     },
     catch: (cause) => new PluginHandlerError({ cause }),
@@ -65,6 +112,15 @@ const dispatchPlugin = Effect.gen(function* () {
       ),
     ),
   );
+  if (
+    opportunityId !== undefined &&
+    request.method === "GET" &&
+    matched.pattern === "opportunities/:id" &&
+    response.status === 200
+  ) {
+    yield* Cache.set(pendingGo, `${session.sessionId}:${opportunityId}`, true);
+  }
+  return response;
 });
 
 const serveClientFile = Effect.gen(function* () {
@@ -149,6 +205,21 @@ const uninstall = Effect.gen(function* () {
   );
 });
 
+const dispatchLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    const pendingGo = yield* Cache.make<string, true>({
+      capacity: 512,
+      timeToLive: "10 minutes",
+      lookup: () => Effect.succeed(true),
+    });
+    const dispatch = dispatchPlugin(pendingGo);
+    return Layer.mergeAll(
+      HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatch),
+      HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/*`, dispatch),
+    );
+  }),
+);
+
 export const layer = Layer.mergeAll(
   HttpRouter.add("GET", PLUGIN_API_ROUTE_PREFIX, listPlugins),
   HttpRouter.add("GET", pluginConfigEndpointPath(":pluginId"), manageConfig(false)),
@@ -158,6 +229,5 @@ export const layer = Layer.mergeAll(
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "render-failure"), reportRenderFailure),
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "uninstall"), uninstall),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
-  HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatchPlugin),
-  HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/*`, dispatchPlugin),
+  dispatchLayer,
 );

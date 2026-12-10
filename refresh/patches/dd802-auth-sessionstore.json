@@ -1,0 +1,7 @@
+{
+  "id": "dd802-auth-sessionstore",
+  "upstreamPath": "apps/server/src/auth/SessionStore.ts",
+  "summary": "Signs desktop bootstrap provenance into the local session.",
+  "reason": "Refresh binds Venture OS Go to the local owner session that opened the opportunity.",
+  "exitCondition": "Remove when the upstream host can establish and expose the same opportunity approval."
+}

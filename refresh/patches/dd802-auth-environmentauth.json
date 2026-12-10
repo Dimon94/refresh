@@ -1,0 +1,7 @@
+{
+  "id": "dd802-auth-environmentauth",
+  "upstreamPath": "apps/server/src/auth/EnvironmentAuth.ts",
+  "summary": "Distinguishes local owner sessions by their verified startup or desktop bootstrap.",
+  "reason": "Refresh binds Venture OS Go to the local owner session that opened the opportunity.",
+  "exitCondition": "Remove when the upstream host can establish and expose the same opportunity approval."
+}
