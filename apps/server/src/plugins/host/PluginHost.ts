@@ -26,10 +26,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
 import * as PluginBotBridge from "../../bots/plugin/PluginBotBridge.ts";
@@ -164,6 +165,7 @@ export class PluginHost extends Context.Service<
   {
     readonly boot: Effect.Effect<PluginBootReport>;
     readonly list: Effect.Effect<ActivePluginsResponse>;
+    readonly catalogChanges: Stream.Stream<ActivePluginsResponse>;
     readonly refresh: Effect.Effect<PluginBootReport>;
     readonly config: (
       pluginId: string,
@@ -239,7 +241,7 @@ const make = Effect.fn("PluginHost.make")(function* (
   const runtime = yield* Effect.context<never>();
   const runPromise = Effect.runPromiseWith(runtime);
   const runSync = Effect.runSyncWith(runtime);
-  const snapshot = yield* Ref.make<PluginSnapshot>({ active: new Map(), records: [] });
+  const snapshot = yield* SubscriptionRef.make<PluginSnapshot>({ active: new Map(), records: [] });
   const changes = yield* Semaphore.make(1);
   const withChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     changes
@@ -276,7 +278,9 @@ const make = Effect.fn("PluginHost.make")(function* (
   });
 
   const publish = (active: PluginSnapshot["active"], records: PluginSnapshot["records"]) =>
-    tools.publish(new Set(active.keys()), () => runSync(Ref.set(snapshot, { active, records })));
+    tools.publish(new Set(active.keys()), () =>
+      runSync(SubscriptionRef.set(snapshot, { active, records })),
+    );
 
   const releasePlugin = (pluginId: string) =>
     Effect.all(
@@ -380,7 +384,8 @@ const make = Effect.fn("PluginHost.make")(function* (
       tools: {
         register: (tool) => {
           if (pluginScope.state._tag === "Closed") throw new Error("Plugin is inactive.");
-          const published = Ref.getUnsafe(snapshot).active.get(pluginId)?.scope === pluginScope;
+          const published =
+            SubscriptionRef.getUnsafe(snapshot).active.get(pluginId)?.scope === pluginScope;
           return runSync(published ? tools.register(pluginId, tool) : tools.stage(pluginId, tool));
         },
       },
@@ -540,7 +545,7 @@ const make = Effect.fn("PluginHost.make")(function* (
       const enabled = new Set(
         registry.plugins.filter((record) => record.status === "enabled").map((record) => record.id),
       );
-      const active = new Map((yield* Ref.get(snapshot)).active);
+      const active = new Map((yield* SubscriptionRef.get(snapshot)).active);
       const removed: ActivePlugin[] = [];
       for (const [id, plugin] of active) {
         if (enabled.has(id)) continue;
@@ -548,7 +553,10 @@ const make = Effect.fn("PluginHost.make")(function* (
         removed.push(plugin);
       }
       if (removed.length > 0) {
-        yield* Ref.set(snapshot, { active: new Map(active), records: registry.plugins });
+        yield* SubscriptionRef.set(snapshot, {
+          active: new Map(active),
+          records: registry.plugins,
+        });
         yield* Effect.forEach(removed, (plugin) => Scope.close(plugin.scope, Exit.void), {
           discard: true,
         });
@@ -605,7 +613,7 @@ const make = Effect.fn("PluginHost.make")(function* (
     const records = yield* updateRegistry(stateDir, (plugins) =>
       plugins.map((entry) => (entry.id === next.id ? next : entry)),
     ).pipe(Effect.onError(() => (loaded ? Scope.close(loaded.scope, Exit.void) : Effect.void)));
-    const active = new Map((yield* Ref.get(snapshot)).active);
+    const active = new Map((yield* SubscriptionRef.get(snapshot)).active);
     if (loaded) {
       active.set(next.id, loaded);
     } else {
@@ -622,7 +630,7 @@ const make = Effect.fn("PluginHost.make")(function* (
   ) {
     const registry = yield* readRegistry(stateDir);
     const record = registry.plugins.find((entry) => entry.id === pluginId);
-    const previous = (yield* Ref.get(snapshot)).active.get(pluginId);
+    const previous = (yield* SubscriptionRef.get(snapshot)).active.get(pluginId);
     if (record === undefined) {
       return yield* new PluginLoadError({ detail: `Plugin "${pluginId}" is not installed.` });
     }
@@ -671,7 +679,7 @@ const make = Effect.fn("PluginHost.make")(function* (
         transition(pluginId, false).pipe(Effect.asVoid),
       ).pipe(
         Effect.tap(() =>
-          Ref.update(snapshot, ({ active, records }) => ({
+          SubscriptionRef.update(snapshot, ({ active, records }) => ({
             active,
             records: records.filter((record) => record.id !== pluginId),
           })),
@@ -681,12 +689,12 @@ const make = Effect.fn("PluginHost.make")(function* (
   );
 
   const reactivate = Effect.fn("PluginHost.reactivate")(function* (record: PluginInstallRecord) {
-    const current = yield* Ref.get(snapshot);
+    const current = yield* SubscriptionRef.get(snapshot);
     const previous = current.active.get(record.id);
     if (previous !== undefined) {
       const active = new Map(current.active);
       active.delete(record.id);
-      yield* Ref.set(snapshot, { ...current, active });
+      yield* SubscriptionRef.set(snapshot, { ...current, active });
       yield* Scope.close(previous.scope, Exit.void);
     }
     const { lastError: _lastError, failureStage: _failureStage, ...metadata } = record;
@@ -739,7 +747,7 @@ const make = Effect.fn("PluginHost.make")(function* (
     pluginId: string,
     subPath: string,
   ) {
-    const plugin = (yield* Ref.get(snapshot)).active.get(pluginId);
+    const plugin = (yield* SubscriptionRef.get(snapshot)).active.get(pluginId);
     const match = plugin === undefined ? undefined : matchRoute(plugin.routes, subPath);
     if (match === undefined) return;
     const { route, ...params } = match;
@@ -750,7 +758,7 @@ const make = Effect.fn("PluginHost.make")(function* (
     pluginId: string,
     assetPath: string,
   ) {
-    const client = (yield* Ref.get(snapshot)).active.get(pluginId)?.client;
+    const client = (yield* SubscriptionRef.get(snapshot)).active.get(pluginId)?.client;
     if (
       !client ||
       !isPackageRelativePath(assetPath) ||
@@ -781,7 +789,7 @@ const make = Effect.fn("PluginHost.make")(function* (
     pluginId: string,
     values?: PluginConfigValues,
   ) {
-    const { active, records } = yield* Ref.get(snapshot);
+    const { active, records } = yield* SubscriptionRef.get(snapshot);
     const record = records.find((record) => record.id === pluginId);
     if (record === undefined) return;
     const manifest =
@@ -815,8 +823,12 @@ const make = Effect.fn("PluginHost.make")(function* (
     boot,
     refresh: reconcile,
     config,
-    list: Ref.get(snapshot).pipe(
+    list: SubscriptionRef.get(snapshot).pipe(
       Effect.map((value) => ({ hostVersion, plugins: describePlugins(value) })),
+    ),
+    catalogChanges: SubscriptionRef.changes(snapshot).pipe(
+      Stream.map((value) => ({ hostVersion, plugins: describePlugins(value) })),
+      Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     ),
     setEnabled,
     reportRenderFailure,

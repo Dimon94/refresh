@@ -24,7 +24,7 @@ export function SidebarPluginsSection({ showHeading = true }: { showHeading?: bo
   const pathname = useLocation({ select: (location) => location.pathname });
   const { plugins } = usePluginHostSnapshot();
 
-  useLoadPluginHost();
+  useLoadPluginHost(true);
 
   const sidebarPlugins = plugins.filter(
     (plugin) =>
