@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -15,13 +17,17 @@ const withHome = Effect.fn("test.refreshHome")(function* () {
 
 describe("Refresh home", () => {
   it.effect(
-    "copies the default home once and preserves both legacy bytes and later Refresh writes",
+    "copies relocated userdata once and preserves both legacy bytes and later Refresh writes",
     () =>
       Effect.gen(function* () {
         const { fs, join, home, legacy, target } = yield* withHome();
         const bytes = new Uint8Array([0, 0xff, 0x41, 0x80]);
-        const relative = join("userdata", "statev2.sqlite");
-        yield* fs.makeDirectory(join(legacy, "userdata"), { recursive: true });
+        const relative = join("userdata", "settings.json");
+        const relocated = join(home, "relocated");
+        yield* fs.makeDirectory(relocated);
+        yield* fs.makeDirectory(legacy);
+        yield* fs.symlink(relocated, join(legacy, "userdata"));
+        yield* fs.symlink(join(legacy, "rotated-log"), join(legacy, "previous-log"));
         yield* fs.writeFile(join(legacy, relative), bytes);
         const resolution = resolveRefreshHome({ HOME: home });
 
@@ -40,8 +46,52 @@ describe("Refresh home", () => {
         });
         expect(yield* fs.readFileString(join(target, relative))).toBe("new Refresh state");
         expect(Array.from(yield* fs.readFile(join(legacy, relative)))).toEqual(Array.from(bytes));
-        expect((yield* fs.readDirectory(home)).sort()).toEqual([".refresh", ".t3"]);
+        expect((yield* fs.readDirectory(home)).sort()).toEqual([".refresh", ".t3", "relocated"]);
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("migrates committed WAL data for both current state and rollback", () =>
+    Effect.gen(function* () {
+      const { fs, join, home, legacy, target } = yield* withHome();
+      const userdata = join(legacy, "userdata");
+      yield* fs.makeDirectory(userdata, { recursive: true });
+      const rollbackPath = join(userdata, "state.sqlite");
+      {
+        using v1 = new NodeSqlite.DatabaseSync(rollbackPath);
+        v1.exec(`
+          PRAGMA journal_mode = WAL;
+          CREATE TABLE data (version INTEGER);
+          INSERT INTO data VALUES (1);
+        `);
+      }
+      const originalV1 = yield* fs.readFile(rollbackPath);
+      using v2 = new NodeSqlite.DatabaseSync(join(userdata, "statev2.sqlite"));
+      v2.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE data (version INTEGER);
+        PRAGMA wal_checkpoint(TRUNCATE);
+        INSERT INTO data VALUES (2);
+        BEGIN IMMEDIATE;
+        UPDATE data SET version = 99;
+      `);
+      const sourceFiles = yield* fs.readDirectory(userdata);
+
+      const resolution = resolveRefreshHome({ HOME: home });
+      expect((yield* Effect.promise(() => ensureInitializedHome(resolution))).state).toBe(
+        "migrated",
+      );
+      expect((yield* fs.readDirectory(userdata)).sort()).toEqual(sourceFiles.sort());
+      expect(yield* fs.readFile(rollbackPath)).toEqual(originalV1);
+      const replica = join(target, "userdata");
+      expect((yield* fs.readDirectory(replica)).sort()).toEqual(["state.sqlite", "statev2.sqlite"]);
+      using copyV1 = new NodeSqlite.DatabaseSync(join(replica, "state.sqlite"), { readOnly: true });
+      using copyV2 = new NodeSqlite.DatabaseSync(join(replica, "statev2.sqlite"));
+      expect(copyV1.prepare("SELECT version FROM data").get()?.version).toBe(1);
+      expect(copyV2.prepare("SELECT version FROM data").get()?.version).toBe(2);
+      copyV2.exec("UPDATE data SET version = 3;");
+      v2.exec("ROLLBACK;");
+      expect(v2.prepare("SELECT version FROM data").get()?.version).toBe(2);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("creates an empty default home and reuses it even if a legacy home appears later", () =>
