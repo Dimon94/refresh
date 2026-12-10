@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
+import * as PluginBotBridge from "../../bots/plugin/PluginBotBridge.ts";
 import type { PluginRouteHandler, PluginServerContext, RemovePluginResult } from "../contracts.ts";
 import { watchEnablementRequests } from "../enablement/commands.ts";
 import * as HostVersion from "../hostVersion.ts";
@@ -225,6 +226,7 @@ const errorMessage = (error: unknown) => {
 const make = Effect.fn("PluginHost.make")(function* (
   stateDir: string,
   hostVersion: string,
+  botCapabilities: PluginBotBridge.Factory,
   baseDir?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -361,8 +363,9 @@ const make = Effect.fn("PluginHost.make")(function* (
 
     const capabilities: Pick<
       PluginServerContext,
-      "config" | "threads" | "textGeneration" | "tools"
+      "config" | "threads" | "textGeneration" | "tools" | "bus" | "bots"
     > = {
+      ...botCapabilities(pluginId, pluginScope),
       config: yield* activationConfig(pluginId, manifest.configSchema),
       threads: {
         start: (input) => runPromise(threads.start(pluginId, input)),
@@ -828,16 +831,23 @@ const layerOfflineCapabilities = Layer.mergeAll(
   PluginTools.layer,
 );
 
-export const layer = Layer.effect(
-  PluginHost,
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const version = yield* HostVersion.RefreshHostVersion;
-    return yield* make(config.stateDir, version.version, config.baseDir);
-  }),
-);
+const layerWithBotCapabilities = <R>(
+  capabilities: Effect.Effect<PluginBotBridge.Factory, never, R>,
+) =>
+  Layer.effect(
+    PluginHost,
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const version = yield* HostVersion.RefreshHostVersion;
+      return yield* make(config.stateDir, version.version, yield* capabilities, config.baseDir);
+    }),
+  );
 
-export const layerOffline = layer.pipe(Layer.provide(layerOfflineCapabilities));
+export const layer = layerWithBotCapabilities(PluginBotBridge.make);
+
+export const layerOffline = layerWithBotCapabilities(Effect.succeed(PluginBotBridge.offline)).pipe(
+  Layer.provide(layerOfflineCapabilities),
+);
 
 export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(function* (
   stateDir: string,
@@ -845,6 +855,6 @@ export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")
   pluginId: string,
   enabled: boolean,
 ) {
-  const host = yield* make(stateDir, hostVersion);
+  const host = yield* make(stateDir, hostVersion, PluginBotBridge.offline);
   return yield* host.setEnabled(pluginId, enabled);
 }, Effect.provide(layerOfflineCapabilities));

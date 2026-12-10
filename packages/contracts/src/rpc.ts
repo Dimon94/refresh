@@ -1,4 +1,40 @@
 import {
+  Bot,
+  BotConversation,
+  BotDeletedError,
+  BotId,
+  BotNotFoundError,
+  BotPatch,
+  BotScheduleSetEnabledInput,
+  BotStillEnabledError,
+  BotTemplateDetail,
+  BotThreadLink,
+  BotValidationError,
+  CreateBotInput,
+  TemplateError,
+  TemplateManifest,
+  BotBusyError,
+  BotRun,
+  BotRunId,
+  BotRunNotFoundError,
+  BotRunPage,
+  ActivityItem,
+  ActivitySummary,
+  AlreadyUndoneError,
+  DeskFilter,
+  DeskPage,
+  NotUndoableError,
+  AlreadyDecidedError,
+  DecideInboxInput,
+  InboxItem,
+  InboxSource,
+  InboxState,
+  ReasonRequiredError,
+  BotHandoffThreadNotFoundError,
+  BotThreadAttribution,
+  BotThreadAttributionInput,
+} from "./bots.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -516,7 +552,37 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
+const BOT_WS_METHODS = {
+  botsList: "bots.list",
+  botsSubscribe: "bots.subscribe",
+  botRunsSubscribe: "botRuns.subscribe",
+  botsCreate: "bots.create",
+  botsUpdate: "bots.update",
+  botsSetEnabled: "bots.setEnabled",
+  botsRemove: "bots.remove",
+  botTemplatesList: "botTemplates.list",
+  botTemplatesGet: "botTemplates.get",
+  botTemplatesImport: "botTemplates.import",
+  botRunsTrigger: "botRuns.trigger",
+  botRunsGet: "botRuns.get",
+  botRunsList: "botRuns.list",
+  botSchedulesSetEnabled: "botSchedules.setEnabled",
+  botsOpenConversation: "bots.openConversation",
+  botsListThreads: "bots.listThreads",
+  botsHandTo: "bots.handTo",
+  botThreadAttribution: "bots.threadAttribution",
+  botActivityList: "botActivity.list",
+  botActivityUndo: "botActivity.undo",
+  botActivityGet: "botActivity.get",
+  botActivitySubscribe: "botActivity.subscribe",
+  botInboxList: "botInbox.list",
+  botInboxDecide: "botInbox.decide",
+  botInboxPendingCount: "botInbox.pendingCount",
+  botInboxSourceOf: "botInbox.sourceOf",
+} as const;
+
 export const WS_METHODS = {
+  ...BOT_WS_METHODS,
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -2687,7 +2753,152 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
+export const BotManagementWsRpcs = [
+  Rpc.make(WS_METHODS.botsList, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(Bot),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botsSubscribe, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(Bot),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botsCreate, {
+    payload: CreateBotInput,
+    success: Bot,
+    error: Schema.Union([BotValidationError, TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsUpdate, {
+    payload: Schema.Struct({ botId: BotId, patch: BotPatch }),
+    success: Bot,
+    error: Schema.Union([BotValidationError, BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsSetEnabled, {
+    payload: Schema.Struct({ botId: BotId, enabled: Schema.Boolean }),
+    success: Bot,
+    error: Schema.Union([BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botSchedulesSetEnabled, {
+    payload: BotScheduleSetEnabledInput,
+    success: Bot,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsRemove, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: Schema.Void,
+    error: Schema.Union([BotNotFoundError, BotStillEnabledError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botTemplatesList, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(TemplateManifest),
+    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botTemplatesGet, {
+    payload: Schema.Struct({ templateId: Schema.String }),
+    success: BotTemplateDetail,
+    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botTemplatesImport, {
+    payload: Schema.Struct({ dir: Schema.String }),
+    success: TemplateManifest,
+    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsOpenConversation, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: BotConversation,
+    error: Schema.Union([BotNotFoundError, BotDeletedError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsListThreads, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: Schema.Array(BotThreadLink),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botsHandTo, {
+    payload: Schema.Struct({ botId: BotId, threadId: ThreadId }),
+    success: BotThreadLink,
+    error: Schema.Union([
+      BotNotFoundError,
+      BotDeletedError,
+      BotHandoffThreadNotFoundError,
+      EnvironmentAuthorizationError,
+    ]),
+  }),
+  Rpc.make(WS_METHODS.botThreadAttribution, {
+    payload: BotThreadAttributionInput,
+    success: Schema.NullOr(BotThreadAttribution),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botActivityList, {
+    payload: Schema.Struct({ filter: DeskFilter, page: DeskPage }),
+    success: Schema.Array(ActivitySummary),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botActivityGet, {
+    payload: Schema.Struct({ messageId: Schema.String }),
+    success: Schema.NullOr(ActivityItem),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botActivitySubscribe, {
+    payload: Schema.Struct({}),
+    success: Schema.Number,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botActivityUndo, {
+    payload: Schema.Struct({ messageId: Schema.String }),
+    success: ActivityItem,
+    error: Schema.Union([NotUndoableError, AlreadyUndoneError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botInboxList, {
+    payload: Schema.Struct({ state: InboxState, page: DeskPage }),
+    success: Schema.Array(InboxItem),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botInboxDecide, {
+    payload: Schema.Struct({ messageId: Schema.String, decision: DecideInboxInput }),
+    success: InboxItem,
+    error: Schema.Union([AlreadyDecidedError, ReasonRequiredError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botInboxPendingCount, {
+    payload: Schema.Struct({}),
+    success: Schema.Number,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botInboxSourceOf, {
+    payload: Schema.Struct({ messageId: Schema.String }),
+    success: InboxSource,
+  }),
+] as const;
+
+export const BotRunWsRpcs = [
+  Rpc.make(WS_METHODS.botRunsTrigger, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: BotRun,
+    error: Schema.Union([BotBusyError, BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botRunsGet, {
+    payload: Schema.Struct({ runId: BotRunId }),
+    success: BotRun,
+    error: Schema.Union([BotRunNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botRunsList, {
+    payload: Schema.Struct({ botId: BotId, page: BotRunPage }),
+    success: Schema.Array(BotRun),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botRunsSubscribe, {
+    payload: Schema.Struct({ botId: BotId, page: BotRunPage }),
+    success: Schema.Array(BotRun),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+] as const;
+
 export const WsRpcGroup = RpcGroup.make(
+  ...BotManagementWsRpcs,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
@@ -2962,4 +3173,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
+)
+  .middleware(RpcScopeAuthorization)
+  .merge(RpcGroup.make(...BotRunWsRpcs).middleware(RpcScopeAuthorization));

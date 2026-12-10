@@ -1,4 +1,5 @@
 import {
+  BOT_CLIENT_GUARDED_RPC_SCOPES,
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
@@ -44,6 +45,33 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
+  [WS_METHODS.botsCreate]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsCreate],
+  [WS_METHODS.botsUpdate]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsUpdate],
+  [WS_METHODS.botsSetEnabled]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsSetEnabled],
+  [WS_METHODS.botsRemove]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsRemove],
+  [WS_METHODS.botsOpenConversation]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsOpenConversation],
+  [WS_METHODS.botsListThreads]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsHandTo]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsHandTo],
+  [WS_METHODS.botThreadAttribution]: AuthOrchestrationReadScope,
+  [WS_METHODS.botTemplatesImport]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botTemplatesImport],
+  [WS_METHODS.botActivityList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botActivityGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.botActivitySubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botActivityUndo]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botActivityUndo],
+  [WS_METHODS.botsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botRunsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botTemplatesList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botTemplatesGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.botRunsTrigger]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botRunsTrigger],
+  [WS_METHODS.botRunsGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.botRunsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botInboxList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botInboxDecide]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botInboxDecide],
+  [WS_METHODS.botInboxPendingCount]: AuthOrchestrationReadScope,
+  [WS_METHODS.botInboxSourceOf]: AuthOrchestrationReadScope,
+  [WS_METHODS.botSchedulesSetEnabled]:
+    BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botSchedulesSetEnabled],
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
@@ -334,6 +362,11 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  // The Inbox source handler checks the read scope and returns the typed forbidden result.
+  if (method === WS_METHODS.botInboxSourceOf) return [];
+  if (method === WS_METHODS.botTemplatesImport) {
+    return [AuthSettingsWriteScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }

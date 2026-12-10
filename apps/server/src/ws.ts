@@ -1,5 +1,23 @@
 import {
+  botConversationsLayer,
+  BotConversations,
+  botManagementLayer,
+  BotRegistry,
+  botRunLayer,
+  BotRunService,
+  BotThreadGuard,
+  botThreadGuardLayer,
+  builtInDeskLayer,
+  BuiltInDesk,
+  TemplateLoader,
+} from "./bots/contract/services.ts";
+import { CanReadInboxSourceThread } from "./bots/desk/inbox.ts";
+import {
   AgentToolsListError,
+  AuthOrchestrationReadScope,
+  BotManagementWsRpcs,
+  BotRunWsRpcs,
+  isBuiltInBotTemplateId,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -1182,7 +1200,7 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
-// `any`, so the handlers are registered as two disjoint, smaller groups.
+// `any`, so the handlers are registered in disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const SPLIT_WS_RPC_PREFIXES = [
   "server",
@@ -1198,11 +1216,97 @@ type SplitWsRpc = Extract<
 >;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+type BotManagementRpcTag = (typeof BotManagementWsRpcs | typeof BotRunWsRpcs)[number]["_tag"];
+type BotManagementRpc = Extract<ServerWsRpc, { readonly _tag: BotManagementRpcTag }>;
+const botManagementTags = new Set<string>(
+  [...BotManagementWsRpcs, ...BotRunWsRpcs].map((rpc) => rpc._tag),
+);
+const isBotManagementRpc = (rpc: ServerWsRpc): rpc is BotManagementRpc =>
+  botManagementTags.has(rpc._tag);
+const isOtherWsRpc = (
+  rpc: ServerWsRpc,
+): rpc is Exclude<ServerWsRpc, SplitWsRpc | BotManagementRpc> =>
+  !isSplitWsRpc(rpc) && !isBotManagementRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
+const CoreServerWsRpcGroup = RpcGroup.make(
+  ...serverWsRpcs.filter(
+    (rpc): rpc is Exclude<ServerWsRpc, BotManagementRpc> => !isBotManagementRpc(rpc),
+  ),
+);
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
+const BotManagementWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isBotManagementRpc));
+const botWsLayer = Layer.mergeAll(
+  botManagementLayer,
+  botConversationsLayer,
+  botRunLayer,
+  builtInDeskLayer,
+  botThreadGuardLayer,
+);
+
+const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
+  Effect.gen(function* () {
+    const bots = yield* BotRegistry;
+    const templates = yield* TemplateLoader;
+    const conversations = yield* BotConversations;
+    const runs = yield* BotRunService;
+    const desk = yield* BuiltInDesk;
+    const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
+    const threadGuard = yield* BotThreadGuard;
+    return {
+      [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
+        threadGuard.handTo(botId, threadId, { kind: "user" }),
+      [WS_METHODS.botThreadAttribution]: (input) => threadGuard.attribution(input),
+      [WS_METHODS.botsList]: () => bots.list(),
+      [WS_METHODS.botsSubscribe]: () =>
+        Stream.merge(bots.subscribe(), conversations.changes.pipe(Stream.mapEffect(bots.list))),
+      [WS_METHODS.botRunsSubscribe]: ({ botId, page }) =>
+        Stream.merge(
+          runs.subscribe(botId).pipe(Stream.map(() => undefined)),
+          Stream.succeed(undefined),
+        ).pipe(Stream.mapEffect(() => runs.listForBot(botId, page))),
+      [WS_METHODS.botsCreate]: (input) => bots.create(input, { kind: "user" }),
+      [WS_METHODS.botsUpdate]: ({ botId, patch }) => bots.update(botId, patch),
+      [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) => bots.setEnabled(botId, enabled),
+      [WS_METHODS.botSchedulesSetEnabled]: ({ botId, scheduleId, enabled }) =>
+        bots.setScheduleEnabled(botId, scheduleId, enabled),
+      [WS_METHODS.botsRemove]: ({ botId }) => bots.remove(botId),
+      [WS_METHODS.botTemplatesList]: () => templates.list(),
+      [WS_METHODS.botTemplatesGet]: ({ templateId }) =>
+        templates.load(templateId).pipe(
+          Effect.map(({ manifest, version, soul, prompt }) => ({
+            manifest,
+            version,
+            soul,
+            prompt,
+            source: isBuiltInBotTemplateId(templateId)
+              ? ("built-in" as const)
+              : ("imported" as const),
+          })),
+        ),
+      [WS_METHODS.botTemplatesImport]: ({ dir }) => templates.importDir(dir),
+      [WS_METHODS.botsOpenConversation]: ({ botId }) => conversations.open(botId),
+      [WS_METHODS.botsListThreads]: ({ botId }) => conversations.listForBot(botId),
+      [WS_METHODS.botRunsTrigger]: ({ botId }) =>
+        runs.trigger(botId, { kind: "manual", by: "user" }),
+      [WS_METHODS.botRunsGet]: ({ runId }) => runs.get(runId),
+      [WS_METHODS.botRunsList]: ({ botId, page }) => runs.listForBot(botId, page),
+      [WS_METHODS.botActivityList]: ({ filter, page }) =>
+        desk.listActivitySummaries(filter, { ...page, limit: Math.min(200, page.limit) }),
+      [WS_METHODS.botActivityGet]: ({ messageId }) => desk.getActivity(messageId),
+      [WS_METHODS.botActivitySubscribe]: () => desk.activityRevision(),
+      [WS_METHODS.botActivityUndo]: ({ messageId }) => desk.undo(messageId),
+      [WS_METHODS.botInboxList]: ({ state, page }) => desk.listInbox(state, page),
+      [WS_METHODS.botInboxDecide]: ({ messageId, decision }) => desk.decide(messageId, decision),
+      [WS_METHODS.botInboxPendingCount]: () => desk.pendingInboxCount(),
+      [WS_METHODS.botInboxSourceOf]: ({ messageId }) =>
+        desk
+          .sourceOf(messageId)
+          .pipe(Effect.provideService(CanReadInboxSourceThread, canReadInboxSourceThread)),
+    };
+  }),
+);
+
 function toAuthAccessStreamEvent(
   change: Exclude<
     PairingGrantStore.BootstrapCredentialChange | SessionStore.SessionCredentialChange,
@@ -1992,6 +2096,9 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  botServices?: Context.Context<
+    BotRegistry | TemplateLoader | BotConversations | BotRunService | BuiltInDesk | BotThreadGuard
+  >,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2642,7 +2749,7 @@ export const layerWsRpc = (
         },
       );
 
-      const handlers = ServerWsRpcGroup.of({
+      const handlers = CoreServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -4681,13 +4788,29 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const otherHandlers: Pick<
+        typeof handlers,
+        Exclude<ServerWsRpc, SplitWsRpc | BotManagementRpc>["_tag"]
+      > = handlers;
       return Context.merge(
         yield* SplitWsRpcGroup.toHandlers(splitHandlers),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
+  ).pipe(
+    Layer.merge(
+      layerBotManagementWsRpc.pipe(
+        Layer.provide(
+          Layer.succeedContext(
+            Context.make(
+              CanReadInboxSourceThread,
+              currentSession.scopes.includes(AuthOrchestrationReadScope),
+            ),
+          ),
+        ),
+        Layer.provide(botServices ? Layer.succeedContext(botServices) : botWsLayer),
+      ),
+    ),
   );
 
 // Default socket-level Defect frames end every pending client request.
@@ -4713,6 +4836,13 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const botServices = Context.make(BotRegistry, yield* BotRegistry).pipe(
+      Context.add(TemplateLoader, yield* TemplateLoader),
+      Context.add(BotConversations, yield* BotConversations),
+      Context.add(BotRunService, yield* BotRunService),
+      Context.add(BuiltInDesk, yield* BuiltInDesk),
+      Context.add(BotThreadGuard, yield* BotThreadGuard),
+    );
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4790,6 +4920,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              botServices,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
@@ -4878,4 +5009,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(Layer.provide(NpmRelease.layer), Layer.provide(botWsLayer));
