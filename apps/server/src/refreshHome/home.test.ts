@@ -102,6 +102,12 @@ describe("Refresh home", () => {
           join("..", "userdata", "statev2.sqlite"),
           join(legacy, "device", "active-db"),
         );
+        yield* fs.makeDirectory(join(legacy, "dev"));
+        yield* fs.symlink(disk, join(legacy, "dev", "archive"));
+        yield* fs.symlink(
+          join("..", "dev", "archive", "statev2.sqlite"),
+          join(legacy, "device", "archived-db"),
+        );
         yield* fs.rename(disk, offline);
         const resolution = resolveRefreshHome({ HOME: home });
         yield* Effect.promise(() =>
@@ -119,6 +125,15 @@ describe("Refresh home", () => {
           readOnly: true,
         });
         expect(alias.prepare("SELECT version FROM data").get()?.version).toBe(8);
+        using archived = new NodeSqlite.DatabaseSync(join(target, "device", "archived-db"), {
+          readOnly: true,
+        });
+        using direct = new NodeSqlite.DatabaseSync(
+          join(target, "dev", "archive", "statev2.sqlite"),
+          { readOnly: true },
+        );
+        expect(archived.prepare("SELECT version FROM data").get()?.version).toBe(8);
+        expect(direct.prepare("SELECT version FROM data").get()?.version).toBe(8);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

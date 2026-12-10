@@ -14,7 +14,7 @@ export function resolveLegacyDatabase(fs, entry) {
     }
     return null;
   }
-  const path = fs.realpathSync(entry);
+  const path = fs.realpathSync.native(entry);
   const stat = fs.statSync(path, { bigint: true });
   if (!stat.isFile()) throw new Error(`Expected a database at ${entry}.`);
   return { path, identity: `${stat.dev}:${stat.ino}` };
