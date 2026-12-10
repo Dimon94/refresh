@@ -1,7 +1,6 @@
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
-  AuthRelayConfigureScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
@@ -61,6 +60,7 @@ import { requestUrl } from "../requestUrl.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
+const LOCAL_BROWSER_BOOTSTRAP_SUBJECT = "local-browser-bootstrap";
 /** Sessions and pairing links T3 Connect minted for a device signed in to the linked account. */
 export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
 
@@ -831,6 +831,8 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const devAuth = resolveReusableDevAuth(config);
+  const localBrowserBootstrapAllowed =
+    descriptor.policy !== "remote-reachable" && !config.tailscaleServeEnabled;
 
   const authenticateToken = (
     token: string,
@@ -862,8 +864,8 @@ export const make = Effect.gen(function* () {
           session.desktopBootstrap === true) ||
         (isBrowserCookieCredential(source) &&
           session.method === "browser-session-cookie" &&
-          session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
-          session.scopes.includes(AuthRelayConfigureScope))
+          localBrowserBootstrapAllowed &&
+          session.localBrowserBootstrap === true)
           ? { localApprovalSession: true as const }
           : {}),
         ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
@@ -1027,13 +1029,22 @@ export const make = Effect.gen(function* () {
     const grant = yield* bootstrapCredentials
       .consume(credential)
       .pipe(Effect.mapError(toBootstrapExchangeError));
+    const localBrowserBootstrap = grant.subject === LOCAL_BROWSER_BOOTSTRAP_SUBJECT;
     const session = yield* issueUnlessOthersRevokedSince(
       revocationsAtStart,
       sessions
         .issue({
           method: "browser-session-cookie",
-          subject: grant.subject,
+          subject: localBrowserBootstrap
+            ? INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT
+            : grant.subject,
           scopes: grant.scopes,
+          ...(localBrowserBootstrap &&
+          localBrowserBootstrapAllowed &&
+          requestMetadata.ipAddress !== undefined &&
+          isLocalLoopbackHost(requestMetadata.ipAddress)
+            ? { localBrowserBootstrap: true }
+            : {}),
           ...(previousSession?.method === "browser-session-cookie"
             ? { replaceSessionId: previousSession.sessionId }
             : {}),
@@ -1187,7 +1198,10 @@ export const make = Effect.gen(function* () {
               const issue = sessions
                 .issue({
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
-                  subject: grant.subject,
+                  subject:
+                    grant.subject === LOCAL_BROWSER_BOOTSTRAP_SUBJECT
+                      ? INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT
+                      : grant.subject,
                   scopes: grantedScopes,
                   ...(input?.proofKeyThumbprint
                     ? {
@@ -1282,6 +1296,7 @@ export const make = Effect.gen(function* () {
           .filter(
             (pairingLink) =>
               !excludedSubjects.includes(pairingLink.subject) &&
+              pairingLink.subject !== LOCAL_BROWSER_BOOTSTRAP_SUBJECT &&
               !pairingLink.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX),
           )
           .map((link) => ({ ...link, ...authScopeResponse(link.scopes) }))
@@ -1461,35 +1476,36 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.issuePairingCredential"),
     );
 
-  const issueStartupPairingCredential: EnvironmentAuth["Service"]["issueStartupPairingCredential"] =
-    () => {
-      // Unguarded: startup already refused auth policies the managed policy leaves out.
-      const fallback = issuePairingLink({
-        scopes: AuthAdministrativeClientScopes,
-        subject: INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
-        purpose: "startup",
-      }).pipe(Effect.map(toPairingCredential));
-      if (!devAuth) {
-        return fallback.pipe(Effect.withSpan("EnvironmentAuth.issueStartupPairingCredential"));
-      }
-      return sessions.verify(devAuth.credential).pipe(
-        Effect.map(
-          (session) =>
-            ({
-              id: session.sessionId,
-              credential: devAuth.credential,
-              label: "Reusable dev token",
-              expiresAt: DateTime.toUtc(session.expiresAt ?? REUSABLE_DEV_SESSION_EXPIRES_AT),
-            }) satisfies AuthPairingCredentialResult,
-        ),
-        Effect.catch((cause) =>
-          SessionStore.isSessionCredentialInvalidError(cause)
-            ? fallback
-            : Effect.fail(new ServerAuthPairingLinkCreationError({ cause })),
-        ),
-        Effect.withSpan("EnvironmentAuth.issueStartupPairingCredential"),
-      );
-    };
+  const issueStartupPairingCredential = (localBrowser = false) => {
+    // Unguarded: startup already refused auth policies the managed policy leaves out.
+    const fallback = issuePairingLink({
+      scopes: AuthAdministrativeClientScopes,
+      subject: localBrowser
+        ? LOCAL_BROWSER_BOOTSTRAP_SUBJECT
+        : INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+      purpose: "startup",
+    }).pipe(Effect.map(toPairingCredential));
+    if (!devAuth) {
+      return fallback.pipe(Effect.withSpan("EnvironmentAuth.issueStartupPairingCredential"));
+    }
+    return sessions.verify(devAuth.credential).pipe(
+      Effect.map(
+        (session) =>
+          ({
+            id: session.sessionId,
+            credential: devAuth.credential,
+            label: "Reusable dev token",
+            expiresAt: DateTime.toUtc(session.expiresAt ?? REUSABLE_DEV_SESSION_EXPIRES_AT),
+          }) satisfies AuthPairingCredentialResult,
+      ),
+      Effect.catch((cause) =>
+        SessionStore.isSessionCredentialInvalidError(cause)
+          ? fallback
+          : Effect.fail(new ServerAuthPairingLinkCreationError({ cause })),
+      ),
+      Effect.withSpan("EnvironmentAuth.issueStartupPairingCredential"),
+    );
+  };
 
   const listClientSessions: EnvironmentAuth["Service"]["listClientSessions"] = (currentSessionId) =>
     listSessions().pipe(
@@ -1553,10 +1569,14 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const issueStartupPairingUrl: EnvironmentAuth["Service"]["issueStartupPairingUrl"] = (baseUrl) =>
-    issueStartupPairingCredential().pipe(
+  const issueStartupPairingUrl: EnvironmentAuth["Service"]["issueStartupPairingUrl"] = (
+    baseUrl,
+  ) => {
+    const url = new URL(baseUrl);
+    return issueStartupPairingCredential(
+      localBrowserBootstrapAllowed && isLocalLoopbackHost(url.hostname),
+    ).pipe(
       Effect.map((issued) => {
-        const url = new URL(baseUrl);
         url.pathname = "/pair";
         url.searchParams.delete("token");
         url.hash = new URLSearchParams([["token", issued.credential]]).toString();
@@ -1564,6 +1584,7 @@ export const make = Effect.gen(function* () {
       }),
       Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
     );
+  };
 
   // Only the RPC socket's ticket is bound to the client's proof key. The media
   // routes reuse one ticket across <img>, EventSource and several sockets, and
@@ -1795,7 +1816,7 @@ export const make = Effect.gen(function* () {
     revokeConnectDevice,
     connectDevicesShowingCode,
     issuePairingCredential,
-    issueStartupPairingCredential,
+    issueStartupPairingCredential: () => issueStartupPairingCredential(),
     listPairingLinks,
     revokePairingLink,
     issueSession,

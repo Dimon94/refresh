@@ -644,29 +644,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
-    it.effect("issues startup pairing URLs that bootstrap administrative sessions", () =>
+    it.effect("qualifies local browser startup separately from headless startup pairing", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
 
         const pairingUrl = yield* serverAuth.issueStartupPairingUrl("http://127.0.0.1:3773");
         const token = new URLSearchParams(new URL(pairingUrl).hash.slice(1)).get("token");
-        const listedPairingLinks = yield* serverAuth.listPairingLinks();
         expect(token).toBeTruthy();
-        expect(
-          listedPairingLinks.some(
-            (pairingLink) => pairingLink.subject === "administrative-bootstrap",
-          ),
-        ).toBe(false);
+        const headless = yield* serverAuth.issueStartupPairingCredential();
+        expect(yield* serverAuth.listPairingLinks()).toEqual([]);
 
-        const exchanged = yield* serverAuth.createBrowserSession(token ?? "", requestMetadata);
+        for (const credential of [token!, headless.credential]) {
+          const exchanged = yield* serverAuth.createBrowserSession(credential, {
+            ...requestMetadata,
+            ipAddress: "127.0.0.1",
+          });
+          const verified = yield* serverAuth.authenticateHttpRequest(
+            makeCookieRequest(sessions.cookieName, exchanged.sessionToken),
+          );
+          expect(verified.scopes).toEqual(AuthAdministrativeClientScopes);
+          expect(verified.subject).toBe("administrative-bootstrap");
+          expect(verified.localApprovalSession).toBe(credential === token ? true : undefined);
+        }
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("keeps startup pairing administrative on a LAN listener without qualifying Go", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const pairingUrl = yield* serverAuth.issueStartupPairingUrl("http://127.0.0.1:3773");
+        const credential = new URLSearchParams(new URL(pairingUrl).hash.slice(1)).get("token")!;
+        const exchanged = yield* serverAuth.createBrowserSession(credential, {
+          ...requestMetadata,
+          ipAddress: "127.0.0.1",
+        });
         const verified = yield* serverAuth.authenticateHttpRequest(
           makeCookieRequest(sessions.cookieName, exchanged.sessionToken),
         );
-
         expect(verified.scopes).toEqual(AuthAdministrativeClientScopes);
-        expect(verified.subject).toBe("administrative-bootstrap");
-      }).pipe(Effect.provide(layerEnvironmentAuth())),
+        expect(verified.localApprovalSession).toBeUndefined();
+      }).pipe(Effect.provide(layerEnvironmentAuth({ host: "0.0.0.0" }))),
     );
 
     it.effect(
