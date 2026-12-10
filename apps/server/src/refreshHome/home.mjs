@@ -42,6 +42,7 @@ function makeRefreshHome(
     fs.cpSync(source, target, {
       ...copyOptions,
       filter: (entry, destination) => {
+        if (layout.capturedJournals.has(entry)) return false;
         if (excludeDatabases && path.dirname(entry) === source) {
           const name = path.basename(entry);
           if (databaseFiles.has(name)) return false;
@@ -57,19 +58,29 @@ function makeRefreshHome(
             return false;
           }
         }
+        const captured = layout.databaseTargets.get(entry);
+        if (captured !== undefined && captured !== destination) {
+          links.push({ real: entry, destination, mapped: captured });
+          return false;
+        }
         if (!fs.lstatSync(entry).isSymbolicLink()) return true;
         const link = fs.readlinkSync(entry);
-        const requested = path.resolve(path.dirname(entry), link);
-        const inside = mappedPath(requested, here);
+        // The filesystem resolves a parent traversal after following intermediate links.
+        const requested = /[/\\]\.\.(?:[/\\]|$)/.test(link)
+          ? undefined
+          : path.resolve(path.dirname(entry), link);
+        const inside = requested === undefined ? undefined : mappedPath(requested, here);
         if (inside !== undefined && !path.isAbsolute(link)) return true;
-        const real = inside === undefined ? fs.realpathSync(entry) : entry;
+        const real = inside === undefined ? fs.realpathSync.native(entry) : entry;
         const mapped =
           layout.databaseTargets.get(requested) ??
           inside ??
-          layout.writableScopes
-            .map((scope) => mappedPath(requested, scope))
-            .find((candidate) => candidate !== undefined) ??
           layout.databaseTargets.get(real) ??
+          (requested === undefined
+            ? undefined
+            : layout.writableScopes
+                .map((scope) => mappedPath(requested, scope))
+                .find((candidate) => candidate !== undefined)) ??
           [here, ...layout.scopes]
             .map((scope) => mappedPath(real, scope))
             .find((candidate) => candidate !== undefined);
@@ -163,12 +174,12 @@ function makeRefreshHome(
       const staging = fs.mkdtempSync(path.join(path.dirname(baseDir), ".refresh-migrate-"));
       try {
         const copy = path.join(staging, "home");
-        const source = fs.realpathSync(legacySourceDir);
+        const source = fs.realpathSync.native(legacySourceDir);
         operations.directoryExists(source);
         const directories = [...writableDirectories].flatMap((name) => {
           const entry = path.join(source, name);
           if (fs.lstatSync(entry, { throwIfNoEntry: false }) === undefined) return [];
-          const real = fs.realpathSync(entry);
+          const real = fs.realpathSync.native(entry);
           operations.directoryExists(real);
           return [
             {
@@ -210,11 +221,16 @@ function makeRefreshHome(
         }
         const layout = {
           databaseTargets,
+          capturedJournals: new Set(
+            [...databaseTargets.keys()].flatMap((name) =>
+              ["-wal", "-shm", "-journal"].map((suffix) => name + suffix),
+            ),
+          ),
           scopes: [...directories, { real: source, target: copy }],
-          writableScopes: directories.map(({ name, target }) => ({
-            real: path.join(source, name),
-            target,
-          })),
+          writableScopes: directories.flatMap(({ name, real, target }) => [
+            { real: path.join(source, name), target },
+            { real, target },
+          ]),
         };
         for (const { real, target, databases } of directories) {
           copyWritableDirectory(real, target, databases, layout);
