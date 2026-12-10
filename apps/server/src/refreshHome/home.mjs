@@ -42,10 +42,11 @@ function makeRefreshHome(
     } catch (error) {
       if (error.code !== "ENOENT" || path.isAbsolute(link)) throw error;
       const linkParent = path.dirname(entry) + path.sep + path.dirname(link);
-      if (fs.realpathSync.native(linkParent) !== fs.realpathSync.native(path.dirname(requested))) {
+      const realParent = fs.realpathSync.native(linkParent);
+      if (realParent !== fs.realpathSync.native(path.dirname(requested))) {
         throw error;
       }
-      return { requested, real: entry };
+      return { requested, real: path.join(realParent, path.basename(requested)) };
     }
     try {
       if (fs.realpathSync.native(requested) === real) return { requested, real };
