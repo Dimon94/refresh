@@ -32,9 +32,17 @@ export interface PluginServerContext {
   readonly bots: PluginBots;
 }
 
+export interface PluginRouteHostContext {
+  readonly gate0Approval: {
+    readonly opportunityId: string;
+    readonly action: "gate0.go";
+  };
+}
+
 export type PluginRouteHandler = (
   req: Request,
   match: { params: Readonly<Record<string, string>>; rest?: string },
+  host?: PluginRouteHostContext,
 ) => Promise<Response> | Response;
 
 export type PluginWorkspace =

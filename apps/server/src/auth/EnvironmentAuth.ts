@@ -1,6 +1,7 @@
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthRelayConfigureScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
@@ -118,6 +119,7 @@ export interface AuthenticatedSession {
   readonly method: ServerAuthSessionMethod;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
+  readonly localApprovalSession?: true;
   readonly expiresAt?: DateTime.DateTime;
 }
 
@@ -832,6 +834,7 @@ export const make = Effect.gen(function* () {
 
   const authenticateToken = (
     token: string,
+    source: RequestCredentialSource | "dev-cookie",
   ): Effect.Effect<
     AuthenticatedSession,
     ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -854,6 +857,15 @@ export const make = Effect.gen(function* () {
         method: session.method,
         scopes: session.scopes,
         ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
+        ...((source === "bearer" &&
+          session.method === "bearer-access-token" &&
+          session.desktopBootstrap === true) ||
+        (isBrowserCookieCredential(source) &&
+          session.method === "browser-session-cookie" &&
+          session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
+          session.scopes.includes(AuthRelayConfigureScope))
+          ? { localApprovalSession: true as const }
+          : {}),
         ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
       })),
     );
@@ -899,7 +911,7 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    return authenticateToken(credential.token).pipe(
+    return authenticateToken(credential.token, credential.source).pipe(
       Effect.flatMap((session) => {
         if (session.proofKeyThumbprint) {
           if (!dpopToken || dpopToken !== credential.token) {
@@ -1184,6 +1196,9 @@ export const make = Effect.gen(function* () {
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
+                  ...(grant.method === "desktop-bootstrap" && !input?.proofKeyThumbprint
+                    ? { desktopBootstrap: true }
+                    : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                   client: {
                     ...requestMetadata,

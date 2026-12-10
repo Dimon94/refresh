@@ -1,0 +1,7 @@
+{
+  "id": "dd802-http",
+  "upstreamPath": "apps/server/src/http.ts",
+  "summary": "Returns the authenticated session from the raw route scope guard.",
+  "reason": "Refresh binds Venture OS Go to the local owner session that opened the opportunity.",
+  "exitCondition": "Remove when the upstream host can establish and expose the same opportunity approval."
+}
