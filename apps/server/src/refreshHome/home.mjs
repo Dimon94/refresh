@@ -19,6 +19,12 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
     preserveTimestamps: true,
     force: false,
   };
+  const isDatabaseFile = (name) =>
+    databaseFiles.has(name) ||
+    databaseNames.some(
+      (database) =>
+        name.startsWith(database) && /^-mj[0-9a-f]{9}$/i.test(name.slice(database.length)),
+    );
 
   function copyWritableDirectory(source, target, excludeDatabases, parents = new Set()) {
     if (parents.has(source)) throw new Error(`Circular legacy storage link at ${source}.`);
@@ -29,7 +35,7 @@ function makeRefreshHome(fs, os, path, childProcess, workerSource, runtime, modu
         if (
           excludeDatabases &&
           path.dirname(entry) === source &&
-          databaseFiles.has(path.basename(entry))
+          isDatabaseFile(path.basename(entry))
         ) {
           return false;
         }
