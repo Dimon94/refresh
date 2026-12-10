@@ -41,7 +41,7 @@ function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version
     }
   };
 
-  function windowsCapture() {
+  function windowsLock() {
     const library = koffi.load("kernel32.dll");
     const open = library.func(
       "void * __stdcall CreateFileW(str16, uint32_t, uint32_t, void *, uint32_t, uint32_t, void *)",
@@ -51,28 +51,26 @@ function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version
     );
     const close = library.func("int __stdcall CloseHandle(void *)");
     const error = library.func("uint32_t __stdcall GetLastError()");
-    return (source, target) => {
+    return (source) => {
       // Deny all sharing for the main file while copying it and its journals.
       const handle = open(source, 0x80000000, 0, null, 3, 0x80, null);
       if (BigInt.asIntN(64, koffi.address(handle)) === -1n) {
         throw new Error(`Could not exclusively open ${source} (Windows error ${error()}).`);
       }
-      try {
-        const bytes = [0];
-        copyOpened(target, (buffer) => {
+      const bytes = [0];
+      return {
+        read(buffer) {
           if (!read(handle, buffer, buffer.length, bytes, null)) {
             throw new Error(`Could not read ${source} (Windows error ${error()}).`);
           }
           return bytes[0];
-        });
-        copyJournals(source, target);
-      } finally {
-        close(handle);
-      }
+        },
+        close: () => close(handle),
+      };
     };
   }
 
-  function posixCapture() {
+  function posixLock() {
     const darwin = platform === "darwin";
     const flock = koffi.struct(
       darwin
@@ -105,9 +103,17 @@ function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version
         throw new Error(`The file changed while acquiring its snapshot lock: ${file}.`);
       }
     };
-    return (source, target) => {
+    return (source) => {
       const shm = source + "-shm";
       let index;
+      let main;
+      const close = () => {
+        try {
+          if (main !== undefined) fs.closeSync(main);
+        } finally {
+          if (index !== undefined) fs.closeSync(index);
+        }
+      };
       try {
         try {
           index = fs.openSync(shm, "r");
@@ -115,31 +121,68 @@ function snapshotLegacyDatabases({ files, rawDir, moduleFrom }, require, version
           if (error.code !== "ENOENT") throw error;
         }
         // fcntl needs a writable descriptor for an exclusive lock. Only read through it.
-        const main = fs.openSync(source, index === undefined ? "r+" : "r");
-        try {
-          lock(main, source, index === undefined, 0x40000000, 512);
-          if (index !== undefined) {
-            // SQLite's WAL index reserves byte 128 for its lifetime lock and 120–122 for
-            // writes, checkpoints, and recovery. Holding read locks freezes durable data.
-            lock(index, shm, false, 128, 1);
-            lock(index, shm, false, 120, 3);
-          }
-          copyOpened(target, (buffer) => fs.readSync(main, buffer));
-          copyJournals(source, target);
-        } finally {
-          fs.closeSync(main);
+        main = fs.openSync(source, index === undefined ? "r+" : "r");
+        lock(main, source, index === undefined, 0x40000000, 512);
+        if (index !== undefined) {
+          // SQLite's WAL index reserves byte 128 for its lifetime lock and 120–122 for
+          // writes, checkpoints, and recovery. Holding read locks freezes durable data.
+          lock(index, shm, false, 128, 1);
+          lock(index, shm, false, 120, 3);
         }
-      } finally {
-        if (index !== undefined) fs.closeSync(index);
+        return { read: (buffer) => fs.readSync(main, buffer), close };
+      } catch (error) {
+        close();
+        throw error;
       }
     };
   }
 
-  const capture = platform === "win32" ? windowsCapture() : posixCapture();
+  function rejectSuperJournal(raw) {
+    const journal = raw + "-journal";
+    const size = fs.statSync(journal, { throwIfNoEntry: false })?.size;
+    if (size === undefined || size < 16) return;
+    const fd = fs.openSync(journal, "r");
+    const footer = Buffer.alloc(16);
+    try {
+      if (fs.readSync(fd, footer, 0, footer.length, size - footer.length) !== footer.length) {
+        throw new Error(`Could not read the staged journal footer at ${journal}.`);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    // A super-journal names a source file that recovery can delete, even on a private copy.
+    const length = footer.readUInt32BE(0);
+    if (
+      length > 0 &&
+      length <= size - 16 &&
+      footer.subarray(8).toString("hex") === "d9d505f920a163d7"
+    ) {
+      throw new Error(
+        "Recover the pending multi-database transaction in the legacy instance before retrying.",
+      );
+    }
+  }
+
+  const lockDatabase = platform === "win32" ? windowsLock() : posixLock();
+  const snapshots = new Map();
   fs.mkdirSync(rawDir, { mode: 0o700 });
+  try {
+    for (const [source] of files) {
+      if (!snapshots.has(source)) {
+        const raw = path.join(rawDir, snapshots.size + ".sqlite");
+        snapshots.set(source, { raw, lock: lockDatabase(source) });
+      }
+    }
+    for (const [source, { raw, lock }] of snapshots) {
+      copyOpened(raw, lock.read);
+      copyJournals(source, raw);
+      rejectSuperJournal(raw);
+    }
+  } finally {
+    for (const { lock } of snapshots.values()) lock.close();
+  }
   for (const [source, target] of files) {
-    const raw = path.join(rawDir, path.basename(target));
-    capture(source, raw);
+    const { raw } = snapshots.get(source);
     const database = new DatabaseSync(raw);
     try {
       fs.closeSync(fs.openSync(target, "wx", 0o600));

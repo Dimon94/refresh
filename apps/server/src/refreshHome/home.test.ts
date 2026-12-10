@@ -29,6 +29,11 @@ describe("Refresh home", () => {
         yield* fs.symlink(relocated, join(legacy, "userdata"));
         yield* fs.symlink(join(legacy, "rotated-log"), join(legacy, "previous-log"));
         yield* fs.writeFile(join(legacy, relative), bytes);
+        yield* fs.symlink("settings.json", join(relocated, "settings-alias"));
+        const worktree = join(legacy, "worktrees", "project");
+        yield* fs.makeDirectory(worktree, { recursive: true });
+        yield* fs.writeFileString(join(worktree, "entry"), "contents");
+        yield* fs.symlink("entry", join(worktree, "alias"));
         const resolution = resolveRefreshHome({ HOME: home });
 
         expect(yield* Effect.promise(() => ensureInitializedHome(resolution))).toEqual({
@@ -39,6 +44,13 @@ describe("Refresh home", () => {
         expect(Array.from(yield* fs.readFile(join(target, relative)))).toEqual(Array.from(bytes));
         expect(Array.from(yield* fs.readFile(join(legacy, relative)))).toEqual(Array.from(bytes));
         yield* fs.writeFileString(join(target, relative), "new Refresh state");
+        expect(yield* fs.readLink(join(target, "userdata", "settings-alias"))).toBe(
+          "settings.json",
+        );
+        expect(yield* fs.readFileString(join(target, "userdata", "settings-alias"))).toBe(
+          "new Refresh state",
+        );
+        expect(yield* fs.readLink(join(target, "worktrees", "project", "alias"))).toBe("entry");
 
         expect(yield* Effect.promise(() => ensureInitializedHome(resolution))).toEqual({
           state: "existing",
@@ -47,6 +59,41 @@ describe("Refresh home", () => {
         expect(yield* fs.readFileString(join(target, relative))).toBe("new Refresh state");
         expect(Array.from(yield* fs.readFile(join(legacy, relative)))).toEqual(Array.from(bytes));
         expect((yield* fs.readDirectory(home)).sort()).toEqual([".refresh", ".t3", "relocated"]);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each(["userdata", "database"] as const)(
+    "keeps the destination unpublished until the linked %s is back online",
+    (linkKind) =>
+      Effect.gen(function* () {
+        const { fs, join, home, legacy, target } = yield* withHome();
+        const disk = join(home, "disk");
+        const offline = join(home, "offline");
+        const userdata = join(legacy, "userdata");
+        yield* fs.makeDirectory(disk);
+        yield* fs.makeDirectory(legacy);
+        {
+          using db = new NodeSqlite.DatabaseSync(join(disk, "statev2.sqlite"));
+          db.exec("CREATE TABLE data (version INTEGER); INSERT INTO data VALUES (7);");
+        }
+        if (linkKind === "userdata") {
+          yield* fs.symlink(disk, userdata);
+        } else {
+          yield* fs.makeDirectory(userdata);
+          yield* fs.symlink(join(disk, "statev2.sqlite"), join(userdata, "statev2.sqlite"));
+        }
+        yield* fs.rename(disk, offline);
+        const resolution = resolveRefreshHome({ HOME: home });
+        yield* Effect.promise(() =>
+          expect(ensureInitializedHome(resolution)).rejects.toThrow("The migration can be retried"),
+        );
+        expect((yield* fs.readDirectory(home)).sort()).toEqual([".t3", "offline"]);
+        yield* fs.rename(offline, disk);
+        expect((yield* Effect.promise(() => ensureInitializedHome(resolution))).state).toBe(
+          "migrated",
+        );
+        using db = new NodeSqlite.DatabaseSync(join(target, "userdata", "statev2.sqlite"));
+        expect(db.prepare("SELECT version FROM data").get()?.version).toBe(7);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
