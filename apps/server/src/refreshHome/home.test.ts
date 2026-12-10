@@ -97,6 +97,11 @@ describe("Refresh home", () => {
           yield* fs.makeDirectory(userdata);
           yield* fs.symlink(join(disk, "statev2.sqlite"), join(userdata, "statev2.sqlite"));
         }
+        yield* fs.makeDirectory(join(legacy, "device"));
+        yield* fs.symlink(
+          join("..", "userdata", "statev2.sqlite"),
+          join(legacy, "device", "active-db"),
+        );
         yield* fs.rename(disk, offline);
         const resolution = resolveRefreshHome({ HOME: home });
         yield* Effect.promise(() =>
@@ -109,6 +114,11 @@ describe("Refresh home", () => {
         );
         using db = new NodeSqlite.DatabaseSync(join(target, "userdata", "statev2.sqlite"));
         expect(db.prepare("SELECT version FROM data").get()?.version).toBe(7);
+        db.exec("UPDATE data SET version = 8;");
+        using alias = new NodeSqlite.DatabaseSync(join(target, "device", "active-db"), {
+          readOnly: true,
+        });
+        expect(alias.prepare("SELECT version FROM data").get()?.version).toBe(8);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
