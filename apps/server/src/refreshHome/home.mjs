@@ -35,6 +35,26 @@ function makeRefreshHome(
     }
   }
 
+  function resolveTraversingLink(entry, link, requested) {
+    let real;
+    try {
+      real = fs.realpathSync.native(entry);
+    } catch (error) {
+      if (error.code !== "ENOENT" || path.isAbsolute(link)) throw error;
+      const linkParent = path.dirname(entry) + path.sep + path.dirname(link);
+      if (fs.realpathSync.native(linkParent) !== fs.realpathSync.native(path.dirname(requested))) {
+        throw error;
+      }
+      return { requested, real: entry };
+    }
+    try {
+      if (fs.realpathSync.native(requested) === real) return { requested, real };
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    return { requested: undefined, real };
+  }
+
   function copyWritableDirectory(source, target, excludeDatabases, layout, parents = new Set()) {
     if (parents.has(source)) throw new Error(`Circular legacy storage link at ${source}.`);
     const links = [];
@@ -65,13 +85,15 @@ function makeRefreshHome(
         }
         if (!fs.lstatSync(entry).isSymbolicLink()) return true;
         const link = fs.readlinkSync(entry);
-        // The filesystem resolves a parent traversal after following intermediate links.
-        const requested = /[/\\]\.\.(?:[/\\]|$)/.test(link)
-          ? undefined
-          : path.resolve(path.dirname(entry), link);
+        let requested = path.resolve(path.dirname(entry), link);
+        let real;
+        // A parent traversal can change meaning after following an intermediate link.
+        if (/[/\\]\.\.(?:[/\\]|$)/.test(link)) {
+          ({ requested, real } = resolveTraversingLink(entry, link, requested));
+        }
         const inside = requested === undefined ? undefined : mappedPath(requested, here);
         if (inside !== undefined && !path.isAbsolute(link)) return true;
-        const real = inside === undefined ? fs.realpathSync.native(entry) : entry;
+        real ??= inside === undefined ? fs.realpathSync.native(entry) : entry;
         const mapped =
           layout.databaseTargets.get(requested) ??
           inside ??
