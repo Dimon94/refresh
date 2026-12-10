@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -209,7 +210,7 @@ const dispatchLayer = Layer.unwrap(
   Effect.gen(function* () {
     const pendingGo = yield* Cache.make<string, true>({
       capacity: 512,
-      timeToLive: "10 minutes",
+      timeToLive: Duration.infinity,
       lookup: () => Effect.succeed(true),
     });
     const dispatch = dispatchPlugin(pendingGo);

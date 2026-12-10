@@ -22,8 +22,10 @@ and `DPoP` headers before calling `handler(request, match)`.
 Venture OS can read `host?.gate0Approval` on `POST /api/plugins/venture-os/opportunities/:id/decide`
 with `decision: "go"`. Refresh records a pending Go when a local owner session opens the detail
 and consumes it once for the matching decision. The plugin checks `{ opportunityId, action: "gate0.go" }`
-before applying its decision transaction. The session establishes local owner access, including
-when more than one person can use that session.
+before applying its decision transaction. Local owner access comes from the desktop's automatic
+bootstrap or the loopback-only browser startup flow on an updated host. Existing sessions without
+that signing provenance and sessions issued from pairing links keep their regular plugin access.
+Anyone who shares the local owner session can act through it.
 
 - `items` matches that exact path.
 - `items/:id` matches one nonempty segment after `items/`. For `items/42`, `match.params.id` is `"42"`.

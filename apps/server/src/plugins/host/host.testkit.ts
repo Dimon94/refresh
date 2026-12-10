@@ -93,6 +93,7 @@ export async function withHost(
     readonly logs: () => string;
     readonly outsideMcpAuthorization: () => Promise<string>;
     readonly startupCredential: () => Promise<string>;
+    readonly localBrowserStartupCredential: () => Promise<string>;
   }) => Promise<void>,
   {
     browserOrigin,
@@ -381,6 +382,14 @@ export async function withHost(
           runAuth((auth) =>
             auth.issueStartupPairingCredential().pipe(Effect.map((issued) => issued.credential)),
           ),
+        localBrowserStartupCredential: () =>
+          runAuth((auth) =>
+            auth
+              .issueStartupPairingUrl(origin)
+              .pipe(
+                Effect.map((url) => new URLSearchParams(new URL(url).hash.slice(1)).get("token")!),
+              ),
+          ),
         cli: async (...args) => {
           const { stdout } = await run(process.execPath, [bin, ...args, "--base-dir", baseDir], {
             cwd: home,
@@ -505,7 +514,13 @@ export const verifyLocalGate0Approval = () =>
         `,
       },
     ],
-    async ({ origin, startupCredential, cli, outsideMcpAuthorization }) => {
+    async ({
+      origin,
+      startupCredential,
+      localBrowserStartupCredential,
+      cli,
+      outsideMcpAuthorization,
+    }) => {
       const post = (path: string, body: object, headers: Record<string, string> = {}) =>
         fetch(origin + path, {
           method: "POST",
@@ -517,7 +532,8 @@ export const verifyLocalGate0Approval = () =>
         expect(response.status).toBe(200);
         return { cookie: response.headers.getSetCookie()[0]!.split(";", 1)[0]! };
       };
-      const owner = await asBrowser(await startupCredential());
+      const owner = await asBrowser(await localBrowserStartupCredential());
+      const headless = await asBrowser(await startupCredential());
       const tokenResponse = await fetch(origin + "/oauth/token", {
         method: "POST",
         body: new URLSearchParams({
@@ -559,6 +575,8 @@ export const verifyLocalGate0Approval = () =>
       expect((await decide(desktop)).status).toBe(403);
       expect((await read(ordinary)).status).toBe(200);
       expect((await decide(ordinary)).status).toBe(403);
+      expect((await read(headless)).status).toBe(200);
+      expect((await decide(headless)).status).toBe(403);
       expect((await read(impersonator)).status).toBe(200);
       expect((await decide(impersonator)).status).toBe(403);
       expect((await decide({ authorization: await outsideMcpAuthorization() })).status).toBe(401);
