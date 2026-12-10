@@ -50,8 +50,8 @@ function makeRefreshHome(
     }
     try {
       if (fs.realpathSync.native(requested) === real) return { requested, real };
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+    } catch {
+      // The original link resolved successfully. The lexical path is only a comparison.
     }
     return { requested: undefined, real };
   }
