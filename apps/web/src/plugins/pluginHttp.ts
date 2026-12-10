@@ -1,12 +1,19 @@
 import { EnvironmentRegistry, EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import { executeConnectedEnvironmentRawHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
-import { pluginApiRoutePath, type EnvironmentId } from "@t3tools/contracts";
+import {
+  PLUGIN_CATALOG_EVENTS_ROUTE,
+  pluginApiRoutePath,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { REFRESH_DESKTOP_PLUGIN_MODULE_PATH } from "@t3tools/shared/refreshBrand";
 import * as Effect from "effect/Effect";
+import * as Sse from "effect/encoding/Sse";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClientRequest } from "effect/http";
+import { HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -62,6 +69,61 @@ const requestPlugin = createRuntimeCommand(connectionAtomRuntime, {
       ),
     ),
 });
+
+const streamPluginCatalog = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:plugins:catalog",
+  execute: ({
+    environmentId,
+    onCatalog,
+  }: {
+    readonly environmentId: EnvironmentId;
+    readonly onCatalog: (data: string) => void;
+  }) =>
+    EnvironmentRegistry.EnvironmentRegistry.use((registry) =>
+      registry.run(
+        environmentId,
+        executeConnectedEnvironmentRawHttpRequest(
+          HttpClientRequest.get(PLUGIN_CATALOG_EVENTS_ROUTE),
+          75_000,
+          (response) => {
+            if ([401, 403, 404].includes(response.status)) return Effect.succeed(false);
+            return HttpClientResponse.filterStatusOk(response).pipe(
+              Effect.flatMap((reply) =>
+                reply.headers["content-type"]?.startsWith("text/event-stream")
+                  ? reply.stream.pipe(
+                      Stream.interruptWhen(Effect.sleep("60 seconds")),
+                      Stream.decodeText,
+                      Stream.pipeThroughChannel(Sse.decode()),
+                      Stream.runForEach((event) => Effect.sync(() => onCatalog(event.data))),
+                      Effect.as(true),
+                    )
+                  : Effect.succeed(false),
+              ),
+            );
+          },
+          { passThroughStatus: true },
+        ),
+      ),
+    ),
+});
+
+export function watchPluginCatalog(
+  environmentId: EnvironmentId,
+  onCatalog: (data: string) => void,
+) {
+  const stop = new AbortController();
+  const watch = streamPluginCatalog.run(appAtomRegistry, { environmentId, onCatalog }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: () => Effect.succeed(false),
+      EnvironmentScopeRequiredError: () => Effect.succeed(false),
+      EnvironmentResourceNotFoundError: () => Effect.succeed(false),
+    }),
+    Effect.retry(Schedule.spaced("2 seconds")),
+    Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (supported) => supported }),
+  );
+  void Effect.runPromise(watch, { signal: stop.signal }).catch(() => undefined);
+  return () => stop.abort();
+}
 
 export async function fetchPluginText(
   environmentId: EnvironmentId,

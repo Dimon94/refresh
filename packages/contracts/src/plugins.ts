@@ -229,6 +229,7 @@ export const UpstreamBaselineFile = Schema.Struct({
 export type UpstreamBaselineFile = typeof UpstreamBaselineFile.Type;
 
 export const PLUGIN_API_ROUTE_PREFIX = "/api/plugins" as const;
+export const PLUGIN_CATALOG_EVENTS_ROUTE = `${PLUGIN_API_ROUTE_PREFIX}/_host/catalog` as const;
 
 export function pluginApiRoutePath(pluginId: string, subPath = ""): string {
   const normalizedSubPath = subPath.replace(/^\/+/, "");

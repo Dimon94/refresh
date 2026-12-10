@@ -14,6 +14,7 @@ import {
   type PluginSlotKind,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import { HttpClientRequest } from "effect/http";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
@@ -27,7 +28,12 @@ import {
   type OpenPluginThreadContext,
   type PluginThreadRouteParams,
 } from "./openThread";
-import { createPluginFetch, fetchPluginText, importPluginModule } from "./pluginHttp";
+import {
+  createPluginFetch,
+  fetchPluginText,
+  importPluginModule,
+  watchPluginCatalog,
+} from "./pluginHttp";
 
 import {
   ALLOWED_PLUGIN_SLOTS,
@@ -78,6 +84,9 @@ const RawPluginsResponseSchema = Schema.Struct({
 });
 
 const decodeRawPluginsResponse = Schema.decodeUnknownSync(RawPluginsResponseSchema);
+const decodeCatalogEvent = Schema.decodeUnknownOption(
+  Schema.fromJsonString(RawPluginsResponseSchema),
+);
 
 export interface PluginHostOverrides {
   readonly environmentId?: EnvironmentId | null;
@@ -110,6 +119,7 @@ const listeners = new Set<() => void>();
 const toastedPluginIds = new Set<string>();
 const activePluginToastIds = new Set<ReturnType<typeof toastManager.add>>();
 const pendingRenderReports = new Map<string, Promise<void>>();
+const pendingClientImports = new Map<string, Promise<unknown>>();
 
 function clearPluginErrorToasts(): void {
   toastedPluginIds.clear();
@@ -302,6 +312,21 @@ function defaultImportModule(clientUrl: string): Promise<unknown> {
   return importPluginModule(connectedPluginEnvironment(), clientUrl);
 }
 
+function loadClientModule(
+  plugin: LoadedPluginEntry,
+  url: string,
+  importModule: (url: string) => Promise<unknown>,
+): Promise<unknown> {
+  const key = JSON.stringify([hostEnvironmentId, plugin.pluginId, plugin.activationId, url]);
+  const pending = pendingClientImports.get(key);
+  if (pending !== undefined) return pending;
+  const promise = importModule(url).finally(() => {
+    if (pendingClientImports.get(key) === promise) pendingClientImports.delete(key);
+  });
+  pendingClientImports.set(key, promise);
+  return promise;
+}
+
 function normalizeEntry(
   raw: RawPluginDescriptor,
   errors: PluginHostErrorRecord[],
@@ -338,7 +363,7 @@ function normalizeEntry(
   };
 }
 
-async function runLoad(generation: number): Promise<void> {
+async function runLoad(generation: number, catalog?: RawPluginsResponse): Promise<void> {
   const fetchFn = overrides.fetchPlugins ?? defaultFetchPlugins;
   const importFn = overrides.importModule ?? defaultImportModule;
 
@@ -350,7 +375,7 @@ async function runLoad(generation: number): Promise<void> {
 
   let response: RawPluginsResponse;
   try {
-    response = await fetchFn();
+    response = catalog ?? (await fetchFn());
   } catch (error) {
     if (generation !== loadGeneration) return;
     setSnapshot({
@@ -375,6 +400,16 @@ async function runLoad(generation: number): Promise<void> {
       return { ...entry, loadState: "idle" as const, renderError: previous.renderError };
     }
     if (!isPluginUnhealthy(entry)) toastedPluginIds.delete(entry.pluginId);
+    if (
+      catalog !== undefined &&
+      entry.loadState === "loading" &&
+      previous?.loadState === "loaded" &&
+      previous.activationId === entry.activationId &&
+      previous.clientUrl === entry.clientUrl &&
+      previous.module !== undefined
+    ) {
+      return { ...entry, loadState: "loaded" as const, module: previous.module };
+    }
     return entry;
   });
   setSnapshot({
@@ -402,7 +437,7 @@ async function runLoad(generation: number): Promise<void> {
     toImport.map(async (entry) => {
       const clientUrl = entry.clientUrl!;
       try {
-        const rawModule = await importFn(clientUrl);
+        const rawModule = await loadClientModule(entry, clientUrl, importFn);
         if (generation !== loadGeneration) return;
         const validated = validateClientModule(rawModule);
         if (!validated.ok) {
@@ -461,9 +496,9 @@ function ensurePluginsLoaded(): Promise<void> {
   return promise;
 }
 
-export function reloadPlugins(): Promise<void> {
+export function reloadPlugins(catalog?: RawPluginsResponse): Promise<void> {
   const generation = ++loadGeneration;
-  const promise = runLoad(generation).finally(() => {
+  const promise = runLoad(generation, catalog).finally(() => {
     if (inflightLoad === promise) {
       inflightLoad = null;
     }
@@ -541,7 +576,7 @@ function showPluginErrorToast(pluginId: string, title: string, safeMode: boolean
   activePluginToastIds.add(toastId);
 }
 
-export function useLoadPluginHost(): void {
+export function useLoadPluginHost(watchUpdates = false): void {
   const router = useRouter();
   const { environment } = useAccessEnvironment(null);
   const environmentId = environment?.environmentId ?? null;
@@ -568,6 +603,17 @@ export function useLoadPluginHost(): void {
     }
     hostConnected = connected;
   }, [connected, environmentId, router]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The mounted sidebar owns the connected host's catalog stream.
+  useEffect(() => {
+    if (!watchUpdates || !connected || environmentId === null || overrides.fetchPlugins) return;
+    return watchPluginCatalog(environmentId, (data) => {
+      if (environmentId !== hostEnvironmentId) return;
+      const catalog = decodeCatalogEvent(data);
+      if (Option.isNone(catalog)) return;
+      void reloadPlugins(catalog.value);
+    });
+  }, [connected, environmentId, watchUpdates]);
 }
 
 export function isPluginUnhealthy(plugin: LoadedPluginEntry): boolean {
@@ -601,6 +647,7 @@ export function resetPluginHostForTests(): void {
   loadGeneration += 1;
   inflightLoad = null;
   overrides = {};
+  pendingClientImports.clear();
   hostEnvironmentId = null;
   hostConnected = false;
   pendingRenderReports.clear();

@@ -1,7 +1,9 @@
 import {
+  ActivePluginsResponse,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   PLUGIN_API_ROUTE_PREFIX,
+  PLUGIN_CATALOG_EVENTS_ROUTE,
   PluginConfigWriteRequest,
   PluginRenderFailure,
   pluginConfigEndpointPath,
@@ -14,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import {
   HttpIncomingMessage,
   HttpRouter,
@@ -22,7 +25,9 @@ import {
 } from "effect/http";
 import * as Mime from "effect/http/Mime";
 
+import * as SessionStore from "../../auth/SessionStore.ts";
 import * as ServerConfig from "../../config.ts";
+import { eventStreamResponse } from "../../eventStreamResponse.ts";
 import { API_MAX_BODY_BYTES, authenticateRawRouteWithScope } from "../../http.ts";
 import type { PluginRouteHostContext } from "../contracts.ts";
 import * as PluginHost from "../host/PluginHost.ts";
@@ -51,6 +56,20 @@ const listPlugins = Effect.gen(function* () {
   yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
   const host = yield* PluginHost.PluginHost;
   return HttpServerResponse.jsonUnsafe(yield* host.list, { headers: contentHeaders });
+});
+
+const encodeCatalog = Schema.encodeEffect(Schema.fromJsonString(ActivePluginsResponse));
+const streamPluginCatalog = Effect.gen(function* () {
+  const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+  const sessions = yield* SessionStore.SessionStore;
+  const host = yield* PluginHost.PluginHost;
+  const invalidated = sessions
+    .awaitInvalidation(session.sessionId, session.proofKeyThumbprint)
+    .pipe(Effect.ignore({ log: true }));
+  return eventStreamResponse(
+    host.catalogChanges.pipe(Stream.interruptWhen(invalidated)),
+    encodeCatalog,
+  );
 });
 
 const dispatchPlugin = Effect.fn("PluginHttp.dispatchPlugin")(function* (
@@ -223,6 +242,7 @@ const dispatchLayer = Layer.unwrap(
 
 export const layer = Layer.mergeAll(
   HttpRouter.add("GET", PLUGIN_API_ROUTE_PREFIX, listPlugins),
+  HttpRouter.add("GET", PLUGIN_CATALOG_EVENTS_ROUTE, streamPluginCatalog),
   HttpRouter.add("GET", pluginConfigEndpointPath(":pluginId"), manageConfig(false)),
   HttpRouter.add("POST", pluginConfigEndpointPath(":pluginId"), manageConfig(true)),
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "enable"), setEnabled(true)),
