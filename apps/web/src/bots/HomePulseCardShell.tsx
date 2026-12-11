@@ -15,7 +15,7 @@ export function sortHomePulseCards<T extends HomePulseCardDescriptor>(cards: rea
   );
 }
 
-export function HomePulseCardShell({
+function HomePulseCardShell({
   card,
   children,
 }: {

@@ -26,7 +26,7 @@ import {
 } from "./state";
 import { botsMessages } from "./messages";
 
-export function SidebarHome() {
+export function SidebarBotInbox() {
   const m = useMessages();
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -56,8 +56,6 @@ export function SidebarHome() {
     </SidebarMenu>
   );
 }
-
-export const SidebarBotInbox = SidebarHome;
 
 const canCreateBotAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);

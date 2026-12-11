@@ -19,7 +19,7 @@ export function isDeskItemHidden(entry: Entry | undefined) {
   return entry?.phase === "in_flight" || entry?.phase === "converged";
 }
 
-export function isBenignAlreadyResolved(error: unknown) {
+function isBenignAlreadyResolved(error: unknown) {
   if (
     typeof error === "object" &&
     error !== null &&

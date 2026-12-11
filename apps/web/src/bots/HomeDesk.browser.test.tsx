@@ -27,7 +27,7 @@ import {
   usePendingUserInputQuestionIndex,
 } from "../questionAttachments";
 import { SidebarProvider } from "../components/ui/sidebar";
-import { SidebarHome } from "./BotSidebarSections";
+import { SidebarBotInbox } from "./BotSidebarSections";
 
 import {
   environmentThreadShells,
@@ -214,7 +214,7 @@ function setup(
     ui: (
       <RegistryContext value={registry}>
         <SidebarProvider>
-          <SidebarHome />
+          <SidebarBotInbox />
           <HomeDesk />
         </SidebarProvider>
       </RegistryContext>
@@ -232,7 +232,7 @@ it("opens Home from the root, legacy Inbox, sidebar and palette without taking o
   const root = createRootRoute({
     component: () => (
       <SidebarProvider>
-        <SidebarHome />
+        <SidebarBotInbox />
         <CommandPalette>
           <Outlet />
         </CommandPalette>
@@ -301,7 +301,7 @@ it("separates native approvals and decisions, gates responses and keeps the merg
   await screen.rerender(
     <RegistryContext value={registry}>
       <SidebarProvider>
-        <SidebarHome />
+        <SidebarBotInbox />
         <HomeDesk key="allowed" />
       </SidebarProvider>
     </RegistryContext>,
