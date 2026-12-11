@@ -556,6 +556,7 @@ const BOT_WS_METHODS = {
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
   botRunsSubscribe: "botRuns.subscribe",
+  botRunsSubscribeRunning: "botRuns.subscribeRunning",
   botsCreate: "bots.create",
   botsUpdate: "bots.update",
   botsSetEnabled: "bots.setEnabled",
@@ -2891,6 +2892,12 @@ export const BotRunWsRpcs = [
   }),
   Rpc.make(WS_METHODS.botRunsSubscribe, {
     payload: Schema.Struct({ botId: BotId, page: BotRunPage }),
+    success: Schema.Array(BotRun),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botRunsSubscribeRunning, {
+    payload: Schema.Struct({}),
     success: Schema.Array(BotRun),
     error: EnvironmentAuthorizationError,
     stream: true,

@@ -1,0 +1,7 @@
+{
+  "id": "dd808-apps-web-src-routes-root-tsx",
+  "upstreamPath": "apps/web/src/routes/__root.tsx",
+  "summary": "Keep root startup and refresh on Home instead of redirecting to bootstrapThreadId.",
+  "reason": "Resident Home at / must stay active on startup and refresh while still expanding the bootstrap project.",
+  "exitCondition": "Remove when upstream supports a configurable workspace landing page without bootstrap thread takeover."
+}

@@ -2,15 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   InboxPayload,
+  InboxRejectionCode,
   type DecideInboxInput,
   type EnvironmentId,
   type InboxItem,
   type InboxState,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
+
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { ArrowUpRightIcon } from "lucide-react";
 import { useId, useState } from "react";
@@ -20,15 +20,37 @@ import { Label } from "../components/ui/label";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Textarea } from "../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
-import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
 import { botsMessages } from "./messages";
-import { inboxEnvironment } from "./state";
+import { deskLedgerAtom, inboxEnvironment, useDeskCommand } from "./state";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { isDeskItemHidden, type OptimisticItemKey } from "./OptimisticDeskLedger";
+import { ArchiveThreadAction, HomeInterrupts } from "./HomeInterrupts";
+import { HomeRunning } from "./HomeRunning";
+import { useProjects, useQuietThreadShell } from "../state/entities";
+import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { isElectron } from "../env";
+import { openCommandPalette } from "../commandPaletteBus";
 
 const pageSize = 20;
 const isInboxPayload = Schema.is(InboxPayload);
+const presetDefaultReasons: Partial<Record<InboxRejectionCode, string>> = {
+  wrong_timing: "Not right now",
+  insufficient_basis: "Insufficient basis",
+  risk_too_high: "Risk or cost too high",
+  out_of_scope: "Out of scope",
+};
 
-function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: EnvironmentId }) {
+function InboxCard({
+  item,
+  environmentId,
+  page,
+}: {
+  item: InboxItem;
+  environmentId: EnvironmentId;
+  page: ReturnType<typeof inboxEnvironment.list>;
+}) {
   const m = useMessages();
   const reasonId = useId();
   const canDecide = useAtomValue(inboxEnvironment.decide.permissionAtom(environmentId));
@@ -38,13 +60,16 @@ function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: En
   const submitDecision = useAtomCommand(inboxEnvironment.decide, { reportFailure: false });
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"reason" | "decided" | "failed" | null>(null);
-
-  const payload = item.message.payload;
-  if (!isInboxPayload(payload)) return null;
+  const [reasonCode, setReasonCode] = useState<InboxRejectionCode | undefined>(undefined);
+  const [reasonRequired, setReasonRequired] = useState(false);
+  const run = useDeskCommand();
+  const key: OptimisticItemKey = `inbox:${environmentId}:${item.message.id}`;
+  const entry = useAtomValue(deskLedgerAtom).get(key);
   const origin = AsyncResult.getOrElse(source, () => undefined);
   const thread = origin?.kind === "thread" ? { environmentId, threadId: origin.threadId } : null;
+  const shell = useQuietThreadShell(thread);
+  const payload = item.message.payload;
+  if (!isInboxPayload(payload) || (!item.decision && isDeskItemHidden(entry))) return null;
   const sourceMessage = AsyncResult.isFailure(source)
     ? botsMessages.inboxSourceFailed
     : origin?.kind === "deleted"
@@ -56,27 +81,25 @@ function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: En
           : null;
 
   async function decide(decision: DecideInboxInput) {
-    if (decision.kind === "rejected" && !decision.reason.trim()) {
-      setError("reason");
+    if (
+      decision.kind === "rejected" &&
+      (decision.reasonCode === undefined || decision.reasonCode === "other") &&
+      !decision.reason.trim()
+    ) {
+      setReasonRequired(true);
       return;
     }
-    setError(null);
-    setBusy(true);
-    const result = await submitDecision({
-      environmentId,
-      input: { messageId: item.message.id, decision },
-    });
-    setBusy(false);
-    if (result._tag === "Failure") {
-      const failure = Option.getOrUndefined(Cause.findErrorOption(result.cause));
-      setError(
-        failure?._tag === "AlreadyDecidedError"
-          ? "decided"
-          : failure?._tag === "ReasonRequiredError"
-            ? "reason"
-            : "failed",
-      );
-    }
+    setReasonRequired(false);
+    await run(
+      key,
+      Atom.make((get) => {
+        const projection = get(page);
+        return AsyncResult.isSuccess(projection)
+          ? projection.value.some((row) => row.message.id === item.message.id && !row.decision)
+          : null;
+      }),
+      () => submitDecision({ environmentId, input: { messageId: item.message.id, decision } }),
+    );
   }
 
   return (
@@ -113,6 +136,11 @@ function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: En
           <ArrowUpRightIcon className="size-3.5" aria-hidden />
         </Link>
       )}
+      {shell && (
+        <div>
+          <ArchiveThreadAction thread={shell} source />
+        </div>
+      )}
       {sourceMessage && <p className="text-sm text-muted-foreground">{m(sourceMessage)}</p>}
       {item.decision ? (
         <div className="grid gap-1 border-t border-border pt-3 text-sm">
@@ -124,9 +152,18 @@ function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: En
             )}
           </p>
           {item.decision.kind === "rejected" && (
-            <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-              {item.decision.reason}
-            </p>
+            <>
+              {item.decision.reasonCode && (
+                <strong className="block">{m(botsMessages[item.decision.reasonCode])}</strong>
+              )}
+              {(!item.decision.reasonCode ||
+                (item.decision.reason !== presetDefaultReasons[item.decision.reasonCode] &&
+                  item.decision.reason !== m(botsMessages[item.decision.reasonCode]))) && (
+                <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+                  {item.decision.reason}
+                </p>
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -136,33 +173,56 @@ function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: En
               className="grid gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                void decide({ kind: "rejected", reason });
+                void decide(
+                  reasonCode === undefined
+                    ? { kind: "rejected", reason: reason.trim() }
+                    : { kind: "rejected", reasonCode, reason: reason.trim() },
+                );
               }}
             >
-              <Label htmlFor={reasonId}>{m(botsMessages.inboxReason)}</Label>
+              <fieldset className="grid gap-2">
+                <legend className="mb-2 text-sm font-medium">{m(botsMessages.inboxReason)}</legend>
+                <div className="flex flex-wrap gap-2">
+                  {InboxRejectionCode.literals.map((code) => (
+                    <Button
+                      key={code}
+                      type="button"
+                      size="sm"
+                      aria-pressed={reasonCode === code}
+                      variant={reasonCode === code ? "secondary" : "outline"}
+                      onClick={() => {
+                        setReasonCode((current) => (current === code ? undefined : code));
+                        setReasonRequired(false);
+                      }}
+                    >
+                      {m(botsMessages[code])}
+                    </Button>
+                  ))}
+                </div>
+              </fieldset>
+              <Label htmlFor={reasonId}>{m(botsMessages.note)}</Label>
               <Textarea
                 id={reasonId}
                 rows={2}
-                required
-                aria-invalid={error === "reason"}
+                aria-required={reasonCode === undefined || reasonCode === "other"}
+                aria-invalid={reasonRequired}
                 value={reason}
                 onChange={(event) => {
                   setReason(event.target.value);
-                  if (error === "reason") setError(null);
+                  setReasonRequired(false);
                 }}
               />
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" variant="destructive" size="sm" disabled={!canDecide || busy}>
+                <Button type="submit" variant="destructive" size="sm" disabled={!canDecide}>
                   {m(botsMessages.inboxReject)}
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={busy}
                   onClick={() => {
                     setRejecting(false);
-                    setError(null);
+                    setReasonRequired(false);
                   }}
                 >
                   {m(botsMessages.cancel)}
@@ -173,7 +233,7 @@ function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: En
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
-                disabled={!canDecide || busy}
+                disabled={!canDecide}
                 onClick={() => void decide({ kind: "adopted" })}
               >
                 {m(botsMessages.inboxAdopt)}
@@ -181,22 +241,16 @@ function InboxCard({ item, environmentId }: { item: InboxItem; environmentId: En
               <Button
                 variant="outline"
                 size="sm"
-                disabled={!canDecide || busy}
+                disabled={!canDecide}
                 onClick={() => setRejecting(true)}
               >
                 {m(botsMessages.inboxReject)}
               </Button>
             </div>
           )}
-          {error && (
+          {(reasonRequired || entry?.error) && (
             <p role="alert" className="text-sm text-destructive">
-              {m(
-                error === "reason"
-                  ? botsMessages.inboxReasonRequired
-                  : error === "decided"
-                    ? botsMessages.inboxAlreadyDecided
-                    : botsMessages.inboxDecisionFailed,
-              )}
+              {reasonRequired ? m(botsMessages.inboxReasonRequired) : entry?.error}
             </p>
           )}
         </div>
@@ -209,17 +263,21 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
   const m = useMessages();
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const beforeSeq = cursors.at(-1);
-  const data = useAtomValue(
-    inboxEnvironment.list({
-      environmentId,
-      input: {
-        state,
-        page: { limit: pageSize + 1, ...(beforeSeq === undefined ? {} : { beforeSeq }) },
-      },
-    }),
-  );
+  const page = inboxEnvironment.list({
+    environmentId,
+    input: {
+      state,
+      page: { limit: pageSize + 1, ...(beforeSeq === undefined ? {} : { beforeSeq }) },
+    },
+  });
+  const data = useAtomValue(page);
   const items = AsyncResult.getOrElse(data, () => []);
   const visible = items.slice(0, pageSize);
+  const ledger = useAtomValue(deskLedgerAtom);
+  const empty = !visible.some(
+    (item) =>
+      item.decision || !isDeskItemHidden(ledger.get(`inbox:${environmentId}:${item.message.id}`)),
+  );
   const nextCursor = items.length > pageSize ? visible.at(-1)?.message.seq : undefined;
   return (
     <section
@@ -236,13 +294,13 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
           {m(botsMessages.inboxLoadFailed)}
         </p>
       )}
-      {AsyncResult.isSuccess(data) && items.length === 0 && (
+      {AsyncResult.isSuccess(data) && empty && (
         <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
           {m(state === "pending" ? botsMessages.inboxEmptyPending : botsMessages.inboxEmptyDecided)}
         </p>
       )}
       {visible.map((item) => (
-        <InboxCard key={item.message.id} item={item} environmentId={environmentId} />
+        <InboxCard page={page} key={item.message.id} item={item} environmentId={environmentId} />
       ))}
       {(beforeSeq !== undefined || nextCursor !== undefined) && (
         <div className="flex flex-wrap justify-between gap-2">
@@ -270,15 +328,39 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
   );
 }
 
-export function InboxPage() {
+export function HomeDesk() {
   const m = useMessages();
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const projects = useProjects();
   const [state, setState] = useState<InboxState>("pending");
   return (
-    <SidebarInset className="scrollbar-gutter-both min-h-0 overflow-auto">
+    <SidebarInset
+      {...workspaceAreaProps("home", 1, m(botsMessages.homeDesk))}
+      role="main"
+      className="scrollbar-gutter-both min-h-0 overflow-auto"
+    >
+      {isElectron && <WorkspacePageHeader electron />}
       <div className="mx-auto grid w-full max-w-3xl gap-5 p-4 sm:p-6">
-        <header className="grid gap-3">
-          <h1 className="text-xl font-semibold">{m(botsMessages.inbox)}</h1>
+        <header className="flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold">{m(botsMessages.homeDesk)}</h1>
+          {!projects.some(
+            (project) => project.environmentId === environmentId && !project.archivedAt,
+          ) && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => openCommandPalette({ open: "add-project" })}
+            >
+              {m(botsMessages.addProject)}
+            </Button>
+          )}
+        </header>
+        {environmentId && <HomeInterrupts environmentId={environmentId} />}
+        <section data-home-zone="inbox" aria-label={m(botsMessages.inbox)} className="grid gap-3">
+          <header>
+            <h2 className="text-lg font-semibold">{m(botsMessages.inbox)}</h2>
+            <p className="text-sm text-muted-foreground">{m(botsMessages.inboxHint)}</p>
+          </header>
           <ToggleGroup
             aria-label={m(botsMessages.inbox)}
             value={[state]}
@@ -289,18 +371,19 @@ export function InboxPage() {
             <Toggle value="pending">{m(botsMessages.inboxPending)}</Toggle>
             <Toggle value="decided">{m(botsMessages.inboxDecided)}</Toggle>
           </ToggleGroup>
-        </header>
-        {environmentId ? (
-          <InboxList
-            key={`${environmentId}:${state}`}
-            environmentId={environmentId}
-            state={state}
-          />
-        ) : (
-          <p role="status" className="text-sm text-muted-foreground">
-            {m(botsMessages.loading)}
-          </p>
-        )}
+          {environmentId ? (
+            <InboxList
+              key={`${environmentId}:${state}`}
+              environmentId={environmentId}
+              state={state}
+            />
+          ) : (
+            <p role="status" className="text-sm text-muted-foreground">
+              {m(botsMessages.loading)}
+            </p>
+          )}
+        </section>
+        {environmentId && <HomeRunning environmentId={environmentId} />}
       </div>
     </SidebarInset>
   );

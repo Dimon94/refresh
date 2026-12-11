@@ -58,6 +58,10 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "environment-data:bots:runs",
     tag: WS_METHODS.botRunsSubscribe,
   });
+  const runningRuns = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bots:running-runs",
+    tag: WS_METHODS.botRunsSubscribeRunning,
+  });
   const runNow = createEnvironmentRpcCommand(runtime, {
     label: "bots:run-now",
     tag: WS_METHODS.botRunsTrigger,
@@ -100,6 +104,7 @@ export function createBotEnvironmentAtoms<R, E>(
     importTemplate,
     openConversation,
     runs,
+    runningRuns,
     runNow,
     activityList,
     activityGet,

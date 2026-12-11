@@ -6,6 +6,7 @@ import {
   type DecideInboxInput,
   type DeskPage,
   type InboxItem,
+  type InboxRejectionCode,
   type InboxSource,
   type InboxState,
   type ThreadId,
@@ -22,6 +23,12 @@ import { BotDatabase } from "../BotDatabase.ts";
 import { TopicBus } from "../contract/services.ts";
 
 const inbox = "refresh.inbox";
+const presetReasons: Record<Exclude<InboxRejectionCode, "other">, string> = {
+  wrong_timing: "Not right now",
+  insufficient_basis: "Insufficient basis",
+  risk_too_high: "Risk or cost too high",
+  out_of_scope: "Out of scope",
+};
 const decodeMessage = Schema.decodeUnknownSync(TopicMessage);
 const decodeSource = Schema.decodeSync(Schema.fromJsonString(MessageSource));
 
@@ -40,10 +47,11 @@ interface MessageRow {
   readonly created_at: string;
 }
 
-type DecisionRow =
+type DecisionRow = { readonly reason_code: InboxRejectionCode | null } & (
   | { readonly kind: "adopted"; readonly at: string; readonly reason: null }
   | { readonly kind: "rejected"; readonly at: string; readonly reason: string }
-  | { readonly kind: null; readonly at: null; readonly reason: null };
+  | { readonly kind: null; readonly at: null; readonly reason: null }
+);
 
 const toMessage = (row: MessageRow) =>
   decodeMessage({
@@ -62,7 +70,7 @@ export const listInbox = Effect.fn("BuiltInDesk.listInbox")(function* (
 ) {
   const sql = yield* BotDatabase;
   const rows = yield* sql<MessageRow & DecisionRow>`
-      SELECT m.*, d.kind, d.at, d.reason
+      SELECT m.*, d.kind, d.at, d.reason, d.reason_code
       FROM topic_messages AS m LEFT JOIN desk_decisions AS d ON d.message_id = m.id
       WHERE m.topic = ${inbox} AND (d.kind IS NULL) = ${state === "pending" ? 1 : 0}
         AND m.seq < ${page.beforeSeq ?? Number.MAX_SAFE_INTEGER}
@@ -74,7 +82,12 @@ export const listInbox = Effect.fn("BuiltInDesk.listInbox")(function* (
       row.kind === null
         ? null
         : row.kind === "rejected"
-          ? { kind: row.kind, reason: row.reason, at: row.at }
+          ? {
+              kind: row.kind,
+              reason: row.reason,
+              at: row.at,
+              ...(row.reason_code === null ? {} : { reasonCode: row.reason_code }),
+            }
           : { kind: row.kind, at: row.at },
   }));
 });
@@ -100,17 +113,29 @@ export const make = Effect.gen(function* () {
           if (row === undefined)
             return yield* Effect.die(new Error("Inbox message was not found."));
           if (row.kind !== null) return yield* new AlreadyDecidedError({ messageId });
-          const reason = input.kind === "rejected" ? input.reason.trim() : null;
+          const reasonCode = input.kind === "rejected" ? input.reasonCode : undefined;
+          const reason =
+            input.kind === "rejected"
+              ? input.reason.trim() ||
+                (reasonCode !== undefined && reasonCode !== "other"
+                  ? presetReasons[reasonCode]
+                  : "")
+              : null;
           if (reason === "") return yield* new ReasonRequiredError({ messageId });
 
           const at = DateTime.formatIso(yield* DateTime.now);
           const decision =
             reason === null
               ? ({ kind: "adopted", at } as const)
-              : ({ kind: "rejected", at, reason } as const);
+              : ({
+                  kind: "rejected",
+                  at,
+                  reason,
+                  ...(reasonCode === undefined ? {} : { reasonCode }),
+                } as const);
           yield* sql`
-          INSERT INTO desk_decisions (message_id, kind, at, reason)
-          VALUES (${messageId}, ${decision.kind}, ${at}, ${reason})
+          INSERT INTO desk_decisions (message_id, kind, at, reason, reason_code)
+          VALUES (${messageId}, ${decision.kind}, ${at}, ${reason}, ${reasonCode ?? null})
         `;
           const item = { message: toMessage(row), decision };
           yield* bus.notifyInboxDecided(item);

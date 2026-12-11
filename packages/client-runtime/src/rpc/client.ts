@@ -73,6 +73,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeServerLifecycle
   | typeof WS_METHODS.botsSubscribe
   | typeof WS_METHODS.botRunsSubscribe
+  | typeof WS_METHODS.botRunsSubscribeRunning
   | typeof WS_METHODS.botActivitySubscribe
   | typeof WS_METHODS.botInboxPendingCount
   | typeof WS_METHODS.scheduledTasksSubscribe

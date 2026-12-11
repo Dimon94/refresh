@@ -3,6 +3,9 @@ import {
   AuthSettingsWriteScope,
   BotDeletedError,
   BotId,
+  DecideInboxInput,
+  InboxDecidedNotification,
+  InboxItem,
   IsoDateTime,
   ProviderInstanceId,
   type Project,
@@ -24,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -850,6 +854,32 @@ it.effect("validates the JSON byte limit and Desk payload schemas before storing
     ).toBe(false);
   }).pipe(withBotServices),
 );
+
+it("preserves structured and legacy rejections across the Inbox contracts", () => {
+  const decodeInput = Schema.decodeUnknownSync(DecideInboxInput);
+  const decodeItem = Schema.decodeUnknownSync(InboxItem);
+  const decodeNotification = Schema.decodeUnknownSync(InboxDecidedNotification);
+  const message = {
+    id: "inbox-message",
+    seq: 1,
+    topic: "refresh.inbox",
+    source: { kind: "user" },
+    dedupeKey: "inbox-message",
+    payload: null,
+    createdAt: now,
+  };
+  const legacy = { kind: "rejected", reason: "No budget" };
+
+  for (const input of [legacy, { ...legacy, reasonCode: "risk_too_high" }]) {
+    expect(decodeInput(input)).toEqual(input);
+    const item = { message, decision: { ...input, at: now } };
+    expect(decodeItem(item)).toEqual(item);
+    expect(decodeNotification(item)).toEqual(item);
+  }
+
+  expect(() => decodeInput({ ...legacy, reasonCode: "unknown" })).toThrow();
+  expect(() => decodeInput({ kind: "rejected", reasonCode: "other" })).toThrow();
+});
 
 it("reserves authorization for Bot RPC writes before handlers ship", () => {
   expect(clientRpcRequiredScopes(WS_METHODS.botsOpenConversation, { botId })).toEqual([

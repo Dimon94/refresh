@@ -287,7 +287,19 @@ export const BotProbeReport = Schema.Struct({
 export type BotProbeReport = typeof BotProbeReport.Type;
 
 const AdoptInbox = Schema.Struct({ kind: Schema.Literal("adopted") });
-const RejectInbox = Schema.Struct({ kind: Schema.Literal("rejected"), reason: Schema.String });
+export const InboxRejectionCode = Schema.Literals([
+  "wrong_timing",
+  "insufficient_basis",
+  "risk_too_high",
+  "out_of_scope",
+  "other",
+]);
+export type InboxRejectionCode = typeof InboxRejectionCode.Type;
+const RejectInbox = Schema.Struct({
+  kind: Schema.Literal("rejected"),
+  reason: Schema.String,
+  reasonCode: Schema.optionalKey(InboxRejectionCode),
+});
 export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox]);
 export type DecideInboxInput = typeof DecideInboxInput.Type;
 const InboxDecision = Schema.Union([
@@ -330,6 +342,24 @@ export const InboxSource = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("none") }),
 ]);
 export type InboxSource = typeof InboxSource.Type;
+
+export const HomePulseTone = Schema.Literals(["neutral", "attention", "critical"]);
+export type HomePulseTone = typeof HomePulseTone.Type;
+
+export interface HomePulseCardDescriptor {
+  readonly id: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly tone: HomePulseTone;
+  readonly badgeCount?: number;
+  readonly defaultCollapsed?: boolean;
+  readonly order?: number;
+}
+
+export interface HomePulseCardActions {
+  readonly openThread: (threadId: ThreadId) => Promise<boolean>;
+  readonly openPluginMain?: (pluginId: string) => Promise<void>;
+}
 
 export const BotThreadLink = Schema.Struct({
   botId: BotId,
