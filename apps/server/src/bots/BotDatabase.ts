@@ -133,6 +133,10 @@ const make = Effect.gen(function* () {
         )
       )
     `;
+      const decisionColumns = yield* sql<{ name: string }>`PRAGMA table_info(desk_decisions)`;
+      if (!decisionColumns.some(({ name }) => name === "reason_code")) {
+        yield* sql`ALTER TABLE desk_decisions ADD COLUMN reason_code TEXT`;
+      }
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_thread_links (
         bot_id TEXT NOT NULL REFERENCES bots(id),

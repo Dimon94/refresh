@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  type BotRun,
   type BotRunId,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
@@ -607,6 +608,52 @@ it.effect.each(["missing template", "unsupported provider", "launch failure"] as
         expect((yield* runs.trigger(bot.id, manual)).id).not.toBe(first.id);
       }),
     ),
+);
+
+it.effect("S6 lists only running Bot Runs globally and removes them from refreshed snapshots", () =>
+  withFixture(({ threads, endThread }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const runs = yield* BotRunService;
+      const firstBot = yield* registry.create({ from: probe, name: "First Bot" }, { kind: "user" });
+      const secondBot = yield* registry.create(
+        { from: probe, name: "Second Bot" },
+        { kind: "user" },
+      );
+      const historical = yield* runs.trigger(firstBot.id, manual);
+      yield* endThread(historical.threadId!, "failed", "Previous failure");
+      expect((yield* runs.awaitOutcome(historical.id)).outcome).toEqual({
+        status: "errored",
+        reason: "Previous failure",
+      });
+
+      const first = yield* runs.trigger(firstBot.id, manual);
+      yield* TestClock.adjust("1 second");
+      const second = yield* runs.trigger(secondBot.id, manual);
+      threads.get(second.threadId!)!.deleted = true;
+
+      const secondWithDeletedThread = { ...second, threadState: "deleted" };
+      expect(yield* runs.listRunning()).toEqual([
+        secondWithDeletedThread,
+        { ...first, threadState: "opened" },
+      ]);
+
+      yield* runs.finish(first.id, "Completed");
+      const snapshots = yield* Queue.unbounded<readonly BotRun[]>();
+      yield* runs.subscribe().pipe(
+        Stream.mapEffect(() => runs.listRunning()),
+        Stream.runForEach((snapshot) => Queue.offer(snapshots, snapshot)),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* endThread(first.threadId!, "completed");
+      expect(yield* Queue.take(snapshots)).toEqual([secondWithDeletedThread]);
+      expect(yield* runs.listRunning()).toEqual([secondWithDeletedThread]);
+
+      yield* endThread(second.threadId!, "failed");
+      expect(yield* Queue.take(snapshots)).toEqual([]);
+      expect(yield* runs.listRunning()).toEqual([]);
+    }),
+  ),
 );
 
 it.effect.each([false, true])(

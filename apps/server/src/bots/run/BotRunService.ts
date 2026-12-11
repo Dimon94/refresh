@@ -523,7 +523,13 @@ export const make = Effect.gen(function* () {
     return yield* withThreadState(rows.map(toRun));
   });
 
-  const listRunning = () => Effect.succeed<readonly BotRun[]>([]);
+  const listRunning = Effect.fn("BotRunService.listRunning")(function* () {
+    const rows = yield* sql<RunRow>`
+      SELECT * FROM bot_runs WHERE status = 'running'
+      ORDER BY started_at DESC, id
+    `.pipe(Effect.orDie);
+    return yield* withThreadState(rows.map(toRun));
+  });
 
   const subscribe = (botId?: BotId) =>
     Stream.fromPubSub(changes).pipe(

@@ -6,13 +6,15 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
-import { BotDatabase } from "../BotDatabase.ts";
+import { botHomeDirectory } from "../../project/ManagedProjectFolders.ts";
+import { BotDatabase, layer as botDatabaseLayer } from "../BotDatabase.ts";
 import {
   BotRunService,
   BuiltInDesk,
@@ -20,7 +22,7 @@ import {
   builtInDeskLayer,
   topicBusLayer,
 } from "../contract/services.ts";
-import { CanReadInboxSourceThread } from "./inbox.ts";
+import { CanReadInboxSourceThread, listInbox } from "./inbox.ts";
 
 const inbox = "refresh.inbox";
 const decidedTopic = "refresh.inbox.decided";
@@ -51,7 +53,7 @@ const withInbox = <A, E, R>(body: Effect.Effect<A, E, R>, triggerRun: ReturnType
             ),
         }),
       ),
-      Layer.provide(ServerConfig.layerTest(dir, dir)),
+      Layer.provideMerge(ServerConfig.layerTest(dir, dir)),
     );
     return yield* body.pipe(Effect.provide(services));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
@@ -70,8 +72,23 @@ function publish(
     .pipe(Effect.map(({ message }) => message));
 }
 
+const seedSourceRun = Effect.fnUntraced(function* () {
+  const sql = yield* BotDatabase;
+  yield* sql`
+    INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json,
+      credential_refs_json, allowed_topics_json, source_json, status, created_by_json)
+    VALUES (${botId}, 'Fixture', '{}', ${ProjectId.make("inbox-fixture")}, '{}', '[]',
+      '["refresh.inbox"]', '{"kind":"manual"}', 'enabled', '{"kind":"user"}')
+  `;
+  yield* sql`
+    INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
+    VALUES (${runId}, ${botId}, '{"kind":"manual","by":"user"}', ${runThread},
+      '2026-12-09T00:00:00.000Z', 'running')
+  `;
+});
+
 it.effect(
-  "S14 commits each decision once, publishes complete host notices, and updates the pending count",
+  "S14/S5 commits adoption and preset rejection once, publishes notices, and updates the pending count",
   () => {
     const triggerRun = trigger();
     return withInbox(
@@ -79,8 +96,18 @@ it.effect(
         const desk = yield* BuiltInDesk;
         const bus = yield* TopicBus;
         const sql = yield* BotDatabase;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { baseDir } = yield* ServerConfig.ServerConfig;
+        yield* seedSourceRun();
+        const home = botHomeDirectory(baseDir, botId, path);
+        yield* fs.makeDirectory(home, { recursive: true });
+        const memory = path.join(home, "MEMORY.md");
+        yield* fs.writeFileString(memory, "Existing bot memory\r\n");
+        const memoryBefore = yield* fs.readFile(memory);
+
         const first = yield* publish(bus, "Release", { kind: "user" }, "x".repeat(65_440));
-        const second = yield* publish(bus, "Renew");
+        const second = yield* publish(bus, "Renew", { kind: "bot_run", botId, botRunId: runId });
         expect(
           yield* Effect.flip(publish(bus, "Too large", { kind: "user" }, "x".repeat(65_537))),
         ).toMatchObject({ _tag: "PayloadInvalidError" });
@@ -134,15 +161,33 @@ it.effect(
         expect(yield* desk.listInbox("pending", page)).toEqual([
           { message: second, decision: null },
         ]);
-        const rejected = yield* desk.decide(second.id, { kind: "rejected", reason: "No budget" });
+        const rejected = yield* desk.decide(second.id, {
+          kind: "rejected",
+          reason: " \n ",
+          reasonCode: "wrong_timing",
+        });
         expect(rejected).toEqual({
           message: second,
-          decision: { kind: "rejected", at: "1970-01-01T00:00:00.000Z", reason: "No budget" },
+          decision: {
+            kind: "rejected",
+            at: "1970-01-01T00:00:00.000Z",
+            reason: "Not right now",
+            reasonCode: "wrong_timing",
+          },
         });
+        expect(
+          yield* sql`
+          SELECT reason, reason_code FROM desk_decisions WHERE message_id = ${second.id}
+        `,
+        ).toEqual([{ reason: "Not right now", reason_code: "wrong_timing" }]);
         expect(yield* Queue.take(counts)).toBe(0);
-        expect(yield* Effect.flip(desk.decide(first.id, { kind: "adopted" }))).toMatchObject({
+        expect(
+          yield* Effect.flip(
+            desk.decide(second.id, { kind: "rejected", reason: "", reasonCode: "other" }),
+          ),
+        ).toMatchObject({
           _tag: "AlreadyDecidedError",
-          messageId: first.id,
+          messageId: second.id,
         });
 
         const received = yield* Fiber.join(subscriber);
@@ -158,11 +203,87 @@ it.effect(
         expect(yield* bus.read(decidedTopic, page)).toEqual(received);
         expect(yield* desk.listInbox("pending", page)).toEqual([]);
         expect(yield* desk.listInbox("decided", page)).toEqual([rejected, adopted]);
+        expect(yield* fs.readFile(memory)).toEqual(memoryBefore);
+        expect(yield* sql`SELECT id FROM bot_runs`).toEqual([{ id: runId }]);
         expect(triggerRun).not.toHaveBeenCalled();
       }),
       triggerRun,
     );
   },
+);
+
+it.effect("S5 keeps trimmed explanations for preset and other rejection codes", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const preset = yield* publish(bus, "Preset");
+      const other = yield* publish(bus, "Other");
+      expect(
+        yield* Effect.flip(
+          desk.decide(other.id, { kind: "rejected", reasonCode: "other", reason: " \n " }),
+        ),
+      ).toMatchObject({ _tag: "ReasonRequiredError", messageId: other.id });
+
+      const rejectedPreset = yield* desk.decide(preset.id, {
+        kind: "rejected",
+        reasonCode: "risk_too_high",
+        reason: "  Over this quarter's budget  ",
+      });
+      const rejectedOther = yield* desk.decide(other.id, {
+        kind: "rejected",
+        reasonCode: "other",
+        reason: "  Already handled  ",
+      });
+      expect(rejectedPreset.decision).toMatchObject({
+        kind: "rejected",
+        reasonCode: "risk_too_high",
+        reason: "Over this quarter's budget",
+      });
+      expect(rejectedOther.decision).toMatchObject({
+        kind: "rejected",
+        reasonCode: "other",
+        reason: "Already handled",
+      });
+      expect(yield* desk.listInbox("decided", page)).toEqual([rejectedOther, rejectedPreset]);
+    }),
+    trigger(),
+  ),
+);
+
+it.effect("S5 migrates old decisions on database startup and can reopen them again", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const sql = yield* BotDatabase;
+      const legacy = yield* publish(bus, "Legacy decision");
+      const item = yield* desk.decide(legacy.id, {
+        kind: "rejected",
+        reason: " Legacy explanation ",
+      });
+      expect(item.decision).toEqual({
+        kind: "rejected",
+        at: "1970-01-01T00:00:00.000Z",
+        reason: "Legacy explanation",
+      });
+      const columns = yield* sql<{ name: string }>`PRAGMA table_info(desk_decisions)`;
+      if (columns.some(({ name }) => name === "reason_code")) {
+        yield* sql`ALTER TABLE desk_decisions DROP COLUMN reason_code`;
+      }
+
+      const readMigrated = Effect.gen(function* () {
+        const reopened = yield* BotDatabase;
+        const columns = yield* reopened<{ name: string }>`PRAGMA table_info(desk_decisions)`;
+        expect(columns.filter(({ name }) => name === "reason_code")).toHaveLength(1);
+        expect(yield* listInbox("decided", page)).toEqual([item]);
+      }).pipe(Effect.provide(botDatabaseLayer, { local: true }));
+
+      yield* readMigrated;
+      yield* readMigrated;
+    }),
+    trigger(),
+  ),
 );
 
 it.effect(
@@ -171,20 +292,9 @@ it.effect(
     const triggerRun = trigger();
     return withInbox(
       Effect.gen(function* () {
-        const sql = yield* BotDatabase;
         const bus = yield* TopicBus;
         const desk = yield* BuiltInDesk;
-        yield* sql`
-      INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json,
-        credential_refs_json, allowed_topics_json, source_json, status, created_by_json)
-      VALUES (${botId}, 'Fixture', '{}', ${ProjectId.make("inbox-fixture")}, '{}', '[]',
-        '["refresh.inbox"]', '{"kind":"manual"}', 'enabled', '{"kind":"user"}')
-    `;
-        yield* sql`
-      INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
-      VALUES (${runId}, ${botId}, '{"kind":"manual","by":"user"}', ${runThread},
-        '2026-12-09T00:00:00.000Z', 'running')
-    `;
+        yield* seedSourceRun();
         const fromRun = yield* publish(
           bus,
           "Run item",
