@@ -96,7 +96,10 @@ describe("widget cell", () => {
     });
     expect(crashed).toMatchObject({ open: true, degraded: { stage: "render", message: "render" } });
     expect(reduceWidgetCell(crashed, { type: "retry" }).retryNonce).toBe(2);
-    expect(success(crashed, "neutral").degraded).toBeNull();
+    expect(success(crashed, "neutral")).toBe(crashed);
+    expect(success(retry, "neutral").open).toBe(true);
+    const closed = reduceWidgetCell(retry, { type: "toggle_open", open: false });
+    expect(success(closed, "neutral").open).toBe(false);
   });
 
   it("bounds deadlines and only enables polling when configured", () => {

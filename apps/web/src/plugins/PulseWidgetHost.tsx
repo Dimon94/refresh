@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts";
+import { HOME_WIDGETS_CONTRACT_VERSION, HomePulseTone } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { T, useGT, useLocale } from "gt-react";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 
@@ -52,12 +53,33 @@ function WidgetFailure({ message }: { message: string }) {
   );
 }
 
+const decodeWidgetSnapshot = Schema.decodeUnknownSync(
+  Schema.Struct({
+    summary: Schema.String,
+    tone: HomePulseTone,
+    badgeCount: Schema.optional(Schema.Finite),
+    defaultCollapsed: Schema.optional(Schema.Boolean),
+    order: Schema.optional(Schema.Finite),
+    metrics: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          label: Schema.String,
+          value: Schema.String,
+          tone: Schema.optional(HomePulseTone),
+        }),
+      ),
+    ),
+    data: Schema.optional(Schema.Unknown),
+  }),
+);
+
 class WidgetCell {
   private state: WidgetCellState;
   private controller: AbortController | undefined;
   private unsubscribe: (() => void) | undefined;
   private poll: number | undefined;
   private disposed = false;
+  private invalidated = false;
   item: HomePulseCardItem;
 
   constructor(
@@ -71,6 +93,15 @@ class WidgetCell {
       { id, title: widget.title, ...(widget.order === undefined ? {} : { order: widget.order }) },
       loading,
     );
+    const fault = plugin.widgetErrors?.find((error) => error.widgetId === widget.id);
+    if (fault) {
+      this.state = reduceWidgetCell(
+        this.state,
+        fault.stage === "render"
+          ? { type: "render_err", message: fault.message }
+          : { type: "refresh_err", generation: this.state.generation, message: fault.message },
+      );
+    }
     this.item = this.makeItem();
   }
 
@@ -91,13 +122,18 @@ class WidgetCell {
   }
 
   private fail(stage: "render" | "refresh", error: unknown) {
-    if (this.disposed) return;
+    if (this.disposed || this.state.degraded) return;
+    const controller = this.controller;
+    this.controller = undefined;
+    this.invalidated = false;
+    window.clearInterval(this.poll);
     const message = error instanceof Error ? error.message : String(error);
     this.dispatch(
       stage === "render"
         ? { type: "render_err", message }
         : { type: "refresh_err", generation: this.state.generation, message },
     );
+    controller?.abort();
     recordPluginWidgetError(this.plugin, {
       widgetId: this.widget.id,
       widgetTitle: this.widget.title,
@@ -107,7 +143,8 @@ class WidgetCell {
   }
 
   readonly refresh = async (): Promise<void> => {
-    if (this.disposed) return;
+    if (this.disposed || this.state.degraded) return;
+    this.invalidated = false;
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;
@@ -118,8 +155,8 @@ class WidgetCell {
       () => controller.abort(new Error(`Widget load timed out after ${timeoutMs} ms.`)),
       timeoutMs,
     );
-    const aborted = Promise.withResolvers<never>();
-    const onAbort = () => aborted.reject(controller.signal.reason);
+    const aborted = Promise.withResolvers<void>();
+    const onAbort = () => aborted.resolve();
     controller.signal.addEventListener("abort", onAbort);
     try {
       const snapshot = await Promise.race([
@@ -127,18 +164,35 @@ class WidgetCell {
         this.widget.load({ ...this.loadContext(), signal: controller.signal }),
       ]);
       if (this.controller !== controller) return;
-      const { data, metrics, ...display } = snapshot;
-      const order = display.order ?? this.widget.order;
+      controller.signal.throwIfAborted();
+      const {
+        summary,
+        tone,
+        badgeCount,
+        defaultCollapsed,
+        order = this.widget.order,
+        metrics,
+        data,
+      } = decodeWidgetSnapshot(snapshot);
       this.dispatch({
         type: "refresh_ok",
         generation,
         descriptor: {
-          ...display,
+          summary,
+          tone,
+          ...(badgeCount === undefined ? {} : { badgeCount }),
+          ...(defaultCollapsed === undefined ? {} : { defaultCollapsed }),
           id: this.id,
           title: this.widget.title,
           ...(order === undefined ? {} : { order }),
         },
-        ...(metrics === undefined ? {} : { metrics }),
+        ...(metrics === undefined
+          ? {}
+          : {
+              metrics: metrics.map(({ label, value, tone }) =>
+                tone === undefined ? { label, value } : { label, value, tone },
+              ),
+            }),
         data,
       });
       clearPluginWidgetError(this.plugin.pluginId, this.widget.id);
@@ -147,28 +201,39 @@ class WidgetCell {
     } finally {
       window.clearTimeout(timer);
       controller.signal.removeEventListener("abort", onAbort);
-      if (this.controller === controller) this.controller = undefined;
+      if (this.controller === controller) {
+        this.controller = undefined;
+        if (this.invalidated) this.invalidate();
+      }
     }
   };
 
   private readonly invalidate = () => {
-    if (document.visibilityState === "visible") void this.refresh();
+    if (this.disposed || this.state.degraded || document.visibilityState !== "visible") return;
+    if (this.controller) this.invalidated = true;
+    else void this.refresh();
+  };
+
+  private readonly pollIfIdle = () => {
+    if (!this.controller) this.invalidate();
   };
 
   visibilityChanged() {
     window.clearInterval(this.poll);
-    if (document.visibilityState !== "visible") return;
-    void this.refresh();
+    if (this.state.degraded || document.visibilityState !== "visible") return;
     const interval = clampWidgetRefreshIntervalMs(this.widget.refreshIntervalMs);
-    if (interval !== null) this.poll = window.setInterval(this.invalidate, interval);
+    if (interval !== null) this.poll = window.setInterval(this.pollIfIdle, interval);
+    this.invalidate();
   }
 
   start() {
     this.visibilityChanged();
-    try {
-      this.unsubscribe = this.widget.subscribe?.(this.loadContext(), this.invalidate);
-    } catch (error) {
-      this.fail("refresh", error);
+    if (!this.unsubscribe && !this.state.degraded) {
+      try {
+        this.unsubscribe = this.widget.subscribe?.(this.loadContext(), this.invalidate);
+      } catch (error) {
+        this.fail("refresh", error);
+      }
     }
   }
 
@@ -200,9 +265,10 @@ class WidgetCell {
   private reportError = this.reporterFor(0);
 
   private readonly retry = () => {
+    if (this.disposed || !this.state.degraded) return;
     this.reportError = this.reporterFor(this.state.retryNonce + 1);
     this.dispatch({ type: "retry" });
-    void this.refresh();
+    this.start();
   };
 
   private makeItem(): HomePulseCardItem {

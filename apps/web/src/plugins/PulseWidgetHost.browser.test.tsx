@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts";
 
 import { act, fakeTimers, render } from "../../test/render";
+import { HomePulseContainer } from "../bots/HomePulseCardShell";
 import { usePluginPulseCards } from "./PulseWidgetHost";
 import {
   clearPluginWidgetError,
@@ -101,6 +102,17 @@ function Desk() {
   );
 }
 
+function PulseShell() {
+  const result = usePluginPulseCards();
+  return (
+    <HomePulseContainer
+      {...result}
+      actions={{ openThread: async () => false }}
+      renderCard={(card, actions) => card.render(actions)}
+    />
+  );
+}
+
 const desk = (plugins: ReadonlyArray<LoadedPluginEntry>) => (
   <Catalog value={plugins}>
     <Desk />
@@ -162,7 +174,7 @@ it("S3 supersedes an old load, preserves body and metrics, and opens a manually 
   await expect.element(card.getByText("Count 3")).toBeVisible();
   await toggle.click();
   const invalidate = subscribe.mock.calls[0]![1];
-  await act(invalidate);
+  await screen.getByRole("button", { name: "Refresh all" }).click();
   expect(load.mock.calls[1]![0].signal.aborted).toBe(true);
   await act(() =>
     fresh.resolve({
@@ -237,7 +249,11 @@ it("S4 contains host and independent-root crashes, timeout and a folded card fai
   const timeout = vi
     .fn<PluginHomeWidgetDefinition["load"]>()
     .mockReturnValueOnce(hung.promise)
-    .mockResolvedValue({ tone: "neutral", summary: "Timer recovered", defaultCollapsed: false });
+    .mockResolvedValue({
+      tone: "neutral",
+      summary: "Timer recovered",
+      metrics: ["A", "B", "C", "D"].map((label) => ({ label, value: "1" })),
+    });
   const folded = vi
     .fn<PluginHomeWidgetDefinition["load"]>()
     .mockResolvedValueOnce({ tone: "neutral", summary: "Folded" })
@@ -272,11 +288,16 @@ it("S4 contains host and independent-root crashes, timeout and a folded card fai
         );
       },
     }),
-    widget("Timer", { load: timeout, loadTimeoutMs: 50 }),
+    widget("Timer", { load: timeout, loadTimeoutMs: 50, refreshIntervalMs: 5000 }),
     widget("Background", { load: folded, subscribe }),
   ]);
-  await using screen = await render(desk([fixture]), { locale: "zh" });
-  const card = (id: string) => screen.getByRole("article", { name: "plugin:P:" + id });
+  await using screen = await render(
+    <Catalog value={[fixture]}>
+      <PulseShell />
+    </Catalog>,
+    { locale: "zh" },
+  );
+  const card = (id: string) => screen.getByRole("article", { name: id, exact: true });
   const retry = (id: string) => card(id).getByRole("button", { name: "重试" });
   const healthy = card("Healthy").getByText("Body Healthy").element();
   await expect
@@ -286,6 +307,8 @@ it("S4 contains host and independent-root crashes, timeout and a folded card fai
   await act(() => vi.advanceTimersByTime(1000));
   expect(timeout.mock.calls[0]![0].signal.aborted).toBe(true);
   await act(() => hung.resolve({ summary: "Too late", tone: "critical" }));
+  await act(() => vi.advanceTimersByTime(5000));
+  expect(timeout).toHaveBeenCalledTimes(1);
   for (const id of ["Render", "Timer", "Background"]) {
     await expect.element(retry(id)).toBeVisible();
     await expect
@@ -334,7 +357,151 @@ it("S4 contains host and independent-root crashes, timeout and a folded card fai
   }
   await expect.element(card("Render").getByTestId("separate-root")).toBeInTheDocument();
   await expect.element(card("Timer").getByText("Timer recovered")).toBeVisible();
+  await expect.element(card("Timer").getByText("Body Timer")).toBeVisible();
+  for (const label of ["A", "B", "C", "D"])
+    await expect.element(card("Timer").getByText(label, { exact: true })).toBeVisible();
   await expect.element(card("Background").getByText("Background recovered")).toBeVisible();
   expect(card("Healthy").getByText("Body Healthy").element()).toBe(healthy);
   expect(healthyLoad).toHaveBeenCalledTimes(1);
+});
+
+it("lets a six-second load finish across a five-second poll and coalesces invalidation while loading", async () => {
+  setup();
+  using _time = fakeTimers();
+  const first = Promise.withResolvers<PluginHomeWidgetSnapshot>();
+  const second = Promise.withResolvers<PluginHomeWidgetSnapshot>();
+  const load = vi
+    .fn<PluginHomeWidgetDefinition["load"]>()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValue({ summary: "Caught up", tone: "neutral" });
+  const subscribe = vi.fn<NonNullable<PluginHomeWidgetDefinition["subscribe"]>>(() => vi.fn());
+  await using screen = await render(
+    desk([plugin("P", [widget("Slow", { load, subscribe, refreshIntervalMs: 5000 })])]),
+  );
+  await act(() => vi.advanceTimersByTime(6000));
+  expect(load.mock.calls[0]![0].signal.aborted).toBe(false);
+  expect(load).toHaveBeenCalledTimes(1);
+  await act(() => first.resolve({ summary: "Ready", tone: "neutral" }));
+  await expect.element(screen.getByText("Ready")).toBeVisible();
+  await act(() => vi.advanceTimersByTime(4000));
+  const invalidate = subscribe.mock.calls[0]![1];
+  await act(() => {
+    invalidate();
+    invalidate();
+  });
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(load.mock.calls[1]![0].signal.aborted).toBe(false);
+  await act(() => second.resolve({ summary: "Before invalidation", tone: "neutral" }));
+  await expect.element(screen.getByText("Caught up")).toBeVisible();
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+it("keeps a cross-root fault through an in-flight load, polling, invalidation and tab restore until inline retry", async () => {
+  setup();
+  using _time = fakeTimers();
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const pending = Promise.withResolvers<PluginHomeWidgetSnapshot>();
+  const load = vi
+    .fn<PluginHomeWidgetDefinition["load"]>()
+    .mockResolvedValueOnce({ summary: "Ready", tone: "attention" })
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue({ summary: "Recovered", tone: "neutral" });
+  const subscribe = vi.fn<NonNullable<PluginHomeWidgetDefinition["subscribe"]>>(() => vi.fn());
+  const card = widget("Render", {
+    load,
+    subscribe,
+    refreshIntervalMs: 5000,
+    render: ({ reportError }) => (
+      <button onClick={() => reportError(new Error("cross-root error"))}>Report fault</button>
+    ),
+  });
+  await using screen = await render(desk([plugin("P", [card])]));
+  vi.mocked(clearPluginWidgetError).mockClear();
+  await screen.getByRole("button", { name: "Refresh all" }).click();
+  await screen.getByRole("button", { name: "Report fault" }).click();
+  await act(() => pending.resolve({ summary: "Obsolete", tone: "neutral" }));
+  await act(() => vi.advanceTimersByTime(15000));
+  await act(subscribe.mock.calls[0]![1]);
+  for (const state of ["hidden", "visible"] as const) {
+    visibility.mockReturnValue(state);
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  }
+  await screen.getByRole("button", { name: "Refresh all" }).click();
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(clearPluginWidgetError).not.toHaveBeenCalled();
+  await screen.rerender(desk([]));
+  const [, fault] = vi.mocked(recordPluginWidgetError).mock.calls[0]!;
+  await screen.rerender(
+    desk([{ ...plugin("P", [card]), widgetErrors: [{ ...fault, timestamp: 0 }] }]),
+  );
+  expect(load).toHaveBeenCalledTimes(2);
+  await screen.getByRole("button", { name: "Retry" }).click();
+  await expect.element(screen.getByText("Recovered")).toBeVisible();
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+it("keeps a subscription setup failure local and re-subscribes on retry", async () => {
+  setup();
+  const unsubscribe = vi.fn();
+  const subscribe = vi
+    .fn<NonNullable<PluginHomeWidgetDefinition["subscribe"]>>()
+    .mockImplementationOnce(() => {
+      throw new Error("subscription unavailable");
+    })
+    .mockReturnValue(unsubscribe);
+  const load = vi
+    .fn<PluginHomeWidgetDefinition["load"]>()
+    .mockResolvedValue({ summary: "Subscribed", tone: "neutral" });
+  await using screen = await render(desk([plugin("P", [widget("Inbox", { load, subscribe })])]));
+  expect(clearPluginWidgetError).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Retry" }).click();
+  await expect.element(screen.getByText("Subscribed")).toBeVisible();
+  expect(subscribe).toHaveBeenCalledTimes(2);
+  const reads = load.mock.calls.length;
+  await act(subscribe.mock.calls[1]![1]);
+  expect(load).toHaveBeenCalledTimes(reads + 1);
+  await screen.unmount();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it("contains malformed plugin snapshots before they reach the host shell and preserves opaque data", async () => {
+  setup();
+  const invalid = [
+    { metrics: {} },
+    { summary: {} },
+    { tone: "broken" },
+    { metrics: [null] },
+    { metrics: [{ label: "Count", value: {} }] },
+    { metrics: [{ label: "Count", value: "1", tone: "hot" }] },
+    { order: NaN },
+    { badgeCount: {} },
+    { defaultCollapsed: "yes" },
+  ];
+  const cards = invalid.map((fields, index) =>
+    widget(String(index), {
+      load: () => ({ tone: "neutral", summary: "invalid", ...fields }) as PluginHomeWidgetSnapshot,
+    }),
+  );
+  const opaque = new Map([["count", 7]]);
+  const healthy = widget("Valid", {
+    load: () => ({ tone: "attention", summary: "Healthy", data: opaque }),
+    render: ({ snapshot }) => (
+      <span>{snapshot.data === opaque ? "Opaque data intact" : "Changed"}</span>
+    ),
+  });
+  await using screen = await render(
+    <PluginErrorBoundary pluginId="desk" slot="main" fallback={<p>Desk unavailable</p>}>
+      <Catalog value={[plugin("P", [...cards, healthy])]}>
+        <PulseShell />
+      </Catalog>
+    </PluginErrorBoundary>,
+  );
+  expect(
+    vi.mocked(recordPluginWidgetError).mock.calls.map(([, e]) => [e.widgetId, e.stage]),
+  ).toEqual(invalid.map((_, i) => [String(i), "refresh"]));
+  expect(screen.getByRole("button", { name: "Retry" }).all()).toHaveLength(invalid.length);
+  await expect.element(screen.getByText("Opaque data intact")).toBeVisible();
 });
