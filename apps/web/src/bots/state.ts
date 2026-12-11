@@ -1,7 +1,4 @@
 import * as Option from "effect/Option";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { environmentCatalog } from "../connection/catalog";
-import { environmentPresentations } from "../state/presentation";
 import { useContext } from "react";
 import { useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -46,17 +43,8 @@ export const primaryBotsAtom = Atom.make((get) => {
 
 export const inboxEnvironment = botEnvironment.inbox;
 
-export const deskEnvironmentIdAtom = Atom.make((get) => {
-  const primary = get(primaryEnvironmentIdAtom);
-  if (primary) return primary;
-  for (const id of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
-    if (get(environmentPresentations.connectionPhaseAtom(id)) === "connected") return id;
-  }
-  return null;
-});
-
 const primaryInboxPendingCountAtom = Atom.make((get) => {
-  const environmentId = get(deskEnvironmentIdAtom);
+  const environmentId = get(primaryEnvironmentIdAtom);
   return environmentId ? get(inboxEnvironment.pendingCount({ environmentId, input: {} })) : null;
 });
 
@@ -167,7 +155,7 @@ type InboxBadgeProjection = {
 };
 
 const inboxBadgeProjection = Atom.make((get): InboxBadgeProjection => {
-  const environmentId = get(deskEnvironmentIdAtom);
+  const environmentId = get(primaryEnvironmentIdAtom);
   const count = get(primaryInboxPendingCountAtom);
   const authoritative = count ? AsyncResult.getOrElse(count, () => 0) : 0;
   const ledger = get(deskLedgerAtom);
@@ -236,6 +224,7 @@ export function useDeskCommand() {
       ),
     );
     const settled = registry.get(deskLedgerAtom).get(key);
+    if (settled?.phase !== "converged") return;
     // A navigation keeps the submitting projection alive. A retry replaces its observation.
     const observation = Atom.make((get) =>
       get(deskLedgerAtom).get(key) !== settled

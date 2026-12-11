@@ -468,21 +468,48 @@ it("counts a decision once when the count stream updates before its list", async
   expect(registry.get(deskLedgerAtom).size).toBe(0);
 });
 
-it("validates Other, retains rejection input on rollback and displays recorded decisions", async () => {
+it("leaves rejection presets unselected initially, supports free-text or preset rejection, retains input on rollback and displays recorded decisions", async () => {
   const { ui, registry, decidedPage } = setup({ items: [proposal] });
   await using screen = await render(ui);
   const reject = screen.getByRole("button", { name: "Reject", exact: true });
   await reject.click();
-  await expect
-    .element(screen.getByRole("button", { name: "Not right now" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await screen.getByRole("button", { name: "Other", exact: true }).click();
+  for (const label of [
+    "Not right now",
+    "Insufficient basis",
+    "Risk or cost too high",
+    "Out of scope",
+    "Other",
+  ]) {
+    await expect
+      .element(screen.getByRole("button", { name: label, exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+  }
   await reject.click();
   expect(channel.send).not.toHaveBeenCalled();
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Enter a reason to reject this item.");
   const note = screen.getByRole("textbox", { name: "Additional details" });
+  await note.fill("  needs more evidence  ");
+  channel.send.mockResolvedValueOnce(failed("Offline"));
+  await reject.click();
+  expect(channel.send).toHaveBeenLastCalledWith(inboxEnvironment.decide.label, {
+    environmentId: env,
+    input: {
+      messageId: "proposal",
+      decision: { kind: "rejected", reason: "needs more evidence" },
+    },
+  });
+  expect("reasonCode" in channel.send.mock.lastCall![1].input.decision).toBe(false);
+  await expect.element(note).toHaveValue("  needs more evidence  ");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Offline");
+  await note.fill("");
+  await screen.getByRole("button", { name: "Other", exact: true }).click();
+  await reject.click();
+  expect(channel.send).toHaveBeenCalledTimes(1);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Enter a reason to reject this item.");
   await note.fill("  wait until Monday  ");
   channel.send.mockResolvedValueOnce(failed("Offline"));
   await reject.click();

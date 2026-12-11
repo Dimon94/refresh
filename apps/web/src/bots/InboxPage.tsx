@@ -22,7 +22,8 @@ import { Textarea } from "../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useAtomCommand } from "../state/use-atom-command";
 import { botsMessages } from "./messages";
-import { deskEnvironmentIdAtom, deskLedgerAtom, inboxEnvironment, useDeskCommand } from "./state";
+import { deskLedgerAtom, inboxEnvironment, useDeskCommand } from "./state";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { isDeskItemHidden, type OptimisticItemKey } from "./OptimisticDeskLedger";
 import { ArchiveThreadAction, HomeInterrupts } from "./HomeInterrupts";
 import { HomeRunning } from "./HomeRunning";
@@ -59,7 +60,7 @@ function InboxCard({
   const submitDecision = useAtomCommand(inboxEnvironment.decide, { reportFailure: false });
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
-  const [reasonCode, setReasonCode] = useState<InboxRejectionCode>("wrong_timing");
+  const [reasonCode, setReasonCode] = useState<InboxRejectionCode | undefined>(undefined);
   const [reasonRequired, setReasonRequired] = useState(false);
   const run = useDeskCommand();
   const key: OptimisticItemKey = `inbox:${environmentId}:${item.message.id}`;
@@ -80,7 +81,11 @@ function InboxCard({
           : null;
 
   async function decide(decision: DecideInboxInput) {
-    if (decision.kind === "rejected" && decision.reasonCode === "other" && !decision.reason) {
+    if (
+      decision.kind === "rejected" &&
+      (decision.reasonCode === undefined || decision.reasonCode === "other") &&
+      !decision.reason.trim()
+    ) {
       setReasonRequired(true);
       return;
     }
@@ -168,7 +173,11 @@ function InboxCard({
               className="grid gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                void decide({ kind: "rejected", reasonCode, reason: reason.trim() });
+                void decide(
+                  reasonCode === undefined
+                    ? { kind: "rejected", reason: reason.trim() }
+                    : { kind: "rejected", reasonCode, reason: reason.trim() },
+                );
               }}
             >
               <fieldset className="grid gap-2">
@@ -182,7 +191,7 @@ function InboxCard({
                       aria-pressed={reasonCode === code}
                       variant={reasonCode === code ? "secondary" : "outline"}
                       onClick={() => {
-                        setReasonCode(code);
+                        setReasonCode((current) => (current === code ? undefined : code));
                         setReasonRequired(false);
                       }}
                     >
@@ -195,7 +204,7 @@ function InboxCard({
               <Textarea
                 id={reasonId}
                 rows={2}
-                aria-required={reasonCode === "other"}
+                aria-required={reasonCode === undefined || reasonCode === "other"}
                 aria-invalid={reasonRequired}
                 value={reason}
                 onChange={(event) => {
@@ -321,7 +330,7 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
 
 export function HomeDesk() {
   const m = useMessages();
-  const environmentId = useAtomValue(deskEnvironmentIdAtom);
+  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
   const projects = useProjects();
   const [state, setState] = useState<InboxState>("pending");
   return (
