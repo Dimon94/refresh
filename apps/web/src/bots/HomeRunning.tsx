@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId, HomePulseCardActions } from "@t3tools/contracts";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages, useLocale } from "gt-react";
@@ -26,9 +25,7 @@ export function HomeRunning({ environmentId }: { environmentId: EnvironmentId })
   const runs = AsyncResult.getOrElse(result, () => []);
   const botThreads = new Set(runs.map((run) => run.threadId));
   const ordinary = threads.filter(
-    (thread) =>
-      !botThreads.has(thread.id) &&
-      (isThreadWorking(thread) || threadRuntimeIsActive(thread.runtime)),
+    (thread) => !botThreads.has(thread.id) && isThreadWorking(thread),
   );
   const byId = new Map(
     (bots ? AsyncResult.getOrElse(bots, () => []) : []).map((bot) => [bot.id, bot]),

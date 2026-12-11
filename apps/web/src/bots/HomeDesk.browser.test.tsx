@@ -118,7 +118,7 @@ const question: ThreadPendingUserInput = {
       header: "Route",
       question: "Where?",
       multiSelect: false,
-      options: [{ label: "East", description: "" }],
+      options: [{ label: "East", description: "East" }],
     },
     {
       id: "two",
@@ -326,7 +326,9 @@ it("shares multi-step answers with the thread, retries with intact drafts, and q
   });
   await using screen = await render(ui);
   const key = userInputDraftKey(env, thread.id, question.requestId);
-  await screen.getByRole("radio", { name: "East" }).click();
+  const east = screen.getByRole("radio", { name: "East" });
+  expect(east.element().closest("label")?.textContent).toBe("East");
+  await east.click();
   await screen.getByRole("button", { name: "Next question" }).click();
   await screen.getByRole("checkbox", { name: "Build" }).click();
   await screen.getByRole("checkbox", { name: "Test" }).click();
@@ -416,6 +418,7 @@ it("archives only stopped requests, restoring the card on failure", async () => 
   await archive.click();
   await expect.element(screen.getByRole("link", { name: "Stopped" })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("link", { name: "Working" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Running.*0/ })).toBeVisible();
   expect(channel.send).toHaveBeenLastCalledWith(threadEnvironment.archive.label, {
     environmentId: env,
     input: { threadId: stopped.id },
@@ -519,11 +522,28 @@ it("validates Other, retains rejection input on rollback and displays recorded d
           ...proposal,
           decision: { kind: "rejected", reasonCode: "other", reason: "Another reason", at: now },
         },
+        {
+          ...proposal,
+          message: {
+            ...proposal.message,
+            id: "preset-rejected",
+            seq: 2,
+            payload: { title: "Deferred rollout", detail: "", basis: "", proposedAction: "" },
+          },
+          decision: {
+            kind: "rejected",
+            reasonCode: "wrong_timing",
+            reason: "Not right now",
+            at: now,
+          },
+        },
       ]),
     ),
   );
   await expect.element(screen.getByText("Another reason")).toBeVisible();
   await expect.element(screen.getByText("Other", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Not right now", { exact: true })).toBeVisible();
+  expect(screen.getByText("Not right now", { exact: true }).elements()).toHaveLength(1);
 });
 
 it("deduplicates Running rows without subscribing to idle, archived or deleted thread details", async () => {

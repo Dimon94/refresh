@@ -34,6 +34,12 @@ import { openCommandPalette } from "../commandPaletteBus";
 
 const pageSize = 20;
 const isInboxPayload = Schema.is(InboxPayload);
+const presetDefaultReasons: Partial<Record<InboxRejectionCode, string>> = {
+  wrong_timing: "Not right now",
+  insufficient_basis: "Insufficient basis",
+  risk_too_high: "Risk or cost too high",
+  out_of_scope: "Out of scope",
+};
 
 function InboxCard({
   item,
@@ -145,9 +151,13 @@ function InboxCard({
               {item.decision.reasonCode && (
                 <strong className="block">{m(botsMessages[item.decision.reasonCode])}</strong>
               )}
-              <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-                {item.decision.reason}
-              </p>
+              {(!item.decision.reasonCode ||
+                (item.decision.reason !== presetDefaultReasons[item.decision.reasonCode] &&
+                  item.decision.reason !== m(botsMessages[item.decision.reasonCode]))) && (
+                <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+                  {item.decision.reason}
+                </p>
+              )}
             </>
           )}
         </div>

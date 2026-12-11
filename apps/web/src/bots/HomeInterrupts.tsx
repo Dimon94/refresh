@@ -249,7 +249,7 @@ function Question({
               />
               <span>
                 {option.label}
-                {option.description && (
+                {option.description && option.description !== option.label && (
                   <span className="block text-muted-foreground">{option.description}</span>
                 )}
               </span>
