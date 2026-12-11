@@ -23356,5 +23356,15 @@
   "0a9557c097fc094d": "Ouvrez la conversation pour envoyer des pièces jointes.",
   "b2743c5780aa4003": "Précisions",
   "48d600b940777cc3": "Exécutions de bots et conversations",
-  "d7f98b25055ea418": "Rien n’est en cours."
+  "d7f98b25055ea418": "Rien n’est en cours.",
+  "f133885c7e789a61": "Pulse",
+  "028c981aada6ec73": "Filtrer les cartes",
+  "cc61c0e08d01bcfe": "Toutes",
+  "d53c97cf01e3411f": "Bonjour",
+  "853eebe708a9d6f5": "Bon après-midi",
+  "6dea28e4ed139a6b": "Bonsoir",
+  "c5eda1e8d4567270": ["En attente : ", ["pending"], " · Alertes : ", ["alerts"]],
+  "66122553f92435b5": "Impossible de charger cette carte. Les autres fonctionnalités restent disponibles.",
+  "f8dac7a62f057093": "Impossible de charger cette carte. Les autres fonctionnalités restent disponibles.",
+  "483e2d6b9687b5af": "Paramètres des extensions"
 }

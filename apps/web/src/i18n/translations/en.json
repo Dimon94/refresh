@@ -22960,5 +22960,15 @@
   "0a9557c097fc094d": "Open the conversation to send attachments.",
   "b2743c5780aa4003": "Additional details",
   "48d600b940777cc3": "Bot runs and conversations",
-  "d7f98b25055ea418": "Nothing is running."
+  "d7f98b25055ea418": "Nothing is running.",
+  "f133885c7e789a61": "Pulse",
+  "028c981aada6ec73": "Filter cards",
+  "cc61c0e08d01bcfe": "All",
+  "d53c97cf01e3411f": "Good morning",
+  "853eebe708a9d6f5": "Good afternoon",
+  "6dea28e4ed139a6b": "Good evening",
+  "c5eda1e8d4567270": ["Pending: ", ["pending"], " · Alerts: ", ["alerts"]],
+  "66122553f92435b5": "无法加载此卡片，其他功能不受影响。",
+  "f8dac7a62f057093": "This card could not load. Other features are still available.",
+  "483e2d6b9687b5af": "插件设置"
 }

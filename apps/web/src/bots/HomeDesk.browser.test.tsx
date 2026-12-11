@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
+  HOME_WIDGETS_CONTRACT_VERSION,
   BotId,
   BotRunId,
   EnvironmentId,
@@ -26,6 +27,7 @@ import {
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
 } from "../questionAttachments";
+import { toastManager } from "../components/ui/toast";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { SidebarBotInbox } from "./BotSidebarSections";
 
@@ -36,6 +38,13 @@ import {
 } from "../state/threads";
 import { botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
 import { HomeDesk } from "./InboxPage";
+import { readThreadShell } from "../state/entities";
+import {
+  reloadPlugins,
+  resetPluginHostForTests,
+  setPluginHostOverridesForTests,
+} from "../plugins/pluginHostStore";
+import type { PluginHomeWidgetDefinition, PluginHomeWidgetSnapshot } from "../plugins/types";
 import { sortHomePulseCards } from "./HomePulseCardShell";
 import { CommandPalette } from "../components/CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -73,6 +82,7 @@ vi.mock("../state/threads", async (original) => {
 });
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
+  readThreadShell: vi.fn(),
   useProjects: () => [
     {
       id: "project-test",
@@ -197,8 +207,15 @@ function setup(
   vi.spyOn(inboxEnvironment, "pendingCount").mockReturnValue(count);
   vi.spyOn(inboxEnvironment.decide, "permissionAtom").mockReturnValue(Atom.make(true));
   vi.spyOn(botEnvironment, "list").mockReturnValue(Atom.make(AsyncResult.success([])));
-  vi.spyOn(botEnvironment, "runningRuns").mockReturnValue(
-    Atom.make(AsyncResult.success(options.runs ?? [])),
+  const runningRuns = Atom.make<AsyncResult.AsyncResult<ReadonlyArray<BotRun>>>(
+    AsyncResult.success(options.runs ?? []),
+  );
+  vi.spyOn(botEnvironment, "runningRuns").mockReturnValue(runningRuns);
+  vi.mocked(readThreadShell).mockImplementation(
+    (ref) =>
+      options.threads?.find(
+        (thread) => thread.id === ref.threadId && thread.environmentId === ref.environmentId,
+      ) ?? null,
   );
   const registry = AtomRegistry.make({
     initialValues: [[environmentThreadShells.threadShellsAtom, options.threads ?? []]],
@@ -206,6 +223,7 @@ function setup(
   onTestFinished(() => registry.dispose());
   return {
     registry,
+    runningRuns,
     count,
     requests,
     details,
@@ -597,11 +615,14 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
     outcome: { status: "running" },
     outputCount: 0,
   };
-  const { ui, details } = setup({
+  const { ui, details, runningRuns, registry } = setup({
     runs: [run],
     threads: [
       { ...botThread, runtime },
-      shell("Ordinary", { runtime }),
+      shell("Ordinary", {
+        runtime,
+        lineage: { ...botThread.lineage, sideChat: true, parentThreadId: botThread.id },
+      }),
       shell("Idle", { runtime: null }),
       shell("Archived", { archivedAt: now, hasPendingApprovals: true }),
       shell("Deleted", { deletedAt: now, hasPendingUserInput: true }),
@@ -614,10 +635,30 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
   await expect.element(screen.getByRole("button", { name: /Reporter/ })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Ordinary" })).toBeVisible();
   await expect.element(screen.getByText("Underlying")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Ordinary" }).click();
+  expect(screen.router?.state.location.pathname).toBe("/local/Underlying");
+  await act(() => screen.router!.navigate({ to: "/" }));
   await screen.getByRole("button", { name: /Reporter/ }).click();
   expect(screen.router?.state.location.pathname).toBe("/local/Underlying");
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("deleted-run");
+  await act(() =>
+    registry.set(runningRuns, AsyncResult.success([{ ...run, threadState: "deleted" }])),
+  );
+  await screen.getByRole("button", { name: /Reporter/ }).click();
+  expect(toast).toHaveBeenCalledWith({ type: "info", title: "Thread deleted" });
   await toggle.click();
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  const filters = screen.getByRole("group", { name: "Filter cards" });
+  expect(filters.getByRole("button").all()).toHaveLength(2);
+  await filters.getByRole("button", { name: "Running" }).click();
+  await expect.element(screen.getByRole("button", { name: "Ordinary" })).toBeVisible();
+  await filters.getByRole("button", { name: "All" }).click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await act(() => registry.set(runningRuns, AsyncResult.failure(Cause.die("stream disconnected"))));
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Could not load Bot runs.");
+  await expect
+    .element(screen.getByRole("article", { name: "Running" }))
+    .toHaveAttribute("data-tone", "attention");
   expect(details).not.toHaveBeenCalled();
   expect(
     sortHomePulseCards([
@@ -627,4 +668,116 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
       { id: "b", title: "", summary: "", tone: "attention" },
     ]).map((card) => card.id),
   ).toEqual(["c", "b", "a", "n"]);
+});
+
+it("S2/S3 keeps Pulse focus temporary and preserves loaded metrics and manual collapse until escalation", async () => {
+  const { ui } = setup();
+  const update = Promise.withResolvers<PluginHomeWidgetSnapshot>();
+  const storm: PluginHomeWidgetSnapshot = {
+    tone: "attention",
+    summary: "Watch",
+    order: -1,
+    badgeCount: 2,
+  };
+  const load = vi
+    .fn<PluginHomeWidgetDefinition["load"]>()
+    .mockResolvedValueOnce(storm)
+    .mockReturnValueOnce(update.promise)
+    .mockResolvedValue({ ...storm, tone: "critical" });
+  const river: PluginHomeWidgetSnapshot = {
+    tone: "critical",
+    summary: "Flood alert",
+    data: "River report",
+    metrics: [
+      { label: "Stations", value: "17" },
+      { label: "Warnings", value: "2" },
+    ],
+  };
+  const riverUpdate = Promise.withResolvers<PluginHomeWidgetSnapshot>();
+  const loadRiver = vi
+    .fn<PluginHomeWidgetDefinition["load"]>()
+    .mockResolvedValueOnce(river)
+    .mockReturnValueOnce(riverUpdate.promise)
+    .mockResolvedValue(river);
+  const widgets: PluginHomeWidgetDefinition[] = [
+    {
+      id: "clear",
+      title: "Forecast",
+      load: () => ({ tone: "neutral", summary: "Clear" }),
+      render: () => <span>Clear skies</span>,
+    },
+    { id: "storm", title: "Storm", load, render: () => <span>Storm report</span> },
+    {
+      id: "flood",
+      title: "Flood",
+      load: loadRiver,
+      render: ({ snapshot }) => (
+        <>
+          <p>{String(snapshot.data)}</p>
+          <details>
+            <summary>Other stations</summary>
+            <p>Upland</p>
+          </details>
+        </>
+      ),
+    },
+  ];
+  onTestFinished(resetPluginHostForTests);
+  setPluginHostOverridesForTests({
+    environmentId: env,
+    importModule: async () => ({
+      slots: { homeWidgets: { contractVersion: HOME_WIDGETS_CONTRACT_VERSION, widgets } },
+    }),
+  });
+  await reloadPlugins({
+    hostVersion: "1",
+    plugins: [
+      {
+        pluginId: "fixture.weather",
+        title: "Weather",
+        slots: ["homeWidgets"],
+        clientUrl: "/api/plugins/fixture.weather/client/client.mjs",
+        status: "enabled",
+      },
+    ],
+  });
+  await using screen = await render(ui);
+  const pulse = screen.getByRole("region", { name: "Pulse" });
+  const filters = pulse.getByRole("group", { name: "Filter cards" });
+  const order = () =>
+    pulse
+      .getByRole("article")
+      .elements()
+      .map((el) => el.getAttribute("aria-label"));
+  const flood = pulse.getByRole("article", { name: "Flood" });
+  const stormCard = pulse.getByRole("article", { name: "Storm" });
+  await expect.element(flood.getByText("River report")).toBeVisible();
+  expect(order()).toEqual(["Flood", "Storm", "Forecast", "Running"]);
+  await expect.element(screen.getByText("Pending: 0 · Alerts: 2")).toBeVisible();
+  await flood.getByText("Other stations").click();
+  await expect.element(flood.getByText("Upland")).toBeVisible();
+  await stormCard.getByRole("button").click();
+  await filters.getByRole("button", { name: "Forecast" }).click();
+  await expect.element(pulse.getByText("Clear skies")).toBeVisible();
+  expect(order()).toEqual(["Forecast"]);
+  await filters.getByRole("button", { name: "Running" }).click();
+  await expect.element(pulse.getByText("Nothing is running.")).toBeVisible();
+  await filters.getByRole("button", { name: "All" }).click();
+  await expect.element(pulse.getByText("Clear skies")).not.toBeInTheDocument();
+  await expect.element(stormCard.getByRole("button")).toHaveAttribute("aria-expanded", "false");
+  const refresh = pulse.getByRole("button", { name: "Refresh" });
+  await refresh.click();
+  await expect.element(refresh).toHaveAttribute("aria-busy", "true");
+  await expect.element(flood.getByText("17")).toBeVisible();
+  await expect.element(flood.getByText("River report")).toBeVisible();
+  await act(() => {
+    update.resolve({ ...storm, summary: "Wind watch" });
+    riverUpdate.resolve({ ...river, data: "River report updated" });
+  });
+  await expect.element(flood.getByText("River report updated")).toBeVisible();
+  await expect.element(stormCard.getByText("Wind watch")).toBeVisible();
+  await expect.element(stormCard.getByRole("button")).toHaveAttribute("aria-expanded", "false");
+  await refresh.click();
+  await expect.element(stormCard.getByText("Storm report")).toBeVisible();
+  expect(order()).toEqual(["Storm", "Flood", "Forecast", "Running"]);
 });
