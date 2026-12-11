@@ -260,7 +260,7 @@ class WidgetCell {
   }
 }
 
-export class PulseWidgetHost {
+class PulseWidgetHost {
   private cells = new Map<string, WidgetCell>();
   private readonly listeners = new Set<() => void>();
   private readonly refreshAll = async () => {
