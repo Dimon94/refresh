@@ -54,13 +54,15 @@ export function reduceWidgetCell<TData>(
     case "refresh_start":
       return { ...state, generation: state.generation + 1, refreshing: true };
     case "refresh_ok": {
-      if (event.generation !== state.generation) return state;
+      if (state.degraded || event.generation !== state.generation) return state;
       const { descriptor } = event;
       const preferred = state.userToggledOpen ?? state.open;
       const open = state.hasLoaded
         ? severity[descriptor.tone] > severity[state.descriptor.tone] || preferred
-        : (state.userToggledOpen ??
-          (descriptor.tone !== "neutral" || descriptor.defaultCollapsed === false));
+        : state.retryNonce > 0
+          ? state.open
+          : (state.userToggledOpen ??
+            (descriptor.tone !== "neutral" || descriptor.defaultCollapsed === false));
       const { metrics: _previous, ...rest } = state;
       return {
         ...rest,
@@ -78,7 +80,7 @@ export function reduceWidgetCell<TData>(
       if (event.type === "refresh_err" && event.generation !== state.generation) return state;
       return {
         ...state,
-        refreshing: event.type === "render_err" && state.refreshing,
+        refreshing: false,
         descriptor: { ...state.descriptor, tone: "attention" },
         degraded: {
           stage: event.type === "render_err" ? "render" : "refresh",
