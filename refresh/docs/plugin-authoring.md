@@ -146,29 +146,6 @@ client bundle as `slots.homeWidgets`. An enabled plugin can contribute multiple 
 card a nonempty title and an ID unique within the plugin. The host identifies cards as
 `plugin:<pluginId>:<widgetId>`.
 
-```ts
-interface PluginHomeWidgetsContribution {
-  readonly contractVersion: 1;
-  readonly widgets: ReadonlyArray<PluginHomeWidgetDefinition>;
-}
-
-interface PluginHomeWidgetDefinition<TData = unknown> {
-  readonly id: string;
-  readonly title: string;
-  readonly order?: number;
-  readonly refreshIntervalMs?: number;
-  readonly loadTimeoutMs?: number;
-  readonly load: (
-    ctx: PluginHomeWidgetLoadContext,
-  ) => PluginHomeWidgetSnapshot<TData> | Promise<PluginHomeWidgetSnapshot<TData>>;
-  readonly subscribe?: (
-    ctx: Omit<PluginHomeWidgetLoadContext, "signal">,
-    onInvalidate: () => void,
-  ) => () => void;
-  readonly render: ComponentType<PluginHomeWidgetRenderProps<TData>>;
-}
-```
-
 The [client types](../../apps/web/src/plugins/types.ts) define the load context, snapshot, and
 render props. Pass the load context's `signal` when calling `fetch`. Return a `summary` and `tone`
 on every load. The allowed tones are `neutral`, `attention`, and `critical`.
@@ -179,15 +156,37 @@ Leave the field out when there are no KPIs. Render exceptions and other priority
 card body. Group routine rows at the bottom under a compact disclosure such as “3 other sites are
 healthy.”
 
+Use `PluginHomeWidgetDefinition<TData>` to give each card's loader and renderer the same data
+type. One `PluginHomeWidgetsContribution` can register cards with different data types.
+
 ```tsx
-export const slots = {
-  homeWidgets: {
-    contractVersion: 1,
-    widgets: [
-      { id: "site-health", title: "Site health", load: loadSiteHealth, render: HealthRows },
-    ],
+type HealthData = { healthy: number };
+type LedgerData = { net: string };
+
+const health: PluginHomeWidgetDefinition<HealthData> = {
+  id: "site-health",
+  title: "Site health",
+  load: loadSiteHealth,
+  render({ snapshot }) {
+    return <p>{snapshot.data?.healthy} healthy sites</p>;
   },
 };
+
+const ledger: PluginHomeWidgetDefinition<LedgerData> = {
+  id: "ledger",
+  title: "Ledger",
+  load: loadLedger,
+  render({ snapshot }) {
+    return <p>{snapshot.data?.net}</p>;
+  },
+};
+
+const homeWidgets: PluginHomeWidgetsContribution = {
+  contractVersion: 1,
+  widgets: [health, ledger],
+};
+
+export const slots = { homeWidgets };
 ```
 
 ### Independent React 19 roots
