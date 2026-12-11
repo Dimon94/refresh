@@ -1,15 +1,21 @@
 import type {
+  HOME_WIDGETS_CONTRACT_VERSION,
+  HomePulseTone,
   PluginConfigSchema,
   PluginFailureStage,
+  PluginHomeWidgetMetric,
+  PluginMainNavigationEvent,
+  PluginMainNavigationTarget,
   PluginSlotKind,
   PluginStatus,
 } from "@t3tools/contracts";
-import type { ComponentType } from "react";
+import type { Component, ComponentType, FunctionComponent } from "react";
 
 export const ALLOWED_PLUGIN_SLOTS = [
   "sidebar",
   "main",
   "config",
+  "homeWidgets",
 ] as const satisfies ReadonlyArray<PluginSlotKind>;
 
 const ALLOWED_PLUGIN_SLOT_SET: ReadonlySet<string> = new Set(ALLOWED_PLUGIN_SLOTS);
@@ -24,6 +30,8 @@ export interface PluginSlotProps {
   readonly apiBaseUrl: string;
   readonly fetch: PluginFetch;
   readonly openThread: (threadId: string) => Promise<boolean>;
+  readonly openMain: (target?: PluginMainNavigationTarget) => Promise<boolean>;
+  readonly navigation?: PluginMainNavigationEvent;
 }
 
 export interface PluginFetchInit {
@@ -38,8 +46,84 @@ export type PluginFetch = (path: string, init?: PluginFetchInit) => Promise<Resp
 
 export type PluginSlotComponent = ComponentType<PluginSlotProps>;
 
+export interface PluginWidgetErrorRecord {
+  readonly widgetId: string;
+  readonly widgetTitle: string;
+  readonly stage: "refresh" | "render";
+  readonly message: string;
+  readonly timestamp: number;
+}
+
+export interface PluginHomeWidgetSnapshot<TData = unknown> {
+  readonly summary: string;
+  readonly tone: HomePulseTone;
+  readonly badgeCount?: number;
+  readonly defaultCollapsed?: boolean;
+  readonly order?: number;
+  readonly metrics?: ReadonlyArray<PluginHomeWidgetMetric>;
+  readonly data?: TData;
+}
+
+export interface PluginHomeWidgetLoadContext {
+  readonly pluginId: string;
+  readonly widgetId: string;
+  readonly title: string;
+  readonly apiBaseUrl: string;
+  readonly fetch: PluginFetch;
+  readonly signal: AbortSignal;
+}
+
+export interface PluginHomeWidgetRenderProps<TData = unknown> extends PluginSlotProps {
+  readonly widgetId: string;
+  readonly snapshot: PluginHomeWidgetSnapshot<TData>;
+  readonly refreshing: boolean;
+  readonly canOpenMain: boolean;
+  readonly refresh: () => Promise<void>;
+  readonly reportError: (error: unknown) => void;
+}
+
+// A contribution erases each card's data type. The host renders each card with its own load result.
+type RegisteredHomeWidgetRender =
+  | {
+      render(props: PluginHomeWidgetRenderProps): ReturnType<FunctionComponent>;
+    }["render"]
+  | typeof Component<PluginHomeWidgetRenderProps, unknown>;
+
+interface HomeWidgetDefinitionFields<TData> {
+  readonly id: string;
+  readonly title: string;
+  readonly order?: number;
+  readonly refreshIntervalMs?: number;
+  readonly loadTimeoutMs?: number;
+  readonly load: (
+    ctx: PluginHomeWidgetLoadContext,
+  ) => Promise<PluginHomeWidgetSnapshot<TData>> | PluginHomeWidgetSnapshot<TData>;
+  readonly subscribe?: (
+    ctx: Omit<PluginHomeWidgetLoadContext, "signal">,
+    onInvalidate: () => void,
+  ) => () => void;
+}
+
+export type PluginHomeWidgetDefinition<TData = unknown> = unknown extends TData
+  ? HomeWidgetDefinitionFields<unknown> & { readonly render: RegisteredHomeWidgetRender }
+  : HomeWidgetDefinitionFields<TData> & {
+      readonly render: ComponentType<PluginHomeWidgetRenderProps<TData>>;
+    };
+
+export interface PluginHomeWidgetsContribution {
+  readonly contractVersion: typeof HOME_WIDGETS_CONTRACT_VERSION;
+  readonly widgets: ReadonlyArray<PluginHomeWidgetDefinition>;
+}
+
+export interface PluginClientSlots {
+  readonly sidebar?: PluginSlotComponent;
+  readonly main?: PluginSlotComponent;
+  readonly config?: PluginSlotComponent;
+  readonly homeWidgets?: PluginHomeWidgetsContribution;
+}
+
 export interface PluginClientModule {
-  readonly slots?: Partial<Record<PluginSlotKind, PluginSlotComponent>>;
+  readonly slots?: PluginClientSlots;
 }
 
 export type PluginLoadState = "idle" | "loading" | "loaded" | "rejected" | "error";
@@ -59,6 +143,8 @@ export interface LoadedPluginEntry {
   readonly loadState: PluginLoadState;
   readonly loadError?: string;
   readonly renderError?: string;
+  readonly widgetErrors?: ReadonlyArray<PluginWidgetErrorRecord>;
+  readonly navigation?: PluginMainNavigationEvent;
   readonly module?: PluginClientModule;
 }
 

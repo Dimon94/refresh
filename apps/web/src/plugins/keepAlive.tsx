@@ -3,7 +3,12 @@ import { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
-import { pluginSlotProps, recordPluginRenderError, usePluginHostSnapshot } from "./pluginHostStore";
+import {
+  isPluginUnhealthy,
+  pluginSlotProps,
+  recordPluginRenderError,
+  usePluginHostSnapshot,
+} from "./pluginHostStore";
 import type { LoadedPluginEntry } from "./types";
 
 let mountedPluginIds: ReadonlyArray<string> = [];
@@ -127,7 +132,7 @@ export function PluginKeepAliveHost() {
         plugin.pluginId === pluginId &&
         plugin.status === "enabled" &&
         plugin.loadState === "loaded" &&
-        plugin.renderError === undefined &&
+        !isPluginUnhealthy(plugin) &&
         plugin.slots.includes("main"),
     );
     return entry !== undefined ? [entry] : [];
@@ -137,7 +142,7 @@ export function PluginKeepAliveHost() {
     <>
       {activePlugins.map((plugin) =>
         createPortal(
-          <PluginMainSlotContent key={plugin.pluginId} plugin={plugin} />,
+          <PluginMainSlotContent key={plugin.activationId ?? plugin.pluginId} plugin={plugin} />,
           getOrCreatePluginMainContainer(plugin.pluginId),
           plugin.pluginId,
         ),

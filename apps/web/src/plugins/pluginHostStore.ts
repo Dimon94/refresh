@@ -1,10 +1,12 @@
 import {
+  HOME_WIDGETS_CONTRACT_VERSION,
   PLUGIN_API_ROUTE_PREFIX,
   PluginConfigSchema,
   PluginConfigReadResponse,
   PluginFailureStage,
   type PluginConfigValues,
   type PluginHostAction,
+  type PluginMainNavigationTarget,
   type PluginRenderFailure,
   type EnvironmentId,
   pluginApiRoutePath,
@@ -41,10 +43,12 @@ import {
   type LoadedPluginEntry,
   type PluginClientModule,
   type PluginFetch,
+  type PluginHomeWidgetsContribution,
   type PluginHostErrorRecord,
   type PluginHostSnapshot,
   type PluginSlotComponent,
   type PluginSlotProps,
+  type PluginWidgetErrorRecord,
 } from "./types";
 
 interface RawPluginDescriptor {
@@ -114,15 +118,19 @@ let overrides: PluginHostOverrides = {};
 let hostEnvironmentId: EnvironmentId | null = null;
 let hostConnected = false;
 let openPluginSettings: (() => void) | undefined;
+let navigateToPluginMain: ((pluginId: string) => Promise<unknown>) | undefined;
 let navigateToPluginThread: ((params: PluginThreadRouteParams) => Promise<unknown>) | undefined;
 const listeners = new Set<() => void>();
 const toastedPluginIds = new Set<string>();
+const toastedWidgetIds = new Map<string, Set<string>>();
 const activePluginToastIds = new Set<ReturnType<typeof toastManager.add>>();
 const pendingRenderReports = new Map<string, Promise<void>>();
 const pendingClientImports = new Map<string, Promise<unknown>>();
+const pluginActivationScopes = new WeakMap<LoadedPluginEntry, object>();
 
 function clearPluginErrorToasts(): void {
   toastedPluginIds.clear();
+  toastedWidgetIds.clear();
   for (const toastId of activePluginToastIds) {
     toastManager.close(toastId);
   }
@@ -136,6 +144,19 @@ function emit(): void {
 }
 
 function setSnapshot(next: PluginHostSnapshot): void {
+  if (next.plugins !== snapshot.plugins) {
+    const previousPlugins = new Map(snapshot.plugins.map((plugin) => [plugin.pluginId, plugin]));
+    // Catalog and diagnostic updates replace entries. A host switch clears the previous snapshot.
+    for (const plugin of next.plugins) {
+      if (plugin.status !== "enabled" || pluginActivationScopes.has(plugin)) continue;
+      const previous = previousPlugins.get(plugin.pluginId);
+      const scope =
+        previous?.status === "enabled" && previous.activationId === plugin.activationId
+          ? pluginActivationScopes.get(previous)
+          : undefined;
+      pluginActivationScopes.set(plugin, scope ?? {});
+    }
+  }
   snapshot = next;
   emit();
 }
@@ -170,18 +191,66 @@ function unknownSlotMessage(unknownSlots: ReadonlyArray<string>): string {
   return `Unknown plugin slot ${joined}. Allowed slots: ${ALLOWED_PLUGIN_SLOTS.join(", ")}.`;
 }
 
+type ClientValidation<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly reason: string };
+
+function validateHomeWidgets(value: unknown): ClientValidation<PluginHomeWidgetsContribution> {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("contractVersion" in value) ||
+    value.contractVersion !== HOME_WIDGETS_CONTRACT_VERSION
+  ) {
+    return {
+      ok: false,
+      reason: `Plugin slot "homeWidgets" requires contractVersion ${HOME_WIDGETS_CONTRACT_VERSION}.`,
+    };
+  }
+  if (!("widgets" in value) || !Array.isArray(value.widgets)) {
+    return { ok: false, reason: 'Plugin slot "homeWidgets" requires a widgets array.' };
+  }
+  const ids = new Set<string>();
+  for (const widget of value.widgets as ReadonlyArray<unknown>) {
+    if (
+      typeof widget !== "object" ||
+      widget === null ||
+      !("id" in widget) ||
+      typeof widget.id !== "string" ||
+      widget.id.trim().length === 0
+    ) {
+      return { ok: false, reason: 'Each "homeWidgets" widget requires a nonempty id.' };
+    }
+    if (ids.has(widget.id)) {
+      return { ok: false, reason: `Duplicate "homeWidgets" widget id "${widget.id}".` };
+    }
+    if (
+      !("title" in widget) ||
+      typeof widget.title !== "string" ||
+      widget.title.trim().length === 0 ||
+      !("load" in widget) ||
+      typeof widget.load !== "function" ||
+      !("render" in widget) ||
+      typeof widget.render !== "function"
+    ) {
+      return {
+        ok: false,
+        reason: `Widget "${widget.id}" requires a nonempty title and load and render functions.`,
+      };
+    }
+    ids.add(widget.id);
+  }
+  return { ok: true, value: value as PluginHomeWidgetsContribution };
+}
+
 function validateClientModule(
   rawModule: unknown,
-):
-  | { readonly ok: true; readonly module: PluginClientModule }
-  | { readonly ok: false; readonly reason: string } {
+  declaredSlots: ReadonlyArray<PluginSlotKind>,
+): ClientValidation<PluginClientModule> {
   if (typeof rawModule !== "object" || rawModule === null) {
     return { ok: false, reason: "Plugin client module did not export an object." };
   }
-  const candidateSlots = (rawModule as { readonly slots?: unknown }).slots;
-  if (candidateSlots === undefined) {
-    return { ok: true, module: {} };
-  }
+  const { slots: candidateSlots = {} } = rawModule as { readonly slots?: unknown };
   if (
     typeof candidateSlots !== "object" ||
     candidateSlots === null ||
@@ -189,22 +258,32 @@ function validateClientModule(
   ) {
     return { ok: false, reason: 'Plugin client module "slots" export must be an object.' };
   }
-  const slotEntries = Object.entries(candidateSlots as Record<string, unknown>);
-  const unknownSlots = slotEntries.map(([key]) => key).filter((key) => !isAllowedPluginSlot(key));
+  const slots = candidateSlots as Readonly<Record<string, unknown>>;
+  const slotKeys = Object.keys(slots);
+  const unknownSlots = slotKeys.filter((key) => !isAllowedPluginSlot(key));
   if (unknownSlots.length > 0) {
     return { ok: false, reason: unknownSlotMessage(unknownSlots) };
   }
-  const validatedSlots: Partial<Record<PluginSlotKind, PluginSlotComponent>> = {};
-  for (const [key, value] of slotEntries) {
+  const validatedSlots: Partial<
+    Record<Exclude<PluginSlotKind, "homeWidgets">, PluginSlotComponent>
+  > = {};
+  for (const key of slotKeys) {
+    if (!isAllowedPluginSlot(key) || key === "homeWidgets") continue;
+    const value = slots[key];
     if (value === undefined) continue;
     if (typeof value !== "function") {
       return { ok: false, reason: `Plugin slot "${key}" export must be a function component.` };
     }
-    if (isAllowedPluginSlot(key)) {
-      validatedSlots[key] = value as PluginSlotComponent;
-    }
+    validatedSlots[key] = value as PluginSlotComponent;
   }
-  return { ok: true, module: { slots: validatedSlots } };
+  if (declaredSlots.includes("homeWidgets")) {
+    const homeWidgets = validateHomeWidgets(
+      Object.hasOwn(slots, "homeWidgets") ? slots.homeWidgets : undefined,
+    );
+    if (!homeWidgets.ok) return homeWidgets;
+    return { ok: true, value: { slots: { ...validatedSlots, homeWidgets: homeWidgets.value } } };
+  }
+  return { ok: true, value: { slots: validatedSlots } };
 }
 
 function connectedPluginEnvironment() {
@@ -234,13 +313,122 @@ function openHostPluginThread(threadId: string): Promise<boolean> {
   });
 }
 
+/** @public */
+export function openPluginMainView(
+  pluginId: string,
+  target?: PluginMainNavigationTarget,
+): Promise<boolean> {
+  return navigateToMainSlot(
+    snapshot.plugins.find((entry) => entry.pluginId === pluginId),
+    target,
+  );
+}
+
+async function navigateToMainSlot(
+  plugin: LoadedPluginEntry | undefined,
+  target?: PluginMainNavigationTarget,
+): Promise<boolean> {
+  const navigate = navigateToPluginMain;
+  if (
+    plugin?.status !== "enabled" ||
+    isPluginUnhealthy(plugin) ||
+    !plugin.slots.includes("main") ||
+    plugin.module?.slots?.main === undefined ||
+    navigate === undefined
+  ) {
+    return false;
+  }
+  const navigation = { ...target, seq: (plugin.navigation?.seq ?? 0) + 1 };
+  setSnapshot({
+    ...snapshot,
+    plugins: snapshot.plugins.map((entry) => (entry === plugin ? { ...entry, navigation } : entry)),
+  });
+  await navigate(plugin.pluginId);
+  return true;
+}
+
+/** @public */
+export function recordPluginWidgetError(
+  plugin: LoadedPluginEntry,
+  error: Omit<PluginWidgetErrorRecord, "timestamp">,
+): void {
+  const { pluginId, activationId } = plugin;
+  const current = snapshot.plugins.find((entry) => entry.pluginId === pluginId);
+  if (
+    current?.status !== "enabled" ||
+    current.activationId !== activationId ||
+    isPluginUnhealthy(current)
+  ) {
+    return;
+  }
+
+  const widgetErrors = (current.widgetErrors ?? []).filter(
+    (record) => record.widgetId !== error.widgetId,
+  );
+  widgetErrors.push({ ...error, timestamp: Date.now() });
+  setSnapshot({
+    ...snapshot,
+    plugins: snapshot.plugins.map((entry) =>
+      entry === current ? { ...entry, widgetErrors } : entry,
+    ),
+  });
+
+  let notified = toastedWidgetIds.get(pluginId);
+  if (notified?.has(error.widgetId)) return;
+  if (notified === undefined) {
+    notified = new Set();
+    toastedWidgetIds.set(pluginId, notified);
+  }
+  notified.add(error.widgetId);
+  const toastId = toastManager.add({
+    type: "error",
+    title: error.widgetTitle,
+    description: error.message,
+    actionProps: {
+      children: m(msg`View in settings`),
+      onClick: () => {
+        toastManager.close(toastId);
+        openPluginSettings?.();
+      },
+    },
+    data: { hideCopyButton: true },
+  });
+  activePluginToastIds.add(toastId);
+}
+
+/** @public */
+export function clearPluginWidgetError(pluginId: string, widgetId: string): void {
+  const plugin = snapshot.plugins.find((entry) => entry.pluginId === pluginId);
+  if (!plugin?.widgetErrors?.some((error) => error.widgetId === widgetId)) return;
+  const widgetErrors = plugin.widgetErrors.filter((error) => error.widgetId !== widgetId);
+  setSnapshot({
+    ...snapshot,
+    plugins: snapshot.plugins.map((entry) =>
+      entry === plugin ? { ...entry, widgetErrors } : entry,
+    ),
+  });
+}
+
 export function pluginSlotProps(plugin: LoadedPluginEntry): PluginSlotProps {
+  const scope = pluginActivationScopes.get(plugin);
   return {
     pluginId: plugin.pluginId,
     title: plugin.title,
     apiBaseUrl: pluginApiRoutePath(plugin.pluginId),
     fetch: pluginFetch(plugin.pluginId),
     openThread: openHostPluginThread,
+    openMain: async (target) => {
+      const current = snapshot.plugins.find((entry) => entry.pluginId === plugin.pluginId);
+      if (
+        scope === undefined ||
+        current === undefined ||
+        pluginActivationScopes.get(current) !== scope
+      ) {
+        return false;
+      }
+      return navigateToMainSlot(current, target);
+    },
+    ...(plugin.navigation === undefined ? {} : { navigation: plugin.navigation }),
   };
 }
 
@@ -304,6 +492,16 @@ export async function performPluginAction(
         return entry;
       }),
     });
+  } else {
+    toastedWidgetIds.delete(pluginId);
+    setSnapshot({
+      ...snapshot,
+      plugins: snapshot.plugins.flatMap((plugin) => {
+        if (plugin.pluginId !== pluginId) return [plugin];
+        if (action === "uninstall") return [];
+        return [{ ...withoutPluginActivationState(plugin), status: "disabled" }];
+      }),
+    });
   }
   await reloadPlugins();
 }
@@ -354,6 +552,15 @@ function normalizeEntry(
       loadError: reason,
     };
   }
+  if (
+    raw.status === "enabled" &&
+    raw.clientUrl === undefined &&
+    validSlots.includes("homeWidgets")
+  ) {
+    const reason = 'Plugin slot "homeWidgets" requires a client bundle.';
+    errors.push(recordError(raw.pluginId, "load", reason));
+    return { ...metadata, slots: [], loadState: "rejected", loadError: reason };
+  }
 
   const shouldLoadClient = raw.status === "enabled" && raw.clientUrl !== undefined;
   return {
@@ -363,7 +570,11 @@ function normalizeEntry(
   };
 }
 
-async function runLoad(generation: number, catalog?: RawPluginsResponse): Promise<void> {
+async function runLoad(
+  generation: number,
+  catalog?: RawPluginsResponse,
+  expiredWidgetErrors?: ReadonlySet<PluginWidgetErrorRecord>,
+): Promise<void> {
   const fetchFn = overrides.fetchPlugins ?? defaultFetchPlugins;
   const importFn = overrides.importModule ?? defaultImportModule;
 
@@ -389,11 +600,12 @@ async function runLoad(generation: number, catalog?: RawPluginsResponse): Promis
   if (generation !== loadGeneration) return;
 
   const initialErrors: PluginHostErrorRecord[] = [];
+  const previousEntries = new Map(snapshot.plugins.map((plugin) => [plugin.pluginId, plugin]));
   const entries = response.plugins.map((raw) => {
-    const previous = snapshot.plugins.find((plugin) => plugin.pluginId === raw.pluginId);
+    const previous = previousEntries.get(raw.pluginId);
     const normalized = normalizeEntry(raw, initialErrors);
     const previousSchema = previous?.configSchema;
-    const entry =
+    let entry =
       catalog !== undefined &&
       previousSchema !== undefined &&
       JSON.stringify(previousSchema) === JSON.stringify(normalized.configSchema)
@@ -406,7 +618,25 @@ async function runLoad(generation: number, catalog?: RawPluginsResponse): Promis
     ) {
       return { ...entry, loadState: "idle" as const, renderError: previous.renderError };
     }
-    if (!isPluginUnhealthy(entry)) toastedPluginIds.delete(entry.pluginId);
+    if (!isPluginUnhealthy(entry)) {
+      toastedPluginIds.delete(entry.pluginId);
+      if (
+        entry.status === "enabled" &&
+        previous?.status === "enabled" &&
+        previous.activationId === entry.activationId
+      ) {
+        const { navigation } = previous;
+        const widgetErrors =
+          expiredWidgetErrors === undefined
+            ? previous.widgetErrors
+            : previous.widgetErrors?.filter((error) => !expiredWidgetErrors.has(error));
+        entry = {
+          ...entry,
+          ...(widgetErrors === undefined || widgetErrors.length === 0 ? {} : { widgetErrors }),
+          ...(navigation === undefined ? {} : { navigation }),
+        };
+      }
+    }
     if (
       catalog !== undefined &&
       entry.loadState === "loading" &&
@@ -419,6 +649,15 @@ async function runLoad(generation: number, catalog?: RawPluginsResponse): Promis
     }
     return entry;
   });
+  for (const pluginId of toastedWidgetIds.keys()) {
+    const entry = entries.find((plugin) => plugin.pluginId === pluginId);
+    if (
+      entry?.status !== "enabled" ||
+      entry.activationId !== previousEntries.get(pluginId)?.activationId
+    ) {
+      toastedWidgetIds.delete(pluginId);
+    }
+  }
   setSnapshot({
     status: "ready",
     hostVersion: response.hostVersion,
@@ -446,14 +685,19 @@ async function runLoad(generation: number, catalog?: RawPluginsResponse): Promis
       try {
         const rawModule = await loadClientModule(entry, clientUrl, importFn);
         if (generation !== loadGeneration) return;
-        const validated = validateClientModule(rawModule);
+        const validated = validateClientModule(rawModule, entry.slots);
         if (!validated.ok) {
           const errorEntry = recordError(entry.pluginId, "load", validated.reason);
           setSnapshot({
             ...snapshot,
             plugins: snapshot.plugins.map((item) =>
               item.pluginId === entry.pluginId
-                ? { ...item, slots: [], loadState: "rejected", loadError: validated.reason }
+                ? {
+                    ...withoutPluginActivationState(item),
+                    slots: [],
+                    loadState: "rejected",
+                    loadError: validated.reason,
+                  }
                 : item,
             ),
             errors: [...snapshot.errors, errorEntry],
@@ -464,7 +708,7 @@ async function runLoad(generation: number, catalog?: RawPluginsResponse): Promis
           ...snapshot,
           plugins: snapshot.plugins.map((item) =>
             item.pluginId === entry.pluginId
-              ? { ...item, loadState: "loaded", module: validated.module }
+              ? { ...item, loadState: "loaded", module: validated.value }
               : item,
           ),
         });
@@ -476,7 +720,7 @@ async function runLoad(generation: number, catalog?: RawPluginsResponse): Promis
           ...snapshot,
           plugins: snapshot.plugins.map((item) =>
             item.pluginId === entry.pluginId
-              ? { ...item, loadState: "error", loadError: message }
+              ? { ...withoutPluginActivationState(item), loadState: "error", loadError: message }
               : item,
           ),
           errors: [...snapshot.errors, errorEntry],
@@ -493,8 +737,26 @@ function ensurePluginsLoaded(): Promise<void> {
   if (inflightLoad !== null) {
     return inflightLoad;
   }
+  return startPluginLoad();
+}
+
+export function reloadPlugins(catalog?: RawPluginsResponse): Promise<void> {
+  return startPluginLoad(catalog);
+}
+
+export function reloadPluginsFromSettings(): Promise<void> {
+  const expiredWidgetErrors = new Set(
+    snapshot.plugins.flatMap((plugin) => plugin.widgetErrors ?? []),
+  );
+  return startPluginLoad(undefined, expiredWidgetErrors);
+}
+
+function startPluginLoad(
+  catalog?: RawPluginsResponse,
+  expiredWidgetErrors?: ReadonlySet<PluginWidgetErrorRecord>,
+): Promise<void> {
   const generation = ++loadGeneration;
-  const promise = runLoad(generation).finally(() => {
+  const promise = runLoad(generation, catalog, expiredWidgetErrors).finally(() => {
     if (inflightLoad === promise) {
       inflightLoad = null;
     }
@@ -503,15 +765,9 @@ function ensurePluginsLoaded(): Promise<void> {
   return promise;
 }
 
-export function reloadPlugins(catalog?: RawPluginsResponse): Promise<void> {
-  const generation = ++loadGeneration;
-  const promise = runLoad(generation, catalog).finally(() => {
-    if (inflightLoad === promise) {
-      inflightLoad = null;
-    }
-  });
-  inflightLoad = promise;
-  return promise;
+function withoutPluginActivationState(plugin: LoadedPluginEntry): LoadedPluginEntry {
+  const { widgetErrors: _widgetErrors, navigation: _navigation, ...entry } = plugin;
+  return entry;
 }
 
 export function recordPluginRenderError(plugin: LoadedPluginEntry, error: unknown): void {
@@ -523,7 +779,7 @@ export function recordPluginRenderError(plugin: LoadedPluginEntry, error: unknow
   setSnapshot({
     ...snapshot,
     plugins: snapshot.plugins.map((item) =>
-      item.pluginId === pluginId ? { ...item, renderError: message } : item,
+      item === current ? { ...withoutPluginActivationState(item), renderError: message } : item,
     ),
     errors: [...snapshot.errors, errorEntry],
   });
@@ -601,6 +857,8 @@ export function useLoadPluginHost(watchUpdates = false): void {
       setSnapshot(INITIAL_SNAPSHOT);
     }
     openPluginSettings = () => void router.navigate({ to: "/settings/plugins" });
+    navigateToPluginMain = (pluginId) =>
+      router.navigate({ to: "/plugins/$pluginId", params: { pluginId } });
     navigateToPluginThread = (params) =>
       router.navigate({ to: "/$environmentId/$threadId", params });
     if (connected && !hostConnected && snapshot.status !== "idle") {
@@ -659,6 +917,7 @@ export function resetPluginHostForTests(): void {
   hostConnected = false;
   pendingRenderReports.clear();
   openPluginSettings = undefined;
+  navigateToPluginMain = undefined;
   navigateToPluginThread = undefined;
   clearPluginErrorToasts();
   setSnapshot(INITIAL_SNAPSHOT);

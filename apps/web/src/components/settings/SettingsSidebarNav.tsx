@@ -149,7 +149,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const gt = useGT();
   useLoadPluginHost();
   const { plugins } = usePluginHostSnapshot();
-  const hasPluginIssues = plugins.some(isPluginUnhealthy);
+  const hasPluginIssues = plugins.some(
+    (plugin) => isPluginUnhealthy(plugin) || (plugin.widgetErrors?.length ?? 0) > 0,
+  );
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt`Settings sections`);
   const navigate = useNavigate();

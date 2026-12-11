@@ -13,7 +13,7 @@ import {
   PluginMainSlotContent,
 } from "./keepAlive";
 import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
-import { useLoadPluginHost, usePluginHostSnapshot } from "./pluginHostStore";
+import { isPluginUnhealthy, useLoadPluginHost, usePluginHostSnapshot } from "./pluginHostStore";
 
 export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
   const gt = useGT();
@@ -28,7 +28,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
     plugin !== undefined &&
     plugin.status === "enabled" &&
     plugin.loadState === "loaded" &&
-    plugin.renderError === undefined &&
+    !isPluginUnhealthy(plugin) &&
     plugin.slots.includes("main");
   const usePortalHost = canRenderKeepAlive && isPluginKeepAliveHostMounted();
 
@@ -174,7 +174,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
           <div ref={hostRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto" />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            <PluginMainSlotContent plugin={plugin} />
+            <PluginMainSlotContent key={plugin.activationId ?? plugin.pluginId} plugin={plugin} />
           </div>
         )}
       </div>

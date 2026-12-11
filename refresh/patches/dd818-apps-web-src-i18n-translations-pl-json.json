@@ -1,0 +1,7 @@
+{
+  "id": "dd818-apps-web-src-i18n-translations-pl-json",
+  "upstreamPath": "apps/web/src/i18n/translations/pl.json",
+  "summary": "Localize the Home greeting, counts, Pulse filters and card failure states.",
+  "reason": "Refresh integrates plugin and built-in Pulse cards into its Home workbench.",
+  "exitCondition": "Remove when upstream ships equivalent localized Home and Pulse controls."
+}

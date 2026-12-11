@@ -77,7 +77,7 @@ export function ArchiveThreadAction({
   return (
     <>
       <Button
-        size="sm"
+        size="sm-pill"
         variant="outline"
         disabled={!canOperate}
         onClick={() =>
@@ -274,12 +274,16 @@ function Question({
       )}
       <div className="flex flex-wrap gap-2">
         {progress.questionIndex > 0 && (
-          <Button variant="outline" size="sm" onClick={() => setIndex(progress.questionIndex - 1)}>
+          <Button
+            variant="outline"
+            size="sm-pill"
+            onClick={() => setIndex(progress.questionIndex - 1)}
+          >
             {m(botsMessages.previousQuestion)}
           </Button>
         )}
         <Button
-          size="sm"
+          size="sm-pill"
           disabled={disabled || !(progress.isLastQuestion ? answers : progress.canAdvance)}
           onClick={progress.isLastQuestion ? answer : () => setIndex(progress.questionIndex + 1)}
         >
@@ -287,7 +291,7 @@ function Question({
         </Button>
         {request.dismissible && (
           <Button
-            size="sm"
+            size="sm-pill"
             variant="ghost"
             disabled={disabled}
             onClick={() =>
@@ -335,7 +339,7 @@ function InterruptCard({
   return (
     <article
       hidden={isDeskItemHidden(entry)}
-      className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:p-5"
+      className="grid gap-3 rounded-2xl border border-border/70 bg-card shadow-xs p-4 sm:p-5"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="font-semibold">
@@ -399,7 +403,6 @@ export function HomeInterrupts({ environmentId }: { environmentId: EnvironmentId
     >
       <header>
         <h2 className="text-lg font-semibold">{m(botsMessages.interrupts)}</h2>
-        <p className="text-sm text-muted-foreground">{m(botsMessages.resumeHint)}</p>
       </header>
       {cards.map(({ thread, request }) => (
         <InterruptCard

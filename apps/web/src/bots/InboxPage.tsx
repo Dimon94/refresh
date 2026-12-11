@@ -11,9 +11,9 @@ import {
 
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
@@ -22,11 +22,18 @@ import { Textarea } from "../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useAtomCommand } from "../state/use-atom-command";
 import { botsMessages } from "./messages";
-import { deskLedgerAtom, inboxEnvironment, useDeskCommand } from "./state";
+import {
+  deskLedgerAtom,
+  inboxEnvironment,
+  primaryPendingBadgeCountAtom,
+  useDeskCommand,
+} from "./state";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { isDeskItemHidden, type OptimisticItemKey } from "./OptimisticDeskLedger";
 import { ArchiveThreadAction, HomeInterrupts } from "./HomeInterrupts";
-import { HomeRunning } from "./HomeRunning";
+import { usePluginPulseCards } from "../plugins/PulseWidgetHost";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { HomePulseSection, useRunningPulseCard } from "./HomeRunning";
 import { useProjects, useQuietThreadShell } from "../state/entities";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -103,7 +110,7 @@ function InboxCard({
   }
 
   return (
-    <article className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-4 sm:p-5">
+    <article className="grid min-w-0 gap-3 rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
       <h2 className="text-base font-semibold wrap-anywhere">
         {thread ? (
           <Link
@@ -187,7 +194,7 @@ function InboxCard({
                     <Button
                       key={code}
                       type="button"
-                      size="sm"
+                      size="sm-pill"
                       aria-pressed={reasonCode === code}
                       variant={reasonCode === code ? "secondary" : "outline"}
                       onClick={() => {
@@ -213,13 +220,13 @@ function InboxCard({
                 }}
               />
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" variant="destructive" size="sm" disabled={!canDecide}>
+                <Button type="submit" variant="destructive" size="sm-pill" disabled={!canDecide}>
                   {m(botsMessages.inboxReject)}
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
+                  size="sm-pill"
                   onClick={() => {
                     setRejecting(false);
                     setReasonRequired(false);
@@ -232,7 +239,7 @@ function InboxCard({
           ) : (
             <div className="flex flex-wrap gap-2">
               <Button
-                size="sm"
+                size="sm-pill"
                 disabled={!canDecide}
                 onClick={() => void decide({ kind: "adopted" })}
               >
@@ -240,7 +247,7 @@ function InboxCard({
               </Button>
               <Button
                 variant="outline"
-                size="sm"
+                size="sm-pill"
                 disabled={!canDecide}
                 onClick={() => setRejecting(true)}
               >
@@ -305,7 +312,7 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
       {(beforeSeq !== undefined || nextCursor !== undefined) && (
         <div className="flex flex-wrap justify-between gap-2">
           <Button
-            size="sm"
+            size="sm-pill"
             variant="outline"
             disabled={beforeSeq === undefined}
             onClick={() => setCursors(cursors.slice(0, -1))}
@@ -313,7 +320,7 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
             {m(botsMessages.inboxPrevious)}
           </Button>
           <Button
-            size="sm"
+            size="sm-pill"
             variant="outline"
             disabled={nextCursor === undefined}
             onClick={() => {
@@ -328,9 +335,54 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
   );
 }
 
+function Greeting({ alerts }: { alerts: number }) {
+  const gt = useGT();
+  const pending = useAtomValue(primaryPendingBadgeCountAtom);
+  const hour = new Date(useNowMinute() + ":00Z").getHours();
+  return (
+    <div className="grid gap-1.5">
+      <h1 className="font-serif text-3xl tracking-tight sm:text-4xl">
+        {hour < 12 ? gt`Good morning` : hour < 18 ? gt`Good afternoon` : gt`Good evening`}
+      </h1>
+      <p className="text-sm tabular-nums text-muted-foreground">
+        {gt`Pending: ${{ pending }} · Alerts: ${{ alerts }}`}
+      </p>
+    </div>
+  );
+}
+
 export function HomeDesk() {
-  const m = useMessages();
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  return environmentId ? (
+    <ConnectedHome key={environmentId} environmentId={environmentId} />
+  ) : (
+    <HomeWorkbench environmentId={null} alerts={0} />
+  );
+}
+
+function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
+  const plugins = usePluginPulseCards();
+  const running = useRunningPulseCard(environmentId);
+  const alerts =
+    plugins.cards.filter((card) => card.tone !== "neutral").length +
+    Number(running.tone !== "neutral");
+  return (
+    <HomeWorkbench environmentId={environmentId} alerts={alerts}>
+      <HomePulseSection environmentId={environmentId} running={running} plugins={plugins} />
+    </HomeWorkbench>
+  );
+}
+
+function HomeWorkbench({
+  environmentId,
+  alerts,
+  children,
+}: {
+  environmentId: EnvironmentId | null;
+  alerts: number;
+  children?: ReactNode;
+}) {
+  const m = useMessages();
   const projects = useProjects();
   const [state, setState] = useState<InboxState>("pending");
   return (
@@ -340,14 +392,14 @@ export function HomeDesk() {
       className="scrollbar-gutter-both min-h-0 overflow-auto"
     >
       {isElectron && <WorkspacePageHeader electron />}
-      <div className="mx-auto grid w-full max-w-3xl gap-5 p-4 sm:p-6">
+      <div className="mx-auto grid w-full max-w-3xl gap-7 px-4 py-6 sm:px-6 sm:py-10">
         <header className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold">{m(botsMessages.homeDesk)}</h1>
+          <Greeting alerts={alerts} />
           {!projects.some(
             (project) => project.environmentId === environmentId && !project.archivedAt,
           ) && (
             <Button
-              size="sm"
+              size="sm-pill"
               variant="outline"
               onClick={() => openCommandPalette({ open: "add-project" })}
             >
@@ -359,7 +411,6 @@ export function HomeDesk() {
         <section data-home-zone="inbox" aria-label={m(botsMessages.inbox)} className="grid gap-3">
           <header>
             <h2 className="text-lg font-semibold">{m(botsMessages.inbox)}</h2>
-            <p className="text-sm text-muted-foreground">{m(botsMessages.inboxHint)}</p>
           </header>
           <ToggleGroup
             aria-label={m(botsMessages.inbox)}
@@ -383,7 +434,7 @@ export function HomeDesk() {
             </p>
           )}
         </section>
-        {environmentId && <HomeRunning environmentId={environmentId} />}
+        {children}
       </div>
     </SidebarInset>
   );

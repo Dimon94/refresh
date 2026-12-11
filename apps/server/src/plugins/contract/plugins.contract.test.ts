@@ -76,13 +76,13 @@ describe("C0 plugin host contracts", () => {
       icon: "puzzle",
       server: "./server.mjs",
       client: "./client.mjs",
-      slots: ["sidebar", "main", "config"],
+      slots: ["sidebar", "main", "config", "homeWidgets"],
       configSchema: {
         enabled: { type: "boolean", label: "Enabled", default: true },
         mode: { type: "enum", label: "Mode", options: ["a", "b"], default: "a" },
       },
     });
-    expect(validManifest.slots).toEqual(["sidebar", "main", "config"]);
+    expect(validManifest.slots).toEqual(["sidebar", "main", "config", "homeWidgets"]);
 
     expect(() => decodeUnknownSlotKind("toolbar")).toThrow();
     expect(() =>

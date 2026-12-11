@@ -23245,5 +23245,15 @@
   "0a9557c097fc094d": "Abre la conversación para enviar archivos adjuntos.",
   "b2743c5780aa4003": "Detalles adicionales",
   "48d600b940777cc3": "Ejecuciones de bots y conversaciones",
-  "d7f98b25055ea418": "No hay nada en ejecución."
+  "d7f98b25055ea418": "No hay nada en ejecución.",
+  "f133885c7e789a61": "Pulse",
+  "028c981aada6ec73": "Filtrar tarjetas",
+  "cc61c0e08d01bcfe": "Todas",
+  "d53c97cf01e3411f": "Buenos días",
+  "853eebe708a9d6f5": "Buenas tardes",
+  "6dea28e4ed139a6b": "Buenas noches",
+  "c5eda1e8d4567270": ["Pendientes: ", ["pending"], " · Alertas: ", ["alerts"]],
+  "66122553f92435b5": "No se pudo cargar esta tarjeta. Las demás funciones siguen disponibles.",
+  "f8dac7a62f057093": "No se pudo cargar esta tarjeta. Las demás funciones siguen disponibles.",
+  "483e2d6b9687b5af": "Configuración de complementos"
 }
