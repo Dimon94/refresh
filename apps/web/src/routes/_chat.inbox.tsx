@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { InboxPage } from "../bots/InboxPage";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/inbox")({
-  component: InboxPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/", replace: true });
+  },
 });

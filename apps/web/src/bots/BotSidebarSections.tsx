@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useMessages } from "gt-react";
-import { EllipsisIcon, InboxIcon } from "lucide-react";
+import { EllipsisIcon, HomeIcon } from "lucide-react";
 
 import { Button } from "../components/ui/button";
 import {
@@ -21,17 +21,17 @@ import {
   botEnvironment,
   openBotDialog,
   primaryBotsAtom,
-  primaryInboxPendingCountAtom,
+  primaryPendingBadgeCountAtom,
   useOpenBotConversation,
 } from "./state";
 import { botsMessages } from "./messages";
 
-export function SidebarBotInbox() {
+export function SidebarHome() {
   const m = useMessages();
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const selected = useLocation({ select: ({ pathname }) => pathname === "/inbox" });
-  const pendingCount = useAtomValue(primaryInboxPendingCountAtom);
+  const selected = useLocation({ select: ({ pathname }) => pathname === "/" });
+  const pendingCount = useAtomValue(primaryPendingBadgeCountAtom);
   return (
     <SidebarMenu className="mt-2" data-sidebar-inbox>
       <SidebarMenuItem>
@@ -40,14 +40,15 @@ export function SidebarBotInbox() {
           isActive={selected}
           onClick={() => {
             if (isMobile) setOpenMobile(false);
-            void navigate({ to: "/inbox" });
+            void navigate({ to: "/" });
           }}
         >
-          <InboxIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
-          <span>{m(botsMessages.inbox)}</span>
-          {pendingCount && AsyncResult.isSuccess(pendingCount) && (
+          <HomeIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+          <span>{m(botsMessages.homeDesk)}</span>
+          {pendingCount > 0 && (
             <span className="ml-auto rounded-md bg-accent px-1.5 text-xs tabular-nums">
-              {pendingCount.value}
+              {" "}
+              {pendingCount}
             </span>
           )}
         </SidebarMenuButton>
@@ -55,6 +56,8 @@ export function SidebarBotInbox() {
     </SidebarMenu>
   );
 }
+
+export const SidebarBotInbox = SidebarHome;
 
 const canCreateBotAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);

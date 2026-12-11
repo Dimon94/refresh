@@ -1,10 +1,30 @@
-import { useAtomValue } from "@effect/atom-react";
+import * as Option from "effect/Option";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { environmentCatalog } from "../connection/catalog";
+import { environmentPresentations } from "../state/presentation";
+import { useContext } from "react";
+import { useMessages } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  type AtomCommandResult,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
+import { botsMessages } from "./messages";
+import {
+  type DeskLedger,
+  type OptimisticItemKey,
+  isDeskItemHidden,
+  reduceOptimisticLedger,
+} from "./OptimisticDeskLedger";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   isBotConversationThread,
   type BotId,
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
+  type RuntimeRequestId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
@@ -26,8 +46,17 @@ export const primaryBotsAtom = Atom.make((get) => {
 
 export const inboxEnvironment = botEnvironment.inbox;
 
-export const primaryInboxPendingCountAtom = Atom.make((get) => {
-  const environmentId = get(primaryEnvironmentIdAtom);
+export const deskEnvironmentIdAtom = Atom.make((get) => {
+  const primary = get(primaryEnvironmentIdAtom);
+  if (primary) return primary;
+  for (const id of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
+    if (get(environmentPresentations.connectionPhaseAtom(id)) === "connected") return id;
+  }
+  return null;
+});
+
+const primaryInboxPendingCountAtom = Atom.make((get) => {
+  const environmentId = get(deskEnvironmentIdAtom);
   return environmentId ? get(inboxEnvironment.pendingCount({ environmentId, input: {} })) : null;
 });
 
@@ -94,5 +123,142 @@ export function useOpenBotConversation(environmentId: EnvironmentId | null) {
         params: buildThreadRouteParams(scopeThreadRef(environmentId, result.value.threadId)),
       });
     },
+  };
+}
+
+export const activeDeskThreads = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    get(environmentThreadShells.threadShellsAtom).filter(
+      (thread) =>
+        thread.environmentId === environmentId &&
+        thread.archivedAt == null &&
+        thread.deletedAt == null,
+    ),
+  ),
+);
+
+export const deskInterrupts = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    get(activeDeskThreads(environmentId))
+      .filter((thread) => thread.hasPendingApprovals || thread.hasPendingUserInput)
+      .map((thread) => ({
+        thread,
+        requests: get(
+          environmentThreadDetails.pendingRequestsAtom(scopeThreadRef(environmentId, thread.id)),
+        ),
+      })),
+  ),
+);
+
+export const deskLedgerAtom = Atom.make<DeskLedger>(new Map()).pipe(Atom.keepAlive);
+export const archiveKey = (environmentId: EnvironmentId, threadId: ThreadId): OptimisticItemKey =>
+  `archive:${environmentId}:${threadId}`;
+export const requestKey = (
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+): OptimisticItemKey => `request:${environmentId}:${threadId}:${requestId}`;
+
+type InboxBadgeProjection = {
+  environmentId: EnvironmentId | null;
+  authoritative: number;
+  visible: number;
+  hidden: ReadonlySet<OptimisticItemKey>;
+};
+
+const inboxBadgeProjection = Atom.make((get): InboxBadgeProjection => {
+  const environmentId = get(deskEnvironmentIdAtom);
+  const count = get(primaryInboxPendingCountAtom);
+  const authoritative = count ? AsyncResult.getOrElse(count, () => 0) : 0;
+  const ledger = get(deskLedgerAtom);
+  const hidden = new Set(
+    [...ledger].flatMap(([key, entry]) =>
+      key.startsWith(`inbox:${environmentId}:`) && isDeskItemHidden(entry) ? [key] : [],
+    ),
+  );
+  const previous = get.self<InboxBadgeProjection>();
+  let visible = authoritative - hidden.size;
+  // The count can acknowledge a decision before its refreshed page. Debit each local item once.
+  if (hidden.size && Option.isSome(previous) && previous.value.environmentId === environmentId) {
+    const before = previous.value;
+    const submitted = [...hidden].filter((key) => !before.hidden.has(key)).length;
+    const rolledBack = [...before.hidden].filter(
+      (key) => ledger.get(key)?.phase === "failed",
+    ).length;
+    visible = Math.min(
+      authoritative,
+      before.visible - submitted + rolledBack + Math.max(0, authoritative - before.authoritative),
+    );
+  }
+  return { environmentId, authoritative, visible: Math.max(0, visible), hidden };
+});
+
+export const primaryPendingBadgeCountAtom = Atom.make((get) => {
+  const { environmentId, visible } = get(inboxBadgeProjection);
+  if (!environmentId) return 0;
+  const ledger = get(deskLedgerAtom);
+  let total = visible;
+  for (const { thread, requests } of get(deskInterrupts(environmentId))) {
+    if (!requests || isDeskItemHidden(ledger.get(archiveKey(environmentId, thread.id)))) continue;
+    for (const request of [...requests.approvals, ...requests.userInputs]) {
+      if (!isDeskItemHidden(ledger.get(requestKey(environmentId, thread.id, request.requestId))))
+        total++;
+    }
+  }
+  return total;
+});
+
+export function useDeskCommand() {
+  const registry = useContext(RegistryContext);
+  const m = useMessages();
+  return async (
+    key: OptimisticItemKey,
+    pending: Atom.Atom<boolean | null>,
+    execute: () => Promise<AtomCommandResult<unknown, unknown>>,
+  ) => {
+    const ledger = registry.get(deskLedgerAtom);
+    const next = reduceOptimisticLedger(ledger, { type: "submit", key });
+    if (next === ledger) return;
+    registry.set(deskLedgerAtom, next);
+    const result = await execute();
+    const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+    registry.update(deskLedgerAtom, (current) =>
+      reduceOptimisticLedger(
+        current,
+        result._tag === "Success"
+          ? { type: "rpc_ok", key }
+          : {
+              type: "rpc_err",
+              key,
+              error,
+              message: thrownErrorMessage(error, m) ?? m(botsMessages.actionFailed),
+            },
+      ),
+    );
+    const settled = registry.get(deskLedgerAtom).get(key);
+    // A navigation keeps the submitting projection alive. A retry replaces its observation.
+    const observation = Atom.make((get) =>
+      get(deskLedgerAtom).get(key) !== settled
+        ? "replaced"
+        : get(pending) === false
+          ? "removed"
+          : "waiting",
+    );
+    const reconcile = () => {
+      const status = registry.get(observation);
+      if (status === "waiting") return;
+      unsubscribe();
+      if (status === "removed")
+        registry.update(deskLedgerAtom, (current) => {
+          const remaining = new Set(current.keys());
+          remaining.delete(key);
+          return reduceOptimisticLedger(current, {
+            type: "projection_sync",
+            authoritativePendingKeys: remaining,
+          });
+        });
+    };
+    const unsubscribe = registry.subscribe(observation, reconcile);
+    reconcile();
   };
 }

@@ -1,0 +1,7 @@
+{
+  "id": "dd811-home-index-route",
+  "upstreamPath": "apps/web/src/routes/_chat.index.tsx",
+  "summary": "Show Home when the workspace opens at its root.",
+  "reason": "Operators need to review pending requests before starting a new conversation.",
+  "exitCondition": "Remove when upstream supports a configurable workspace landing page."
+}

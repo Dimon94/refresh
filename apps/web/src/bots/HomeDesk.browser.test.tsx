@@ -1,0 +1,583 @@
+import { RegistryContext } from "@effect/atom-react";
+import {
+  BotId,
+  BotRunId,
+  EnvironmentId,
+  RuntimeRequestId,
+  ThreadId,
+  type InboxItem,
+  type BotRun,
+} from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  makeThreadRequestsResolvedAnnouncer,
+  type PendingThreadRequests,
+  type ThreadPendingUserInput,
+  userInputDraftKey,
+} from "@t3tools/client-runtime/state/thread-requests";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { act, render } from "../../test/render";
+import { makeThreadFixture } from "../test-fixtures";
+import { useComposerDraftStore } from "../composerDraftStore";
+import {
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+} from "../questionAttachments";
+import { SidebarProvider } from "../components/ui/sidebar";
+import { SidebarHome } from "./BotSidebarSections";
+
+import {
+  environmentThreadShells,
+  environmentThreadDetails,
+  threadEnvironment,
+} from "../state/threads";
+import { botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
+import { HomeDesk } from "./InboxPage";
+import { sortHomePulseCards } from "./HomePulseCardShell";
+import { CommandPalette } from "../components/CommandPalette";
+import { openCommandPalette } from "../commandPaletteBus";
+import { Route as Index } from "../routes/_chat.index";
+import { Route as Inbox } from "../routes/_chat.inbox";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+  Outlet,
+} from "@tanstack/react-router";
+
+const channel = vi.hoisted(() => ({ send: vi.fn(), allowed: true }));
+vi.mock("../state/use-atom-command", () => ({
+  useAtomCommand: (command: { label: string }) => (value: unknown) =>
+    channel.send(command.label, value),
+}));
+vi.mock("../state/primaryEnvironment", async (original) => ({
+  ...(await original<typeof import("../state/primaryEnvironment")>()),
+  primaryEnvironmentIdAtom: (await import("effect/reactivity")).Atom.make("local"),
+}));
+vi.mock("../state/threads", async (original) => {
+  const actual = await original<typeof import("../state/threads")>();
+  return {
+    ...actual,
+    environmentThreadShells: {
+      ...actual.environmentThreadShells,
+      threadShellsAtom: (await import("effect/reactivity")).Atom.make<
+        ReadonlyArray<EnvironmentThreadShell>
+      >([]),
+    },
+  };
+});
+vi.mock("../state/entities", async (original) => ({
+  ...(await original<typeof import("../state/entities")>()),
+  useProjects: () => [
+    {
+      id: "project-test",
+      environmentId: "local",
+      title: "Workspace",
+      archivedAt: null,
+      workspaceRoot: "/workspace",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: now,
+      updatedAt: now,
+      scripts: [],
+    },
+  ],
+}));
+vi.mock("../state/session", async (original) => ({
+  ...(await original<typeof import("../state/session")>()),
+  useEnvironmentScope: () => channel.allowed,
+  readEnvironmentScope: () => channel.allowed,
+}));
+vi.mock("../state/environments", async (original) => ({
+  ...(await original<typeof import("../state/environments")>()),
+  useEnvironments: () => ({ environments: [], isReady: true }),
+}));
+
+const env = EnvironmentId.make("local");
+const now = "2026-12-01T12:00:00.000Z";
+const shell = (id: string, overrides: Partial<EnvironmentThreadShell> = {}) =>
+  makeThreadFixture({
+    environmentId: env,
+    id: ThreadId.make(id),
+    title: id,
+    ...overrides,
+  });
+const question: ThreadPendingUserInput = {
+  requestId: RuntimeRequestId.make("ask"),
+  createdAt: now,
+  responseCapability: "message",
+  dismissible: true,
+  questions: [
+    {
+      id: "one",
+      header: "Route",
+      question: "Where?",
+      multiSelect: false,
+      options: [{ label: "East", description: "" }],
+    },
+    {
+      id: "two",
+      header: "Steps",
+      question: "Which steps?",
+      multiSelect: true,
+      options: [
+        { label: "Build", description: "" },
+        { label: "Test", description: "" },
+      ],
+    },
+  ],
+};
+const approval = {
+  requestId: RuntimeRequestId.make("permit"),
+  requestKind: "command",
+  responseCapability: "live",
+  createdAt: now,
+  detail: "Build sources",
+} as const;
+const proposal: InboxItem = {
+  message: {
+    id: "proposal",
+    seq: 1,
+    topic: "refresh.inbox",
+    source: { kind: "user" },
+    dedupeKey: "p",
+    createdAt: now,
+    payload: {
+      title: "Ship update",
+      detail: "Send the release",
+      basis: "All checks pass",
+      proposedAction: "Publish",
+    },
+  },
+  decision: null,
+};
+
+function setup(
+  options: {
+    threads?: EnvironmentThreadShell[];
+    requests?: PendingThreadRequests;
+    items?: InboxItem[];
+    runs?: BotRun[];
+    sourceThread?: EnvironmentThreadShell;
+  } = {},
+) {
+  vi.restoreAllMocks();
+  channel.allowed = true;
+  channel.send.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  usePendingUserInputAnswers.setState({}, true);
+  usePendingUserInputQuestionIndex.setState({}, true);
+  const requests = Atom.make<PendingThreadRequests | null>(
+    options.requests ?? { approvals: [], userInputs: [] },
+  );
+  const details = vi
+    .spyOn(environmentThreadDetails, "pendingRequestsAtom")
+    .mockReturnValue(requests);
+  const pendingPage = Atom.make(AsyncResult.success<readonly InboxItem[]>(options.items ?? []));
+  const decidedPage = Atom.make(AsyncResult.success<readonly InboxItem[]>([]));
+  vi.spyOn(inboxEnvironment, "list").mockImplementation(({ input }) =>
+    input.state === "pending" ? pendingPage : decidedPage,
+  );
+  const source = Atom.make(
+    AsyncResult.success(
+      options.sourceThread
+        ? { kind: "thread" as const, threadId: options.sourceThread.id }
+        : { kind: "none" as const },
+    ),
+  );
+  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(
+    Atom.make(options.sourceThread ?? null),
+  );
+  vi.spyOn(inboxEnvironment, "source").mockReturnValue(source);
+  const count = Atom.make(AsyncResult.success(options.items?.length ?? 0));
+  vi.spyOn(inboxEnvironment, "pendingCount").mockReturnValue(count);
+  vi.spyOn(inboxEnvironment.decide, "permissionAtom").mockReturnValue(Atom.make(true));
+  vi.spyOn(botEnvironment, "list").mockReturnValue(Atom.make(AsyncResult.success([])));
+  vi.spyOn(botEnvironment, "runningRuns").mockReturnValue(
+    Atom.make(AsyncResult.success(options.runs ?? [])),
+  );
+  const registry = AtomRegistry.make({
+    initialValues: [[environmentThreadShells.threadShellsAtom, options.threads ?? []]],
+  });
+  onTestFinished(() => registry.dispose());
+  return {
+    registry,
+    count,
+    requests,
+    details,
+    pendingPage,
+    decidedPage,
+    ui: (
+      <RegistryContext value={registry}>
+        <SidebarProvider>
+          <SidebarHome />
+          <HomeDesk />
+        </SidebarProvider>
+      </RegistryContext>
+    ),
+  };
+}
+const failed = (message: string) => AsyncResult.failure(Cause.fail(new Error(message)));
+
+it("opens Home from the root, legacy Inbox, sidebar and palette without taking over direct thread or draft visits", async () => {
+  const { registry } = setup();
+  // The file route reads auth from its parent; the fixture supplies an onboarded local workspace.
+  vi.spyOn(Index, "useRouteContext").mockReturnValue({
+    authGateState: { status: "authenticated" },
+  } as ReturnType<typeof Index.useRouteContext>);
+  const root = createRootRoute({
+    component: () => (
+      <SidebarProvider>
+        <SidebarHome />
+        <CommandPalette>
+          <Outlet />
+        </CommandPalette>
+      </SidebarProvider>
+    ),
+  });
+  const component = Index.options.component!;
+  const home = createRoute({ getParentRoute: () => root, path: "/", component });
+  const legacy = createRoute({
+    getParentRoute: () => root,
+    path: "/inbox",
+    beforeLoad: Inbox.options.beforeLoad as () => never,
+  });
+  const thread = createRoute({
+    getParentRoute: () => root,
+    path: "/$environmentId/$threadId",
+    component: () => <p>Active thread</p>,
+  });
+  const draft = createRoute({
+    getParentRoute: () => root,
+    path: "/draft/$draftId",
+    component: () => <p>Saved draft</p>,
+  });
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ["/local/original"] }),
+    routeTree: root.addChildren([home, legacy, thread, draft]),
+  });
+  // This test drives the actual route components through its own memory router.
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <RouterProvider router={router} />
+    </RegistryContext>,
+    { router: false },
+  );
+  await expect.element(screen.getByText("Active thread")).toBeVisible();
+  await screen.getByRole("button", { name: "Home", exact: true }).click();
+  await expect.element(screen.getByRole("main", { name: "Home" })).toBeVisible();
+  await act(() => router.navigate({ to: "/inbox" }));
+  expect(router.state.location.pathname).toBe("/");
+  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId: "saved" } }));
+  await expect.element(screen.getByText("Saved draft")).toBeVisible();
+  openCommandPalette({ query: "inbox" });
+  await page.getByRole("option", { name: /Open Home/ }).click();
+  await expect.element(screen.getByRole("main", { name: "Home" })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+});
+
+it("separates native approvals and decisions, gates responses and keeps the merged badge hidden after the last response", async () => {
+  const { ui, requests, registry } = setup({
+    threads: [shell("Compiler", { hasPendingApprovals: true })],
+    requests: { approvals: [approval], userInputs: [] },
+    items: [proposal],
+  });
+  channel.allowed = false;
+  await using screen = await render(ui);
+  const approve = screen.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeDisabled();
+  expect(screen.container.querySelector('[data-home-zone="inbox"]')?.textContent).toContain(
+    "Ship update",
+  );
+  expect(
+    screen.container.querySelector('[data-home-zone="interrupt-resume"]')?.textContent,
+  ).toContain("Build sources");
+  await expect.element(screen.getByRole("button", { name: "Home 2" })).toBeVisible();
+  channel.allowed = true;
+  await screen.rerender(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <SidebarHome />
+        <HomeDesk key="allowed" />
+      </SidebarProvider>
+    </RegistryContext>,
+  );
+  await approve.click();
+  expect(channel.send).toHaveBeenCalledWith(threadEnvironment.respondToApproval.label, {
+    environmentId: env,
+    input: { threadId: "Compiler", requestId: "permit", decision: "accept" },
+  });
+  await expect.element(approve).not.toBeInTheDocument();
+  await act(() => registry.set(requests, { approvals: [], userInputs: [] }));
+  await screen.getByRole("button", { name: "Adopt", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+  expect(screen.container.querySelector("[data-sidebar-inbox]")?.textContent).toBe("Home");
+});
+
+it("shares multi-step answers with the thread, retries with intact drafts, and quietly converges on an already answered question", async () => {
+  const thread = shell("Design", { hasPendingUserInput: true });
+  const { ui, registry, requests } = setup({
+    threads: [thread],
+    requests: { approvals: [], userInputs: [question] },
+  });
+  await using screen = await render(ui);
+  const key = userInputDraftKey(env, thread.id, question.requestId);
+  await screen.getByRole("radio", { name: "East" }).click();
+  await screen.getByRole("button", { name: "Next question" }).click();
+  await screen.getByRole("checkbox", { name: "Build" }).click();
+  await screen.getByRole("checkbox", { name: "Test" }).click();
+  await screen.getByRole("link", { name: "Open conversation" }).click();
+  expect(screen.router?.state.location.pathname).toBe("/local/Design");
+  expect(usePendingUserInputQuestionIndex.getState()[key]).toBe(1);
+  expect(usePendingUserInputAnswers.getState()[key]?.two?.selectedOptionValues).toEqual([
+    "Build",
+    "Test",
+  ]);
+  expect(channel.send).not.toHaveBeenCalled();
+  await act(() => screen.router!.navigate({ to: "/" }));
+  await screen.getByRole("button", { name: "Previous question" }).click();
+  await expect.element(screen.getByRole("radio", { name: "East" })).toBeChecked();
+  await screen.getByRole("button", { name: "Next question" }).click();
+  const pending = Promise.withResolvers<ReturnType<typeof failed>>();
+  channel.send.mockReturnValueOnce(pending.promise);
+  const button = screen.getByRole("button", { name: "Submit answer" });
+  const element = button.element() as HTMLButtonElement;
+  await act(() => {
+    element.click();
+    element.click();
+  });
+  expect(channel.send).toHaveBeenCalledTimes(1);
+  expect(channel.send).toHaveBeenCalledWith(threadEnvironment.respondToUserInput.label, {
+    environmentId: env,
+    input: {
+      threadId: thread.id,
+      requestId: "ask",
+      answers: { one: "East", two: ["Build", "Test"] },
+    },
+  });
+  await expect.element(button).not.toBeInTheDocument();
+  await act(() => pending.resolve(failed("Offline")));
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Offline");
+  await expect.element(screen.getByRole("checkbox", { name: "Build" })).toBeChecked();
+  channel.send.mockResolvedValueOnce(failed("This question has already been answered."));
+  await button.click();
+  await expect.element(button).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  await act(() => registry.set(requests, { approvals: [], userInputs: [] }));
+  expect(registry.get(deskLedgerAtom).size).toBe(0);
+});
+
+it("returns a timed-out Home answer to its thread draft and dismisses skippable questions", async () => {
+  const thread = shell("Timeout", { hasPendingUserInput: true });
+  const { ui } = setup({ threads: [thread], requests: { approvals: [], userInputs: [question] } });
+  await using screen = await render(ui);
+  const announce = makeThreadRequestsResolvedAnnouncer(env, thread.id);
+  announce([{ id: question.requestId, status: "pending" }]);
+  await screen.getByRole("textbox", { name: "Custom answer" }).fill("Keep this thought");
+  await act(() => announce([{ id: question.requestId, status: "expired" }]));
+  expect(
+    useComposerDraftStore.getState().getComposerDraft({ environmentId: env, threadId: thread.id })
+      ?.prompt,
+  ).toContain("Keep this thought");
+  await screen.getByRole("button", { name: "Dismiss question" }).click();
+  expect(channel.send).toHaveBeenCalledWith(threadEnvironment.dismissUserInput.label, {
+    environmentId: env,
+    input: { threadId: thread.id, requestId: question.requestId },
+  });
+});
+
+it("archives only stopped requests, restoring the card on failure", async () => {
+  const stopped = shell("Stopped", { hasPendingApprovals: true });
+  const live = shell("Working", {
+    hasPendingApprovals: true,
+    runtime: {
+      status: "running",
+      activeRunId: null,
+      providerInstanceId: stopped.providerInstanceId,
+      providerName: null,
+      lastError: null,
+      updatedAt: now,
+    },
+  });
+  const { ui } = setup({
+    threads: [stopped, live],
+    requests: { approvals: [{ ...approval, responseCapability: "not_resumable" }], userInputs: [] },
+  });
+  channel.send.mockResolvedValueOnce(failed("Archive failed"));
+  await using screen = await render(ui);
+  const archive = screen.getByRole("button", { name: "Archive conversation" });
+  await expect.element(archive).toBeVisible();
+  await archive.click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Archive failed");
+  await archive.click();
+  await expect.element(screen.getByRole("link", { name: "Stopped" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: "Working" })).toBeVisible();
+  expect(channel.send).toHaveBeenLastCalledWith(threadEnvironment.archive.label, {
+    environmentId: env,
+    input: { threadId: stopped.id },
+  });
+});
+
+it("archives an Inbox source independently of its decision", async () => {
+  const thread = shell("Source");
+  const { ui } = setup({ items: [proposal], threads: [thread], sourceThread: thread });
+  await using screen = await render(ui);
+  const archive = screen.getByRole("button", { name: "Archive source conversation" });
+  await expect
+    .element(screen.getByRole("link", { name: "Open source conversation" }))
+    .toHaveAttribute("href", "/local/Source");
+  channel.send.mockResolvedValueOnce(failed("Archive refused"));
+  await archive.click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Archive refused");
+  await archive.click();
+  await expect.element(archive).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Adopt", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Home 1" })).toBeVisible();
+  expect(channel.send).toHaveBeenLastCalledWith(threadEnvironment.archive.label, {
+    environmentId: env,
+    input: { threadId: thread.id },
+  });
+});
+
+it("counts a decision once when the count stream updates before its list", async () => {
+  const other = {
+    ...proposal,
+    message: {
+      ...proposal.message,
+      id: "second",
+      seq: 2,
+      payload: { title: "Next release", detail: "", basis: "", proposedAction: "" },
+    },
+  };
+  const { registry, ui, count, pendingPage } = setup({ items: [proposal, other] });
+  await using screen = await render(ui);
+  await screen.getByRole("button", { name: "Adopt", exact: true }).first().click();
+  const badge = screen.getByRole("button", { name: "Home 1" });
+  await expect.element(badge).toBeVisible();
+  await act(() => registry.set(count, AsyncResult.success(1)));
+  await expect.element(badge).toBeVisible();
+  await act(() => registry.set(pendingPage, AsyncResult.success([other])));
+  await expect.element(badge).toBeVisible();
+  expect(registry.get(deskLedgerAtom).size).toBe(0);
+});
+
+it("validates Other, retains rejection input on rollback and displays recorded decisions", async () => {
+  const { ui, registry, decidedPage } = setup({ items: [proposal] });
+  await using screen = await render(ui);
+  const reject = screen.getByRole("button", { name: "Reject", exact: true });
+  await reject.click();
+  await expect
+    .element(screen.getByRole("button", { name: "Not right now" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await screen.getByRole("button", { name: "Other", exact: true }).click();
+  await reject.click();
+  expect(channel.send).not.toHaveBeenCalled();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Enter a reason to reject this item.");
+  const note = screen.getByRole("textbox", { name: "Additional details" });
+  await note.fill("  wait until Monday  ");
+  channel.send.mockResolvedValueOnce(failed("Offline"));
+  await reject.click();
+  await expect.element(note).toHaveValue("  wait until Monday  ");
+  await expect
+    .element(screen.getByRole("button", { name: "Other", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Offline");
+  expect(channel.send).toHaveBeenLastCalledWith(inboxEnvironment.decide.label, {
+    environmentId: env,
+    input: {
+      messageId: "proposal",
+      decision: { kind: "rejected", reasonCode: "other", reason: "wait until Monday" },
+    },
+  });
+  await screen.getByRole("button", { name: "Out of scope" }).click();
+  await note.fill("");
+  channel.send.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail({ _tag: "AlreadyDecidedError" })),
+  );
+  await reject.click();
+  await expect.element(screen.getByText("Ship update")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  expect(channel.send).toHaveBeenLastCalledWith(inboxEnvironment.decide.label, {
+    environmentId: env,
+    input: {
+      messageId: "proposal",
+      decision: { kind: "rejected", reasonCode: "out_of_scope", reason: "" },
+    },
+  });
+  await screen.getByRole("button", { name: "Decided", exact: true }).click();
+  await act(() =>
+    registry.set(
+      decidedPage,
+      AsyncResult.success([
+        {
+          ...proposal,
+          decision: { kind: "rejected", reasonCode: "other", reason: "Another reason", at: now },
+        },
+      ]),
+    ),
+  );
+  await expect.element(screen.getByText("Another reason")).toBeVisible();
+  await expect.element(screen.getByText("Other", { exact: true })).toBeVisible();
+});
+
+it("deduplicates Running rows without subscribing to idle, archived or deleted thread details", async () => {
+  const botThread = shell("Underlying");
+  const runtime = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: botThread.providerInstanceId,
+    providerName: null,
+    lastError: null,
+    updatedAt: now,
+  };
+  const run: BotRun = {
+    id: BotRunId.make("r"),
+    botId: BotId.make("Reporter"),
+    threadId: botThread.id,
+    trigger: { kind: "manual", by: "user" },
+    input: null,
+    templateVersion: null,
+    startedAt: now,
+    startReceivedAt: null,
+    finishReceivedAt: null,
+    endedAt: null,
+    outcome: { status: "running" },
+    outputCount: 0,
+  };
+  const { ui, details } = setup({
+    runs: [run],
+    threads: [
+      { ...botThread, runtime },
+      shell("Ordinary", { runtime }),
+      shell("Idle", { runtime: null }),
+      shell("Archived", { archivedAt: now, hasPendingApprovals: true }),
+      shell("Deleted", { deletedAt: now, hasPendingUserInput: true }),
+    ],
+  });
+  await using screen = await render(ui);
+  const toggle = screen.getByRole("button", { name: /Running.*2/ });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect.element(screen.getByRole("button", { name: /Reporter/ })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Ordinary" })).toBeVisible();
+  await expect.element(screen.getByText("Underlying")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Reporter/ }).click();
+  expect(screen.router?.state.location.pathname).toBe("/local/Underlying");
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(details).not.toHaveBeenCalled();
+  expect(
+    sortHomePulseCards([
+      { id: "n", title: "", summary: "", tone: "neutral" },
+      { id: "a", title: "", summary: "", tone: "attention", order: 2 },
+      { id: "c", title: "", summary: "", tone: "critical" },
+      { id: "b", title: "", summary: "", tone: "attention" },
+    ]).map((card) => card.id),
+  ).toEqual(["c", "b", "a", "n"]);
+});

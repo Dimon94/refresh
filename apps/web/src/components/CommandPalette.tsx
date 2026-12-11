@@ -66,7 +66,7 @@ import {
   ArrowLeftIcon,
   BugIcon,
   BotIcon,
-  InboxIcon,
+  HomeIcon,
   ListChecksIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -1980,11 +1980,11 @@ function OpenCommandPaletteDialog(props: {
     {
       kind: "action",
       value: "action:bot-inbox",
-      searchTerms: ["inbox", "bot", "decisions"],
-      title: messages(botsMessages.openInbox),
-      icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+      searchTerms: ["home", "inbox", "approvals", "questions", "bot", "decisions", "running"],
+      title: messages(botsMessages.openHome),
+      icon: <HomeIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/inbox" });
+        await navigate({ to: "/" });
       },
     },
   );
