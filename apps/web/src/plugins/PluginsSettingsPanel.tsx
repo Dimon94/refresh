@@ -33,7 +33,7 @@ import {
   performPluginAction,
   readPluginConfig,
   recordPluginRenderError,
-  reloadPlugins,
+  reloadPluginsFromSettings,
   useLoadPluginHost,
   usePluginHostSnapshot,
   writePluginConfig,
@@ -490,7 +490,7 @@ export function PluginsSettingsPanel() {
             size="sm"
             variant="outline"
             disabled={status === "loading"}
-            onClick={() => void reloadPlugins()}
+            onClick={() => void reloadPluginsFromSettings()}
           >
             <RefreshCwIcon className="size-3.5" />
             <T>Reload</T>

@@ -21,6 +21,7 @@ import "~/index.css";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { AboutSettingsNotice } from "../components/settings/AboutSettingsNotice";
+import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { ToastProvider } from "../components/ui/toast";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { act, render } from "../../test/render";
@@ -40,6 +41,8 @@ import {
 import { PluginsSettingsPanel } from "./PluginsSettingsPanel";
 import { SidebarPluginsSection } from "./SidebarPluginsSection";
 import type { PluginSlotProps } from "./types";
+
+vi.mock(import("../components/settings/useAccessEnvironment"), { spy: true });
 
 function createPluginTestRouter(
   initialPath = "/",
@@ -143,6 +146,19 @@ describe("Refresh web plugin host", () => {
   it("S5: delivers successive targets to the same kept-alive main slot", async () => {
     using _scope = pluginTestScope();
     let mountCount = 0;
+    const accessEnvironment = vi.mocked(useAccessEnvironment);
+    using _environment = { [Symbol.dispose]: () => accessEnvironment.mockRestore() };
+    const selectEnvironment = (id: string) => {
+      accessEnvironment.mockReturnValue({
+        environment: {
+          environmentId: EnvironmentId.make(id),
+          connection: { phase: "connected" },
+        } as NonNullable<ReturnType<typeof useAccessEnvironment>["environment"]>,
+        candidates: [],
+        label: null,
+      });
+    };
+    selectEnvironment("environment-a");
 
     function StatefulMainSlot({ pluginId, navigation, openMain }: PluginSlotProps) {
       const [count, setCount] = useState(0);
@@ -237,6 +253,28 @@ describe("Refresh web plugin host", () => {
     await expect.element(screen.getByTestId("plugin-counter")).toHaveTextContent("Count: 2");
     await expect.element(screen.getByTestId("plugin-note-input")).toHaveValue("keep-alive-state");
     expect(mountCount).toBe(1);
+
+    const previousEntry = getPluginHostSnapshot().plugins[0]!;
+    const { openMain: openFromA } = pluginSlotProps(previousEntry);
+    await screen.unmount();
+    selectEnvironment("environment-b");
+    const routerB = createPluginTestRouter();
+    await using screenB = await render(<RouterProvider router={routerB} />, { router: false });
+    await vi.waitFor(() => expect(getPluginHostSnapshot().plugins[0]?.loadState).toBe("loaded"));
+    const current = getPluginHostSnapshot().plugins[0]!;
+    expect(current.activationId).toBe(previousEntry.activationId);
+    expect(await openFromA({ view: "stale-a" })).toBe(false);
+    expect(await pluginSlotProps(previousEntry).openMain()).toBe(false);
+    expect(routerB.state.location.pathname).toBe("/");
+    expect(getPluginHostSnapshot().plugins[0]?.navigation).toBeUndefined();
+    await act(async () => {
+      expect(
+        await pluginSlotProps(current).openMain({ view: "current-b", params: { ventureId: "b1" } }),
+      ).toBe(true);
+    });
+    await expect
+      .element(screenB.getByTestId("plugin-navigation"))
+      .toHaveTextContent("1 current-b b1");
   });
 
   it("S1: registers declared v1 Home widgets and isolates invalid or undeclared contributions", async () => {
@@ -258,20 +296,38 @@ describe("Refresh web plugin host", () => {
         contribution: { ...v1, widgets: [{ ...homeWidget, render: undefined }] },
       },
     ];
+    const legacySlots = [
+      { id: "legacy-optional", sidebar: undefined },
+      { id: "legacy-invalid", sidebar: "not a component" },
+    ];
     setPluginHostOverridesForTests({
       fetchPlugins: async () => ({
         hostVersion: "0.1.15",
-        plugins: scenarios.map(({ id, declared }) => ({
-          pluginId: id,
-          title: id,
-          clientUrl: `/fixtures/${id}`,
-          slots: declared ? ["homeWidgets"] : [],
-          status: "enabled",
-        })),
+        plugins: [
+          ...scenarios.map(({ id, declared }) => ({
+            pluginId: id,
+            title: id,
+            clientUrl: `/fixtures/${id}`,
+            slots: declared ? ["homeWidgets"] : [],
+            status: "enabled" as const,
+          })),
+          ...legacySlots.map(({ id }) => ({
+            pluginId: id,
+            title: id,
+            clientUrl: `/fixtures/${id}`,
+            slots: ["main", "sidebar"],
+            status: "enabled" as const,
+          })),
+        ],
       }),
-      importModule: async (url) => ({
-        slots: { homeWidgets: scenarios.find(({ id }) => url === `/fixtures/${id}`)?.contribution },
-      }),
+      importModule: async (url) => {
+        const legacy = legacySlots.find(({ id }) => url === `/fixtures/${id}`);
+        return {
+          slots: legacy
+            ? { main: () => null, sidebar: legacy.sidebar }
+            : { homeWidgets: scenarios.find(({ id }) => url === `/fixtures/${id}`)?.contribution },
+        };
+      },
     });
 
     const router = createPluginTestRouter();
@@ -284,11 +340,16 @@ describe("Refresh web plugin host", () => {
         "rejected",
         "rejected",
         "rejected",
+        "loaded",
+        "rejected",
       ]),
     );
     const { plugins, errors } = getPluginHostSnapshot();
     expect(plugins[0]?.module?.slots?.homeWidgets).toEqual(v1);
     expect(plugins[1]?.module?.slots?.homeWidgets).toBeUndefined();
+    expect(plugins.find(({ pluginId }) => pluginId === "legacy-optional")?.module?.slots).toEqual({
+      main: expect.any(Function),
+    });
     expect(errors).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -302,6 +363,10 @@ describe("Refresh web plugin host", () => {
         expect.objectContaining({
           pluginId: "missing-render",
           message: expect.stringContaining("load and render functions"),
+        }),
+        expect.objectContaining({
+          pluginId: "legacy-invalid",
+          message: expect.stringContaining('"sidebar" export must be a function component'),
         }),
       ]),
     );
@@ -759,6 +824,9 @@ describe("Refresh web plugin host", () => {
     await expect.element(second.getByText("Plugin stopped rendering")).toBeVisible();
     await expect.element(sidebarEntry).not.toBeInTheDocument();
     await expect.element(second.getByText("Plugin issues")).toBeInTheDocument();
+    await second.getByRole("button", { name: "Reload", exact: true }).click();
+    await expect.element(second.getByText("Plugin stopped rendering")).toBeVisible();
+    await expect.element(second.getByText("Plugin issues")).toBeInTheDocument();
     await expect
       .element(second.getByRole("switch", { name: "Enable plugin Sidebar crash fixture" }))
       .not.toBeInTheDocument();
@@ -774,6 +842,7 @@ describe("Refresh web plugin host", () => {
     const pluginId = "fixture.widget-error";
     let status: PluginStatus = "enabled";
     let activationId = "before-toggle";
+    let catalogUnavailable = false;
     const writeConfig = vi.fn(async () => {});
     const reportRenderFailure = vi.fn(async () => {});
     const main = () => <div>Widget plugin main content</div>;
@@ -792,7 +861,10 @@ describe("Refresh web plugin host", () => {
       ],
     });
     setPluginHostOverridesForTests({
-      fetchPlugins: async () => catalog(),
+      fetchPlugins: async () => {
+        if (catalogUnavailable) throw new Error("Catalog unavailable");
+        return catalog();
+      },
       importModule: async () => ({
         slots: {
           main,
@@ -827,6 +899,7 @@ describe("Refresh web plugin host", () => {
     await expect.element(toggle).toBeChecked();
     await vi.waitFor(() => expect(getPlugin().loadState).toBe("loaded"));
     const firstActivation = getPlugin();
+    const { openMain: openBeforeToggle } = pluginSlotProps(firstActivation);
     await act(async () => {
       recordPluginWidgetError(firstActivation, { ...failure, message: "Initial check failed" });
       recordPluginWidgetError(firstActivation, failure);
@@ -855,6 +928,25 @@ describe("Refresh web plugin host", () => {
     await expect.element(diagnostic).toBeVisible();
     expect(document.querySelectorAll('[data-slot="toast-title"]')).toHaveLength(1);
 
+    await act(() => reloadPlugins());
+    await expect.element(diagnostic).toBeVisible();
+    const reload = screen.getByRole("button", { name: "Reload", exact: true });
+    catalogUnavailable = true;
+    await reload.click();
+    await expect.element(screen.getByText("Could not load plugins", { exact: true })).toBeVisible();
+    await expect.element(issues).toBeInTheDocument();
+    catalogUnavailable = false;
+    await reload.click();
+    await expect.element(issues).not.toBeInTheDocument();
+    await expect.element(diagnostic).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(getPlugin().loadState).toBe("loaded"));
+    expect(getPlugin().activationId).toBe(firstActivation.activationId);
+    await act(async () => {
+      recordPluginWidgetError(getPlugin(), failure);
+    });
+    await expect.element(diagnostic).toBeVisible();
+    expect(document.querySelectorAll('[data-slot="toast-title"]')).toHaveLength(1);
+
     await expect
       .element(screen.getByRole("button", { name: "Open plugin Widget fixture" }))
       .toBeVisible();
@@ -876,6 +968,9 @@ describe("Refresh web plugin host", () => {
     await vi.waitFor(() => expect(getPlugin().module?.slots?.homeWidgets?.widgets).toHaveLength(1));
     expect(getPlugin().activationId).toBe("after-toggle");
     expect(getPlugin().widgetErrors).toBeUndefined();
+    expect(getPlugin().navigation).toBeUndefined();
+    expect(await openBeforeToggle({ view: "stale-activation" })).toBe(false);
+    expect(router.state.location.pathname).toBe("/settings/plugins");
     expect(getPlugin().navigation).toBeUndefined();
     await act(async () => {
       recordPluginWidgetError(firstActivation, failure);
