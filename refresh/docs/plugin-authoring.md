@@ -139,6 +139,84 @@ that reload on `notifications/tools/list_changed` see updates immediately. Clien
 tool list for a turn can discover and invoke active tools with `tool_search` and `tool_call` when
 those entry points are available. Other clients see updates when their next session starts.
 
+## Home widgets v1
+
+Add `"homeWidgets"` to `refresh.slots` in `package.json` and export the contribution from the
+client bundle as `slots.homeWidgets`. An enabled plugin can contribute multiple cards. Give each
+card a nonempty title and an ID unique within the plugin. The host identifies cards as
+`plugin:<pluginId>:<widgetId>`.
+
+```ts
+interface PluginHomeWidgetsContribution {
+  readonly contractVersion: 1;
+  readonly widgets: ReadonlyArray<PluginHomeWidgetDefinition>;
+}
+
+interface PluginHomeWidgetDefinition<TData = unknown> {
+  readonly id: string;
+  readonly title: string;
+  readonly order?: number;
+  readonly refreshIntervalMs?: number;
+  readonly loadTimeoutMs?: number;
+  readonly load: (
+    ctx: PluginHomeWidgetLoadContext,
+  ) => PluginHomeWidgetSnapshot<TData> | Promise<PluginHomeWidgetSnapshot<TData>>;
+  readonly subscribe?: (
+    ctx: Omit<PluginHomeWidgetLoadContext, "signal">,
+    onInvalidate: () => void,
+  ) => () => void;
+  readonly render: ComponentType<PluginHomeWidgetRenderProps<TData>>;
+}
+```
+
+The [client types](../../apps/web/src/plugins/types.ts) define the load context, snapshot, and
+render props. Pass the load context's `signal` when calling `fetch`. Return a `summary` and `tone`
+on every load. The allowed tones are `neutral`, `attention`, and `critical`.
+
+Use `snapshot.metrics` for two to four KPIs at the top of the card, such as total, healthy, and
+failing sites. Each metric has a `label`, a preformatted string `value`, and an optional `tone`.
+Leave the field out when there are no KPIs. Render exceptions and other priority rows in the
+card body. Group routine rows at the bottom under a compact disclosure such as “3 other sites are
+healthy.”
+
+```tsx
+export const slots = {
+  homeWidgets: {
+    contractVersion: 1,
+    widgets: [
+      { id: "site-health", title: "Site health", load: loadSiteHealth, render: HealthRows },
+    ],
+  },
+};
+```
+
+### Independent React 19 roots
+
+When an `island` adapter uses a bundled copy of React 19 and creates its own root, pass the card's
+`reportError` to `createRoot`. The host can then offer a retry for that card. Create the root once
+per mount, call `update` with new props, and call `dispose` when the adapter detaches the island.
+
+```tsx
+import { createRoot } from "react-dom/client";
+
+function mountHealthIsland(node: HTMLElement, props: PluginHomeWidgetRenderProps<HealthData>) {
+  const root = createRoot(node, { onUncaughtError: props.reportError });
+  const update = (next: PluginHomeWidgetRenderProps<HealthData>) => {
+    root.render(<HealthRows {...next} />);
+  };
+  update(props);
+  return { update, dispose: () => queueMicrotask(() => root.unmount()) };
+}
+```
+
+### Open a plugin main view
+
+Use `openMain({ view: "site", params: { siteId } })` to enter the plugin's declared `main` slot.
+Render the action when the card's `canOpenMain` is true. The call resolves to `false` when the
+main view is unavailable. The main slot receives `navigation` with `view`, `params`, and a `seq`
+that increments on each successful request, including repeated requests with the same target
+while the view is kept alive. A new plugin activation starts again at sequence `1`.
+
 ## `openThread`
 
 Every Web and Desktop plugin slot (`sidebar`, `main`, `config`) receives `openThread(threadId: string): Promise<boolean>` on `PluginSlotProps`.

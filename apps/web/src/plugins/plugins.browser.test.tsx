@@ -7,7 +7,12 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId, type PluginStatus } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  HOME_WIDGETS_CONTRACT_VERSION,
+  ThreadId,
+  type PluginStatus,
+} from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -22,8 +27,13 @@ import { act, render } from "../../test/render";
 import { resetPluginKeepAliveForTests } from "./keepAlive";
 import { PluginMainPage } from "./PluginMainPage";
 import {
+  clearPluginWidgetError,
   getPluginHostSnapshot,
+  openPluginMainView,
+  pluginSlotProps,
   recordPluginRenderError,
+  recordPluginWidgetError,
+  reloadPlugins,
   resetPluginHostForTests,
   setPluginHostOverridesForTests,
 } from "./pluginHostStore";
@@ -115,12 +125,26 @@ function pluginTestScope(): Disposable {
   };
 }
 
+const homeWidget = {
+  id: "site-health",
+  title: "Site health",
+  load: () => ({
+    summary: "One site is unhealthy",
+    tone: "attention" as const,
+    metrics: [
+      { label: "Monitored", value: "4" },
+      { label: "Failing", value: "1" },
+    ],
+  }),
+  render: () => null,
+};
+
 describe("Refresh web plugin host", () => {
-  it("renders a sidebar entry, navigates to the plugin main page, and keeps state alive across navigation", async () => {
+  it("S5: delivers successive targets to the same kept-alive main slot", async () => {
     using _scope = pluginTestScope();
     let mountCount = 0;
 
-    function StatefulMainSlot({ pluginId }: { readonly pluginId: string }) {
+    function StatefulMainSlot({ pluginId, navigation, openMain }: PluginSlotProps) {
       const [count, setCount] = useState(0);
       const [note, setNote] = useState("");
       useEffect(() => {
@@ -128,6 +152,15 @@ describe("Refresh web plugin host", () => {
       }, []);
       return (
         <div data-testid={`main-slot-${pluginId}`}>
+          <output data-testid="plugin-navigation">
+            {navigation && `${navigation.seq} ${navigation.view} ${navigation.params?.ventureId}`}
+          </output>
+          <button
+            type="button"
+            onClick={() => void openMain({ view: "space", params: { ventureId: "v2" } })}
+          >
+            Open second venture
+          </button>
           <button type="button" data-testid="plugin-counter" onClick={() => setCount((c) => c + 1)}>
             Count: {count}
           </button>
@@ -150,6 +183,7 @@ describe("Refresh web plugin host", () => {
             title: "Valid Fixture Plugin",
             icon: "puzzle",
             clientUrl: "/api/plugins/fixture.valid/client/client.mjs",
+            activationId: "valid-activation",
             slots: ["sidebar", "main", "config"],
             status: "enabled",
           },
@@ -191,11 +225,90 @@ describe("Refresh web plugin host", () => {
     });
     await expect.element(screen.getByTestId("home-view")).toBeVisible();
 
-    await sidebarEntry.click();
+    await act(async () => {
+      expect(
+        await openPluginMainView("fixture.valid", { view: "space", params: { ventureId: "v1" } }),
+      ).toBe(true);
+    });
     await expect.element(screen.getByTestId("main-slot-fixture.valid")).toBeVisible();
+    await expect.element(screen.getByTestId("plugin-navigation")).toHaveTextContent("1 space v1");
+    await screen.getByRole("button", { name: "Open second venture" }).click();
+    await expect.element(screen.getByTestId("plugin-navigation")).toHaveTextContent("2 space v2");
     await expect.element(screen.getByTestId("plugin-counter")).toHaveTextContent("Count: 2");
     await expect.element(screen.getByTestId("plugin-note-input")).toHaveValue("keep-alive-state");
     expect(mountCount).toBe(1);
+  });
+
+  it("S1: registers declared v1 Home widgets and isolates invalid or undeclared contributions", async () => {
+    using _scope = pluginTestScope();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const v1 = { contractVersion: HOME_WIDGETS_CONTRACT_VERSION, widgets: [homeWidget] };
+    const scenarios = [
+      { id: "valid", declared: true, contribution: v1 },
+      { id: "undeclared", declared: false, contribution: v1 },
+      { id: "wrong-version", declared: true, contribution: { ...v1, contractVersion: 2 } },
+      {
+        id: "duplicate",
+        declared: true,
+        contribution: { ...v1, widgets: [homeWidget, homeWidget] },
+      },
+      {
+        id: "missing-render",
+        declared: true,
+        contribution: { ...v1, widgets: [{ ...homeWidget, render: undefined }] },
+      },
+    ];
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: scenarios.map(({ id, declared }) => ({
+          pluginId: id,
+          title: id,
+          clientUrl: `/fixtures/${id}`,
+          slots: declared ? ["homeWidgets"] : [],
+          status: "enabled",
+        })),
+      }),
+      importModule: async (url) => ({
+        slots: { homeWidgets: scenarios.find(({ id }) => url === `/fixtures/${id}`)?.contribution },
+      }),
+    });
+
+    const router = createPluginTestRouter();
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    await expect.element(screen.getByTestId("home-view")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(getPluginHostSnapshot().plugins.map(({ loadState }) => loadState)).toEqual([
+        "loaded",
+        "loaded",
+        "rejected",
+        "rejected",
+        "rejected",
+      ]),
+    );
+    const { plugins, errors } = getPluginHostSnapshot();
+    expect(plugins[0]?.module?.slots?.homeWidgets).toEqual(v1);
+    expect(plugins[1]?.module?.slots?.homeWidgets).toBeUndefined();
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          pluginId: "wrong-version",
+          message: expect.stringContaining("contractVersion 1"),
+        }),
+        expect.objectContaining({
+          pluginId: "duplicate",
+          message: expect.stringContaining('Duplicate "homeWidgets" widget id'),
+        }),
+        expect.objectContaining({
+          pluginId: "missing-render",
+          message: expect.stringContaining("load and render functions"),
+        }),
+      ]),
+    );
+    const widgetOnly = plugins[0]!;
+    expect(await pluginSlotProps(widgetOnly).openMain()).toBe(false);
+    expect(router.state.location.pathname).toBe("/");
+    expect(getPluginHostSnapshot().plugins[0]?.navigation).toBeUndefined();
   });
 
   it("displays plugin configuration and keeps startup and load diagnostics collapsed in Settings", async () => {
@@ -656,31 +769,123 @@ describe("Refresh web plugin host", () => {
     await expect.element(second.getByText("Plugin issues")).not.toBeInTheDocument();
   });
 
-  it("reads back host enablement when toggling the native plugin switch off and on", async () => {
+  it("R3: diagnoses widget faults while keeping plugin configuration and navigation available", async () => {
     using _scope = pluginTestScope();
+    const pluginId = "fixture.widget-error";
     let status: PluginStatus = "enabled";
+    let activationId = "before-toggle";
+    const writeConfig = vi.fn(async () => {});
+    const reportRenderFailure = vi.fn(async () => {});
+    const main = () => <div>Widget plugin main content</div>;
+    const catalog = () => ({
+      hostVersion: "0.1.0",
+      plugins: [
+        {
+          pluginId,
+          title: "Widget fixture",
+          slots: ["sidebar", "main", "homeWidgets"],
+          status,
+          activationId,
+          clientUrl: "/fixture/client.mjs",
+          configSchema: { notify: { type: "boolean" as const, label: "Deliver alerts" } },
+        },
+      ],
+    });
     setPluginHostOverridesForTests({
-      fetchPlugins: async () => ({
-        hostVersion: "0.1.0",
-        plugins: [{ pluginId: "fixture.toggle", title: "Toggle fixture", slots: [], status }],
+      fetchPlugins: async () => catalog(),
+      importModule: async () => ({
+        slots: {
+          main,
+          homeWidgets: { contractVersion: HOME_WIDGETS_CONTRACT_VERSION, widgets: [homeWidget] },
+        },
       }),
+      readConfig: async () => ({ notify: false }),
+      writeConfig,
+      reportRenderFailure,
       performAction: async (id, action) => {
-        expect(id).toBe("fixture.toggle");
+        expect(id).toBe(pluginId);
         status = action === "enable" ? "enabled" : "disabled";
+        if (status === "enabled") activationId = "after-toggle";
       },
     });
-    const router = createPluginTestRouter("/settings/plugins");
+    const router = createPluginTestRouter("/settings/plugins", {
+      withToast: true,
+      withSettingsNav: true,
+    });
     await using screen = await render(<RouterProvider router={router} />, { router: false });
-    const toggle = screen.getByRole("switch", { name: "Enable plugin Toggle fixture" });
+    const toggle = screen.getByRole("switch", { name: "Enable plugin Widget fixture" });
+    const issues = screen.getByText("Plugin issues");
+    const getPlugin = () => getPluginHostSnapshot().plugins[0]!;
+    const failure = {
+      widgetId: homeWidget.id,
+      widgetTitle: homeWidget.title,
+      stage: "refresh" as const,
+      message: "Site check timed out",
+    };
+    const diagnostic = screen.getByRole("listitem").filter({ hasText: failure.message });
+
     await expect.element(toggle).toBeChecked();
+    await vi.waitFor(() => expect(getPlugin().loadState).toBe("loaded"));
+    const firstActivation = getPlugin();
+    await act(async () => {
+      recordPluginWidgetError(firstActivation, { ...failure, message: "Initial check failed" });
+      recordPluginWidgetError(firstActivation, failure);
+    });
+    await expect.element(issues).toBeInTheDocument();
+    await expect.element(diagnostic.getByText(homeWidget.title)).toBeVisible();
+    await expect.element(diagnostic.getByText("Refresh failed.")).toBeVisible();
+    expect(getPlugin().widgetErrors).toEqual([{ ...failure, timestamp: expect.any(Number) }]);
+    expect(document.querySelectorAll('[data-slot="toast-title"]')).toHaveLength(1);
+    expect(reportRenderFailure).not.toHaveBeenCalled();
+
+    await screen.getByRole("button", { name: "Configure", exact: true }).click();
+    await screen.getByRole("switch", { name: "Deliver alerts" }).click();
+    await expect.element(screen.getByText("Configuration saved.")).toBeVisible();
+    expect(writeConfig).toHaveBeenCalledWith(pluginId, { notify: true });
+
+    await act(async () => {
+      clearPluginWidgetError(pluginId, homeWidget.id);
+    });
+    await expect.element(diagnostic).not.toBeInTheDocument();
+    await expect.element(issues).not.toBeInTheDocument();
+    await act(async () => {
+      recordPluginWidgetError(firstActivation, failure);
+      await reloadPlugins(catalog());
+    });
+    await expect.element(diagnostic).toBeVisible();
+    expect(document.querySelectorAll('[data-slot="toast-title"]')).toHaveLength(1);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Open plugin Widget fixture" }))
+      .toBeVisible();
+    await act(async () => {
+      expect(await openPluginMainView(pluginId, { view: "status" })).toBe(true);
+    });
+    await expect.element(screen.getByText("Widget plugin main content")).toBeVisible();
+    expect(getPlugin().navigation).toEqual({ seq: 1, view: "status" });
+    await screen.getByRole("button", { name: "Plugin settings" }).click();
+
     await toggle.click();
     await expect.element(screen.getByText("Disabled", { exact: true })).toBeVisible();
     await expect.element(toggle).not.toBeChecked();
-    expect(status).toBe("disabled");
+    expect(getPlugin().widgetErrors).toBeUndefined();
+    expect(getPlugin().navigation).toBeUndefined();
+    expect(await openPluginMainView(pluginId)).toBe(false);
     await toggle.click();
-    await expect.element(screen.getByText("Enabled", { exact: true })).toBeVisible();
     await expect.element(toggle).toBeChecked();
-    expect(status).toBe("enabled");
+    await vi.waitFor(() => expect(getPlugin().module?.slots?.homeWidgets?.widgets).toHaveLength(1));
+    expect(getPlugin().activationId).toBe("after-toggle");
+    expect(getPlugin().widgetErrors).toBeUndefined();
+    expect(getPlugin().navigation).toBeUndefined();
+    await act(async () => {
+      recordPluginWidgetError(firstActivation, failure);
+    });
+    expect(getPlugin().widgetErrors).toBeUndefined();
+    await act(async () => {
+      recordPluginWidgetError(getPlugin(), failure);
+    });
+    expect(document.querySelectorAll('[data-slot="toast-title"]')).toHaveLength(2);
+    expect(reportRenderFailure).not.toHaveBeenCalled();
   });
 
   it("S10: opens known and side-chat threads from a plugin main slot and toasts on deleted or missing threads", async () => {

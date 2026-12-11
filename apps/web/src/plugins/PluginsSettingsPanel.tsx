@@ -425,6 +425,20 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
           </div>
         ) : null}
 
+        {plugin.widgetErrors && plugin.widgetErrors.length > 0 ? (
+          <ul className="mt-2 space-y-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning-foreground">
+            {plugin.widgetErrors.map((error) => (
+              <li key={error.widgetId}>
+                <p className="font-medium">{error.widgetTitle}</p>
+                <p className="mt-0.5">
+                  {error.stage === "refresh" ? gt`Refresh failed.` : <T>Render error</T>}
+                </p>
+                <p className="mt-0.5 wrap-anywhere whitespace-pre-wrap">{error.message}</p>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
         {actionError !== null ? (
           <div role="alert" className="mt-2 text-xs text-destructive-foreground">
             <T>Plugin action failed.</T>

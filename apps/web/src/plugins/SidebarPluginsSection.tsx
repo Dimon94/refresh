@@ -11,6 +11,7 @@ import {
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginKeepAliveHost } from "./keepAlive";
 import {
+  isPluginUnhealthy,
   pluginSlotProps,
   useLoadPluginHost,
   recordPluginRenderError,
@@ -28,11 +29,7 @@ export function SidebarPluginsSection({ showHeading = true }: { showHeading?: bo
 
   const sidebarPlugins = plugins.filter(
     (plugin) =>
-      plugin.status === "enabled" &&
-      plugin.loadState !== "rejected" &&
-      plugin.loadState !== "error" &&
-      plugin.renderError === undefined &&
-      plugin.slots.includes("sidebar"),
+      plugin.status === "enabled" && !isPluginUnhealthy(plugin) && plugin.slots.includes("sidebar"),
   );
 
   return (
