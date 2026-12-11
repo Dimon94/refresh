@@ -5,6 +5,7 @@ import {
   PluginFailureStage,
   type PluginConfigValues,
   type PluginHostAction,
+  type PluginMainNavigationTarget,
   type PluginRenderFailure,
   type EnvironmentId,
   pluginApiRoutePath,
@@ -45,6 +46,7 @@ import {
   type PluginHostSnapshot,
   type PluginSlotComponent,
   type PluginSlotProps,
+  type PluginWidgetErrorRecord,
 } from "./types";
 
 interface RawPluginDescriptor {
@@ -194,15 +196,16 @@ function validateClientModule(
   if (unknownSlots.length > 0) {
     return { ok: false, reason: unknownSlotMessage(unknownSlots) };
   }
-  const validatedSlots: Partial<Record<PluginSlotKind, PluginSlotComponent>> = {};
+  const validatedSlots: Partial<
+    Record<Exclude<PluginSlotKind, "homeWidgets">, PluginSlotComponent>
+  > = {};
   for (const [key, value] of slotEntries) {
-    if (value === undefined) continue;
+    // DD-816 adds validation and loading for homeWidgets contributions.
+    if (!isAllowedPluginSlot(key) || key === "homeWidgets" || value === undefined) continue;
     if (typeof value !== "function") {
       return { ok: false, reason: `Plugin slot "${key}" export must be a function component.` };
     }
-    if (isAllowedPluginSlot(key)) {
-      validatedSlots[key] = value as PluginSlotComponent;
-    }
+    validatedSlots[key] = value as PluginSlotComponent;
   }
   return { ok: true, module: { slots: validatedSlots } };
 }
@@ -234,6 +237,23 @@ function openHostPluginThread(threadId: string): Promise<boolean> {
   });
 }
 
+/** @public */
+export async function openPluginMainView(
+  _pluginId: string,
+  _target?: PluginMainNavigationTarget,
+): Promise<boolean> {
+  return false;
+}
+
+/** @public */
+export function recordPluginWidgetError(
+  _plugin: LoadedPluginEntry,
+  _error: Omit<PluginWidgetErrorRecord, "timestamp">,
+): void {}
+
+/** @public */
+export function clearPluginWidgetError(_pluginId: string, _widgetId: string): void {}
+
 export function pluginSlotProps(plugin: LoadedPluginEntry): PluginSlotProps {
   return {
     pluginId: plugin.pluginId,
@@ -241,6 +261,7 @@ export function pluginSlotProps(plugin: LoadedPluginEntry): PluginSlotProps {
     apiBaseUrl: pluginApiRoutePath(plugin.pluginId),
     fetch: pluginFetch(plugin.pluginId),
     openThread: openHostPluginThread,
+    openMain: (target) => openPluginMainView(plugin.pluginId, target),
   };
 }
 

@@ -1,8 +1,26 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import type { HomePulseTone } from "./bots.ts";
 
-export const PluginSlotKind = Schema.Literals(["sidebar", "main", "config"]);
+export const PluginSlotKind = Schema.Literals(["sidebar", "main", "config", "homeWidgets"]);
 export type PluginSlotKind = typeof PluginSlotKind.Type;
+
+export const HOME_WIDGETS_CONTRACT_VERSION = 1 as const;
+
+export interface PluginMainNavigationTarget {
+  readonly view?: string;
+  readonly params?: Readonly<Record<string, string>>;
+}
+
+export interface PluginMainNavigationEvent extends PluginMainNavigationTarget {
+  readonly seq: number;
+}
+
+export interface PluginHomeWidgetMetric {
+  readonly label: string;
+  readonly value: string;
+  readonly tone?: HomePulseTone;
+}
 
 export const PluginBooleanConfigField = Schema.Struct({
   type: Schema.Literal("boolean"),

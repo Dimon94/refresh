@@ -2,6 +2,7 @@ import type {
   HomePulseTone,
   HomePulseCardDescriptor,
   HomePulseCardActions,
+  PluginHomeWidgetMetric,
 } from "@t3tools/contracts";
 import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -9,9 +10,21 @@ import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../components
 
 const priority: Record<HomePulseTone, number> = { critical: 0, attention: 1, neutral: 2 };
 
+export interface HomePulseCardItem extends HomePulseCardDescriptor {
+  readonly sourceLabel?: string;
+  readonly metrics?: ReadonlyArray<PluginHomeWidgetMetric>;
+  readonly headerAction?: ReactNode;
+  readonly open?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
+  readonly render: (actions: HomePulseCardActions) => ReactNode;
+}
+
 export function sortHomePulseCards<T extends HomePulseCardDescriptor>(cards: readonly T[]): T[] {
   return cards.toSorted(
-    (a, b) => priority[a.tone] - priority[b.tone] || (a.order ?? 0) - (b.order ?? 0),
+    (a, b) =>
+      priority[a.tone] - priority[b.tone] ||
+      (a.order ?? 0) - (b.order ?? 0) ||
+      a.id.localeCompare(b.id),
   );
 }
 

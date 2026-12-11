@@ -9,6 +9,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import type { PluginMainNavigationTarget } from "./plugins.ts";
 
 export const isBotProviderDriver = (driver: string) =>
   driver === "claudeAgent" || driver === "codex";
@@ -358,7 +359,10 @@ export interface HomePulseCardDescriptor {
 
 export interface HomePulseCardActions {
   readonly openThread: (threadId: ThreadId) => Promise<boolean>;
-  readonly openPluginMain?: (pluginId: string) => Promise<void>;
+  readonly openPluginMain?: (
+    pluginId: string,
+    target?: PluginMainNavigationTarget,
+  ) => Promise<boolean>;
 }
 
 export const BotThreadLink = Schema.Struct({
