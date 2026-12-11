@@ -61,6 +61,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botRunsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botRunsSubscribeRunning]: AuthOrchestrationReadScope,
   [WS_METHODS.botTemplatesList]: AuthOrchestrationReadScope,
   [WS_METHODS.botTemplatesGet]: AuthOrchestrationReadScope,
   [WS_METHODS.botRunsTrigger]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botRunsTrigger],

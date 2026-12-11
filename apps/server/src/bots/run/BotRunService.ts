@@ -523,6 +523,8 @@ export const make = Effect.gen(function* () {
     return yield* withThreadState(rows.map(toRun));
   });
 
+  const listRunning = () => Effect.succeed<readonly BotRun[]>([]);
+
   const subscribe = (botId?: BotId) =>
     Stream.fromPubSub(changes).pipe(
       Stream.filter((run) => botId === undefined || run.botId === botId),
@@ -592,5 +594,5 @@ export const make = Effect.gen(function* () {
     return yield* get(id);
   }, Effect.scoped);
 
-  return { trigger, start, finish, get, listForBot, subscribe, awaitOutcome };
+  return { trigger, start, finish, get, listForBot, listRunning, subscribe, awaitOutcome };
 });

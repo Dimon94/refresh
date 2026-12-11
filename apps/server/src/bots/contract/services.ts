@@ -142,6 +142,7 @@ export class BotRunService extends Context.Service<
     ) => Effect.Effect<void, BotRunNotFoundError | BotRunEndedError>;
     readonly get: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
     readonly listForBot: (botId: BotId, page: BotRunPage) => Effect.Effect<readonly BotRun[]>;
+    readonly listRunning: () => Effect.Effect<readonly BotRun[]>;
     readonly subscribe: (botId?: BotId) => Stream.Stream<BotRun>;
     // DD-786
     readonly awaitOutcome: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
