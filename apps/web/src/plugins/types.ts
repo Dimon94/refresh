@@ -9,7 +9,7 @@ import type {
   PluginSlotKind,
   PluginStatus,
 } from "@t3tools/contracts";
-import type { ComponentType } from "react";
+import type { Component, ComponentType, FunctionComponent } from "react";
 
 export const ALLOWED_PLUGIN_SLOTS = [
   "sidebar",
@@ -82,7 +82,14 @@ export interface PluginHomeWidgetRenderProps<TData = unknown> extends PluginSlot
   readonly reportError: (error: unknown) => void;
 }
 
-export interface PluginHomeWidgetDefinition<TData = unknown> {
+// A contribution erases each card's data type. The host renders each card with its own load result.
+type RegisteredHomeWidgetRender =
+  | {
+      render(props: PluginHomeWidgetRenderProps): ReturnType<FunctionComponent>;
+    }["render"]
+  | typeof Component<PluginHomeWidgetRenderProps, unknown>;
+
+interface HomeWidgetDefinitionFields<TData> {
   readonly id: string;
   readonly title: string;
   readonly order?: number;
@@ -95,8 +102,13 @@ export interface PluginHomeWidgetDefinition<TData = unknown> {
     ctx: Omit<PluginHomeWidgetLoadContext, "signal">,
     onInvalidate: () => void,
   ) => () => void;
-  readonly render: ComponentType<PluginHomeWidgetRenderProps<TData>>;
 }
+
+export type PluginHomeWidgetDefinition<TData = unknown> = unknown extends TData
+  ? HomeWidgetDefinitionFields<unknown> & { readonly render: RegisteredHomeWidgetRender }
+  : HomeWidgetDefinitionFields<TData> & {
+      readonly render: ComponentType<PluginHomeWidgetRenderProps<TData>>;
+    };
 
 export interface PluginHomeWidgetsContribution {
   readonly contractVersion: typeof HOME_WIDGETS_CONTRACT_VERSION;
