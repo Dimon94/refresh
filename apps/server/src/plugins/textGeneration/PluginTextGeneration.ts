@@ -37,11 +37,11 @@ const make = Effect.gen(function* () {
         projectId === undefined ? null : ProjectId.make(projectId),
       ).settings.textGenerationModelSelection;
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "refresh-plugin-text-" });
-    // The native transcription operation passes its prompt to the generator verbatim.
     const { transcription: text } = yield* textGeneration.generateTranscriptionPostProcessing({
       cwd,
       prompt,
       modelSelection,
+      verbatimPrompt: true,
     });
     if (text.trim().length === 0) {
       return yield* new TextGenerationError({

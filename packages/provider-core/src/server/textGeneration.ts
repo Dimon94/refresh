@@ -115,6 +115,7 @@ export interface TranscriptionPostProcessingInput {
   cwd: string;
   prompt: string;
   modelSelection: ModelSelection;
+  verbatimPrompt?: boolean;
 }
 
 export interface TranscriptionPostProcessingResult {

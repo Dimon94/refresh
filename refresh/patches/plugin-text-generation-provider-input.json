@@ -1,0 +1,7 @@
+{
+  "id": "plugin-text-generation-provider-input",
+  "upstreamPath": "packages/provider-core/src/server/textGeneration.ts",
+  "summary": "Allow callers of the shared transcription generation contract to preserve their prompt.",
+  "reason": "Refresh plugins reuse native text generation and guarantee verbatim prompt delivery.",
+  "exitCondition": "Remove when plugins use a native verbatim text generation operation."
+}

@@ -224,9 +224,10 @@ export function fromRunner(
       return yield* run({
         operation: "generateTranscriptionPostProcessing",
         cwd: input.cwd,
-        prompt: options?.enforcesOutputSchema
-          ? input.prompt
-          : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
+        prompt:
+          input.verbatimPrompt || options?.enforcesOutputSchema
+            ? input.prompt
+            : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: TranscriptionPostProcessingOutput,
         modelSelection: input.modelSelection,
       });
