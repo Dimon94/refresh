@@ -1,6 +1,6 @@
 {
   "upstreamRepo": "pingdotgg/t3code",
-  "upstreamCommit": "a4eb11a6a2d85af7295838f3bbadacd1de7293c7",
-  "syncedAt": "2026-12-15T02:11:28Z",
+  "upstreamCommit": "cda13fe77a6fbc1c4833ccaeecd66c98cda29fdb",
+  "syncedAt": "2026-12-15T02:18:13Z",
   "patchesDir": "refresh/patches"
 }
