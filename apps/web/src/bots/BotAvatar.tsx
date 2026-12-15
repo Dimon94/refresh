@@ -38,9 +38,13 @@ const eyes: Record<AvatarEyes, string> = {
   sleepy: "M8 13l2 1m4 0 2-1",
 };
 
-export function BotAvatar({ avatar }: { avatar: Avatar }) {
+export function BotAvatar({ avatar, small = false }: { avatar: Avatar; small?: boolean }) {
   return (
-    <svg aria-hidden="true" className="size-6 shrink-0" viewBox="0 0 24 24">
+    <svg
+      aria-hidden="true"
+      className={small ? "size-4 shrink-0" : "size-6 shrink-0"}
+      viewBox="0 0 24 24"
+    >
       <path d={silhouettes[avatar.shape]} fill={fills[avatar.color]} />
       <path
         d={eyes[avatar.eyes]}

@@ -1,3 +1,5 @@
+import { BotAvatar } from "../../bots/BotAvatar";
+import type { BotAvatar as BotAvatarValue } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -34,6 +36,8 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
+  isBotHomeProject,
+  parseBotConversationThreadId,
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -863,6 +867,7 @@ export function ThreadTopStatusLabel(props: {
 }
 
 type SidebarThreadRowProps = {
+  botAvatar?: BotAvatarValue | undefined;
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
@@ -1345,8 +1350,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  const botConversation =
+    props.section === "settled" ? parseBotConversationThreadId(thread.id) : null;
+  const rowTitle = botConversation ? `#${botConversation.ordinal} · ${thread.title}` : thread.title;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: rowTitle,
     statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
@@ -1412,11 +1420,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       : "text-secondary-label/70",
               ),
       )}
-      dir={textDirection(thread.title)}
+      dir={textDirection(rowTitle)}
     >
-      {thread.title}
+      {rowTitle}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">{rowTitle}</ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -1544,7 +1552,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
-  const projectFavicon = props.project ? (
+  const projectFavicon = props.botAvatar ? (
+    <BotAvatar avatar={props.botAvatar} small />
+  ) : props.section === "settled" && isBotHomeProject(thread.projectId) ? (
+    <BotIcon aria-hidden className="size-4 shrink-0" />
+  ) : props.project ? (
     <ProjectFavicon
       project={props.project}
       fallbackProjects={projectIconFallbacks}
@@ -1951,13 +1963,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     DIMMED_PROJECT_ICON_CLASS_NAME,
                 )}
               >
-                {props.project ? (
-                  <ProjectFavicon
-                    project={props.project}
-                    fallbackProjects={projectIconFallbacks}
-                    className="size-4"
-                  />
-                ) : null}
+                {projectFavicon}
               </span>
             )}
             {outline ? projectFavicon : null}

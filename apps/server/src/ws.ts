@@ -1410,7 +1410,9 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
         ),
       [WS_METHODS.botTemplatesImport]: ({ dir }) => templates.importDir(dir),
       [WS_METHODS.botsOpenConversation]: ({ botId }) => conversations.open(botId),
-      [WS_METHODS.botsListThreads]: ({ botId }) => conversations.listForBot(botId),
+      [WS_METHODS.botsResetConversation]: ({ botId, expectedThreadId }) =>
+        conversations.resetConversation(botId, expectedThreadId),
+      [WS_METHODS.botsListThreads]: ({ botId }) => conversations.listThreads(botId),
       [WS_METHODS.botRunsTrigger]: ({ botId }) =>
         runs.trigger(botId, { kind: "manual", by: "user" }),
       [WS_METHODS.botRunsGet]: ({ runId }) => runs.get(runId),
@@ -3243,6 +3245,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         | DocumentText.DocumentText
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
+      const conversations = yield* Effect.serviceOption(BotConversations);
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -3286,18 +3289,20 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
+                    : command.type === "thread.unsettle" && Option.isSome(conversations)
+                      ? conversations.value.restoreOnUnsettle(command)
+                      : ThreadMessageIntake.dispatchCommand(
+                          ThreadManagementService.withCreationProvenance(command, {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          }),
+                          {
+                            managesProviders:
+                              currentSession.scopes.includes(AuthProvidersManageScope),
+                          },
+                        )
                   ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
@@ -3432,7 +3437,7 @@ const layerWsRpc = (
     layerOrchestrationDispatchWsRpc({
       currentSession,
       clientAnalyticsProps,
-    }),
+    }).pipe(Layer.provide(botServices ? Layer.succeedContext(botServices) : botWsLayer)),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
     Layer.effectContext(

@@ -1,0 +1,7 @@
+{
+  "id": "dd872-apps-web-src-state-oldersettledshelf-ts",
+  "upstreamPath": "apps/web/src/state/olderSettledShelf.ts",
+  "summary": "Allow the Settled shelf to count unloaded threads in the selected filter scope.",
+  "reason": "The Bot and Threads filters need accurate older counts while sharing native pagination.",
+  "exitCondition": "Remove when upstream Settled pagination exposes equivalent filter-scoped counts."
+}

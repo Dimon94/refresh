@@ -53,7 +53,6 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Button } from "../ui/button";
 import { BotAvatar } from "../../bots/BotAvatar";
 import { botsMessages } from "../../bots/messages";
 import { openBotDialog, useBotConversation } from "../../bots/state";
@@ -101,11 +100,7 @@ export const ChatHeader = memo(function ChatHeader({
 }: ChatHeaderProps) {
   const gt = useGT();
   const m = useMessages();
-  const conversation = useBotConversation(
-    activeThreadEnvironmentId,
-    activeThreadId,
-    activeProject?.id,
-  );
+  const conversation = useBotConversation(activeThreadEnvironmentId, activeThreadId);
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -504,11 +499,6 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         )}
       </WorkspaceBreadcrumb>
-      {bot && (
-        <Button variant="ghost" size="xs" onClick={() => openBotTab()}>
-          {m(botsMessages.manageBot)}
-        </Button>
-      )}
       {isServerThread && <BotThreadActions threadRef={activeThreadRef} bot={bot} />}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>

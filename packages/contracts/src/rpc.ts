@@ -1,6 +1,7 @@
 import {
   Bot,
   BotConversation,
+  BotConversationResetError,
   BotDeletedError,
   BotId,
   BotNotFoundError,
@@ -572,6 +573,7 @@ const BOT_WS_METHODS = {
   botRunsList: "botRuns.list",
   botSchedulesSetEnabled: "botSchedules.setEnabled",
   botsOpenConversation: "bots.openConversation",
+  botsResetConversation: "bots.resetConversation",
   botsListThreads: "bots.listThreads",
   botsHandTo: "bots.handTo",
   botThreadAttribution: "bots.threadAttribution",
@@ -2828,6 +2830,19 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ botId: BotId }),
     success: BotConversation,
     error: Schema.Union([BotNotFoundError, BotDeletedError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botsResetConversation, {
+    payload: Schema.Struct({
+      botId: BotId,
+      expectedThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    }),
+    success: BotConversation,
+    error: Schema.Union([
+      BotNotFoundError,
+      BotDeletedError,
+      BotConversationResetError,
+      EnvironmentAuthorizationError,
+    ]),
   }),
   Rpc.make(WS_METHODS.botsListThreads, {
     payload: Schema.Struct({ botId: BotId }),

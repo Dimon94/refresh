@@ -50,6 +50,10 @@ export const botsMessages = {
   // DD-783
   conversation: msg("Bot conversation"),
   openConversation: msg("Talk to a Bot…"),
+  currentConversation: msg("Current conversation"),
+  newConversation: msg("New conversation"),
+  resetConversationFailed: msg("Could not start a new Bot conversation."),
+  toggleConversations: msg("Toggle Bot conversations"),
   openConversationButton: msg("Open conversation"),
   home: msg("Home directory"),
   templateDefinition: msg("Template definition"),

@@ -3,6 +3,8 @@ import {
   AuthSettingsWriteScope,
   BotDeletedError,
   BotId,
+  CommandId,
+  botConversationThreadId,
   DecideInboxInput,
   InboxDecidedNotification,
   InboxItem,
@@ -72,6 +74,8 @@ const probe = { from: { kind: "template", templateId: "probe" } } as const;
 
 function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[]) {
   const projects = new Map<string, Project>();
+  const settled = new Set<ThreadId>();
+  const receipts = new Set<CommandId>();
   const projectsLayer = Layer.mock(ProjectService.ProjectService)({
     getByWorkspaceRoot: (workspaceRoot) =>
       Effect.sync(() => Option.fromNullishOr(projects.get(workspaceRoot))),
@@ -102,6 +106,17 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
             }),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
+          hasReceipt: (id) => Effect.sync(() => receipts.has(id)),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              if (receipts.has(command.commandId)) {
+                return { sequence: receipts.size, storedEvents: [], replayed: true } as const;
+              }
+              receipts.add(command.commandId);
+              if (command.type === "thread.settle") settled.add(command.threadId);
+              if (command.type === "thread.unsettle") settled.delete(command.threadId);
+              return { sequence: receipts.size, storedEvents: [] };
+            }),
           getThreadShell: (id) =>
             Effect.sync(() => {
               const input = launches.find((launch) => launch.threadId === id);
@@ -112,6 +127,7 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
                     projectId: input.projectId,
                     deletedAt: null,
                     worktreePath: null,
+                    settledOverride: settled.has(id) ? "settled" : null,
                   } as OrchestrationV2ThreadShell);
             }),
         }),
@@ -479,7 +495,7 @@ it.effect(
       ]);
       expect(launches[0]?.initialMessage).toBeUndefined();
       expect(yield* registry.list()).toMatchObject([{ conversationThreadId: id }]);
-      expect(yield* conversations.listForBot(bot.id)).toMatchObject([
+      expect(yield* conversations.listThreads(bot.id)).toMatchObject([
         { botId: bot.id, threadId: id, relation: "conversation" },
       ]);
 
@@ -506,9 +522,81 @@ it.effect(
         projectId,
         deletedAt: null,
       });
-      expect(yield* conversations.listForBot(bot.id)).toMatchObject([{ threadId: id }]);
+      expect(yield* conversations.listThreads(bot.id)).toMatchObject([{ threadId: id }]);
     }).pipe((effect) => withBotServices(effect, launches));
   },
+);
+
+it.effect("DD-872 rotates, lists legacy runs, and restores one current conversation", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const conversations = yield* Contract.BotConversations;
+      const nativeThreads = yield* ThreadManagement.ThreadManagementService;
+      const prompt = yield* ConversationPrompt.BotConversationPrompt;
+      const bot = yield* registry.create(probe, by);
+      const { threadId: first } = yield* conversations.open(bot.id);
+      expect(yield* conversations.open(bot.id)).toEqual({ threadId: first, created: false });
+
+      const resets = yield* Effect.all(
+        [
+          conversations.resetConversation(bot.id, first),
+          conversations.resetConversation(bot.id, first),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const second = botConversationThreadId(bot.id, 2);
+      expect(resets).toEqual([
+        { threadId: second, created: true },
+        { threadId: second, created: false },
+      ]);
+      expect(yield* nativeThreads.getThreadShell(first)).toMatchObject({
+        settledOverride: "settled",
+      });
+      expect(yield* nativeThreads.getThreadShell(second)).toMatchObject({ settledOverride: null });
+      expect(yield* prompt(second, 1)).toEqual(yield* prompt(first, 1));
+
+      yield* nativeThreads.dispatch({
+        commandId: CommandId.make("native-settle"),
+        type: "thread.settle",
+        threadId: second,
+      });
+      const { threadId: third } = yield* conversations.open(bot.id);
+      expect(third).toBe(botConversationThreadId(bot.id, 3));
+      const restore = {
+        commandId: CommandId.make("restore-first"),
+        type: "thread.unsettle",
+        reason: "user",
+        threadId: first,
+      } as const;
+      yield* conversations.restoreOnUnsettle(restore);
+      expect(yield* conversations.open(bot.id)).toEqual({ threadId: first, created: false });
+      expect(yield* nativeThreads.getThreadShell(third)).toMatchObject({
+        settledOverride: "settled",
+      });
+
+      const restoredReset = yield* conversations.resetConversation(bot.id, first);
+      expect(restoredReset.threadId).toBe(botConversationThreadId(bot.id, 4));
+      yield* conversations.restoreOnUnsettle(restore);
+      expect((yield* conversations.open(bot.id)).threadId).toBe(restoredReset.threadId);
+
+      const sql = yield* BotDatabase.BotDatabase;
+      yield* sql`
+      INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
+      VALUES (${runId}, ${bot.id}, '{"kind":"manual","by":"user"}', ${threadId}, ${now}, 'running')
+    `;
+      expect(yield* conversations.listThreads(bot.id)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ threadId: first, relation: "conversation" }),
+          expect.objectContaining({ threadId: second, relation: "conversation" }),
+          expect.objectContaining({ threadId: third, relation: "conversation" }),
+          expect.objectContaining({ threadId: restoredReset.threadId, relation: "conversation" }),
+          expect.objectContaining({ threadId, relation: "run" }),
+        ]),
+      );
+      expect(yield* conversations.listThreads(bot.id)).toHaveLength(5);
+    }),
+  ),
 );
 
 const runSource = { kind: "bot_run", botId, botRunId: runId } as const;
@@ -883,6 +971,9 @@ it("preserves structured and legacy rejections across the Inbox contracts", () =
 
 it("reserves authorization for Bot RPC writes before handlers ship", () => {
   expect(clientRpcRequiredScopes(WS_METHODS.botsOpenConversation, { botId })).toEqual([
+    AuthOrchestrationOperateScope,
+  ]);
+  expect(clientRpcRequiredScopes(WS_METHODS.botsResetConversation, { botId })).toEqual([
     AuthOrchestrationOperateScope,
   ]);
   expect(clientRpcRequiredScopes(WS_METHODS.botInboxDecide, { kind: "adopted" })).toEqual([
