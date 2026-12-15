@@ -37,11 +37,8 @@ jobs:
       - name: Upstream baseline
         run: vp run refresh:check-upstream-baseline
 
-      - name: Format and lint
-        run: vp check
-
-      - name: Typecheck
-        run: vp run typecheck
+      - name: Format, lint, and typecheck
+        run: vp run check
 
       - name: Install Playwright Chromium
         run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
