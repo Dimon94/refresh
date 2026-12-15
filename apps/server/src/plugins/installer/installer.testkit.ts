@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the CLI with an isolated process and home.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the CLI with an isolated process and home.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

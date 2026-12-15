@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the real CLI, filesystem, and plugin SQLite data.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the real CLI, filesystem, and plugin SQLite data.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -101,29 +101,28 @@ export function activate(ctx) {
         yield* Effect.promise(async () => {
           const before = await readInstalledRecords(stateDir);
           expect(before.map(({ id, status }) => ({ id, status }))).toEqual(fixtures);
-          const data = await Promise.all(
-            fixtures.map(async ({ id }) => {
-              const directory = pluginDataDir(stateDir, id);
-              const file = pluginSqlitePath(stateDir, id);
-              const snapshot = pluginLockfileSnapshotPath(stateDir, id);
-              {
-                using db = new NodeSqlite.DatabaseSync(file);
-                db.exec("CREATE TABLE entries (value TEXT NOT NULL)");
-                db.prepare("INSERT INTO entries VALUES (?)").run(id);
-              }
-              const note = NodePath.join(directory, "note");
-              await NodeFSP.writeFile(note, Buffer.from([0x00, 0xff, 0x7f]));
-              return {
-                id,
-                directory,
-                file,
-                snapshot,
-                sqliteBytes: await NodeFSP.readFile(file),
-                note,
-                noteBytes: await NodeFSP.readFile(note),
-              };
-            }),
-          );
+          const data = [];
+          for (const { id } of fixtures) {
+            const directory = pluginDataDir(stateDir, id);
+            const file = pluginSqlitePath(stateDir, id);
+            const snapshot = pluginLockfileSnapshotPath(stateDir, id);
+            {
+              using db = new NodeSqlite.DatabaseSync(file);
+              db.exec("CREATE TABLE entries (value TEXT NOT NULL)");
+              db.prepare("INSERT INTO entries VALUES (?)").run(id);
+            }
+            const note = NodePath.join(directory, "note");
+            await NodeFSP.writeFile(note, Buffer.from([0x00, 0xff, 0x7f]));
+            data.push({
+              id,
+              directory,
+              file,
+              snapshot,
+              sqliteBytes: await NodeFSP.readFile(file),
+              note,
+              noteBytes: await NodeFSP.readFile(note),
+            });
+          }
 
           for (const { id, directory } of data) {
             await expect(cli("remove", id)).resolves.toContain(directory);

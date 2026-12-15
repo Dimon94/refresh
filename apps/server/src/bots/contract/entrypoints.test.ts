@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Read both real databases without taking a writer connection.
+// oxlint-disable effecttsgo/node-builtin-import -- Read both real databases without taking a writer connection.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 

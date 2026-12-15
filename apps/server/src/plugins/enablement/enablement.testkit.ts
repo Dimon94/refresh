@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Drive real CLI and server processes in an isolated home.
+// oxlint-disable effecttsgo/node-builtin-import -- Drive real CLI and server processes in an isolated home.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";

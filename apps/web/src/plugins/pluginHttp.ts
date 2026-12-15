@@ -118,6 +118,7 @@ export function watchPluginCatalog(
       EnvironmentScopeRequiredError: () => Effect.succeed(false),
       EnvironmentResourceNotFoundError: () => Effect.succeed(false),
     }),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- The catalog subscription reconnects during outages until its owner aborts it.
     Effect.retry(Schedule.spaced("2 seconds")),
     Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (supported) => supported }),
   );

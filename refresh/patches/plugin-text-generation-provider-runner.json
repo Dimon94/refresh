@@ -1,0 +1,7 @@
+{
+  "id": "plugin-text-generation-provider-runner",
+  "upstreamPath": "packages/provider-core/src/server/textGenerationOperations.ts",
+  "summary": "Preserve verbatim prompts while retaining the transcription output schema.",
+  "reason": "Plugin prompts must reach providers without the native dictation reply instruction.",
+  "exitCondition": "Remove when plugins use a native verbatim text generation operation."
+}
