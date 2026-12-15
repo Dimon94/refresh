@@ -5,13 +5,7 @@ import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { HomePulseContainer } from "../bots/HomePulseCardShell";
-import { usePluginPulseCards } from "./PulseWidgetHost";
-import {
-  clearPluginWidgetError,
-  pluginSlotProps,
-  recordPluginWidgetError,
-  usePluginHostSnapshot,
-} from "./pluginHostStore";
+import { usePulseCards } from "./PulseWidgetHost";
 import type {
   LoadedPluginEntry,
   PluginHomeWidgetDefinition,
@@ -19,33 +13,15 @@ import type {
   PluginHomeWidgetSnapshot,
 } from "./types";
 
-vi.mock("./pluginHostStore", () => ({
-  usePluginHostSnapshot: vi.fn(),
-  pluginSlotProps: vi.fn(),
-  recordPluginWidgetError: vi.fn(),
-  clearPluginWidgetError: vi.fn(),
-}));
-
 const Catalog = createContext<readonly LoadedPluginEntry[]>([]);
+const recordPluginWidgetError = vi.fn<typeof import("./pluginHostStore").recordPluginWidgetError>();
+const clearPluginWidgetError = vi.fn<typeof import("./pluginHostStore").clearPluginWidgetError>();
+const errors = { recordPluginWidgetError, clearPluginWidgetError };
+function usePluginPulseCards() {
+  return usePulseCards(use(Catalog), errors);
+}
 function setup() {
   vi.clearAllMocks();
-  vi.mocked(usePluginHostSnapshot).mockImplementation(function useCatalog() {
-    return {
-      plugins: use(Catalog),
-      status: "ready",
-      errors: [],
-      fetchError: null,
-      hostVersion: "1",
-    };
-  });
-  vi.mocked(pluginSlotProps).mockImplementation(({ pluginId, title }) => ({
-    pluginId,
-    title,
-    fetch: vi.fn(),
-    openMain: vi.fn(),
-    openThread: vi.fn(),
-    apiBaseUrl: "/api/plugins/" + pluginId,
-  }));
 }
 
 function widget(
@@ -344,7 +320,7 @@ it("S4 contains host and independent-root crashes, timeout and a folded card fai
     <PluginErrorBoundary pluginId="P" slot="main" fallback={null} onError={reportError}>
       <SeparateRootButton />
     </PluginErrorBoundary>,
-    { container },
+    { container, locale: "zh" },
   );
   await separate.getByRole("button", { name: "Crash separate root" }).click();
   await expect.element(retry("Render")).toBeVisible();

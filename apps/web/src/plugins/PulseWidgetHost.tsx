@@ -73,6 +73,8 @@ const decodeWidgetSnapshot = Schema.decodeUnknownSync(
   }),
 );
 
+const widgetErrors = { recordPluginWidgetError, clearPluginWidgetError };
+
 class WidgetCell {
   private state: WidgetCellState;
   private controller: AbortController | undefined;
@@ -88,6 +90,7 @@ class WidgetCell {
     readonly id: string,
     loading: string,
     private readonly publish: () => void,
+    private readonly errors: typeof widgetErrors,
   ) {
     this.state = initialWidgetCell(
       { id, title: widget.title, ...(widget.order === undefined ? {} : { order: widget.order }) },
@@ -134,7 +137,7 @@ class WidgetCell {
         : { type: "refresh_err", generation: this.state.generation, message },
     );
     controller?.abort();
-    recordPluginWidgetError(this.plugin, {
+    this.errors.recordPluginWidgetError(this.plugin, {
       widgetId: this.widget.id,
       widgetTitle: this.widget.title,
       stage,
@@ -195,7 +198,7 @@ class WidgetCell {
             }),
         data,
       });
-      clearPluginWidgetError(this.plugin.pluginId, this.widget.id);
+      this.errors.clearPluginWidgetError(this.plugin.pluginId, this.widget.id);
     } catch (error) {
       if (this.controller === controller) this.fail("refresh", error);
     } finally {
@@ -327,6 +330,7 @@ class WidgetCell {
 }
 
 class PulseWidgetHost {
+  constructor(private readonly errors: typeof widgetErrors) {}
   private cells = new Map<string, WidgetCell>();
   private readonly listeners = new Set<() => void>();
   private readonly refreshAll = async () => {
@@ -380,7 +384,7 @@ class PulseWidgetHost {
           previous.updatePlugin(plugin);
           next.set(id, previous);
         } else {
-          const cell = new WidgetCell(plugin, widget, id, loading, this.publish);
+          const cell = new WidgetCell(plugin, widget, id, loading, this.publish, this.errors);
           next.set(id, cell);
           added.push(cell);
         }
@@ -405,10 +409,16 @@ class PulseWidgetHost {
 }
 
 export function usePluginPulseCards(): PluginPulseCardsResult {
-  const { plugins } = usePluginHostSnapshot();
+  return usePulseCards(usePluginHostSnapshot().plugins, widgetErrors);
+}
+
+export function usePulseCards(
+  plugins: readonly LoadedPluginEntry[],
+  errors: typeof widgetErrors,
+): PluginPulseCardsResult {
   const gt = useGT();
   const loading = gt`Loading…`;
-  const [host] = useState(() => new PulseWidgetHost());
+  const [host] = useState(() => new PulseWidgetHost(errors));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the catalog determines which plugin subscriptions and requests are active
   useLayoutEffect(() => host.sync(plugins, loading), [host, plugins, loading]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop plugin requests and externally driven timers when the desk unmounts

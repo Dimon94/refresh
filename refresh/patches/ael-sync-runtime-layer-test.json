@@ -1,0 +1,7 @@
+{
+  "id": "ael-sync-runtime-layer-test",
+  "upstreamPath": "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+  "summary": "补齐编排测试使用的 Bot 主项目接口。",
+  "reason": "上游测试替身需要满足 Refresh 的 ManagedProjectFolders 契约，并在意外创建 Bot 项目时失败。",
+  "exitCondition": "上游提供同等的 Bot 主项目接口或移除该测试替身时移除。"
+}

@@ -2,19 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
-
-const { handleMock } = vi.hoisted(() => ({ handleMock: vi.fn() }));
-
-vi.mock("electron", () => ({
-  net: { fetch: vi.fn() },
-  protocol: { handle: handleMock, unhandle: vi.fn() },
-}));
-
-import * as ElectronProtocol from "./ElectronProtocol.ts";
-
-const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.layer));
+import { makeDesktopProtocolHandler } from "./ElectronProtocol.ts";
 
 describe("desktop plugin modules", () => {
   it.effect("serves a posted plugin module from the app origin under the strict CSP", () =>
@@ -22,18 +10,14 @@ describe("desktop plugin modules", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const directory = yield* fileSystem.makeTempDirectoryScoped();
       yield* fileSystem.writeFileString(`${directory}/index.html`, "<html>app</html>");
-      let handler: ((request: Request) => Promise<Response>) | undefined;
-      handleMock.mockImplementation((_scheme, nextHandler) => {
-        handler = nextHandler;
-      });
-      const protocol = yield* ElectronProtocol.ElectronProtocol;
-      yield* protocol.registerDesktopProtocol({
+      const handler = yield* makeDesktopProtocolHandler({
         scheme: "refresh",
+        custom: () => undefined,
         assetDirectory: directory,
         clerkFrontendApiHostname: undefined,
       });
       const request = (pathname: string, init?: RequestInit) =>
-        Effect.promise(() => handler!(new Request(`refresh://app${pathname}`, init)));
+        Effect.promise(() => handler(new Request(`refresh://app${pathname}`, init)));
 
       const source = "export const slots = {};";
       const posted = yield* request("/__refresh/plugin-modules", { method: "POST", body: source });
@@ -53,6 +37,6 @@ describe("desktop plugin modules", () => {
 
       assert.equal((yield* request(`/__refresh/plugin-modules/${"0".repeat(64)}.js`)).status, 404);
       assert.equal((yield* request(modulePath, { method: "POST" })).status, 404);
-    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

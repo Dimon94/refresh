@@ -19,12 +19,11 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { HttpClientRequest } from "effect/http";
 import { useRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
 import {
   openPluginThread,
   type OpenPluginThreadContext,
@@ -380,20 +379,27 @@ export function recordPluginWidgetError(
     toastedWidgetIds.set(pluginId, notified);
   }
   notified.add(error.widgetId);
-  const toastId = toastManager.add({
-    type: "error",
-    title: error.widgetTitle,
-    description: error.message,
-    actionProps: {
-      children: m(msg`View in settings`),
-      onClick: () => {
-        toastManager.close(toastId);
-        openPluginSettings?.();
+  void getMessages().then((m) => {
+    if (
+      !toastedWidgetIds.get(pluginId)?.has(error.widgetId) ||
+      toastedWidgetIds.get(pluginId) !== notified
+    )
+      return;
+    const toastId = toastManager.add({
+      type: "error",
+      title: error.widgetTitle,
+      description: error.message,
+      actionProps: {
+        children: m(msg`View in settings`),
+        onClick: () => {
+          toastManager.close(toastId);
+          openPluginSettings?.();
+        },
       },
-    },
-    data: { hideCopyButton: true },
+      data: { hideCopyButton: true },
+    });
+    activePluginToastIds.add(toastId);
   });
-  activePluginToastIds.add(toastId);
 }
 
 /** @public */
@@ -819,24 +825,27 @@ function persistPluginRenderFailure(plugin: LoadedPluginEntry, message: string):
 function showPluginErrorToast(pluginId: string, title: string, safeMode: boolean): void {
   if (toastedPluginIds.has(pluginId)) return;
   toastedPluginIds.add(pluginId);
-  const toastId = toastManager.add({
-    type: "error",
-    title: m(msg`Plugin "${{ title }}" ran into an error`),
-    description: safeMode
-      ? m(msg`Refresh disabled this plugin during startup.`)
-      : m(
-          msg`It was hidden from the sidebar so Refresh stays usable. Open Plugin settings for details.`,
-        ),
-    actionProps: {
-      children: m(msg`View in settings`),
-      onClick: () => {
-        toastManager.close(toastId);
-        openPluginSettings?.();
+  void getMessages().then((m) => {
+    if (!toastedPluginIds.has(pluginId)) return;
+    const toastId = toastManager.add({
+      type: "error",
+      title: m(msg`Plugin "${{ title }}" ran into an error`),
+      description: safeMode
+        ? m(msg`Refresh disabled this plugin during startup.`)
+        : m(
+            msg`It was hidden from the sidebar so Refresh stays usable. Open Plugin settings for details.`,
+          ),
+      actionProps: {
+        children: m(msg`View in settings`),
+        onClick: () => {
+          toastManager.close(toastId);
+          openPluginSettings?.();
+        },
       },
-    },
-    data: { hideCopyButton: true },
+      data: { hideCopyButton: true },
+    });
+    activePluginToastIds.add(toastId);
   });
-  activePluginToastIds.add(toastId);
 }
 
 export function useLoadPluginHost(watchUpdates = false): void {

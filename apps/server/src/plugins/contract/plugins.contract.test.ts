@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -63,6 +64,7 @@ const decodePatchEntry = Schema.decodeUnknownEffect(PatchRegistryEntry);
 
 const cliTestLayer = Layer.mergeAll(
   NodeServices.layer,
+  FetchHttpClient.layer,
   NodeCrypto.layer,
   NetService.layer,
   TestConsole.layer,

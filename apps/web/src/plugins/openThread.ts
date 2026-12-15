@@ -1,10 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { readThreadShell } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -20,9 +19,10 @@ export interface OpenPluginThreadContext {
   readonly onToast?: (toastId: ReturnType<typeof toastManager.add>) => void;
 }
 
-function showMissingThreadToast(
+async function showMissingThreadToast(
   onToast?: (toastId: ReturnType<typeof toastManager.add>) => void,
-): void {
+): Promise<void> {
+  const m = await getMessages();
   const toastId = toastManager.add({
     type: "info",
     title: m(msg("Thread does not exist or has been deleted")),
@@ -38,7 +38,7 @@ export async function openPluginThread(
   const environmentId = context?.environmentId ?? null;
   const navigate = context?.navigate;
   if (trimmedThreadId.length === 0 || environmentId === null || navigate === undefined) {
-    showMissingThreadToast(context?.onToast);
+    await showMissingThreadToast(context?.onToast);
     return false;
   }
 
@@ -46,11 +46,11 @@ export async function openPluginThread(
   const readShell = context?.readShell ?? readThreadShell;
   const shell = readShell(threadRef);
   if (shell === null || shell.deletedAt !== null) {
-    showMissingThreadToast(context?.onToast);
+    await showMissingThreadToast(context?.onToast);
     return false;
   }
 
-  const routeRef = resolveThreadOpenRoute(threadRef, shell);
+  const routeRef = resolveThreadOpenRoute(threadRef, shell, false);
   await navigate(buildThreadRouteParams(routeRef));
   return true;
 }
