@@ -1,0 +1,7 @@
+{
+  "id": "dd872-apps-web-src-components-sidebar-sidebarthreadrow-tsx",
+  "upstreamPath": "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
+  "summary": "Show Bot avatars and conversation numbers in the native Settled shelf.",
+  "reason": "People need to recognize and reopen Bot conversations through the same rows as regular threads.",
+  "exitCondition": "Remove when upstream Settled rows show equivalent Bot conversation identity."
+}
