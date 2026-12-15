@@ -1,0 +1,7 @@
+{
+  "id": "refresh-cli-version-brand",
+  "upstreamPath": "apps/server/src/cliVersion.ts",
+  "summary": "Print the Refresh command name in the CLI version output.",
+  "reason": "The output tells users which CLI they are running.",
+  "exitCondition": "Remove when upstream supports the same fork-specific behavior without a patch."
+}

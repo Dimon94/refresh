@@ -1,0 +1,7 @@
+{
+  "id": "refresh-ssh-version-brand",
+  "upstreamPath": "packages/ssh/src/tunnel.ts",
+  "summary": "Accept exact versions reported by Refresh and legacy CLI launchers.",
+  "reason": "Remote hosts can reuse an installed runtime across the product rename.",
+  "exitCondition": "Remove when upstream supports the same fork-specific behavior without a patch."
+}

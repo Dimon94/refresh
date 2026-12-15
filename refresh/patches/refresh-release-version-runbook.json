@@ -1,0 +1,7 @@
+{
+  "id": "refresh-release-version-runbook",
+  "upstreamPath": "docs/operations/03_release.md",
+  "summary": "Document Refresh preview packaging and release channels.",
+  "reason": "Refresh owns its release artifacts and version history independently of upstream.",
+  "exitCondition": "Remove when upstream supports the same fork-specific behavior without a patch."
+}

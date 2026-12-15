@@ -1,0 +1,7 @@
+{
+  "id": "refresh-ssh-version-brand-test",
+  "upstreamPath": "packages/ssh/src/tunnel.test.ts",
+  "summary": "Verify host CLI reuse for both brands and reject a version mismatch.",
+  "reason": "The version probe must keep working with installed upstream CLI versions.",
+  "exitCondition": "Remove when upstream supports the same fork-specific behavior without a patch."
+}

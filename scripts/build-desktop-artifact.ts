@@ -50,10 +50,15 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import {
+  resolveNightlyReleaseMetadata,
+  resolveNightlyTargetVersion,
+} from "./resolve-nightly-release.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -905,6 +910,52 @@ const resolveGitCommitHash = Effect.fn("resolveGitCommitHash")(function* (repoRo
     return "unknown";
   }
   return hash.toLowerCase();
+});
+
+class LocalPreviewBuildError extends Schema.TaggedError<LocalPreviewBuildError>()(
+  "LocalPreviewBuildError",
+  { message: Schema.String },
+) {}
+
+const resolveLocalPreview = Effect.fn("desktopArtifact.resolveLocalPreview")(function* (
+  repoRoot: string,
+  options: ResolvedBuildOptions,
+) {
+  if (options.version !== undefined || options.skipBuild || options.mockUpdates) {
+    return yield* new LocalPreviewBuildError({
+      message:
+        "Local preview builds generate their own version, compile from source, and have no update feed. Remove the version override, skip-build, and mock-updates settings.",
+    });
+  }
+  const [revision, status] = yield* Effect.all(
+    [
+      spawnAndCollectOutput(ChildProcess.make("git", ["rev-parse", "HEAD"], { cwd: repoRoot })),
+      spawnAndCollectOutput(ChildProcess.make("git", ["status", "--porcelain"], { cwd: repoRoot })),
+    ],
+    { concurrency: 2 },
+  );
+  const commit = revision.stdout.trim();
+  if (revision.exitCode !== 0 || status.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(commit)) {
+    return yield* new LocalPreviewBuildError({
+      message: "Could not identify the source checkout for this local preview.",
+    });
+  }
+
+  const now = yield* DateTime.now;
+  const timestamp = DateTime.toEpochMillis(now);
+  const builtAt = DateTime.formatIso(now);
+  const date = builtAt.slice(0, 10).replaceAll("-", "");
+  const baseVersion = yield* resolveNightlyTargetVersion(
+    resolveTaggedSourceVersion(repoRoot, desktopPackageJson.version),
+  );
+  const { version } = resolveNightlyReleaseMetadata(
+    baseVersion,
+    date,
+    timestamp,
+    commit,
+    "preview",
+  );
+  return { version, commit, builtAt, dirty: status.stdout.length > 0 };
 });
 
 const resolvePythonForNodeGyp = Effect.fn("resolvePythonForNodeGyp")(function* () {
@@ -3882,6 +3933,7 @@ export const validateLinuxPackagedPayload = Effect.fn(
 
 const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
   options: ResolvedBuildOptions,
+  localPreview: boolean,
 ) {
   const repoRoot = yield* RepoRoot;
   const path = yield* Path.Path;
@@ -3956,10 +4008,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       }),
   });
 
+  const preview = localPreview ? yield* resolveLocalPreview(repoRoot, options) : undefined;
   const appVersion =
-    options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
+    preview?.version ??
+    options.version ??
+    resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
   const iconAssets = resolveDesktopBuildIconAssets(appVersion);
-  const commitHash = yield* resolveGitCommitHash(repoRoot);
+  const commitHash = preview ? preview.commit.slice(0, 12) : yield* resolveGitCommitHash(repoRoot);
+  const outputDir = preview ? path.join(options.outputDir, appVersion) : options.outputDir;
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
     prefix: `t3code-desktop-${options.platform}-stage-`,
@@ -4396,9 +4452,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
 
+  if (preview) {
+    yield* fs.makeDirectory(options.outputDir, { recursive: true });
+    yield* fs.makeDirectory(outputDir);
+  }
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
-    options.outputDir,
+    outputDir,
     options.target === "dir",
   );
 
@@ -4410,6 +4470,30 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
+  if (preview) {
+    const artifacts = yield* Effect.forEach(copiedArtifacts, (file) =>
+      Effect.gen(function* () {
+        const name = path.basename(file);
+        if ((yield* fs.stat(file)).type !== "File") return { name };
+        const hash = NodeCrypto.createHash("sha256");
+        yield* fs
+          .stream(file)
+          .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
+        return { name, sha256: hash.digest("hex") };
+      }),
+    );
+    const metadata = yield* encodeJsonString({
+      ...preview,
+      channel: "preview",
+      platform: options.platform,
+      arch: options.arch,
+      artifacts,
+    });
+    const manifestPath = path.join(outputDir, "release.json");
+    yield* fs.writeFileString(manifestPath, `${metadata}\n`);
+    copiedArtifacts.push(manifestPath);
+  }
+
   yield* Effect.log("[desktop-artifact] Done. Artifacts:").pipe(
     Effect.annotateLogs({ artifacts: copiedArtifacts }),
   );
@@ -4417,9 +4501,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
 const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   options: ResolvedBuildOptions,
+  localPreview: boolean,
 ) {
   const repoRoot = yield* RepoRoot;
-  return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
+  return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options, localPreview));
 });
 
 export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (
@@ -4480,6 +4565,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     ),
     Flag.optional,
   ),
+  localPreview: Flag.Boolean("local-preview").pipe(
+    Flag.withDescription(
+      "Generate a local preview version and write a source and checksum manifest.",
+    ),
+    Flag.withDefault(false),
+  ),
   outputDir: Flag.String("output-dir").pipe(
     Flag.withDescription("Output directory for artifacts (env: T3CODE_DESKTOP_OUTPUT_DIR)."),
     Flag.optional,
@@ -4520,8 +4611,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Build a desktop artifact for T3 Code."),
-  Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
+  Command.withDescription("Build a desktop artifact for Refresh."),
+  Command.withHandler((input) =>
+    Effect.flatMap(resolveBuildOptions(input), (options) =>
+      buildDesktopArtifact(options, input.localPreview),
+    ),
+  ),
 );
 
 const cliRuntimeLayer = Layer.mergeAll(Logger.layer([Logger.consolePretty()]), NodeServices.layer);

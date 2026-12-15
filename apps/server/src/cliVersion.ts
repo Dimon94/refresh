@@ -1,3 +1,5 @@
+import { REFRESH_CLI_NAME } from "@t3tools/shared/refreshBrand";
+
 // A static JSON import: rolldown drops the manifest's named exports from the shared chunk when
 // binMain reads `.default` off a dynamic `import("../package.json")`, breaking the whole bundle.
 import packageJson from "../package.json" with { type: "json" };
@@ -12,6 +14,8 @@ export function printCliVersion(): void {
       process.stdout.isTTY === true);
   const { version } = packageJson;
   process.stdout.write(
-    color ? `\x1b[1mt3\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m\n` : `t3 v${version}\n`,
+    color
+      ? `\x1b[1m${REFRESH_CLI_NAME}\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m\n`
+      : `${REFRESH_CLI_NAME} v${version}\n`,
   );
 }

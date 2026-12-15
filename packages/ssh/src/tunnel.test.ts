@@ -164,11 +164,14 @@ describe("ssh tunnel scripts", () => {
   });
 
   it.each([
-    { installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
-    { installed: "9.9.9", status: 0, reuses: false },
+    { executable: "refresh", brand: "refresh", installed: ARCHIVE.archiveVersion, reuses: true },
+    { executable: "t3", brand: "refresh", installed: ARCHIVE.archiveVersion, reuses: true },
+    { executable: "t3", brand: "t3", installed: ARCHIVE.archiveVersion, reuses: true },
+    { executable: "refresh", brand: "refresh", installed: "9.9.9", reuses: false },
+    { executable: "t3", brand: "t3", installed: "9.9.9", reuses: false },
   ])(
-    "reuses a host t3 only at exactly the requested version: installed $installed, status $status",
-    ({ installed, status, reuses }) => {
+    "reuses host $executable only at exactly the requested version: $brand v$installed",
+    ({ executable, brand, installed, reuses }) => {
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
       try {
         const bin = NodePath.join(root, "bin");
@@ -181,8 +184,8 @@ describe("ssh tunnel scripts", () => {
           { mode: 0o755 },
         );
         NodeFS.writeFileSync(
-          NodePath.join(bin, "t3"),
-          `#!/bin/sh\ncase "$1" in --version) echo "t3 v${installed}"; exit ${status} ;; *) echo "host t3 $*" ;; esac\n`,
+          NodePath.join(bin, executable),
+          `#!/bin/sh\ncase "$1" in --version) echo "${brand} v${installed}" ;; *) echo "host ${executable} $*" ;; esac\n`,
           { mode: 0o755 },
         );
         const runner = NodePath.join(root, "run-t3.sh");
@@ -193,7 +196,7 @@ describe("ssh tunnel scripts", () => {
         });
         if (reuses) {
           assert.equal(result.status, 0);
-          assert.equal(result.stdout, "host t3 serve\n");
+          assert.equal(result.stdout, `host ${executable} serve\n`);
         } else {
           assert.notEqual(result.status, 0);
           assert.include(result.stderr, "has no t3 release archive.");

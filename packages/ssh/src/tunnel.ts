@@ -10,6 +10,7 @@ import type {
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+import { REFRESH_CLI_NAME } from "@t3tools/shared/refreshBrand";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -497,12 +498,14 @@ if [ -z "$T3_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
-T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
-  # A matching host-provided runtime supports platforms such as musl Linux,
-  # where the portable release archive cannot run.
-  exec "$T3_SYSTEM_EXECUTABLE" "$@"
-fi
+# A matching host-provided runtime also works where portable archives cannot run.
+for T3_SYSTEM_NAME in ${REFRESH_CLI_NAME} t3; do
+  if T3_SYSTEM_EXECUTABLE="$(command -v "$T3_SYSTEM_NAME" 2>/dev/null)" && T3_SYSTEM_VERSION="$(NO_COLOR=1 "$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)"; then
+    case "$T3_SYSTEM_VERSION" in
+      "${REFRESH_CLI_NAME} v$T3_ARCHIVE_VERSION"|"t3 v$T3_ARCHIVE_VERSION") exec "$T3_SYSTEM_EXECUTABLE" "$@" ;;
+    esac
+  fi
+done
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@

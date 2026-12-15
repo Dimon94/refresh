@@ -1,6 +1,22 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
+## Refresh builds and releases
+
+Build a macOS Apple Silicon preview from the current checkout with:
+
+```sh
+vp run dist:desktop:dmg:arm64 --local-preview
+```
+
+The build uses the next patch version with `-preview.<UTC YYYYMMDD>.<Unix milliseconds>`. For example, a checkout at `0.1.16` produces a version such as `0.1.17-preview.20261215.1797312000000`. The packager stamps that version into the desktop app and its bundled server and writes the DMG, ZIP, and `release.json` to `release/<version>/`. The manifest records the source commit, whether the checkout had local changes, the target architecture, and the SHA-256 of each file. Preview packages have no desktop update feed. Use `--output-dir` to choose the parent directory for the versioned output.
+
+Keep three channels. Use `preview` for local and internal builds. Use `nightly` for published prereleases from tested commits on `main`, with UTC date and CI run number as the prerelease suffix. Use `stable` for a verified commit published under its exact `vX.Y.Z` tag. Sync the releasable manifests together with `node scripts/update-release-package-versions.ts X.Y.Z`. Desktop, web, server, and contracts share the release version. Mobile app store build numbers and React Native OTA compatibility follow their own lifecycle.
+
+Publish Refresh artifacts from `Dimon94/refresh`. Before pointing the updater there, verify that a published tag has both the desktop packages and the exact-version server archives and checksums. Then verify a clean install, an upgrade, and recovery from a failed server update. Keep tagged source and release assets immutable so installations can reproduce the version they request.
+
+## Upstream T3 Code release workflow
+
+The inherited `.github/workflows/release.yml` is scoped to `pingdotgg/t3code`. The following sections describe that workflow and its services.
 
 ## Channels and triggers
 
