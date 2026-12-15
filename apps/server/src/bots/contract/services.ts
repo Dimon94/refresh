@@ -7,6 +7,7 @@ import {
   type Bot,
   type BotBusyError,
   type BotConversation,
+  type BotConversationResetError,
   type BotDeletedError,
   type BotHandoffThreadNotFoundError,
   type BotId,
@@ -168,7 +169,15 @@ export class BotConversations extends Context.Service<
     readonly open: (
       botId: BotId,
     ) => Effect.Effect<BotConversation, BotNotFoundError | BotDeletedError>;
-    readonly listForBot: (botId: BotId) => Effect.Effect<readonly BotThreadLink[]>;
+    readonly resetConversation: (
+      botId: BotId,
+      expectedThreadId?: ThreadId | null,
+    ) => Effect.Effect<
+      BotConversation,
+      BotNotFoundError | BotDeletedError | BotConversationResetError
+    >;
+    readonly listThreads: (botId: BotId) => Effect.Effect<readonly BotThreadLink[]>;
+    readonly restoreOnUnsettle: Effect.Success<typeof Conversations.make>["restoreOnUnsettle"];
     readonly changes: Stream.Stream<void>;
   }
 >()("t3/bots/contract/services/BotConversations") {}

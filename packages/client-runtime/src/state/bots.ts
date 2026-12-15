@@ -48,6 +48,10 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "bots:open-conversation",
     tag: WS_METHODS.botsOpenConversation,
   });
+  const resetConversation = createEnvironmentRpcCommand(runtime, {
+    label: "bots:reset-conversation",
+    tag: WS_METHODS.botsResetConversation,
+  });
   const importTemplate = createEnvironmentRpcCommand(runtime, {
     label: "bots:import-template",
     tag: WS_METHODS.botTemplatesImport,
@@ -103,6 +107,7 @@ export function createBotEnvironmentAtoms<R, E>(
     remove,
     importTemplate,
     openConversation,
+    resetConversation,
     runs,
     runningRuns,
     runNow,

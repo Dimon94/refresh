@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
 import { botsMessages } from "./messages";
+import { toastManager } from "../components/ui/toast";
 import {
   type DeskLedger,
   type OptimisticItemKey,
@@ -16,10 +17,9 @@ import {
 } from "./OptimisticDeskLedger";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
-  isBotConversationThread,
+  parseBotConversationThreadId,
   type BotId,
   type EnvironmentId,
-  type ProjectId,
   type ThreadId,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
@@ -73,43 +73,56 @@ export const closeBotDialog = () => appAtomRegistry.set(botDialog, null);
 
 const noBots = Atom.make(null);
 
-export function useBotConversation(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  projectId?: ProjectId,
-) {
-  const isConversation = isBotConversationThread(threadId);
+export function useBotConversation(environmentId: EnvironmentId, threadId: ThreadId) {
+  const address = parseBotConversationThreadId(threadId);
+  const isConversation = address !== null;
   const bots = useAtomValue(
     isConversation ? botEnvironment.list({ environmentId, input: {} }) : noBots,
   );
   const loaded = bots !== null && AsyncResult.isSuccess(bots);
-  const bot = loaded
-    ? bots.value.find((candidate) =>
-        projectId === undefined
-          ? candidate.conversationThreadId === threadId
-          : candidate.homeProjectId === projectId,
-      )
-    : undefined;
+  const bot = loaded ? bots.value.find((candidate) => candidate.id === address?.botId) : undefined;
   return { isConversation, bot, deleted: loaded && bot === undefined };
 }
 
 export function useOpenBotConversation(environmentId: EnvironmentId | null) {
   const navigate = useNavigate();
+  const m = useMessages();
   const open = useAtomCommand(botEnvironment.openConversation);
   const canOpen = useAtomValue(
     environmentId ? botEnvironment.openConversation.permissionAtom(environmentId) : noBots,
   );
+  const reset = useAtomCommand(botEnvironment.resetConversation);
+  const canReset = useAtomValue(
+    environmentId ? botEnvironment.resetConversation.permissionAtom(environmentId) : noBots,
+  );
+  const navigateToConversation = async (environmentId: EnvironmentId, threadId: ThreadId) =>
+    navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+    });
   return {
+    canReset: canReset === true,
+    reset: async (botId: BotId, expectedThreadId: ThreadId | null, onOpen: () => void) => {
+      if (!environmentId) return;
+      const result = await reset({ environmentId, input: { botId, expectedThreadId } });
+      if (!AsyncResult.isSuccess(result)) {
+        toastManager.add({
+          type: "error",
+          title: m(botsMessages.resetConversationFailed),
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+        });
+        return;
+      }
+      onOpen();
+      await navigateToConversation(environmentId, result.value.threadId);
+    },
     canOpen: canOpen === true,
     open: async (botId: BotId, onOpen?: () => void) => {
       if (!environmentId) return;
       const result = await open({ environmentId, input: { botId } });
       if (!AsyncResult.isSuccess(result)) return;
       onOpen?.();
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(environmentId, result.value.threadId)),
-      });
+      await navigateToConversation(environmentId, result.value.threadId);
     },
   };
 }

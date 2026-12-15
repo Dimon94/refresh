@@ -392,6 +392,17 @@ export const botConversationThreadId = (botId: BotId, ordinal: number): ThreadId
 export const isBotConversationThread = (threadId: ThreadId): boolean =>
   threadId.startsWith(botConversationThreadPrefix);
 
+export function parseBotConversationThreadId(
+  threadId: ThreadId,
+): { readonly botId: BotId; readonly ordinal: string } | null {
+  if (!isBotConversationThread(threadId)) return null;
+  const separator = threadId.lastIndexOf(":");
+  const ordinal = threadId.slice(separator + 1);
+  return separator > botConversationThreadPrefix.length && /^[1-9][0-9]*$/.test(ordinal)
+    ? { botId: BotId.make(threadId.slice(botConversationThreadPrefix.length, separator)), ordinal }
+    : null;
+}
+
 export interface PluginBotBus {
   publish(topic: string, payload: unknown, opts?: { dedupeKey?: string }): Promise<TopicMessage>;
   subscribe(topic: string, handler: (message: TopicMessage) => void | Promise<void>): () => void;
@@ -472,6 +483,11 @@ export class BotStillEnabledError extends Schema.TaggedError<BotStillEnabledErro
 export class BotDeletedError extends Schema.TaggedError<BotDeletedError>()("BotDeletedError", {
   botId: BotId,
 }) {}
+export class BotConversationResetError extends Schema.TaggedError<BotConversationResetError>()(
+  "BotConversationResetError",
+  { botId: BotId, message: Schema.String },
+) {}
+
 export class BotBusyError extends Schema.TaggedError<BotBusyError>()("BotBusyError", {
   botId: BotId,
 }) {
