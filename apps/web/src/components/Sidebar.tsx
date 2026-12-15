@@ -304,7 +304,8 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { SidebarBotInbox, SidebarBotsSection } from "../bots/BotSidebarSections";
+import { SidebarBotGroup, SidebarBotInbox, SidebarBotsHeader } from "../bots/BotSidebarSections";
+import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { primaryBotsAtom, useOpenBotConversation } from "../bots/state";
 import { Button } from "./ui/button";
 import { isBotHomeProject } from "@t3tools/contracts";
@@ -1472,7 +1473,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: allOrderedThreadKeys,
-    threadByKey,
+    threadByKey: regularThreadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
     sectionByThreadKey,
@@ -1513,20 +1514,58 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
-  const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
-    useSidebarOutlines({
-      sections: [
-        ["pinned", pinnedThreads],
-        ["active", projectFolders === null ? activeThreads : []],
-        ["working", workingShelfExpanded ? visibleWorkingThreads : []],
-        ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
-        ["settled", settledShelfExpanded ? renderedSettledThreads : []],
-      ],
-      routeKey: routeRowThreadKey,
-      threadKeys: allOrderedThreadKeys,
-      settledThreads,
-      loadedThreads: threads,
-    });
+  const {
+    outlines,
+    groupOutlines,
+    groupOutlinesByGroup,
+    isGroupCollapsed,
+    setGroupCollapsed,
+    orderedThreadKeys: regularOrderedThreadKeys,
+  } = useSidebarOutlines({
+    sections: [
+      ["pinned", pinnedThreads],
+      ["active", projectFolders === null ? activeThreads : []],
+      ["working", workingShelfExpanded ? visibleWorkingThreads : []],
+      ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
+      ["settled", settledShelfExpanded ? renderedSettledThreads : []],
+    ],
+    routeKey: routeRowThreadKey,
+    threadKeys: allOrderedThreadKeys,
+    settledThreads,
+    loadedThreads: threads,
+  });
+  const botGroups =
+    botEnvironmentId === null
+      ? []
+      : [...botsByProject.values()].map((bot) => {
+          const id = `bot:${botEnvironmentId}:${bot.id}`;
+          const threads = botThreadsByProject.get(bot.homeProjectId) ?? EMPTY_THREADS;
+          const current = threads.find((thread) => thread.id === bot.conversationThreadId);
+          const others = sortThreads(
+            threads.filter((thread) => thread !== current),
+            "updated_at",
+          );
+          const members = current ? [current, ...others] : others;
+          const collapsed = isGroupCollapsed("active", id);
+          const active = members.some((thread) => threadShellKey(thread) === routeRowThreadKey);
+          return {
+            bot,
+            outline: { id, section: "active" as const, members, collapsed, active, partial: false },
+            visibleMembers: collapsed
+              ? members.filter((thread) => threadShellKey(thread) === routeRowThreadKey)
+              : members,
+          };
+        });
+  const botThreadByKey = new Map(
+    botGroups.flatMap(({ outline }) =>
+      outline.members.map((thread) => [threadShellKey(thread), thread] as const),
+    ),
+  );
+  const threadByKey = new Map([...regularThreadByKey, ...botThreadByKey]);
+  const visibleBotThreadKeys = botGroups.flatMap(({ visibleMembers }) =>
+    visibleMembers.map(threadShellKey),
+  );
+  const orderedThreadKeys = [...visibleBotThreadKeys, ...regularOrderedThreadKeys];
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
@@ -1637,6 +1676,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setActiveSearchResultIndex((activeSearchResultIndex + step + count) % count);
   };
 
+  const sectionByThreadKeyRef = useRef(sectionByThreadKey);
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
@@ -1652,7 +1692,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  const orderedRowKeys = [
+    ...visibleBotThreadKeys,
+    ...draftIdByRowKey.keys(),
+    ...regularOrderedThreadKeys,
+  ];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -1996,8 +2040,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     shiftGuardRef.current = shiftGuard;
     return () => {
       // Search replaces this list while the Sidebar stays mounted, and a drag
-      // whose rows are gone can never drop. The compiler memoizes this callback
-      // with no deps (it reads only refs), so the cleanup runs only on unmount.
+      // whose rows are gone can never drop.
       dragSensorRef.current?.cancel();
       motion.dispose();
       shiftGuard.dispose();
@@ -2007,14 +2050,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
-  const attachTreeRef = (node: HTMLUListElement) => {
+  const attachTreeRef = useStableCallback((node: HTMLUListElement) => {
     const detachMotion = attachListMotionRef(node);
     const detachTree = attachSidebarTree(node);
     return () => {
       detachTree?.();
       detachMotion();
     };
-  };
+  });
 
   // Folder rows drag out to the composer or onto another project's folder. Folders own their
   // order, so nothing sorts in the list.
@@ -2169,16 +2212,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
-  const pointerSensorOptions = {
+  const moveDrag = useStableCallback(moveThreadContextDrag);
+  const dropDrag = useStableCallback(dropThreadContextDrag);
+  const [pointerSensorOptions] = useState(() => ({
     distance: SIDEBAR_DRAG_DISTANCE,
     onAttach: attachDragSensor,
     onFinish: finishThreadDrag,
-    onMove: moveThreadContextDrag,
-    onDrop: dropThreadContextDrag,
+    onMove: moveDrag,
+    onDrop: dropDrag,
     commitReleasePosition: true,
-  };
+  }));
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
-  const sectionByThreadKeyRef = useRef(sectionByThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -2438,6 +2482,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );
+  const emptyState = showEmptyState ? (
+    <li
+      key="empty"
+      className="flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60"
+    >
+      {projects.length === 0 ? (
+        <>
+          <span>
+            <T>No projects yet</T>
+          </span>
+          <button
+            type="button"
+            onClick={openAddProjectCommandPalette}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+          >
+            <PlusIcon className="-mx-0.5 size-3" />
+            <T>Add project</T>
+          </button>
+        </>
+      ) : scopedProjectGroups.length > 0 ? (
+        <>
+          <span>
+            {settledCount > 0
+              ? scopedProjectGroups.length > 1
+                ? gt`No active threads in these projects`
+                : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
+              : scopedProjectGroups.length > 1
+                ? gt`No threads in these projects yet`
+                : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setProjectScopeKeys([])}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+          >
+            <T>Show all projects</T>
+          </button>
+        </>
+      ) : (
+        <T>No threads yet</T>
+      )}
+    </li>
+  ) : null;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -2539,6 +2626,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
+    botGroups
+      .map(
+        ({ outline, visibleMembers }) =>
+          `${outline.id}:${visibleMembers.map(threadShellKey).join(",")}`,
+      )
+      .join("\n"),
     projectFolders
       ?.map(
         (folder) =>
@@ -2547,24 +2640,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       .join("\n") ?? "",
     draftIds.join("\n"),
   ].join("\0");
-  const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
-  // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
-  const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
+  const listMotionAnimate =
+    dragState === null && sidebarListItems.length + draftIds.length + botGroups.length > 0;
   const shelfLayoutKey = [
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     showEmptyState,
   ].join(":");
+  const previousListMotionLayoutKeyRef = useRef(listMotionLayoutKey);
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
     shiftGuardRef.current?.update();
+    const layoutChanged = previousListMotionLayoutKeyRef.current !== listMotionLayoutKey;
+    previousListMotionLayoutKeyRef.current = listMotionLayoutKey;
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-  }, [listMotionPass, shelfLayoutKey]);
+    listMotionRef.current?.update(listMotionAnimate && layoutChanged && shelvesUnchanged);
+  }, [
+    listMotionLayoutKey,
+    listMotionAnimate,
+    shelfLayoutKey,
+    shiftGuardRef,
+    previousListMotionLayoutKeyRef,
+    previousShelfLayoutKeyRef,
+    listMotionRef,
+  ]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
@@ -2973,6 +3076,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
+          !botThreadByKey.has(threadShellKey(thread)) &&
           canSnooze(thread, { now: selectionNow.toISOString() }),
       );
       const titleRegenerationThreads = selectedThreads.filter((thread) =>
@@ -3010,7 +3114,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         selectedThreads[0]!.environmentId,
         messages,
       );
-      const groups = joinableGroups(selectedThreads);
+      const groups = selectedThreads.some((thread) => botThreadByKey.has(threadShellKey(thread)))
+        ? null
+        : joinableGroups(selectedThreads);
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           // Same groups as the single-thread menu: status, edit and organize, remove.
@@ -3324,6 +3430,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
+        const isBotMember = botThreadByKey.has(threadKey);
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
@@ -3345,7 +3452,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   AuthOrchestrationOperateScope,
                 ),
                 canTriage: threadTriagePermitted(threadRef.environmentId),
-                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
+                ...(!isBotMember && readEnvironmentThreadGroupsEnabled(thread.environmentId)
                   ? { grouped: !!thread.group }
                   : {}),
                 branch: thread.branch ?? null,
@@ -3359,8 +3466,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuest: appAtomRegistry.get(
                   canShareWithGuestAtom(threadRef.environmentId),
                 ),
-                canMoveWorkspace: canMoveThreadWorkspace(thread),
+                canMoveWorkspace: !isBotMember && canMoveThreadWorkspace(thread),
                 canContinueElsewhere:
+                  !isBotMember &&
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
@@ -3373,8 +3481,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   : {}),
                 supports: {
                   settlement: configLoaded,
-                  snooze: configLoaded,
-                  pinning: configLoaded,
+                  snooze: configLoaded && !isBotMember,
+                  pinning: configLoaded && !isBotMember,
                   titleRegeneration: configLoaded,
                 },
                 snoozePresets,
@@ -3753,14 +3861,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
-          {!isSearchingThreads && (
-            <SidebarBotsSection
-              threadsByProject={botThreadsByProject}
-              onSettle={attemptSettleStable}
-              onOpenThread={navigateToThread}
-              onReset={openSettledShelf}
-            />
-          )}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext
@@ -3845,47 +3945,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </p>
             )
           ) : null}
-          {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {showEmptyState ? (
-            <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
-                <>
-                  <span>
-                    <T>No projects yet</T>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={openAddProjectCommandPalette}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <PlusIcon className="-mx-0.5 size-3" />
-                    <T>Add project</T>
-                  </button>
-                </>
-              ) : scopedProjectGroups.length > 0 ? (
-                <>
-                  <span>
-                    {settledCount > 0
-                      ? scopedProjectGroups.length > 1
-                        ? gt`No active threads in these projects`
-                        : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
-                      : scopedProjectGroups.length > 1
-                        ? gt`No threads in these projects yet`
-                        : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setProjectScopeKeys([])}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <T>Show all projects</T>
-                  </button>
-                </>
-              ) : (
-                <T>No threads yet</T>
-              )}
-            </div>
-          ) : null}
           {!isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
@@ -3939,6 +3998,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      botOutline?: (typeof botGroups)[number]["outline"],
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3946,15 +4006,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant = outline
-                        ? "outline"
-                        : folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                      const rowVariant =
+                        outline || botOutline
+                          ? "outline"
+                          : folderRow
+                            ? folderRowsMultiline
+                              ? "folder-multiline"
+                              : "folder"
+                            : isCard
+                              ? "card"
+                              : "slim";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -3968,7 +4029,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            botOutline?.collapsed === true ||
+                            botOutline?.members.at(-1) === thread ||
+                            outline?.collapsed === true ||
+                            outline?.members.at(-1) === thread
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
@@ -3977,13 +4041,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 dragState.targetGroup !== null
                               : null
                           }
-                          activeGroup={outline?.active}
+                          activeGroup={botOutline?.active ?? outline?.active}
                           groupTint={
                             groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                           }
                           layout={rowLayout}
                           section={section}
                           navigationParent={
+                            botOutline?.id ??
                             outline?.id ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
@@ -3998,10 +4063,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : "settle"
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
-                          snoozeSupported={serverConfigs.has(thread.environmentId)}
-                          pinningSupported={serverConfigs.has(thread.environmentId)}
+                          snoozeSupported={
+                            botOutline === undefined && serverConfigs.has(thread.environmentId)
+                          }
+                          pinningSupported={
+                            botOutline === undefined && serverConfigs.has(thread.environmentId)
+                          }
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
-                          isPinned={thread.pinnedAt != null}
+                          isPinned={botOutline === undefined && thread.pinnedAt != null}
                           dropVerb={
                             dragState?.activeKey === threadKey
                               ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
@@ -4076,6 +4145,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      <SidebarBotsHeader key="bots-heading" />,
+                      ...(botEnvironmentId === null
+                        ? []
+                        : botGroups.flatMap(({ bot, outline, visibleMembers }) => [
+                            <SidebarBotGroup
+                              key={outline.id}
+                              bot={bot}
+                              environmentId={botEnvironmentId}
+                              outline={outline}
+                              onToggle={() => setGroupCollapsed("active", outline.id)}
+                              onReset={() => {
+                                setGroupCollapsed("active", outline.id, false);
+                                openSettledShelf();
+                              }}
+                            />,
+                            ...visibleMembers.map((thread) =>
+                              renderThreadRow(thread, "active", undefined, outline),
+                            ),
+                          ])),
+                      emptyState,
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
@@ -4127,7 +4216,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
-                            onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                            onToggle={() => setGroupCollapsed(outline.section, outline.group.id)}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               if (outline.section === "settled") {
