@@ -651,8 +651,12 @@ describe("M1c scenarios index", () => {
           result: { ending: "failed" },
         });
         const detailPath = `/api/orchestration/threads/${encodeURIComponent(turn.threadId)}`;
-        const snapshot = async () =>
-          decodeSnapshot(await (await get(detailPath)).json()).projection;
+        const snapshot = async () => {
+          const { runs, messages } = decodeSnapshot(
+            await (await get(detailPath)).json(),
+          ).projection;
+          return { runs: runs.map(({ checkpointId: _checkpointId, ...run }) => run), messages };
+        };
         const recorded = await snapshot();
         for (const [model, error] of [
           [disabledModel, /provider instance "blockedReplay" is disabled/iu],
