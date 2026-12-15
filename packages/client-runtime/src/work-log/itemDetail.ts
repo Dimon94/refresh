@@ -594,10 +594,28 @@ export function fileSearchFailureText(
     : preview;
 }
 
+export function notificationDisplaySummary(
+  item: Extract<OrchestrationV2TurnItem, { type: "notification" }>,
+): string {
+  if (item.source.kind !== "system") return item.summary;
+  switch (item.summary) {
+    case "T3 Code restarted and stopped background work":
+    case "T3 Code restarted and resumed this turn":
+      return item.summary.replace("T3 Code", "Refresh");
+    default:
+      return item.summary;
+  }
+}
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
-    case "notification":
-      return item.detail?.trim() || null;
+    case "notification": {
+      const detail = item.detail?.trim();
+      if (!detail) return null;
+      return item.source.kind === "system"
+        ? detail.replace(/^Note: the T3 server restarted,/, "Note: the Refresh server restarted,")
+        : detail;
+    }
     case "command_execution": {
       const output = commandItemOutput(item);
       return output?.trim() ? output : null;

@@ -1,0 +1,7 @@
+{
+  "id": "restart-refresh-branding-server-continuation",
+  "upstreamPath": "apps/server/src/orchestration-v2/RestartContinuation.ts",
+  "summary": "Name Refresh when restarting a turn or stopping background work.",
+  "reason": "Restart notifications ship with Refresh branding and existing threads can contain upstream copy.",
+  "exitCondition": "Remove when upstream emits distribution-aware restart notices and supports displaying persisted notices with the active product name."
+}

@@ -21,6 +21,7 @@ import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
+import { turnItemOutputText } from "./itemDetail.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -60,6 +61,48 @@ it.each(["info", "warning", "error", undefined] as const)(
     expect(activity?.summary).toBe(item.message);
   },
 );
+
+it.each([
+  ["system", "T3 Code restarted and resumed this turn", "Refresh restarted and resumed this turn"],
+  [
+    "system",
+    "T3 Code restarted and stopped background work",
+    "Refresh restarted and stopped background work",
+  ],
+  ["system", "Refresh restarted and resumed this turn", "Refresh restarted and resumed this turn"],
+  ["system", "The agent runtime exited", "The agent runtime exited"],
+  ["command", "T3 Code restarted and resumed this turn", "T3 Code restarted and resumed this turn"],
+] as const)("shows the correct brand for %s notification: %s", (kind, summary, expected) => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("restart", "2026-08-29T00:00:00.000Z", 1),
+    type: "notification",
+    source: { kind },
+    outcome: "updated",
+    summary,
+  };
+  const [entry] = buildThreadFeed([projected(item, 0)]);
+  expect(entry).toMatchObject({ type: "activity-group", activities: [{ summary: expected }] });
+});
+
+it("shows Refresh in the detail of a system restart notification", () => {
+  const item = {
+    ...base("restart", "2026-08-29T00:00:00.000Z", 1),
+    type: "notification",
+    source: { kind: "system" },
+    outcome: "updated",
+    summary: "T3 Code restarted and stopped background work",
+    detail: "Note: the T3 server restarted, and this background work was cancelled.",
+  } satisfies OrchestrationV2TurnItem;
+  expect(turnItemOutputText(item)).toBe(
+    "Note: the Refresh server restarted, and this background work was cancelled.",
+  );
+  expect(turnItemOutputText({ ...item, source: { kind: "command" } })).toBe(item.detail);
+  const row = projected(item, 0);
+  expect(formatItemCopyText(row, item)).toBe(
+    "Refresh restarted and stopped background work\n" +
+      "Note: the Refresh server restarted, and this background work was cancelled.",
+  );
+});
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {

@@ -10,6 +10,7 @@ import {
   fileReadExcerpt,
   fileSearchFailureText,
   isJsonToolText,
+  notificationDisplaySummary,
   toolArgumentLanguage,
   toolCallLines,
   turnItemDetailRevision,
@@ -567,7 +568,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "notification" ? (
         <ToolOutput
           {...outputState}
-          output={outputState.output ?? (outputState.empty ? item.summary : null)}
+          output={
+            outputState.output ?? (outputState.empty ? notificationDisplaySummary(item) : null)
+          }
         />
       ) : null}
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}

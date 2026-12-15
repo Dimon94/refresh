@@ -1,0 +1,7 @@
+{
+  "id": "restart-refresh-branding-web-session",
+  "upstreamPath": "apps/web/src/session-logic.ts",
+  "summary": "Use the shared restart notification display text in the web and desktop timeline.",
+  "reason": "The web timeline builds its own labels from persisted notifications.",
+  "exitCondition": "Remove when upstream supports displaying persisted notices with the active product name."
+}

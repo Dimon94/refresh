@@ -19,9 +19,11 @@ import {
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
+  notificationDisplaySummary,
   turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
+  turnItemOutputText,
 } from "./itemDetail.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
@@ -690,7 +692,7 @@ function itemSummary(
   resolve: M,
   locale?: string,
 ): string {
-  if (item.type === "notification") return item.summary;
+  if (item.type === "notification") return notificationDisplaySummary(item);
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   const title =
@@ -969,7 +971,7 @@ export function formatItemCopyText(
     item.type === "dynamic_tool" && options?.isRead
       ? collectToolFilePaths(item).join("\n") || null
       : item.type === "notification"
-        ? item.detail?.trim() || null
+        ? turnItemOutputText(item)
         : formatItemFullDetail(row, item);
   return [summary, detail, fullDetail]
     .filter(
@@ -1142,7 +1144,7 @@ function toFeedActivity(
       : readPaths
         ? readPaths.join("\n") || null
         : item.type === "notification"
-          ? item.detail?.trim() || null
+          ? turnItemOutputText(item)
           : formatItemFullDetail(row, item, resolve),
   );
   const getCopyText = memoizeValue(() => {

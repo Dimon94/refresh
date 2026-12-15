@@ -346,6 +346,27 @@ it("opens Edit on the first destination prompt and only offers a conversation re
 });
 
 describe("MessagesTimeline work rows", () => {
+  it("renders a saved restart notification with Refresh branding", async () => {
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("notification", {
+          runId: null,
+          source: { kind: "system" },
+          outcome: "updated",
+          summary: "T3 Code restarted and stopped background work",
+          detail: "Note: the T3 server restarted, and this background work was cancelled.",
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(entries);
+    await click(screen.button(/Refresh restarted and stopped background work/));
+    expect(screen.text()).toContain(
+      "Note: the Refresh server restarted, and this background work was cancelled.",
+    );
+  });
+
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
     setup();
     const props = baseProps();
