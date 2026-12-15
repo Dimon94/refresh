@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host the S8 model endpoint and read the S9 Replay connection details.
+// oxlint-disable effecttsgo/node-builtin-import -- Host the S8 model endpoint and read the S9 Replay connection details.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";

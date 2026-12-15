@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Inspect plugin files written by the isolated CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- Inspect plugin files written by the isolated CLI.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";

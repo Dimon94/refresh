@@ -1,5 +1,5 @@
 // Static fixture path constants resolved at module load time for test suites.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Resolve static fixture paths when the test module is loaded.
 import * as NodePath from "node:path";
 
 const FIXTURES_ROOT = import.meta.dirname;

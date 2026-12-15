@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Kill real CLI processes and race them against the in-process host.
+// oxlint-disable effecttsgo/node-builtin-import -- Kill real CLI processes and race them against the in-process host.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";

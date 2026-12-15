@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Start an isolated server and exercise its HTTP endpoints.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Start an isolated server and exercise its HTTP endpoints.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

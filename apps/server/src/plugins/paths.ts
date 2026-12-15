@@ -1,5 +1,5 @@
 // Pure synchronous path layout helpers shared across sync and Effect callers.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Share synchronous path layout helpers with plain Node callers.
 import * as NodePath from "node:path";
 
 const PLUGINS_DIR_NAME = "plugins";

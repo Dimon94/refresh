@@ -1,0 +1,7 @@
+{
+  "id": "baseline-oxlint-plugin-t3code-legacy-mock-soup-allowlist-json",
+  "upstreamPath": "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json",
+  "summary": "Record the existing Refresh Bot and plugin suites that use legacy test doubles.",
+  "reason": "The six suites predate the stricter mock rule and still exercise Refresh Bot and plugin behavior.",
+  "exitCondition": "Remove when the six Refresh suites migrate to supported test fixtures."
+}

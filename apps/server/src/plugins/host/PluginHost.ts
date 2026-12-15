@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Load plugin entry points through file URLs and issue activation IDs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeURL from "node:url";
 
@@ -73,6 +73,7 @@ class PluginLoadError extends Schema.TaggedError<
 >()("PluginLoadError", {
   detail: Schema.String,
   incompatible: Schema.optionalKey(Schema.Boolean),
+  cause: Schema.optional(Schema.Defect()),
 }) {
   override get message() {
     return this.detail;
@@ -485,7 +486,7 @@ const make = Effect.fn("PluginHost.make")(function* (
     const pkg = yield* fs.readFileString(path.join(packageRoot, "package.json"));
     const pkgJson = yield* decodePackageJson(pkg).pipe(
       Effect.mapError(
-        () => new PluginLoadError({ detail: "Plugin package.json is not valid JSON." }),
+        (cause) => new PluginLoadError({ detail: "Plugin package.json is not valid JSON.", cause }),
       ),
     );
     const result = validateManifest(pkgJson, hostVersion, {
@@ -511,9 +512,7 @@ const make = Effect.fn("PluginHost.make")(function* (
       Effect.gen(function* () {
         const pluginScope = yield* Scope.fork(scope);
         return yield* restore(activatePlugin(record, manifest, packageRoot, pluginScope)).pipe(
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit) ? Scope.close(pluginScope, exit) : Effect.void,
-          ),
+          Effect.onError((cause) => Scope.close(pluginScope, Exit.failCause(cause))),
         );
       }),
     );
