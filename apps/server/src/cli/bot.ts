@@ -124,7 +124,9 @@ const emitCommand = Command.make("emit", {
   Command.withHandler(({ baseDir, topic, payload, dedupe, run }) =>
     Effect.gen(function* () {
       const value = yield* decodePayload(payload).pipe(
-        Effect.mapError(() => new ThreadUsageError({ detail: "The topic payload must be JSON." })),
+        Effect.mapError(
+          (cause) => new ThreadUsageError({ detail: "The topic payload must be JSON.", cause }),
+        ),
       );
       const env = yield* HostProcess.Environment;
       const runId = runIdentity(run, env);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 fingerprints canonical JSON at the persistence boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 fingerprints canonical JSON at the persistence boundary.
 import * as NodeCrypto from "node:crypto";
 
 import {

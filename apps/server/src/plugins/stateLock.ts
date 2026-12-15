@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SQLite exclusive locks are released by the OS when the holder dies.
 import * as NodeSqlite from "node:sqlite";
 
 import * as Effect from "effect/Effect";
