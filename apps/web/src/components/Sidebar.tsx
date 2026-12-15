@@ -4499,7 +4499,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <li
                             key="settled-dock"
                             className={cn(
-                              "mt-auto list-none bg-sidebar",
+                              "mt-auto list-none bg-sidebar surface-grain",
                               from === null && "sticky bottom-0 z-[2]",
                             )}
                             data-sidebar-settled-dock
