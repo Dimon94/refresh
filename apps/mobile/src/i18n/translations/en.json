@@ -273,12 +273,12 @@
   "82bcca755b3375da": "The preview tunnel is off there, so its local servers only open in the streamed browser.",
   "02149a5e94cf92b9": "This device can't open localhost pages",
   "01e9eeba94f16e47": [["reason"], " You can still use the streamed browser for this tab."],
-  "dfeb121b3d5b58c6": ["Update T3 Code on ", ["environment"]],
+  "72eeb9992a087f38": ["Update Refresh on ", ["environment"]],
   "75468727bc97f171": ["Not connected to ", ["environment"]],
   "ef0966762e0bc8a2": ["Can't reach ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "e0f3f606a9ec7b02": [
     ["environment"],
-    " runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of Refresh that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Pages on ",
@@ -335,13 +335,13 @@
       }
     ]
   ],
-  "dc169b011b0738a6": [
+  "6c7783b1a68522f1": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T3 Code on that computer."
+    ". If this was not you, remove it in Settings → Access in Refresh on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "0f1606a1c2bd8af6": [
     [
       "count",
       "plural",
@@ -352,15 +352,15 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T3 Code on that computer."
+    ". If this was not you, remove them in Settings → Access in Refresh on that computer."
   ],
-  "264a434905bff2fe": [
+  "f090a879d9f5b669": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in T3 Code on each computer."
+    ". If this was not you, remove it in Settings → Access in Refresh on each computer."
   ],
-  "6d9f3fb9c7f97392": [
+  "46ccac6d1248e553": [
     [
       "count",
       "plural",
@@ -371,7 +371,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in T3 Code on each computer."
+    ". If this was not you, remove them in Settings → Access in Refresh on each computer."
   ],
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
@@ -448,6 +448,7 @@
   "803b8be95bc84f86": ["Saved to ", ["folder"]],
   "adf5b34fa8c2558e": "Could not save video",
   "5d9ec13a4496fad2": "Could not save image",
+  "9e57f233fe4a4f29": "Allow Refresh to add photos in Settings.",
   "02a856cd05be1a3a": "Share",
   "a2abf7c762846f68": "Image",
   "0b303b3ba7026e1f": "Files",
@@ -625,9 +626,9 @@
   "20de429f218cecde": [["name"], " is overloaded"],
   "cc68f10e6c5a1150": "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
   "86bfd4007360f1b2": "Agents fail once the disk is full. Remove worktrees you no longer need.",
-  "54088d2b7b56b87b": [
+  "407a47f08e21fbc6": [
     ["free"],
-    " left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where Refresh keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
   "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
@@ -885,7 +886,7 @@
   "06f372b474ad4cc7": "Environment offline",
   "d499607681259951": "Reconnect to load issues.",
   "9d4dd7d1d3c2c1bf": "Issues unavailable",
-  "129754340233135d": "Update the environment's T3 Code server to browse issues.",
+  "12f1192428c364ad": "Update the environment's Refresh server to browse issues.",
   "a20baba0c6f9c47f": "Connect an environment",
   "6302509a41c43566": "Add an environment in Settings to browse its issues.",
   "ee07a37a7d4fa36f": "The next page failed.",
@@ -2403,10 +2404,10 @@
   "67b629d0f2dcabdb": "When I ask",
   "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
   "7649181bd2173f19": "Automatic",
-  "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
+  "a3d3db9287e5659a": "Agents also report Refresh problems they hit on their own.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Fast worktree checkout",
-  "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "c10dfe473fc7f252": "On a Mac, clone new worktrees from a checkout cached in the Refresh home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Background compaction",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
@@ -3597,7 +3598,6 @@
   "08ace06c89b1257e": "Finish sign-in",
   "702686f194689cec": "Don't ask again",
   "688280f8a1e75025": "Turn off",
-  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
   "2f534072153fe558": "Turned off",
   "a10f79215faceff5": [["preview"], ", turned off"],
   "9fe86c1eda93d28b": ["Image unavailable. ", ["detail"]],
@@ -3618,7 +3618,7 @@
   "6d49600afc9dede2": "No messages waiting in this queue.",
   "509a461bc24d0107": "Attachments",
   "7ac271fd763812bc": "Queued message",
-  "202218c66cf95127": "Sent by T3 Code",
+  "faa75873fcbb9468": "Sent by Refresh",
   "79dc8f0e03d92a29": "Editing",
   "a4a5a4c55a65e00d": ["Actions for queued message ", ["number"]],
   "30acc752519ca54c": "Send now",
@@ -4463,12 +4463,12 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
-  "b13dfb8a465528df": [
+  "67a20e92bc2f64d2": [
     "Prepare context while the agent works with ",
     ["providers"],
     ". For ",
     ["openCode"],
-    ", changes apply the next time T3 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    ", changes apply the next time Refresh starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
@@ -4622,11 +4622,11 @@
   "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",
   "d507ee6caf81d7fd": "Closed",
-  "127f416f5b8ac336": "macOS can include local agents and their tools in T3 Code’s memory total.",
-  "0720c6a62e83b5b4": [
+  "5cee86587b8cd0dd": "macOS can include local agents and their tools in Refresh’s memory total.",
+  "43ac6f7d192f0e93": [
     "Local agents and their tools use about ",
     ["usage"],
-    ". macOS can include this in T3 Code’s memory total."
+    ". macOS can include this in Refresh’s memory total."
   ],
   "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
@@ -7453,7 +7453,7 @@
   "805d4132c9755233": "Versions have not been checked. Reconnect the host and check versions.",
   "ee8f10f9673d9aa2": "Update pending. Required tools will install automatically when next used. The host needs network access; an older install is not used as a fallback.",
   "97ecf466ac79272d": "Required tools are installed automatically when needed. Checking versions does not install or start anything.",
-  "6f99299bcc321604": "This environment's T3 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "cc362a9a5a436486": "This environment's Refresh server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "No DPoP signer is available to authorize the environment request.",
   "1cc3606699b32265": "Could not create the environment request authorization proof.",
   "b99d23b1147d1483": "No relay authorization service is available for the environment request.",
@@ -8700,87 +8700,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "b0fa4dc32e73ae76": [
     [
       "status",
       "select",
       {
-        "completed": "Created T3 threads",
-        "declined": "Declined to create T3 threads",
-        "failed": "Failed to create T3 threads",
-        "inProgress": "Creating T3 threads",
-        "other": "Creating T3 threads",
-        "stopped": "Stopped creating T3 threads"
+        "completed": "Created Refresh threads",
+        "declined": "Declined to create Refresh threads",
+        "failed": "Failed to create Refresh threads",
+        "inProgress": "Creating Refresh threads",
+        "other": "Creating Refresh threads",
+        "stopped": "Stopped creating Refresh threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "15e5648c56c0cbb8": [
     [
       "status",
       "select",
       {
-        "completed": "Started a T3 thread",
-        "declined": "Declined to start a T3 thread",
-        "failed": "Failed to start a T3 thread",
-        "inProgress": "Starting a T3 thread",
-        "other": "Starting a T3 thread",
-        "stopped": "Stopped starting a T3 thread"
+        "completed": "Started a Refresh thread",
+        "declined": "Declined to start a Refresh thread",
+        "failed": "Failed to start a Refresh thread",
+        "inProgress": "Starting a Refresh thread",
+        "other": "Starting a Refresh thread",
+        "stopped": "Stopped starting a Refresh thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9c20b3c5f99fc834": [
     [
       "status",
       "select",
       {
-        "completed": "Listed T3 threads",
-        "declined": "Declined to list T3 threads",
-        "failed": "Failed to list T3 threads",
-        "inProgress": "Listing T3 threads",
-        "other": "Listing T3 threads",
-        "stopped": "Stopped listing T3 threads"
+        "completed": "Listed Refresh threads",
+        "declined": "Declined to list Refresh threads",
+        "failed": "Failed to list Refresh threads",
+        "inProgress": "Listing Refresh threads",
+        "other": "Listing Refresh threads",
+        "stopped": "Stopped listing Refresh threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "489b8dc33e098777": [
     [
       "status",
       "select",
       {
-        "completed": "Read a T3 thread",
-        "declined": "Declined to read a T3 thread",
-        "failed": "Failed to read a T3 thread",
-        "inProgress": "Reading a T3 thread",
-        "other": "Reading a T3 thread",
-        "stopped": "Stopped reading a T3 thread"
+        "completed": "Read a Refresh thread",
+        "declined": "Declined to read a Refresh thread",
+        "failed": "Failed to read a Refresh thread",
+        "inProgress": "Reading a Refresh thread",
+        "other": "Reading a Refresh thread",
+        "stopped": "Stopped reading a Refresh thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "af5f6cac91647e39": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a T3 thread",
-        "declined": "Declined to send to a T3 thread",
-        "failed": "Failed to send to a T3 thread",
-        "inProgress": "Sending to a T3 thread",
-        "other": "Sending to a T3 thread",
-        "stopped": "Stopped sending to a T3 thread"
+        "completed": "Sent to a Refresh thread",
+        "declined": "Declined to send to a Refresh thread",
+        "failed": "Failed to send to a Refresh thread",
+        "inProgress": "Sending to a Refresh thread",
+        "other": "Sending to a Refresh thread",
+        "stopped": "Stopped sending to a Refresh thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "02334f286df27005": [
     [
       "status",
       "select",
       {
-        "completed": "Waited for a T3 thread",
-        "declined": "Declined to wait for a T3 thread",
-        "failed": "Failed to wait for a T3 thread",
-        "inProgress": "Waiting for a T3 thread",
-        "other": "Waiting for a T3 thread",
-        "stopped": "Stopped waiting for a T3 thread"
+        "completed": "Waited for a Refresh thread",
+        "declined": "Declined to wait for a Refresh thread",
+        "failed": "Failed to wait for a Refresh thread",
+        "inProgress": "Waiting for a Refresh thread",
+        "other": "Waiting for a Refresh thread",
+        "stopped": "Stopped waiting for a Refresh thread"
       }
     ]
   ],
@@ -8812,17 +8812,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "72b80041689e0c24": [
     [
       "status",
       "select",
       {
-        "completed": "Requested an interrupt of a T3 thread",
-        "declined": "Declined to interrupt a T3 thread",
-        "failed": "Failed to interrupt a T3 thread",
-        "inProgress": "Interrupting a T3 thread",
-        "other": "Interrupting a T3 thread",
-        "stopped": "Stopped interrupting a T3 thread"
+        "completed": "Requested an interrupt of a Refresh thread",
+        "declined": "Declined to interrupt a Refresh thread",
+        "failed": "Failed to interrupt a Refresh thread",
+        "inProgress": "Interrupting a Refresh thread",
+        "other": "Interrupting a Refresh thread",
+        "stopped": "Stopped interrupting a Refresh thread"
       }
     ]
   ],
@@ -9470,17 +9470,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6533594e04a836cd": [
     [
       "status",
       "select",
       {
-        "completed": "Updated T3 thread metadata",
-        "declined": "Declined to update T3 thread metadata",
-        "failed": "Failed to update T3 thread metadata",
-        "inProgress": "Updating T3 thread metadata",
-        "other": "Updating T3 thread metadata",
-        "stopped": "Stopped updating T3 thread metadata"
+        "completed": "Updated Refresh thread metadata",
+        "declined": "Declined to update Refresh thread metadata",
+        "failed": "Failed to update Refresh thread metadata",
+        "inProgress": "Updating Refresh thread metadata",
+        "other": "Updating Refresh thread metadata",
+        "stopped": "Stopped updating Refresh thread metadata"
       }
     ]
   ],
@@ -9954,15 +9954,15 @@
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "1d532ae8b2574e59": [
+  "60161925426182f9": [
     "This prompt is longer than ",
     ["maxLength"],
-    " characters, so T3 Code did not open it."
+    " characters, so Refresh did not open it."
   ],
-  "6c259b0d84925fb1": "This prompt had only hidden characters, so it may be malicious. T3 Code did not open it.",
-  "5ce2e1997e265e92": "This link names a pull request T3 Code cannot read.",
+  "56be2f140c33d875": "This prompt had only hidden characters, so it may be malicious. Refresh did not open it.",
+  "7406dee58799bb92": "This link names a pull request Refresh cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "a1c2c8fb58478ef7": "This link names a repository T3 Code cannot read.",
+  "5ca267792b02b926": "This link names a repository Refresh cannot read.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -10011,15 +10011,15 @@
   "40c8e225eed10ca7": "Update a scheduled task",
   "0e50139ae52e8574": "Delete a scheduled task",
   "426e688beafeafb5": "Ask for a secret",
-  "65c6ae1b8c479bd9": "Create T3 threads",
-  "0bf893cf81f4d690": "Start a T3 thread",
-  "991645bf3b64de7e": "List T3 threads",
-  "fd3ad10da61be23e": "Read a T3 thread",
-  "a4ec28193a956093": "Send to a T3 thread",
-  "aff5dac41c1f2c66": "Wait for a T3 thread",
+  "b03fcf0e01ad1ae9": "Create Refresh threads",
+  "519bd757564d1f5a": "Start a Refresh thread",
+  "05c21714be04da21": "List Refresh threads",
+  "9cd1be7ac0974e4f": "Read a Refresh thread",
+  "3d6758b503f084a4": "Send to a Refresh thread",
+  "577e1270e4912500": "Wait for a Refresh thread",
   "6c0f36e93d8e8707": "Stop a workflow",
   "ad9eee7524568002": "Update background waits",
-  "19b48fcc52328f1a": "Interrupt a T3 thread",
+  "5605012900dda8a8": "Interrupt a Refresh thread",
   "c2df5bdda884d8bc": "Hand off thread to a git worktree",
   "d27ed5407327d529": "Get thread worktree status",
   "fc504215ae399b8d": "Get preview browser status",
@@ -10066,7 +10066,7 @@
   "b8f026420851a65e": "Search thread content",
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
-  "aabc7679b1936396": "Update T3 thread metadata",
+  "75dde363bd931945": "Update Refresh thread metadata",
   "bfe15d7f26aa7012": "List workspace branches",
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",
@@ -10209,7 +10209,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
-  "4dff75c6cde64b6e": "T3 Code, Threads",
+  "5b7b29ba91f468b6": "Refresh, Threads",
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
@@ -10887,7 +10887,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Helps the T3 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T3 Code > Diagnostics.",
+  "531075e9fe5776f5": "Helps the Refresh team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Refresh > Diagnostics.",
   "303f9e0e53a6ce33": ["Actions for ", ["environment"]],
   "380ac33a4ff9f22e": "Loading environments",
   "5db99c0d6e154509": "Connections on this device are managed in Settings.",
@@ -11046,14 +11046,14 @@
   "7464b878a45eda77": "Startup crash records are only kept in store and TestFlight builds.",
   "b769ecfb64585798": "Crash reports",
   "dc7bb245682702c3": "Send crash reports",
-  "e98d7b1583b5057c": [
+  "6a2fea8e10793546": [
     "When the app connects to a computer through ",
     ["product"],
-    ", it sends the T3 Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", it sends the Refresh team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Reading crash log…",
   "4429ccae147b2b2f": "Paste the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
-  "58df920ec2681250": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the T3 Code team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "31c1bc2ad151eb16": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Refresh team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Could not display diff",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
@@ -12315,6 +12315,7 @@
     " app"
   ],
   "22061afc7cad5f74": "Address of the page your browser opened",
+  "66eec10f659072c6": ["Turn off ", ["server"], " for agents in Refresh"],
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
   "5a0125dd9241cdec": "Loading…",
@@ -12894,7 +12895,7 @@
   ],
   "1f8486f9b5a75976": "Could not save usage access",
   "411d9136c9e0dae3": "Show agent usage?",
-  "b8621dc367f22530": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
+  "48c2137761ad8caa": "Refresh reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "You can change this for each agent in web or desktop Settings → Providers.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
@@ -13046,7 +13047,7 @@
   "7b24d6356be51736": "Start dictation",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
-  "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
+  "996842f7615d7633": "Update Refresh to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "5609160185fd6322": [
     "asked",
@@ -13395,9 +13396,9 @@
   "d026e4c5624bd14c": ["Pin ", ["title"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
-  "2c0262f6931c8c4d": ["T3 Code on ", ["host"], " did not receive this device's sign-in"],
+  "60ef8fcd409cb272": ["Refresh on ", ["host"], " did not receive this device's sign-in"],
   "96b19540d3b0d48b": "T3 Connect rejected this device's sign-in proof",
-  "133b5b6c6db541b9": ["T3 Code on ", ["host"], " rejected this device's sign-in proof"],
+  "ae65d3c1c994b216": ["Refresh on ", ["host"], " rejected this device's sign-in proof"],
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "f121312ffb55e385": [
     "This device's session on ",
@@ -13450,8 +13451,8 @@
     ["host"],
     " that grants the needed permissions."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code on ",
+  "c209d6b07190ed5e": [
+    "Refresh on ",
     ["host"],
     " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
   ],
@@ -13528,7 +13529,7 @@
   "06159fe223ae0433": "Skip code blocks",
   "95be9183d2878d55": "Stop preview",
   "92d17671e6a4dff8": "Play preview",
-  "184c28e16922152d": "This is T3 Code. Your agent’s response is ready to read aloud.",
+  "2a6b203f5981af3a": "This is Refresh. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "Runs on the selected environment, so replies are read without leaving it.",
   "635dac88b4f0e978": ["Cancel ", ["name"], " download"],
   "f3df412f1662e110": [["percent"], "% downloaded"],
@@ -13763,12 +13764,10 @@
   "56ef974c72b05473": "Take Photo",
   "b3e9819921187846": "Could not open the camera.",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
-  "3b4425712658dc07": "Allow T3 Code to add photos in Settings.",
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
   "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
   "a00650204a67f954": "Only an address T3 Connect found can be paired directly.",
   "3706b4712aa54731": "Connect to this environment before pairing directly.",
-  "19ec7f443ee94399": "Update T3 Code on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["The environment could not issue a pairing code: ", ["cause"]],
   "fdf05ae83a79abfe": "This environment is no longer saved.",
   "515cd49a93147b17": "This device could not sign the pairing request.",
@@ -13776,6 +13775,7 @@
   "ef47854ab3206640": "Pairing…",
   "38d7dab5d4d934bd": "Pair directly",
   "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
+  "ce1cf14fc9941e79": "Update Refresh on this environment to pair directly.",
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "7277ba8fdbec9bf4": "paired directly",
   "e5b172ccc7d67441": "Paired directly",
@@ -13901,8 +13901,8 @@
   "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
-  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "1315c0cecbeb223e": [["target"], " is not online in Refresh."],
+  "d9fb87f9588c8451": "Start Refresh there, then reconnect to link without a pairing code.",
   "652e3e4292197762": "Only when a thread needs you",
   "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
   "733b1f24386eec96": "Couldn't update notifications",
@@ -13976,6 +13976,26 @@
       }
     ]
   ],
+  "cc92e956f4278915": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched Refresh tools ", ["count"], " time"],
+        "other": ["Searched Refresh tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "57230f0c50157245": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search Refresh tools ", ["count"], " time"],
+        "other": ["Tried to search Refresh tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -13990,37 +14010,17 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Searched T3 tools ", ["count"], " time"],
-        "other": ["Searched T3 tools ", ["count"], " times"]
-      }
-    ]
-  ],
-  "8da6d26f2524bdc3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to search T3 tools ", ["count"], " time"],
-        "other": ["Tried to search T3 tools ", ["count"], " times"]
-      }
-    ]
-  ],
-  "0bbbf11cb77ddc50": [
+  "115aea597fef3e59": [
     [
       "status",
       "select",
       {
-        "completed": "Searched T3 tools",
-        "declined": "Declined to search T3 tools",
-        "failed": "Failed to search T3 tools",
-        "inProgress": "Searching T3 tools",
-        "other": "Searching T3 tools",
-        "stopped": "Stopped searching T3 tools"
+        "completed": "Searched Refresh tools",
+        "declined": "Declined to search Refresh tools",
+        "failed": "Failed to search Refresh tools",
+        "inProgress": "Searching Refresh tools",
+        "other": "Searching Refresh tools",
+        "stopped": "Stopped searching Refresh tools"
       }
     ]
   ],

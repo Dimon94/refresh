@@ -1339,7 +1339,7 @@ function acpUserMcpServers(
   return servers.map((server) =>
     server.transport.type === "stdio"
       ? {
-          // Untyped like T3's own entry: the shape every ACP version accepts.
+          // Untyped like Refresh's own entry: the shape every ACP version accepts.
           name: server.name,
           command: resolveCommand(server.name, server.transport.command),
           args: [...server.transport.args],
@@ -1375,7 +1375,7 @@ export function acpMcpContext(
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
-  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
+  // Both lists carry them: an agent that takes Refresh's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
@@ -1443,7 +1443,7 @@ export function acpMcpContext(
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
     processEnvironment: {
       // The thread id every process the agent starts inherits, so a tool run
-      // from its shell can find its T3 thread. Claude and Codex sessions set
+      // from its shell can find its Refresh thread. Claude and Codex sessions set
       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
       // because this package cannot reach apps/server).
       T3CODE_THREAD_ID: session.threadId,
@@ -7209,7 +7209,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               resolvedT3Tool !== null &&
               (status === "failed" || (status === "completed" && isError))
             ) {
-              // A failed call may have completed on T3's MCP server before the provider lost its result.
+              // A failed call may have completed on Refresh's MCP server before the provider lost its result.
               if (isHtmlRender) {
                 if (previous?.status !== "failed" && previous?.status !== "completed") {
                   yield* mcpSessions.takeHtmlRender(
@@ -7440,7 +7440,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // The row shows one truncated line, so the names come first.
             title: `MCP servers skipped: ${names.join(", ")}`,
             description:
-              "This agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
+              "This agent does not accept MCP servers that connect over HTTP, so Refresh left them out of this session. Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
           });
         });
 
@@ -11950,7 +11950,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 failed?.failure ??
                   makeProviderFailure({
                     class: "provider_error",
-                    message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
+                    message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so Refresh stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
                 failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
               );
@@ -13548,7 +13548,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
-          // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
+          // Root-subscription probe: only Refresh's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
             options?.includeSubagents === true

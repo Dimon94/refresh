@@ -445,7 +445,7 @@ interface PendingRequest {
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
 /** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
- * server name leaves room for the longest T3 tool name. */
+ * server name leaves room for the longest Refresh tool name. */
 export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId: string) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
@@ -455,7 +455,7 @@ export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId:
 });
 
 /**
- * The user's servers are registered per directory like T3's own, so each
+ * The user's servers are registered per directory like Refresh's own, so each
  * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
  * 61 characters, under OpenCode's 64) and its rules allow only those.
  */
@@ -468,8 +468,8 @@ const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId
 });
 
 /**
- * The rules that keep T3's MCP servers to their own thread, after the mode's:
- * the last matching rule wins, so every thread's T3 server is denied and then
+ * The rules that keep Refresh's MCP servers to their own thread, after the mode's:
+ * the last matching rule wins, so every thread's Refresh server is denied and then
  * this thread's own is allowed again, in every mode. A subagent's session
  * inherits the thread's.
  */
@@ -760,7 +760,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
   {},
 ) {}
 const LOST_BACKGROUND =
-  "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
+  "Refresh lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
@@ -1465,7 +1465,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
-    // T3's own prompts are sent while their turn is active, so only other clients reach here.
+    // Refresh's own prompts are sent while their turn is active, so only other clients reach here.
     const emitExternalPrompt = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -2780,7 +2780,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(state, {
         status: "failed",
         failure: makeProviderFailure({
-          message: "OpenCode is waiting on a request T3 Code couldn't answer.",
+          message: "OpenCode is waiting on a request Refresh couldn't answer.",
           class: "provider_error",
         }),
       });
@@ -3025,7 +3025,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       // Cancel reports user Stop; record failure here and skip that execution end.
-      yield* Effect.logWarning("Declined an OpenCode form T3 Code cannot show.", {
+      yield* Effect.logWarning("Declined an OpenCode form Refresh cannot show.", {
         reason: mapped.unsupported,
       });
       const cancelled = yield* deliver(
@@ -3038,7 +3038,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(asker, {
         status: "failed",
         failure: makeProviderFailure({
-          message: `OpenCode asked for ${mapped.unsupported}, which T3 Code can't show. The question was declined.`,
+          message: `OpenCode asked for ${mapped.unsupported}, which Refresh can't show. The question was declined.`,
           class: "provider_error",
         }),
       });
@@ -3872,7 +3872,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ) {
         const text = event.data.item.payload.text;
         if (state.subagent !== undefined) state.subagent.prompt ??= text;
-        // T3's own prompts can be admitted after a failed submit ended their turn.
+        // Refresh's own prompts can be admitted after a failed submit ended their turn.
         else if (!isOwnPrompt(event.data.inboxID)) {
           state.externalPrompts.set(event.data.inboxID, {
             text,
@@ -4125,7 +4125,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                       status: "failed",
                       failure: makeProviderFailure({
                         message:
-                          "OpenCode ended the turn with an error while T3 Code was reconnecting.",
+                          "OpenCode ended the turn with an error while Refresh was reconnecting.",
                         class: "provider_error",
                       }),
                     }
@@ -4221,7 +4221,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
       currentScope = scope;
       yield* Scope.close(previous, Exit.void);
-      // A restarted server forgot T3's MCP servers; the next turn adds them again.
+      // A restarted server forgot Refresh's MCP servers; the next turn adds them again.
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
@@ -4642,7 +4642,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
             detail:
-              "T3 Code could not locate the exact turn boundary in this OpenCode conversation.",
+              "Refresh could not locate the exact turn boundary in this OpenCode conversation.",
           });
         }
       }
@@ -4811,7 +4811,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory: string,
       mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
     ) {
-      // Unlike T3's own endpoint, the user's servers do not depend on reaching
+      // Unlike Refresh's own endpoint, the user's servers do not depend on reaching
       // T3, so an external OpenCode server gets them too.
       const servers = mcpSession?.tools?.servers ?? [];
       if (servers.length === 0 && state.userMcp.length === 0) return;
@@ -4863,7 +4863,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           );
       }
-      // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
+      // As for Refresh's server: before 2.2.6 a new server's tools load 100 ms after it connects.
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
@@ -4877,7 +4877,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
       const name = yield* mcpServerNameFor(turnInput.threadId);
-      // An external server may not reach T3's MCP endpoint, as with 1.x.
+      // An external server may not reach Refresh's MCP endpoint, as with 1.x.
       const wanted =
         mcpSession === undefined || connection.external
           ? undefined
@@ -4911,7 +4911,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.timeout(INVENTORY_TIMEOUT),
             Effect.as(true),
             Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add T3 Code's MCP server to OpenCode.", cause).pipe(
+              Effect.logWarning("Could not add Refresh's MCP server to OpenCode.", cause).pipe(
                 Effect.as(false),
               ),
             ),
@@ -5288,7 +5288,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                         : {
                             status: "failed",
                             failure: makeProviderFailure({
-                              message: "T3 Code couldn't confirm how the OpenCode command ended.",
+                              message: "Refresh couldn't confirm how the OpenCode command ended.",
                               class: "provider_error",
                             }),
                           },

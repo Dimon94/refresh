@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-provider-claudeprovider-ts-1c28a0b4",
+  "upstreamPath": "apps/server/src/provider/ClaudeProvider.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

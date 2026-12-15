@@ -53,12 +53,12 @@
     ["organization"],
     " no permite comandos de diseño de worktrees de proyectos."
   ],
-  "b13dfb8a465528df": [
+  "67a20e92bc2f64d2": [
     "Prepara el contexto mientras el agente trabaja con ",
     ["providers"],
     ". En ",
     ["openCode"],
-    ", los cambios se aplican la próxima vez que T3 Code inicia el servidor. En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+    ", los cambios se aplican la próxima vez que Refresh inicia el servidor. En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
   ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
@@ -214,11 +214,11 @@
   "883d489d2c10e9c0": ["Aceptado para ", ["machine"]],
   "9438f05ee269d191": "Rechazado",
   "d507ee6caf81d7fd": "Cerrado",
-  "127f416f5b8ac336": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de T3 Code.",
-  "0720c6a62e83b5b4": [
+  "5cee86587b8cd0dd": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de Refresh.",
+  "43ac6f7d192f0e93": [
     "Los agentes locales y sus herramientas usan unos ",
     ["usage"],
-    ". macOS puede incluirlos en el consumo de memoria de T3 Code."
+    ". macOS puede incluirlos en el consumo de memoria de Refresh."
   ],
   "cd1f04ec5213bc69": ["cerró esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "cerró esta issue",
@@ -3117,7 +3117,7 @@
   "805d4132c9755233": "No se han comprobado las versiones. Vuelve a conectar el host y comprueba las versiones.",
   "ee8f10f9673d9aa2": "Actualización pendiente. Las herramientas requeridas se instalarán automáticamente la próxima vez que se usen. El host necesita acceso a la red; no se usa una instalación anterior como alternativa.",
   "97ecf466ac79272d": "Las herramientas requeridas se instalan automáticamente cuando hacen falta. Comprobar las versiones no instala ni inicia nada.",
-  "6f99299bcc321604": "El servidor T3 de este entorno elige las versiones de las herramientas del dispositivo para sí mismo y sus hosts SSH. Actualiza ese servidor para recibir versiones más recientes; actualizar solo el navegador o la app móvil no actualiza un servidor remoto.",
+  "cc362a9a5a436486": "El servidor Refresh de este entorno elige las versiones de las herramientas del dispositivo para sí mismo y sus hosts SSH. Actualiza ese servidor para recibir versiones más recientes; actualizar solo el navegador o la app móvil no actualiza un servidor remoto.",
   "eb6ece736b73c30b": "No hay ningún firmante DPoP disponible para autorizar la solicitud al entorno.",
   "1cc3606699b32265": "No se pudo crear la prueba de autorización de la solicitud al entorno.",
   "80f2e896f90df81a": "El entorno no está conectado.",
@@ -4418,87 +4418,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "b0fa4dc32e73ae76": [
     [
       "status",
       "select",
       {
-        "completed": "Creó hilos de T3",
-        "declined": "Se rechazó crear hilos de T3",
-        "failed": "No se pudo crear hilos de T3",
-        "inProgress": "Creando hilos de T3",
-        "other": "Creando hilos de T3",
-        "stopped": "Se dejó de crear hilos de T3"
+        "completed": "Creó hilos de Refresh",
+        "declined": "Se rechazó crear hilos de Refresh",
+        "failed": "No se pudo crear hilos de Refresh",
+        "inProgress": "Creando hilos de Refresh",
+        "other": "Creando hilos de Refresh",
+        "stopped": "Se dejó de crear hilos de Refresh"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "15e5648c56c0cbb8": [
     [
       "status",
       "select",
       {
-        "completed": "Inició un hilo de T3",
-        "declined": "Se rechazó iniciar un hilo de T3",
-        "failed": "No se pudo iniciar un hilo de T3",
-        "inProgress": "Iniciando un hilo de T3",
-        "other": "Iniciando un hilo de T3",
-        "stopped": "Se dejó de iniciar un hilo de T3"
+        "completed": "Inició un hilo de Refresh",
+        "declined": "Se rechazó iniciar un hilo de Refresh",
+        "failed": "No se pudo iniciar un hilo de Refresh",
+        "inProgress": "Iniciando un hilo de Refresh",
+        "other": "Iniciando un hilo de Refresh",
+        "stopped": "Se dejó de iniciar un hilo de Refresh"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9c20b3c5f99fc834": [
     [
       "status",
       "select",
       {
-        "completed": "Listó hilos de T3",
-        "declined": "Se rechazó listar hilos de T3",
-        "failed": "No se pudo listar hilos de T3",
-        "inProgress": "Listando hilos de T3",
-        "other": "Listando hilos de T3",
-        "stopped": "Se dejó de listar hilos de T3"
+        "completed": "Listó hilos de Refresh",
+        "declined": "Se rechazó listar hilos de Refresh",
+        "failed": "No se pudo listar hilos de Refresh",
+        "inProgress": "Listando hilos de Refresh",
+        "other": "Listando hilos de Refresh",
+        "stopped": "Se dejó de listar hilos de Refresh"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "489b8dc33e098777": [
     [
       "status",
       "select",
       {
-        "completed": "Leyó un hilo de T3",
-        "declined": "Se rechazó leer un hilo de T3",
-        "failed": "No se pudo leer un hilo de T3",
-        "inProgress": "Leyendo un hilo de T3",
-        "other": "Leyendo un hilo de T3",
-        "stopped": "Se dejó de leer un hilo de T3"
+        "completed": "Leyó un hilo de Refresh",
+        "declined": "Se rechazó leer un hilo de Refresh",
+        "failed": "No se pudo leer un hilo de Refresh",
+        "inProgress": "Leyendo un hilo de Refresh",
+        "other": "Leyendo un hilo de Refresh",
+        "stopped": "Se dejó de leer un hilo de Refresh"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "af5f6cac91647e39": [
     [
       "status",
       "select",
       {
-        "completed": "Envió a un hilo de T3",
-        "declined": "Se rechazó enviar a un hilo de T3",
-        "failed": "No se pudo enviar a un hilo de T3",
-        "inProgress": "Enviando a un hilo de T3",
-        "other": "Enviando a un hilo de T3",
-        "stopped": "Se dejó de enviar a un hilo de T3"
+        "completed": "Envió a un hilo de Refresh",
+        "declined": "Se rechazó enviar a un hilo de Refresh",
+        "failed": "No se pudo enviar a un hilo de Refresh",
+        "inProgress": "Enviando a un hilo de Refresh",
+        "other": "Enviando a un hilo de Refresh",
+        "stopped": "Se dejó de enviar a un hilo de Refresh"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "02334f286df27005": [
     [
       "status",
       "select",
       {
-        "completed": "Esperó a un hilo de T3",
-        "declined": "Se rechazó esperar a un hilo de T3",
-        "failed": "No se pudo esperar a un hilo de T3",
-        "inProgress": "Esperando a un hilo de T3",
-        "other": "Esperando a un hilo de T3",
-        "stopped": "Se dejó de esperar a un hilo de T3"
+        "completed": "Esperó a un hilo de Refresh",
+        "declined": "Se rechazó esperar a un hilo de Refresh",
+        "failed": "No se pudo esperar a un hilo de Refresh",
+        "inProgress": "Esperando a un hilo de Refresh",
+        "other": "Esperando a un hilo de Refresh",
+        "stopped": "Se dejó de esperar a un hilo de Refresh"
       }
     ]
   ],
@@ -4530,17 +4530,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "72b80041689e0c24": [
     [
       "status",
       "select",
       {
-        "completed": "Solicitó interrumpir un hilo de T3",
-        "declined": "Se rechazó interrumpir un hilo de T3",
-        "failed": "No se pudo interrumpir un hilo de T3",
-        "inProgress": "Interrumpiendo un hilo de T3",
-        "other": "Interrumpiendo un hilo de T3",
-        "stopped": "Se dejó de interrumpir un hilo de T3"
+        "completed": "Solicitó interrumpir un hilo de Refresh",
+        "declined": "Se rechazó interrumpir un hilo de Refresh",
+        "failed": "No se pudo interrumpir un hilo de Refresh",
+        "inProgress": "Interrumpiendo un hilo de Refresh",
+        "other": "Interrumpiendo un hilo de Refresh",
+        "stopped": "Se dejó de interrumpir un hilo de Refresh"
       }
     ]
   ],
@@ -5188,17 +5188,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6533594e04a836cd": [
     [
       "status",
       "select",
       {
-        "completed": "Actualizó los metadatos del hilo de T3",
-        "declined": "Se rechazó actualizar los metadatos del hilo de T3",
-        "failed": "No se pudo actualizar los metadatos del hilo de T3",
-        "inProgress": "Actualizando los metadatos del hilo de T3",
-        "other": "Actualizando los metadatos del hilo de T3",
-        "stopped": "Se dejó de actualizar los metadatos del hilo de T3"
+        "completed": "Actualizó los metadatos del hilo de Refresh",
+        "declined": "Se rechazó actualizar los metadatos del hilo de Refresh",
+        "failed": "No se pudo actualizar los metadatos del hilo de Refresh",
+        "inProgress": "Actualizando los metadatos del hilo de Refresh",
+        "other": "Actualizando los metadatos del hilo de Refresh",
+        "stopped": "Se dejó de actualizar los metadatos del hilo de Refresh"
       }
     ]
   ],
@@ -5691,15 +5691,15 @@
   "b6696b946a92478c": [["name"], " (configuración, al resolver)"],
   "28876a1af0f91aaf": [["name"], " (configuración)"],
   "88cabe9d3d76aa3c": [["name"], " (al resolver)"],
-  "1d532ae8b2574e59": [
+  "60161925426182f9": [
     "Este prompt tiene más de ",
     ["maxLength"],
-    " caracteres, así que T3 Code no lo abrió."
+    " caracteres, así que Refresh no lo abrió."
   ],
-  "6c259b0d84925fb1": "Este prompt solo tenía caracteres ocultos, así que puede ser malicioso. T3 Code no lo abrió.",
-  "5ce2e1997e265e92": "Este enlace apunta a una pull request que T3 Code no puede leer.",
+  "56be2f140c33d875": "Este prompt solo tenía caracteres ocultos, así que puede ser malicioso. Refresh no lo abrió.",
+  "7406dee58799bb92": "Este enlace apunta a una pull request que Refresh no puede leer.",
   "7e2a2a42f64ae9aa": "Este enlace no tiene prompt.",
-  "a1c2c8fb58478ef7": "Este enlace apunta a un repositorio que T3 Code no puede leer.",
+  "5ca267792b02b926": "Este enlace apunta a un repositorio que Refresh no puede leer.",
   "f6dd82054d2c8b75": [
     "Cuando te detengas, ",
     ["environment"],
@@ -5748,15 +5748,15 @@
   "40c8e225eed10ca7": "Actualizar una tarea programada",
   "0e50139ae52e8574": "Eliminar una tarea programada",
   "426e688beafeafb5": "Pedir un secreto",
-  "65c6ae1b8c479bd9": "Crear hilos de T3",
-  "0bf893cf81f4d690": "Iniciar un hilo de T3",
-  "991645bf3b64de7e": "Listar hilos de T3",
-  "fd3ad10da61be23e": "Leer un hilo de T3",
-  "a4ec28193a956093": "Enviar a un hilo de T3",
-  "aff5dac41c1f2c66": "Esperar a un hilo de T3",
+  "b03fcf0e01ad1ae9": "Crear hilos de Refresh",
+  "519bd757564d1f5a": "Iniciar un hilo de Refresh",
+  "05c21714be04da21": "Listar hilos de Refresh",
+  "9cd1be7ac0974e4f": "Leer un hilo de Refresh",
+  "3d6758b503f084a4": "Enviar a un hilo de Refresh",
+  "577e1270e4912500": "Esperar a un hilo de Refresh",
   "6c0f36e93d8e8707": "Detener un flujo de trabajo",
   "ad9eee7524568002": "Actualizar esperas en segundo plano",
-  "19b48fcc52328f1a": "Interrumpir un hilo de T3",
+  "5605012900dda8a8": "Interrumpir un hilo de Refresh",
   "c2df5bdda884d8bc": "Traspasar el hilo a un worktree de git",
   "d27ed5407327d529": "Obtener el estado del worktree del hilo",
   "fc504215ae399b8d": "Obtener el estado del navegador de vista previa",
@@ -5803,7 +5803,7 @@
   "b8f026420851a65e": "Buscar en el contenido de los hilos",
   "5f92fd5ae0997594": "Leer las transferencias de hilos",
   "51dba0dc3fafe4af": "Organizar un hilo",
-  "aabc7679b1936396": "Actualizar los metadatos del hilo de T3",
+  "75dde363bd931945": "Actualizar los metadatos del hilo de Refresh",
   "bfe15d7f26aa7012": "Listar ramas del espacio de trabajo",
   "509b376752a0aaac": "Listar pestañas de vista previa",
   "289a225a6b746ff3": "Cerrar una pestaña de vista previa",
@@ -8615,6 +8615,18 @@
     ["label"],
     ", otra máquina. Añádelo como un entorno propio."
   ],
+  "4082eaf4fdfb8806": [
+    ["label"],
+    " ejecuta Refresh ",
+    ["serverVersion"],
+    ", pero este escritorio tiene la ",
+    ["appVersion"],
+    ", y ese servidor no pudo aceptar su emparejamiento. Reinicia el servidor Refresh en ",
+    ["label"],
+    " para que ejecute la ",
+    ["appVersion"],
+    " y vuelve a intentarlo."
+  ],
   "c491de1edb2de01a": "Inicia sesión en T3 Connect para conectar este entorno.",
   "1ffd2114f5398807": "La sesión de T3 Connect no está disponible.",
   "584160a2f4e6cbc8": ["No se pudo cargar la credencial principal del escritorio: ", ["cause"]],
@@ -9955,13 +9967,12 @@
       "v": "v"
     }
   ],
+  "66eec10f659072c6": ["Desactivar ", ["server"], " para los agentes en Refresh"],
   "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
   "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
   "7833bb766b06f6d4": "No volver a preguntar",
-  "6a8ce5846e51d3bd": ["Desactivar ", ["server"], " para los agentes en T3 Code"],
   "34866ffe6c166212": "Desactivar",
   "f43fa890850a3e27": "Desactivado",
-  "2354a8fa6832f30f": ["Volver a activar ", ["server"], " para los agentes en T3 Code"],
   "6e033e6754f40bdd": "Activar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
@@ -11602,7 +11613,7 @@
   "5f22769ea6e0ca23": "Clientes móviles",
   "e3fdf96d0915cc82": "Dispositivos móviles que reciben notificaciones de tus entornos.",
   "fe4e834cd36123fe": "No hay clientes móviles",
-  "3260726e13a6882b": "Instala T3 Code en tu teléfono e inicia sesión en T3 Connect para recibir notificaciones push y Actividades en directo.",
+  "d354414e2b0d6dde": "Instala Refresh en tu teléfono e inicia sesión en T3 Connect para recibir notificaciones push y Actividades en directo.",
   "de111af2fe5653a6": "No se pudieron cargar los clientes móviles",
   "789f6d23627d33da": "Ajustes de T3 Connect",
   "095fd3460c161958": "Ya no está en tu cuenta de T3 Connect.",
@@ -13148,7 +13159,6 @@
       "v": "v"
     }
   ],
-  "37c66042ce1906da": "Escanéalo con tu teléfono para obtener la app.",
   "1b4364ef89b07f35": "No se pudo comprobar T3 Connect.",
   "7b10d40dd15938e5": "Tu teléfono puede acceder a este equipo. Inicia sesión en la app con la misma cuenta.",
   "8330812e7b81f020": "T3 Connect está activado en este equipo. Inicia sesión en la app con la misma cuenta.",
@@ -13327,7 +13337,7 @@
   "60abb7032bfcfda5": "Abrir en la app de escritorio",
   "74da45ffb53c3ab1": "Este prompt tenía caracteres ocultos; puede ser malicioso",
   "2053d7c11214c657": "Continuar aquí",
-  "5765f408ae142259": "Obtener T3 Code",
+  "fd98cfa901331555": "Obtener Refresh",
   "d2e48075c05360e5": "Recordar mi elección",
   "f3498c9e655a4498": [
     "El enlace pedía ",
@@ -15450,7 +15460,7 @@
   "20f3cb39c1f669d7": "No se pudo desactivar el proveedor ACP",
   "47d6ece51d3ebbb2": "No se pudo cerrar sesión en el agente ACP",
   "d625821545e3ae43": "Sesiones nativas",
-  "d92270ccb20ba9fd": "Reanuda las conversaciones del agente como hilos de T3.",
+  "8520a971f745b097": "Reanuda las conversaciones del agente como hilos de Refresh.",
   "e516960215bf709e": "Añade un proyecto antes de importar sesiones.",
   "8b3cdd5bc557db66": "Cerrando sesión",
   "5271f62a8c9e39ef": "Cerrar sesión",
@@ -16524,7 +16534,7 @@
   "d489f6ab9a0ef0cd": "Historial de recursos",
   "2f19f17367b3ab23": "Actualizar historial de recursos",
   "cb4cf9fd738f6d4d": "Tiempo de CPU",
-  "4721d7f4ca1f7953": "Tiempo de CPU activo aproximado del proceso raíz del servidor de T3 y sus descendientes en la ventana seleccionada. Solo aumenta mientras los procesos muestreados usan CPU, y las muestras antiguas salen a medida que avanza la ventana.",
+  "5f531e94482a1d00": "Tiempo de CPU activo aproximado del proceso raíz del servidor de Refresh y sus descendientes en la ventana seleccionada. Solo aumenta mientras los procesos muestreados usan CPU, y las muestras antiguas salen a medida que avanza la ventana.",
   "683c45c1912cd9de": "Muestras",
   "c3b9d0afcb711282": "Muestras de procesos que el servidor guarda en memoria. El servidor solo toma muestras mientras el diagnóstico está abierto, y se reinician cuando el servidor se reinicia.",
   "6fc1033f8bf7f4ed": "Intervalo",
@@ -17230,7 +17240,7 @@
   "7649181bd2173f19": "Automático",
   "a0027242afc82925": "Los agentes no envían comentarios al equipo de T3.",
   "a5660eb857f3a3e2": "Cuando lo pides, los agentes te muestran un breve informe sobre T3 Code y lo envían al equipo de T3 si lo apruebas.",
-  "f3bab99c3035d8e4": "Los agentes también informan por su cuenta de los problemas que encuentran en T3 Code, como una herramienta de T3 que falla.",
+  "6624ade9cfb66a75": "Los agentes también informan por su cuenta de los problemas que encuentran en Refresh, como una herramienta de Refresh que falla.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "36cb362e5532a52c": "Desactivar la barra lateral simple",
@@ -17246,8 +17256,8 @@
   "0fe6e693462795bc": "beta grupo hilos tinte color fondo resaltar barra lateral tint colour background",
   "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",
   "8d64869059ad6f90": "Enlaces de invitado",
+  "6d1c57990bcbac14": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio Refresh de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
   "1c1929d5704758d3": "Entornos vinculados",
-  "612cd1682e2c6ea7": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio T3 de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
   "b43641ed4dc3539a": "Flujos de trabajo",
   "1740c3938dd7faa9": "Cuántas ejecuciones omitidas conserva cada flujo de trabajo en su historial. Las ejecuciones omitidas más antiguas se eliminan; las que hicieron algo se conservan siempre.",
   "a8db80235fa5f820": "Restablecer las ejecuciones omitidas conservadas al valor predeterminado",
@@ -17258,7 +17268,7 @@
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "889c35cc22f62748": "Pasarela MCP",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
-  "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
+  "c10dfe473fc7f252": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de Refresh en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "c883c4e2a030429c": "Las máquinas seleccionadas usan distintos modos de comentarios de agentes.",
   "81db114dcfa23e26": "Comentarios de agentes",
@@ -17394,8 +17404,8 @@
     " también termina si responde."
   ],
   "0c2beb684fd0c722": [["label"], " no respondió"],
-  "17acf807aa38a29a": [
-    "Revoca \"T3 Code · …\" en Compartir y acceso de ",
+  "867a78b914015b5c": [
+    "Revoca \"Refresh · …\" en Compartir y acceso de ",
     ["label"],
     " para cerrar también la sesión allí."
   ],
@@ -18076,6 +18086,7 @@
   "5970e844f127f37f": "Quitar runtime descargado",
   "b539d9ac22f1d10e": "Reintentar estado de la configuración",
   "47707c446d5d4f6b": "Omitir por ahora",
+  "661ca216f34efc8d": "Te damos la bienvenida a Refresh",
   "b745d481a18e6108": "Desactivado",
   "66767f7dc1521327": "Leer PR",
   "37db37a785bc7fb1": "Leer y actuar",
@@ -18286,7 +18297,7 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["servidor ", ["label"]],
+  "2f8257aa12a01391": ["servidor ", ["label"]],
   "7c16da895b8f6c2a": "Actualizar",
   "b0c86b3130480d20": ["Apagar ", ["label"]],
   "84cc62623bcaa084": ["Encender ", ["label"]],
@@ -19558,7 +19569,6 @@
   "2cc1ee6977e4b43a": "Aprueba la app en GitHub para terminar de iniciar sesión.",
   "7979a498bb621ce5": "Un límite de solicitudes de la API de GitHub mucho mayor que con un token personal o gh login.",
   "f3884f4e29e50718": "Iniciar sesión con GitHub",
-  "edf393ff951b533a": "Te damos la bienvenida a T3 Code",
   "f932a5c20cca3fa7": "Inicia sesión abajo para disfrutar de la mejor experiencia",
   "4ce0ed431793c08c": "Iniciar sesión con Google",
   "ac1c9d60f51adb0b": "Iniciar sesión con correo electrónico",
@@ -19804,7 +19814,7 @@
   "4d6851557ad60082": "Cambios sin commit",
   "768b9a26068535b1": "Archivos con seguimiento editados",
   "80efb3b748eec039": [["counts"], " en todas las máquinas"],
-  "a075d846d0c9faef": "Carpeta donde se crean los nuevos worktrees, en cualquier unidad, como D:\\worktrees o ~/worktrees. Los worktrees existentes se quedan donde están. Déjalo vacío para usar la carpeta de inicio de T3.",
+  "113a1060436a4c16": "Carpeta donde se crean los nuevos worktrees, en cualquier unidad, como D:\\worktrees o ~/worktrees. Los worktrees existentes se quedan donde están. Déjalo vacío para usar la carpeta de inicio de Refresh.",
   "d8db23c37e3b4683": "Restablecer la ubicación de los worktrees al valor predeterminado",
   "06488e13efb35ebc": "Ubicación de los worktrees",
   "95e2dbc011342486": ["Reducir ", ["label"]],
@@ -20333,8 +20343,10 @@
   "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
   "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " quitado"],
+  "0a68c373fd018843": ["Quitar ", ["server"], " de Refresh"],
   "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
+  "560b9e00c6447ea9": ["Volver a activar ", ["server"], " para los agentes en Refresh"],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
   "88159ef0732ea254": [
     [
@@ -20348,8 +20360,6 @@
   ],
   "7acaee18e3a7470e": [["provider"], " requiere iniciar sesión"],
   "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
-  "961326a902d7b9df": ["Quitar ", ["server"], " de T3 Code"],
-  "84f36e855a325b37": "Los agentes de T3 Code dejarán de cargar este servidor. Se conserva la configuración original. Puedes volver a activarlo en «Encontrados en tus agentes».",
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "62f675cebd956a18": "Desactivado",
@@ -20377,9 +20387,10 @@
   "1513719fec2eab1c": "Con sesión iniciada",
   "09699211838572a5": "Requiere inicio de sesión",
   "4cfc9c05b5b568d7": "Otros servidores",
+  "ad92fe265fd7a34f": "Los agentes de Refresh dejarán de cargar este servidor. Se conserva la configuración original. Puedes volver a activarlo en «Encontrados en tus agentes».",
+  "db8ebc1e9abe17a1": "Refresh cierra la sesión a menos que otra configuración la use.",
+  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "1982fcdabf3508e7": "T3 Code cierra la sesión a menos que otra configuración la use.",
-  "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",
   "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
   "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",
   "afa0931235ed3081": "No se encontraron servidores MCP",
@@ -21272,6 +21283,11 @@
   "f2b9f0ec0a0cdd88": "No se pudo iniciar la descarga de la actualización",
   "090e7070ddac5217": "Buscando actualizaciones…",
   "8c7ca771b5379228": "No se pudo actualizar todo",
+  "f533879b60932c1c": [
+    "Actualiza Refresh a la versión ",
+    ["version"],
+    " manualmente en este equipo."
+  ],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Notas de la versión de la actualización",
   "9dd53d8800e2c835": "Compilación para Intel en Apple Silicon",
@@ -21767,8 +21783,8 @@
       "v": "v"
     }
   ],
+  "31569acd194b7798": "Refresh no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí.",
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
-  "2bebb2c9c65ced7b": "T3 Code no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí.",
   "d57eef71f53204b9": "Coste",
   "794c799ae95f95cd": "Sin precio",
   "f22f04439026c7a9": "Tokens",
@@ -22661,14 +22677,14 @@
   "b71568956ab7ff02": ["Fijar ", ["label"]],
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
   "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
-  "2c0262f6931c8c4d": [
-    "T3 Code en ",
+  "60ef8fcd409cb272": [
+    "Refresh en ",
     ["host"],
     " no recibió el inicio de sesión de este dispositivo"
   ],
   "96b19540d3b0d48b": "T3 Connect rechazó la prueba de inicio de sesión de este dispositivo",
-  "133b5b6c6db541b9": [
-    "T3 Code en ",
+  "ae65d3c1c994b216": [
+    "Refresh en ",
     ["host"],
     " rechazó la prueba de inicio de sesión de este dispositivo"
   ],
@@ -22724,8 +22740,8 @@
     ["host"],
     " que incluya los permisos necesarios."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code en ",
+  "c209d6b07190ed5e": [
+    "Refresh en ",
     ["host"],
     " no aceptó el inicio de sesión de este dispositivo. Reintenta o cierra sesión en T3 Connect y vuelve a iniciar sesión."
   ],
@@ -22911,13 +22927,13 @@
   "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
   "a00650204a67f954": "Solo se puede emparejar directamente una dirección que haya encontrado T3 Connect.",
   "3706b4712aa54731": "Conéctate a este entorno antes de emparejar directamente.",
-  "19ec7f443ee94399": "Actualiza T3 Code en este entorno para emparejar directamente.",
   "2f27f3ecb9bf8c15": ["El entorno no pudo emitir un código de emparejamiento: ", ["cause"]],
   "fdf05ae83a79abfe": "Este entorno ya no está guardado.",
   "515cd49a93147b17": "Este dispositivo no pudo firmar la solicitud de emparejamiento.",
   "1ed563e1ec14a8ef": "Empareja esta dirección para que siga funcionando sin T3 Connect. El host muestra este dispositivo en Compartir y acceso.",
   "621b9cb6cfa5b290": "Emparejar directamente",
   "4d46008614db6682": "Conéctate a este entorno mediante T3 Connect antes de emparejar directamente.",
+  "ce1cf14fc9941e79": "Actualiza Refresh en este entorno para emparejar directamente.",
   "392aee0f679754d8": "Cerraste sesión en T3 Connect durante el emparejamiento.",
   "7277ba8fdbec9bf4": "emparejado directamente",
   "cae9a2562d292fb2": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
@@ -23045,8 +23061,8 @@
   "36f90da0385c22bf": ["Conectando con ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
   "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " no está en línea en T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "1315c0cecbeb223e": [["target"], " no está en línea en Refresh."],
+  "d9fb87f9588c8451": "Inicia Refresh allí y vuelve a conectar para vincular sin un código de emparejamiento.",
   "fa895ba7c209a3e5": [
     "Tu sesión en ",
     {
@@ -23110,11 +23126,6 @@
   "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
   "c38ec1ad5100c82e": "Se requiere una actualización manual",
   "bfd4ecb7c3b3287e": "Abrir descargas",
-  "f463760dbdf1e4fa": [
-    "Actualiza T3 Code a la versión ",
-    ["version"],
-    " manualmente en este equipo."
-  ],
   "280f5129804c69ed": [["label"], " (opcional)"],
   "025dcc42eb22e58a": "Abrir los hilos en tu último mensaje",
   "3b2d9ef9d4799c03": "Abrir hilos",
@@ -23158,6 +23169,26 @@
       }
     ]
   ],
+  "cc92e956f4278915": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Buscó herramientas de Refresh ", ["count"], " vez"],
+        "other": ["Buscó herramientas de Refresh ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "57230f0c50157245": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó buscar herramientas de Refresh ", ["count"], " vez"],
+        "other": ["Intentó buscar herramientas de Refresh ", ["count"], " veces"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -23172,37 +23203,17 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Buscó herramientas de T3 ", ["count"], " vez"],
-        "other": ["Buscó herramientas de T3 ", ["count"], " veces"]
-      }
-    ]
-  ],
-  "8da6d26f2524bdc3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Intentó buscar herramientas de T3 ", ["count"], " vez"],
-        "other": ["Intentó buscar herramientas de T3 ", ["count"], " veces"]
-      }
-    ]
-  ],
-  "0bbbf11cb77ddc50": [
+  "115aea597fef3e59": [
     [
       "status",
       "select",
       {
-        "completed": "Buscó herramientas de T3",
-        "declined": "Se rechazó buscar herramientas de T3",
-        "failed": "No se pudieron buscar herramientas de T3",
-        "inProgress": "Buscando herramientas de T3",
-        "other": "Buscando herramientas de T3",
-        "stopped": "Se dejó de buscar herramientas de T3"
+        "completed": "Buscó herramientas de Refresh",
+        "declined": "Se rechazó buscar herramientas de Refresh",
+        "failed": "No se pudieron buscar herramientas de Refresh",
+        "inProgress": "Buscando herramientas de Refresh",
+        "other": "Buscando herramientas de Refresh",
+        "stopped": "Se dejó de buscar herramientas de Refresh"
       }
     ]
   ],
@@ -23291,18 +23302,6 @@
     " y reiniciar Refresh?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar."
   ],
   "7347d0b63791e3ae": "¿Instalar la actualización y reiniciar Refresh?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar.",
-  "d8b6936270aad823": [
-    ["label"],
-    " ejecuta Refresh ",
-    ["serverVersion"],
-    ", pero este escritorio tiene la ",
-    ["appVersion"],
-    ", y ese servidor no pudo aceptar su emparejamiento. Reinicia el servidor T3 en ",
-    ["label"],
-    " para que ejecute la ",
-    ["appVersion"],
-    " y vuelve a intentarlo."
-  ],
   "0eec24169cbe9361": "Refresh no pudo añadir el proyecto.",
   "16df4a4749e71158": "Refresh no pudo abrir un hilo nuevo.",
   "ed68c85aadb7adce": "Plugin render failed",
@@ -23457,6 +23456,7 @@
     },
     " en tu teléfono"
   ],
+  "842582ddde062b34": "Escanea el código con el teléfono para descargar la aplicación del proyecto original.",
   "51342b305aaae5a2": [
     "Añadido a ",
     {

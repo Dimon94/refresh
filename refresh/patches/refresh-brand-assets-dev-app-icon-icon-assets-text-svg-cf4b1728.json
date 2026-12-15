@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-assets-dev-app-icon-icon-assets-text-svg-cf4b1728",
+  "upstreamPath": "assets/dev/app-icon.icon/Assets/text.svg",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

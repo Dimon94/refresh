@@ -45,7 +45,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-rea
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
-import { MOBILE_APP_URL } from "../../branding";
+import { UPSTREAM_MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
@@ -1235,7 +1235,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
             <ol className="min-w-0 flex-1 space-y-5">
               <PhoneStep step={1}>
                 <p className="text-sm text-foreground">
-                  <T>Scan with your phone to get the app.</T>
+                  <T>Scan with your phone to get the upstream mobile app.</T>
                 </p>
               </PhoneStep>
               <PhoneStep step={2}>
@@ -1245,11 +1245,11 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
             {/* One code for both stores: the link opens the store that matches the phone. */}
             <div className="shrink-0 rounded-lg bg-white p-1.5">
               <QRCodeSvg
-                value={MOBILE_APP_URL}
+                value={UPSTREAM_MOBILE_APP_URL}
                 size={124}
                 level="M"
                 marginSize={2}
-                title={gt`${{ product: REFRESH_PRODUCT_NAME }} app for iPhone and Android`}
+                title={gt`${{ product: "T3 Code" }} app for iPhone and Android`}
               />
             </div>
           </div>
@@ -1672,7 +1672,7 @@ function useProjectImport({
       })),
     ),
   );
-  // Projects already in T3 Code stay in the list, but reopening the page does not import their
+  // Projects already in Refresh stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
   const projects = useProjects();
   const isNewProject = isNewOnboardingProject(projects);

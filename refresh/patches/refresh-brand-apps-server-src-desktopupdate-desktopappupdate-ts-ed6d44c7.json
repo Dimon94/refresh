@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-desktopupdate-desktopappupdate-ts-ed6d44c7",
+  "upstreamPath": "apps/server/src/desktopUpdate/DesktopAppUpdate.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

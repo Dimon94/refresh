@@ -110,7 +110,7 @@ type CommandItem =
     }
   | {
       readonly id: string;
-      /** T3's own commands, which the composer runs rather than sends. */
+      /** Refresh's own commands, which the composer runs rather than sends. */
       readonly type: "command";
       readonly command: "side" | "btw" | "clear" | "usage";
       readonly label: string;
@@ -290,7 +290,7 @@ function slashItems(input: {
       });
     }
   };
-  // Providers expand commands only at the start of a message, and T3's own run only there too.
+  // Providers expand commands only at the start of a message, and Refresh's own run only there too.
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));

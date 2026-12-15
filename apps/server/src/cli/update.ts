@@ -1,3 +1,4 @@
+import { cliLauncherNames } from "@t3tools/shared/refreshBrand";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
@@ -130,21 +131,30 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
         if (githubToken !== undefined && (status === 401 || status === 403)) {
           return new CliUpdateError({
             reason:
-              "GitHub rejected the provided token while listing t3 releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+              "GitHub rejected the provided token while listing upstream T3 Code runtime releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
             cause: error,
           });
         }
-        return new CliUpdateError({ reason: "Could not list t3 releases.", cause: error });
+        return new CliUpdateError({
+          reason: "Could not list upstream T3 Code runtime releases.",
+          cause: error,
+        });
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
-        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing t3 releases." })),
+        orElse: () =>
+          Effect.fail(
+            new CliUpdateError({ reason: "Timed out listing upstream T3 Code runtime releases." }),
+          ),
       }),
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({ reason: "The t3 release index had an unexpected shape.", cause }),
+          new CliUpdateError({
+            reason: "The upstream runtime release index had an unexpected shape.",
+            cause,
+          }),
       ),
     );
     const version = newestCliReleaseVersion(releases, channel, {
@@ -159,7 +169,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       reason:
         githubToken === undefined
           ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
-          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.",
+          : `No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.`,
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
@@ -296,16 +306,21 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ]
     .filter((entry) => entry.trim().length > 0)
-    .map((directory) => ({
-      shimPath: path.join(directory, "t3.cmd"),
-      parseTarget: windowsShimTarget,
-    }));
+    .flatMap((directory) =>
+      cliLauncherNames("win32").map((name) => ({
+        shimPath: path.join(directory, name),
+        parseTarget: windowsShimTarget,
+      })),
+    );
   if (versionsDir !== undefined) {
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
     for (const shimPath of recorded.split(/\r?\n/)) {
-      if (path.isAbsolute(shimPath) && path.basename(shimPath).toLowerCase() === "t3.cmd") {
+      if (
+        path.isAbsolute(shimPath) &&
+        cliLauncherNames("win32").includes(path.basename(shimPath).toLowerCase())
+      ) {
         candidates.push({ shimPath, parseTarget: generatedWindowsShimTarget });
       }
     }
@@ -501,7 +516,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         `t3@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`t3 update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`refresh update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -566,8 +581,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       : executableCurrent
         ? `Updating the background service ${serviceVersion ?? "(unknown version)"} -> ${targetVersion} (${targetChannel}).`
         : alreadyOnDisk
-          ? "Switching T3 Code"
-          : "Updating T3 Code",
+          ? "Switching Refresh"
+          : "Updating Refresh",
     executableCurrent
       ? ""
       : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
@@ -575,7 +590,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   let restartService = false;
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
-      "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
+      "  A background service is installed for this Refresh home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
     );
     if (input.assumeYes) {
       restartService = true;
@@ -588,7 +603,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     } else {
       yield* Console.log(
-        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t3 service restart` later.",
+        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `refresh service restart` later.",
       );
     }
   }
@@ -660,13 +675,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       if (githubToken === undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason: `No release archive was found for t3@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
+            reason: `No release archive was found for upstream runtime t3@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
           }),
         );
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t3code.`,
+          reason: `No release archive was found for upstream runtime t3@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t3code.`,
         }),
       );
     }),
@@ -721,7 +736,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
 
-  progress.success(`Installed T3 Code ${targetVersion}`);
+  progress.success(`Installed Refresh ${targetVersion}`);
   if (Option.isSome(repointed)) {
     yield* Console.log("  Run t3 to get started.\n");
   } else {
@@ -747,11 +762,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           ? `the version before ${serviceVersion}`
           : serviceVersion;
     yield* Console.log(
-      `  Background service still running ${running}. Run \`t3 service restart\` when you are ready to switch it to ${targetVersion}.`,
+      `  Background service still running ${running}. Run \`refresh service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
   } else if (status.installed && status.installedBaseDir === undefined) {
     yield* Console.log(
-      `  A background service definition was found, but its T3 home could not be determined, so it was left unchanged. Check ${status.unitPath}.`,
+      `  A background service definition was found, but its Refresh home could not be determined, so it was left unchanged. Check ${status.unitPath}.`,
     );
   } else if (status.installed && !servesThisHome) {
     yield* Console.log(

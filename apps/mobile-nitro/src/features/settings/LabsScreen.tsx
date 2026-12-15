@@ -56,7 +56,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     title: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
+    description: msg("Agents also report Refresh problems they hit on their own."),
   },
 ];
 
@@ -228,7 +228,7 @@ function LabsSettings() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              "On a Mac, clone new worktrees from a checkout cached in the Refresh home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
             ),
           )}
         >

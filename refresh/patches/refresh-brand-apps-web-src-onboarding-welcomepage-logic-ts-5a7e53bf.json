@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-web-src-onboarding-welcomepage-logic-ts-5a7e53bf",
+  "upstreamPath": "apps/web/src/onboarding/welcomePage.logic.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

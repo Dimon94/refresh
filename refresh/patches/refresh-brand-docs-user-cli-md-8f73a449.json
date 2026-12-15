@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-docs-user-cli-md-8f73a449",
+  "upstreamPath": "docs/user/cli.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

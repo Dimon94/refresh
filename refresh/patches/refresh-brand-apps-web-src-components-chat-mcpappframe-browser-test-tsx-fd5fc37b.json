@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-web-src-components-chat-mcpappframe-browser-test-tsx-fd5fc37b",
+  "upstreamPath": "apps/web/src/components/chat/McpAppFrame.browser.test.tsx",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

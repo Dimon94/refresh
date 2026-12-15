@@ -159,7 +159,7 @@ const unauthorized = (input: {
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
-      message: "A valid T3 Code MCP credential is required.",
+      message: "A valid Refresh MCP credential is required.",
     },
     {
       status: 401,
@@ -1603,7 +1603,7 @@ type RequirePresentation<Tools> = [Exclude<keyof Tools & string, T3McpToolId>] e
   ? unknown
   : { readonly missingT3McpToolPresentation: Exclude<keyof Tools & string, T3McpToolId> };
 
-/** Registers one of T3's own toolkits. */
+/** Registers one of Refresh's own toolkits. */
 const servedToolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX> & RequirePresentation<Tools>,
@@ -1733,7 +1733,7 @@ export const layerInProcessMcpServer = McpServer.middleware<{
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
-    name: "T3 Code",
+    name: "Refresh",
     version: packageJson.version,
     path: MCP_HTTP_PATH,
     protocols: mcpProtocols,
@@ -1895,7 +1895,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (invocation?.thread === undefined) {
           return Effect.fail(
             new McpSchema.InvalidParams({
-              message: "tool_call requires an active T3 thread session.",
+              message: "tool_call requires an active Refresh thread session.",
             }),
           );
         }

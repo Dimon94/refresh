@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-web-src-components-sidebar-sidebarupdatepill-tsx-9c449dd0",
+  "upstreamPath": "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

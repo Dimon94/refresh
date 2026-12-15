@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-modules-t3-native-controls-ios-t3nativeimageviewer-swift-c5136e4b",
+  "upstreamPath": "apps/mobile/modules/t3-native-controls/ios/T3NativeImageViewer.swift",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

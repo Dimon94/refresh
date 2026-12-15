@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-desktop-scripts-dev-electron-mjs-a7f6e6c5",
+  "upstreamPath": "apps/desktop/scripts/dev-electron.mjs",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

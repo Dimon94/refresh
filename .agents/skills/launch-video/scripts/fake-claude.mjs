@@ -292,7 +292,7 @@ async function playTurn(prompt) {
   try {
     for (const raw of turn.steps) {
       const filled = fill(raw, local);
-      // `submit` hands a workflow agent step its typed result through T3's own MCP.
+      // `submit` hands a workflow agent step its typed result through Refresh's own MCP.
       const step = filled.submit
         ? { ...filled, tool: "t3_submit_output", input: { json: JSON.stringify(filled.submit) } }
         : filled;
@@ -334,7 +334,7 @@ async function playTurn(prompt) {
       }
       if (step.tool) {
         const id = `toolu_${uuid().replaceAll("-", "").slice(0, 24)}`;
-        // `server` names a scripted server whose answer is `output`; otherwise T3's own MCP runs it.
+        // `server` names a scripted server whose answer is `output`; otherwise Refresh's own MCP runs it.
         const serverName = step.server ?? Object.keys(mcpServers)[0] ?? "t3-code";
         toolUse({
           type: "tool_use",

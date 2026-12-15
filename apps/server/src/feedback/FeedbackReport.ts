@@ -12,7 +12,9 @@ export const FEEDBACK_TRACE_TURNS = 5;
 
 const reportFields = {
   kind: AgentFeedbackKind,
-  subject: Schema.String.annotate({ description: "T3 tool name, `t3` command, or `general`." }),
+  subject: Schema.String.annotate({
+    description: "Refresh tool name, `t3` command, or `general`.",
+  }),
   expected: FeedbackText,
   actual: FeedbackText,
   workaround: FeedbackText.annotate({ description: "What you did instead, or empty." }),
@@ -72,7 +74,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
-  "Agent feedback is off. Turn it on in T3 Code under Settings > Labs, then try again.";
+  "Agent feedback is off. Turn it on in Refresh under Settings > Labs, then try again.";
 
 export class FeedbackOffError extends Schema.TaggedError<FeedbackOffError>()(
   "FeedbackOffError",
@@ -136,6 +138,24 @@ export const FEEDBACK_CLI_CLIENT_LABEL = "t3 feedback cli";
 /** Listed `t3` command paths a report may name. */
 const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3",
+  "t3",
+  "t3 bot",
+  "t3 bot list",
+  "t3 bot run",
+  "t3 bot run start",
+  "t3 bot run finish",
+  "t3 bot emit",
+  "t3 bot trigger",
+  "t3 bot probe",
+  "t3 bot schedule",
+  "t3 bot schedule enable",
+  "t3 bot schedule disable",
+  "t3 plugin",
+  "t3 plugin add",
+  "t3 plugin remove",
+  "t3 plugin list",
+  "t3 plugin enable",
+  "t3 plugin disable",
   "t3 help",
   "t3 serve",
   "t3 app",
@@ -226,10 +246,10 @@ export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `t3-code-direct` for T3 tools it keeps out of Code Mode.
+// Codex also registers `t3-code-direct` for Refresh tools it keeps out of Code Mode.
 const T3_PREFIX = /^(?:mcp[-_]{1,2})?t3[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
-/** The bare name of a registered T3 tool however a provider prefixed it, else undefined. */
+/** The bare name of a registered Refresh tool however a provider prefixed it, else undefined. */
 export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
   const tool = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
   if (toolNames.includes(tool)) return tool;
@@ -241,12 +261,12 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
 };
 
 /**
- * The stored subject: a T3 tool, a `t3` command, or `general` for anything else. An agent names
+ * The stored subject: a Refresh tool, a `t3` command, or `general` for anything else. An agent names
  * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
  * would send its free text.
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
+  if (T3_CLI_COMMANDS.includes(subject.replace(/^refresh(?= |$)/, "t3"))) return subject;
   return resolveT3ToolName(subject, toolNames) ?? "general";
 };

@@ -1,3 +1,4 @@
+import { REFRESH_PRODUCT_NAME } from "@t3tools/shared/refreshBrand";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -1661,7 +1662,7 @@ function ChatsContent() {
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       <NavigationBar
         title={{
-          text: "T3 Code",
+          text: REFRESH_PRODUCT_NAME,
           brand: true,
           ...(connectionStatus === null
             ? {}

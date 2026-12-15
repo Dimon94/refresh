@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-packages-client-runtime-src-work-log-t3toolsentences-ts-2440b3b8",
+  "upstreamPath": "packages/client-runtime/src/work-log/t3ToolSentences.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

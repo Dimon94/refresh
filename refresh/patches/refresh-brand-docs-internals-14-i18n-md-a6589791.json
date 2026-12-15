@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-docs-internals-14-i18n-md-a6589791",
+  "upstreamPath": "docs/internals/14_i18n.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

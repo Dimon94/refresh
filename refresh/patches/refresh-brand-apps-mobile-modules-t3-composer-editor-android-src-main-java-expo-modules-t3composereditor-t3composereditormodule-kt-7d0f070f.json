@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-modules-t3-composer-editor-android-src-main-java-expo-modules-t3composereditor-t3composereditormodule-kt-7d0f070f",
+  "upstreamPath": "apps/mobile/modules/t3-composer-editor/android/src/main/java/expo/modules/t3composereditor/T3ComposerEditorModule.kt",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

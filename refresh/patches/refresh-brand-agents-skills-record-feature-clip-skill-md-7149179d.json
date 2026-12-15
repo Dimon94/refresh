@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-agents-skills-record-feature-clip-skill-md-7149179d",
+  "upstreamPath": ".agents/skills/record-feature-clip/SKILL.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

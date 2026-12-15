@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-src-features-threads-threadnavigationsidebar-tsx-4431208d",
+  "upstreamPath": "apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

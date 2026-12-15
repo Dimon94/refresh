@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-nitro-android-app-src-main-java-com-t3tools-nitrotrial-agentactivitywidgetprovider-kt-98cdbd80",
+  "upstreamPath": "apps/mobile-nitro/android/app/src/main/java/com/t3tools/nitrotrial/AgentActivityWidgetProvider.kt",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

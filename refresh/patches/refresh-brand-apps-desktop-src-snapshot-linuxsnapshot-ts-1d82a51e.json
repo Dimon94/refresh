@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-desktop-src-snapshot-linuxsnapshot-ts-1d82a51e",
+  "upstreamPath": "apps/desktop/src/snapShot/LinuxSnapShot.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

@@ -52,12 +52,12 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "b13dfb8a465528df": [
+  "67a20e92bc2f64d2": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
     ". För ",
     ["openCode"],
-    " börjar ändringarna gälla nästa gång T3 Code startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+    " börjar ändringarna gälla nästa gång Refresh startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -219,11 +219,11 @@
   "883d489d2c10e9c0": ["Godkänd för ", ["machine"]],
   "9438f05ee269d191": "Avböjd",
   "d507ee6caf81d7fd": "Stängd",
-  "127f416f5b8ac336": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för T3 Code.",
-  "0720c6a62e83b5b4": [
+  "5cee86587b8cd0dd": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Refresh.",
+  "43ac6f7d192f0e93": [
     "Lokala agenter och deras verktyg använder cirka ",
     ["usage"],
-    ". macOS kan räkna in detta i minnesanvändningen för T3 Code."
+    ". macOS kan räkna in detta i minnesanvändningen för Refresh."
   ],
   "cd1f04ec5213bc69": ["stängde det här som ", ["reason"]],
   "37e7b53aa3d58048": "stängde det här",
@@ -3104,7 +3104,7 @@
   "805d4132c9755233": "Versionerna har inte kontrollerats. Återanslut värden och kontrollera versionerna.",
   "ee8f10f9673d9aa2": "Uppdatering väntar. Nödvändiga verktyg installeras automatiskt nästa gång de används. Värden behöver nätverksåtkomst; en äldre installation används inte som reserv.",
   "97ecf466ac79272d": "Nödvändiga verktyg installeras automatiskt när de behövs. Att kontrollera versioner installerar eller startar ingenting.",
-  "6f99299bcc321604": "Den här miljöns T3-server väljer versioner av enhetsverktygen för sig själv och sina SSH-värdar. Uppdatera den servern för att få nyare verktygsversioner; att bara uppdatera webbläsaren eller mobilappen uppdaterar inte en fjärrserver.",
+  "cc362a9a5a436486": "Den här miljöns Refresh-server väljer versioner av enhetsverktygen för sig själv och sina SSH-värdar. Uppdatera den servern för att få nyare verktygsversioner; att bara uppdatera webbläsaren eller mobilappen uppdaterar inte en fjärrserver.",
   "eb6ece736b73c30b": "Ingen DPoP-signerare finns för att auktorisera miljöbegäran.",
   "1cc3606699b32265": "Kunde inte skapa auktoriseringsbeviset för miljöbegäran.",
   "80f2e896f90df81a": "Miljön är inte ansluten.",
@@ -4393,87 +4393,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "b0fa4dc32e73ae76": [
     [
       "status",
       "select",
       {
-        "completed": "Skapade T3-trådar",
-        "declined": "Avböjde att skapa T3-trådar",
-        "failed": "Kunde inte skapa T3-trådar",
-        "inProgress": "Skapar T3-trådar",
-        "other": "Skapar T3-trådar",
-        "stopped": "Slutade skapa T3-trådar"
+        "completed": "Skapade Refresh-trådar",
+        "declined": "Avböjde att skapa Refresh-trådar",
+        "failed": "Kunde inte skapa Refresh-trådar",
+        "inProgress": "Skapar Refresh-trådar",
+        "other": "Skapar Refresh-trådar",
+        "stopped": "Slutade skapa Refresh-trådar"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "15e5648c56c0cbb8": [
     [
       "status",
       "select",
       {
-        "completed": "Startade en T3-tråd",
-        "declined": "Avböjde att starta en T3-tråd",
-        "failed": "Kunde inte starta en T3-tråd",
-        "inProgress": "Startar en T3-tråd",
-        "other": "Startar en T3-tråd",
-        "stopped": "Slutade starta en T3-tråd"
+        "completed": "Startade en Refresh-tråd",
+        "declined": "Avböjde att starta en Refresh-tråd",
+        "failed": "Kunde inte starta en Refresh-tråd",
+        "inProgress": "Startar en Refresh-tråd",
+        "other": "Startar en Refresh-tråd",
+        "stopped": "Slutade starta en Refresh-tråd"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9c20b3c5f99fc834": [
     [
       "status",
       "select",
       {
-        "completed": "Listade T3-trådar",
-        "declined": "Avböjde att lista T3-trådar",
-        "failed": "Kunde inte lista T3-trådar",
-        "inProgress": "Listar T3-trådar",
-        "other": "Listar T3-trådar",
-        "stopped": "Slutade lista T3-trådar"
+        "completed": "Listade Refresh-trådar",
+        "declined": "Avböjde att lista Refresh-trådar",
+        "failed": "Kunde inte lista Refresh-trådar",
+        "inProgress": "Listar Refresh-trådar",
+        "other": "Listar Refresh-trådar",
+        "stopped": "Slutade lista Refresh-trådar"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "489b8dc33e098777": [
     [
       "status",
       "select",
       {
-        "completed": "Läste en T3-tråd",
-        "declined": "Avböjde att läsa en T3-tråd",
-        "failed": "Kunde inte läsa en T3-tråd",
-        "inProgress": "Läser en T3-tråd",
-        "other": "Läser en T3-tråd",
-        "stopped": "Slutade läsa en T3-tråd"
+        "completed": "Läste en Refresh-tråd",
+        "declined": "Avböjde att läsa en Refresh-tråd",
+        "failed": "Kunde inte läsa en Refresh-tråd",
+        "inProgress": "Läser en Refresh-tråd",
+        "other": "Läser en Refresh-tråd",
+        "stopped": "Slutade läsa en Refresh-tråd"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "af5f6cac91647e39": [
     [
       "status",
       "select",
       {
-        "completed": "Skickade till en T3-tråd",
-        "declined": "Avböjde att skicka till en T3-tråd",
-        "failed": "Kunde inte skicka till en T3-tråd",
-        "inProgress": "Skickar till en T3-tråd",
-        "other": "Skickar till en T3-tråd",
-        "stopped": "Slutade skicka till en T3-tråd"
+        "completed": "Skickade till en Refresh-tråd",
+        "declined": "Avböjde att skicka till en Refresh-tråd",
+        "failed": "Kunde inte skicka till en Refresh-tråd",
+        "inProgress": "Skickar till en Refresh-tråd",
+        "other": "Skickar till en Refresh-tråd",
+        "stopped": "Slutade skicka till en Refresh-tråd"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "02334f286df27005": [
     [
       "status",
       "select",
       {
-        "completed": "Väntade på en T3-tråd",
-        "declined": "Avböjde att vänta på en T3-tråd",
-        "failed": "Kunde inte vänta på en T3-tråd",
-        "inProgress": "Väntar på en T3-tråd",
-        "other": "Väntar på en T3-tråd",
-        "stopped": "Slutade vänta på en T3-tråd"
+        "completed": "Väntade på en Refresh-tråd",
+        "declined": "Avböjde att vänta på en Refresh-tråd",
+        "failed": "Kunde inte vänta på en Refresh-tråd",
+        "inProgress": "Väntar på en Refresh-tråd",
+        "other": "Väntar på en Refresh-tråd",
+        "stopped": "Slutade vänta på en Refresh-tråd"
       }
     ]
   ],
@@ -4505,17 +4505,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "72b80041689e0c24": [
     [
       "status",
       "select",
       {
-        "completed": "Begärde avbrott av en T3-tråd",
-        "declined": "Avböjde att avbryta en T3-tråd",
-        "failed": "Kunde inte avbryta en T3-tråd",
-        "inProgress": "Avbryter en T3-tråd",
-        "other": "Avbryter en T3-tråd",
-        "stopped": "Slutade försöka avbryta en T3-tråd"
+        "completed": "Begärde avbrott av en Refresh-tråd",
+        "declined": "Avböjde att avbryta en Refresh-tråd",
+        "failed": "Kunde inte avbryta en Refresh-tråd",
+        "inProgress": "Avbryter en Refresh-tråd",
+        "other": "Avbryter en Refresh-tråd",
+        "stopped": "Slutade försöka avbryta en Refresh-tråd"
       }
     ]
   ],
@@ -5163,17 +5163,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6533594e04a836cd": [
     [
       "status",
       "select",
       {
-        "completed": "Uppdaterade T3-trådens metadata",
-        "declined": "Avböjde att uppdatera T3-trådens metadata",
-        "failed": "Kunde inte uppdatera T3-trådens metadata",
-        "inProgress": "Uppdaterar T3-trådens metadata",
-        "other": "Uppdaterar T3-trådens metadata",
-        "stopped": "Slutade uppdatera T3-trådens metadata"
+        "completed": "Uppdaterade Refresh-trådens metadata",
+        "declined": "Avböjde att uppdatera Refresh-trådens metadata",
+        "failed": "Kunde inte uppdatera Refresh-trådens metadata",
+        "inProgress": "Uppdaterar Refresh-trådens metadata",
+        "other": "Uppdaterar Refresh-trådens metadata",
+        "stopped": "Slutade uppdatera Refresh-trådens metadata"
       }
     ]
   ],
@@ -5666,15 +5666,15 @@
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
-  "1d532ae8b2574e59": [
+  "60161925426182f9": [
     "Den här prompten är längre än ",
     ["maxLength"],
-    " tecken, så T3 Code öppnade den inte."
+    " tecken, så Refresh öppnade den inte."
   ],
-  "6c259b0d84925fb1": "Den här prompten innehöll bara dolda tecken, så den kan vara skadlig. T3 Code öppnade den inte.",
-  "5ce2e1997e265e92": "Den här länken pekar på en pull request som T3 Code inte kan läsa.",
+  "56be2f140c33d875": "Den här prompten innehöll bara dolda tecken, så den kan vara skadlig. Refresh öppnade den inte.",
+  "7406dee58799bb92": "Den här länken pekar på en pull request som Refresh inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
-  "a1c2c8fb58478ef7": "Den här länken pekar på ett repo som T3 Code inte kan läsa.",
+  "5ca267792b02b926": "Den här länken pekar på ett repo som Refresh inte kan läsa.",
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],
@@ -5723,15 +5723,15 @@
   "40c8e225eed10ca7": "Uppdatera en schemalagd uppgift",
   "0e50139ae52e8574": "Ta bort en schemalagd uppgift",
   "426e688beafeafb5": "Be om en hemlighet",
-  "65c6ae1b8c479bd9": "Skapa T3-trådar",
-  "0bf893cf81f4d690": "Starta en T3-tråd",
-  "991645bf3b64de7e": "Lista T3-trådar",
-  "fd3ad10da61be23e": "Läs en T3-tråd",
-  "a4ec28193a956093": "Skicka till en T3-tråd",
-  "aff5dac41c1f2c66": "Vänta på en T3-tråd",
+  "b03fcf0e01ad1ae9": "Skapa Refresh-trådar",
+  "519bd757564d1f5a": "Starta en Refresh-tråd",
+  "05c21714be04da21": "Lista Refresh-trådar",
+  "9cd1be7ac0974e4f": "Läs en Refresh-tråd",
+  "3d6758b503f084a4": "Skicka till en Refresh-tråd",
+  "577e1270e4912500": "Vänta på en Refresh-tråd",
   "6c0f36e93d8e8707": "Stoppa ett arbetsflöde",
   "ad9eee7524568002": "Uppdatera bakgrundsväntan",
-  "19b48fcc52328f1a": "Avbryt en T3-tråd",
+  "5605012900dda8a8": "Avbryt en Refresh-tråd",
   "c2df5bdda884d8bc": "Lämna över tråden till en git-worktree",
   "d27ed5407327d529": "Hämta trådens worktree-status",
   "fc504215ae399b8d": "Hämta förhandsvisningswebbläsarens status",
@@ -5778,7 +5778,7 @@
   "b8f026420851a65e": "Sök i trådinnehåll",
   "5f92fd5ae0997594": "Läs trådöverföringar",
   "51dba0dc3fafe4af": "Organisera en tråd",
-  "aabc7679b1936396": "Uppdatera T3-trådens metadata",
+  "75dde363bd931945": "Uppdatera Refresh-trådens metadata",
   "bfe15d7f26aa7012": "Lista arbetsytans grenar",
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
@@ -8565,6 +8565,18 @@
     ["label"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
+  "4082eaf4fdfb8806": [
+    ["label"],
+    " kör Refresh ",
+    ["serverVersion"],
+    ", men den här skrivbordsappen är ",
+    ["appVersion"],
+    ", och servern kunde inte ta emot parkopplingen. Starta om Refresh-servern på ",
+    ["label"],
+    " så att den kör ",
+    ["appVersion"],
+    " och försök sedan igen."
+  ],
   "c491de1edb2de01a": "Logga in på T3 Connect för att ansluta den här miljön.",
   "1ffd2114f5398807": "T3 Connect-sessionen är inte tillgänglig.",
   "584160a2f4e6cbc8": [
@@ -9920,13 +9932,12 @@
       "v": "v"
     }
   ],
+  "66eec10f659072c6": ["Stäng av ", ["server"], " för agenter i Refresh"],
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
   "7833bb766b06f6d4": "Fråga inte igen",
-  "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
   "34866ffe6c166212": "Stäng av",
   "f43fa890850a3e27": "Avstängd",
-  "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
   "6e033e6754f40bdd": "Slå på",
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
@@ -11562,7 +11573,7 @@
   "5f22769ea6e0ca23": "Mobilklienter",
   "e3fdf96d0915cc82": "Mobila enheter som får aviseringar från dina miljöer.",
   "fe4e834cd36123fe": "Inga mobilklienter",
-  "3260726e13a6882b": "Installera T3 Code på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
+  "d354414e2b0d6dde": "Installera Refresh på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
   "de111af2fe5653a6": "Kunde inte läsa in mobilklienter",
   "789f6d23627d33da": "T3 Connect-inställningar",
   "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
@@ -13088,7 +13099,6 @@
     },
     "-historik"
   ],
-  "37c66042ce1906da": "Skanna med telefonen för att skaffa appen.",
   "1b4364ef89b07f35": "Kunde inte kontrollera T3 Connect.",
   "7b10d40dd15938e5": "Din telefon kan nå den här datorn. Logga in i appen med samma konto.",
   "8330812e7b81f020": "T3 Connect är på för den här datorn. Logga in i appen med samma konto.",
@@ -13267,7 +13277,7 @@
   "60abb7032bfcfda5": "Öppna i skrivbordsappen",
   "74da45ffb53c3ab1": "Den här prompten hade dolda tecken och kan vara skadlig",
   "2053d7c11214c657": "Fortsätt här",
-  "5765f408ae142259": "Skaffa T3 Code",
+  "fd98cfa901331555": "Skaffa Refresh",
   "d2e48075c05360e5": "Kom ihåg mitt val",
   "f3498c9e655a4498": [
     "Länken bad om ",
@@ -15379,7 +15389,7 @@
   "20f3cb39c1f669d7": "Kunde inte inaktivera ACP-leverantören",
   "47d6ece51d3ebbb2": "Kunde inte logga ut från ACP-agenten",
   "d625821545e3ae43": "Inbyggda sessioner",
-  "d92270ccb20ba9fd": "Återuppta agentägda konversationer som T3-trådar.",
+  "8520a971f745b097": "Återuppta agentägda konversationer som Refresh-trådar.",
   "e516960215bf709e": "Lägg till ett projekt innan du importerar sessioner.",
   "8b3cdd5bc557db66": "Loggar ut",
   "5271f62a8c9e39ef": "Logga ut",
@@ -16453,7 +16463,7 @@
   "d489f6ab9a0ef0cd": "Resurshistorik",
   "2f19f17367b3ab23": "Uppdatera resurshistorik",
   "cb4cf9fd738f6d4d": "CPU-tid",
-  "4721d7f4ca1f7953": "Ungefärlig aktiv CPU-tid för T3-serverns rotprocess och dess underordnade processer under det valda fönstret. Den växer bara medan de samplade processerna använder CPU, och äldre sampel försvinner när fönstret flyttas.",
+  "5f531e94482a1d00": "Ungefärlig aktiv CPU-tid för Refresh-serverns rotprocess och dess underordnade processer under det valda fönstret. Den växer bara medan de samplade processerna använder CPU, och äldre sampel försvinner när fönstret flyttas.",
   "683c45c1912cd9de": "Sampel",
   "c3b9d0afcb711282": "Processampel som servern håller i minnet. Servern samplar bara medan diagnostiken är öppen, och detta nollställs när servern startar om.",
   "6fc1033f8bf7f4ed": "Intervall",
@@ -17150,7 +17160,7 @@
   "7649181bd2173f19": "Automatisk",
   "a0027242afc82925": "Agenter skickar ingen återkoppling till T3-teamet.",
   "a5660eb857f3a3e2": "När du ber om det visar agenter en kort rapport om T3 Code och skickar den till T3-teamet om du godkänner den.",
-  "f3bab99c3035d8e4": "Agenter rapporterar även problem med T3 Code som de själva stöter på, till exempel ett T3-verktyg som misslyckats.",
+  "6624ade9cfb66a75": "Agenter rapporterar även problem med Refresh som de själva stöter på, till exempel ett Refresh-verktyg som misslyckats.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "36cb362e5532a52c": "Stäng av enkelt sidofält",
@@ -17166,8 +17176,8 @@
   "0fe6e693462795bc": "beta trådgrupp ton färg bakgrund markering sidofält tint colour background",
   "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "8d64869059ad6f90": "Gästlänkar",
+  "6d1c57990bcbac14": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns Refresh-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "1c1929d5704758d3": "Länkade miljöer",
-  "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
@@ -17178,7 +17188,7 @@
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "889c35cc22f62748": "MCP-gateway",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
-  "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
+  "c10dfe473fc7f252": "På en Mac klonas nya worktrees från en utcheckning som cachas i Refresh-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "c883c4e2a030429c": "De valda datorerna använder olika lägen för återkoppling från agenter.",
   "81db114dcfa23e26": "Återkoppling från agenter",
@@ -17302,8 +17312,8 @@
     " avslutas också om den svarar."
   ],
   "0c2beb684fd0c722": [["label"], " svarade inte"],
-  "17acf807aa38a29a": [
-    "Återkalla ”T3 Code · …” under Delning och åtkomst på ",
+  "867a78b914015b5c": [
+    "Återkalla ”Refresh · …” under Delning och åtkomst på ",
     ["label"],
     " för att avsluta sessionen där också."
   ],
@@ -17976,6 +17986,7 @@
   "5970e844f127f37f": "Ta bort nedladdad körmiljö",
   "b539d9ac22f1d10e": "Försök hämta konfigurationsstatus igen",
   "47707c446d5d4f6b": "Hoppa över nu",
+  "661ca216f34efc8d": "Välkommen till Refresh",
   "b745d481a18e6108": "Av",
   "66767f7dc1521327": "Läs PR",
   "37db37a785bc7fb1": "Läs och agera",
@@ -18185,7 +18196,7 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["Servern ", ["label"]],
+  "2f8257aa12a01391": ["Servern ", ["label"]],
   "7c16da895b8f6c2a": "Uppdatera",
   "b0c86b3130480d20": ["Stäng av ", ["label"]],
   "84cc62623bcaa084": ["Slå på ", ["label"]],
@@ -19459,7 +19470,6 @@
   "2cc1ee6977e4b43a": "Godkänn appen på GitHub för att slutföra inloggningen.",
   "7979a498bb621ce5": "En mycket högre gräns för GitHub API än en personlig token eller gh login.",
   "f3884f4e29e50718": "Logga in med GitHub",
-  "edf393ff951b533a": "Välkommen till T3 Code",
   "f932a5c20cca3fa7": "Logga in nedan för bästa upplevelse",
   "4ce0ed431793c08c": "Logga in med Google",
   "ac1c9d60f51adb0b": "Logga in med e-post",
@@ -19706,7 +19716,7 @@
   "4d6851557ad60082": "Ej committade ändringar",
   "768b9a26068535b1": "Redigerade spårade filer",
   "80efb3b748eec039": [["counts"], " på alla datorer"],
-  "a075d846d0c9faef": "Mapp där nya worktrees skapas, på valfri enhet, till exempel D:\\worktrees eller ~/worktrees. Befintliga worktrees ligger kvar där de är. Lämna tomt för att använda T3-hemmappen.",
+  "113a1060436a4c16": "Mapp där nya worktrees skapas, på valfri enhet, till exempel D:\\worktrees eller ~/worktrees. Befintliga worktrees ligger kvar där de är. Lämna tomt för att använda Refresh-hemmappen.",
   "d8db23c37e3b4683": "Återställ plats för worktrees till standard",
   "06488e13efb35ebc": "Plats för worktrees",
   "95e2dbc011342486": ["Minska ", ["label"]],
@@ -20246,8 +20256,10 @@
   "7f29049c25857579": ["Utloggad från ", ["server"]],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " togs bort"],
+  "0a68c373fd018843": ["Ta bort ", ["server"], " från Refresh"],
   "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
+  "560b9e00c6447ea9": ["Slå på ", ["server"], " igen för agenter i Refresh"],
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
   "88159ef0732ea254": [
     [
@@ -20261,8 +20273,6 @@
   ],
   "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
   "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
-  "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"],
-  "84f36e855a325b37": "Agenter i T3 Code slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
   "ed16b7112186fcee": "Hittade i dina agenter",
   "ac0e43322ffe0fa7": "Visa servrar från",
   "62f675cebd956a18": "Avstängd",
@@ -20290,9 +20300,10 @@
   "1513719fec2eab1c": "Inloggad",
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
+  "ad92fe265fd7a34f": "Agenter i Refresh slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
+  "db8ebc1e9abe17a1": "Refresh loggar ut dig om ingen annan konfiguration använder inloggningen.",
+  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
   "ce3e67b64d87bb9c": "Loggar ut …",
-  "1982fcdabf3508e7": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
-  "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
   "14f96c8b70800339": "Det gick inte att läsa dina agenters konfigurationer",
   "afa0931235ed3081": "Inga MCP-servrar hittades",
@@ -21173,6 +21184,7 @@
   "f2b9f0ec0a0cdd88": "Kunde inte starta nedladdningen av uppdateringen",
   "090e7070ddac5217": "Söker efter uppdateringar…",
   "8c7ca771b5379228": "Kunde inte uppdatera allt",
+  "f533879b60932c1c": ["Uppdatera Refresh till ", ["version"], " manuellt på den här datorn."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Versionsinformation för uppdateringen",
   "9dd53d8800e2c835": "Intel-version på Apple Silicon",
@@ -21657,8 +21669,8 @@
       "v": "v"
     }
   ],
+  "31569acd194b7798": "Refresh kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
-  "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
   "f22f04439026c7a9": "Token",
@@ -22515,9 +22527,9 @@
   "b71568956ab7ff02": ["Fäst ", ["label"]],
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
   "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
-  "2c0262f6931c8c4d": ["T3 Code på ", ["host"], " tog inte emot den här enhetens inloggning"],
+  "60ef8fcd409cb272": ["Refresh på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "96b19540d3b0d48b": "T3 Connect avvisade den här enhetens inloggningsbevis",
-  "133b5b6c6db541b9": ["T3 Code på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
+  "ae65d3c1c994b216": ["Refresh på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
   "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "f121312ffb55e385": [
     "Den här enhetens session på ",
@@ -22570,8 +22582,8 @@
     ["host"],
     " som ger de behörigheter som behövs."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code på ",
+  "c209d6b07190ed5e": [
+    "Refresh på ",
     ["host"],
     " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
@@ -22757,13 +22769,13 @@
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
   "a00650204a67f954": "Bara en adress som T3 Connect hittat kan parkopplas direkt.",
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
-  "19ec7f443ee94399": "Uppdatera T3 Code i den här miljön för att parkoppla direkt.",
   "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
   "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
   "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
   "1ed563e1ec14a8ef": "Parkoppla adressen så att den fortsätter fungera utan T3 Connect. Värden listar enheten under Delning och åtkomst.",
   "621b9cb6cfa5b290": "Parkoppla direkt",
   "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
+  "ce1cf14fc9941e79": "Uppdatera Refresh i den här miljön för att parkoppla direkt.",
   "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
   "7277ba8fdbec9bf4": "parkopplad direkt",
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
@@ -22891,8 +22903,8 @@
   "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
-  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "1315c0cecbeb223e": [["target"], " är inte online i Refresh."],
+  "d9fb87f9588c8451": "Starta Refresh där och återanslut sedan för att länka utan parkopplingskod.",
   "fa895ba7c209a3e5": [
     "Din session på ",
     {
@@ -22956,7 +22968,6 @@
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
   "280f5129804c69ed": [["label"], " (valfritt)"],
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
@@ -23000,6 +23011,26 @@
       }
     ]
   ],
+  "cc92e956f4278915": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte bland Refresh-verktyg ", ["count"], " gång"],
+        "other": ["Sökte bland Refresh-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "57230f0c50157245": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka bland Refresh-verktyg ", ["count"], " gång"],
+        "other": ["Försökte söka bland Refresh-verktyg ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -23014,37 +23045,17 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sökte bland T3-verktyg ", ["count"], " gång"],
-        "other": ["Sökte bland T3-verktyg ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "8da6d26f2524bdc3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte söka bland T3-verktyg ", ["count"], " gång"],
-        "other": ["Försökte söka bland T3-verktyg ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "0bbbf11cb77ddc50": [
+  "115aea597fef3e59": [
     [
       "status",
       "select",
       {
-        "completed": "Sökte bland T3-verktyg",
-        "declined": "Avböjde att söka bland T3-verktyg",
-        "failed": "Kunde inte söka bland T3-verktyg",
-        "inProgress": "Söker bland T3-verktyg",
-        "other": "Söker bland T3-verktyg",
-        "stopped": "Slutade söka bland T3-verktyg"
+        "completed": "Sökte bland Refresh-verktyg",
+        "declined": "Avböjde att söka bland Refresh-verktyg",
+        "failed": "Kunde inte söka bland Refresh-verktyg",
+        "inProgress": "Söker bland Refresh-verktyg",
+        "other": "Söker bland Refresh-verktyg",
+        "stopped": "Slutade söka bland Refresh-verktyg"
       }
     ]
   ],
@@ -23129,18 +23140,6 @@
     " och starta om Refresh?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter."
   ],
   "7347d0b63791e3ae": "Installera uppdateringen och starta om Refresh?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter.",
-  "d8b6936270aad823": [
-    ["label"],
-    " kör Refresh ",
-    ["serverVersion"],
-    ", men den här skrivbordsappen är ",
-    ["appVersion"],
-    ", och servern kunde inte ta emot parkopplingen. Starta om T3-servern på ",
-    ["label"],
-    " så att den kör ",
-    ["appVersion"],
-    " och försök sedan igen."
-  ],
   "0eec24169cbe9361": "Refresh kunde inte lägga till projektet.",
   "16df4a4749e71158": "Refresh kunde inte öppna en ny tråd.",
   "ed68c85aadb7adce": "Plugin render failed",
@@ -23295,6 +23294,7 @@
     },
     " på telefonen"
   ],
+  "842582ddde062b34": "Skanna koden med telefonen för att hämta originalprojektets mobilapp.",
   "51342b305aaae5a2": [
     "Tillagd i ",
     {

@@ -65,7 +65,7 @@ export interface VerifiedSession {
   readonly desktopBootstrap?: true;
   readonly localBrowserBootstrap?: true;
   readonly runtimeModeCeiling?: RuntimeMode;
-  /** An MCP client that is another T3 Code environment's peer link. */
+  /** An MCP client that is another Refresh environment's peer link. */
   readonly peerLink?: true;
 }
 

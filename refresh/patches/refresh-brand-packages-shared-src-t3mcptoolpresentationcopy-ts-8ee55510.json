@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-packages-shared-src-t3mcptoolpresentationcopy-ts-8ee55510",
+  "upstreamPath": "packages/shared/src/t3McpToolPresentationCopy.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

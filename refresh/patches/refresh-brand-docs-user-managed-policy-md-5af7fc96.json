@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-docs-user-managed-policy-md-5af7fc96",
+  "upstreamPath": "docs/user/managed-policy.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

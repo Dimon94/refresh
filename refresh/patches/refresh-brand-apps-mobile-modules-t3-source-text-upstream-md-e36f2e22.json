@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-modules-t3-source-text-upstream-md-e36f2e22",
+  "upstreamPath": "apps/mobile/modules/t3-source-text/UPSTREAM.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

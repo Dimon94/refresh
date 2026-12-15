@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-docs-internals-06-t3-connect-md-6b0a3af5",
+  "upstreamPath": "docs/internals/06_t3-connect.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

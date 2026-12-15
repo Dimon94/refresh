@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-docs-user-open-source-licenses-md-51386f2e",
+  "upstreamPath": "docs/user/open-source-licenses.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

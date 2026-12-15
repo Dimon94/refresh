@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-src-components-t3wordmark-tsx-24018ca5",
+  "upstreamPath": "apps/mobile/src/components/T3Wordmark.tsx",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

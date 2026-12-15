@@ -1340,8 +1340,8 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("unwraps fx tool_call proxy calls to the T3 tool they run", () => {
-    // Captured from fx 0.0.20 when it loads T3's tools lazily through tool_search.
+  it("unwraps fx tool_call proxy calls to the Refresh tool they run", () => {
+    // Captured from fx 0.0.20 when it loads Refresh's tools lazily through tool_search.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "mcp_t3-code_tool_call-1796988930686612895-11",

@@ -1,0 +1,7 @@
+{
+  "id": "sidebar-thread-group-bot-conversations",
+  "upstreamPath": "apps/web/src/components/sidebar/SidebarThreadGroup.tsx",
+  "summary": "Use the grouped sidebar row layout for Bot conversations.",
+  "reason": "Refresh adds Bot conversations to sidebar groups, including the group header's item count.",
+  "exitCondition": "Remove when Bot conversations use the upstream group layout without this override."
+}

@@ -1,3 +1,4 @@
+import { REFRESH_PRODUCT_NAME } from "@t3tools/shared/refreshBrand";
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -23,6 +24,7 @@ import {
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import { RefreshBrandMark } from "../RefreshBrandMark";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -186,33 +188,17 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-function RefreshBrandMarkIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      aria-hidden="true"
-      className={className}
-      fill="none"
-      viewBox="220 480 1608 1088"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <circle cx="768" cy="1024" r="470" stroke="currentColor" strokeWidth="120" />
-      <circle cx="1280" cy="1024" r="470" stroke="currentColor" strokeWidth="120" />
-    </svg>
-  );
-}
-
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium tracking-tight">
-      <RefreshBrandMarkIcon className="h-3.5 w-auto shrink-0" />
+      <RefreshBrandMark className="h-3.5 w-auto shrink-0" />
       <span
         className={cn(
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
           onBackdrop ? "text-white" : "text-foreground",
         )}
       >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
-        {"Refresh"}
+        {REFRESH_PRODUCT_NAME}
       </span>
     </span>
   );

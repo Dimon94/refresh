@@ -17,13 +17,13 @@ const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArra
 };
 
 describe("resolveFeedbackSubject", () => {
-  it("keeps every listed t3 command as the subject", () => {
+  it("keeps every listed Refresh command as the subject", () => {
     const paths = listedPaths(makeCli({ cloudEnabled: true }), "");
-    expect(paths).toContain("t3 thread send");
+    expect(paths).toContain("refresh thread send");
     expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
   });
 
-  it("resolves an unlisted T3 tool under single- or double-underscore prefixes", () => {
+  it("resolves an unlisted Refresh tool under single- or double-underscore prefixes", () => {
     const tools = ["t3_feedback", "tool_search", "tool_call"];
     for (const [name, subject] of [
       ["mcp_t3-code_tool_search", "tool_search"],

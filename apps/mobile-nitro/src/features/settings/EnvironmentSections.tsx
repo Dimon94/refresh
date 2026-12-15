@@ -1,3 +1,4 @@
+import { REFRESH_PRODUCT_NAME } from "@t3tools/shared/refreshBrand";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
@@ -209,7 +210,7 @@ function supportsEnvironmentUpdate(capabilities: {
   );
 }
 
-/** The T3 Code version on the environment, a release check and the update itself. */
+/** The Refresh version on the environment, a release check and the update itself. */
 export function ServerUpdateSection(props: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
@@ -292,7 +293,7 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : props.outdated && release === null
-      ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
+      ? m(msg`This app needs a newer version of ${{ product: "Refresh" }} on this machine.`)
       : release === null
         ? null
         : release.targetVersion === null
@@ -300,7 +301,7 @@ export function ServerUpdateSection(props: {
           : m(msg`Version ${{ version: release.targetVersion }} is available.`);
 
   return (
-    <GroupedSection title="T3 Code">
+    <GroupedSection title={REFRESH_PRODUCT_NAME}>
       <TextBlock
         title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}
         lines={[

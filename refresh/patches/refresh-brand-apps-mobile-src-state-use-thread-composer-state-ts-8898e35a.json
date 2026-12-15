@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-src-state-use-thread-composer-state-ts-8898e35a",
+  "upstreamPath": "apps/mobile/src/state/use-thread-composer-state.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

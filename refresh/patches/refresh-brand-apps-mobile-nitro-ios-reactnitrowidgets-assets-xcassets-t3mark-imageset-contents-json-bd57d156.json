@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-nitro-ios-reactnitrowidgets-assets-xcassets-t3mark-imageset-contents-json-bd57d156",
+  "upstreamPath": "apps/mobile-nitro/ios/ReactNitroWidgets/Assets.xcassets/T3Mark.imageset/Contents.json",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

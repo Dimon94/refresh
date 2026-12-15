@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-textgeneration-opencode2textgeneration-fixture-ts-6e0aa744",
+  "upstreamPath": "apps/server/src/textGeneration/OpenCode2TextGeneration.fixture.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

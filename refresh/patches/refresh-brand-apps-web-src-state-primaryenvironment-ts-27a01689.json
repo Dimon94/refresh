@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-web-src-state-primaryenvironment-ts-27a01689",
+  "upstreamPath": "apps/web/src/state/primaryEnvironment.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

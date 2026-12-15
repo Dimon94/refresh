@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-modules-t3-native-controls-android-src-main-java-expo-modules-t3nativecontrols-t3nativecontrolsmodule-kt-9fde52e6",
+  "upstreamPath": "apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3NativeControlsModule.kt",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-web-src-components-t3appicon-tsx-ec9b4cf6",
+  "upstreamPath": "apps/web/src/components/T3AppIcon.tsx",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

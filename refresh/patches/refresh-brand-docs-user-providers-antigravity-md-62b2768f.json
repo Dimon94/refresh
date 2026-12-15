@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-docs-user-providers-antigravity-md-62b2768f",
+  "upstreamPath": "docs/user/providers-antigravity.md",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

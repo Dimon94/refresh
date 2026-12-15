@@ -1,4 +1,8 @@
-# Contributing
+# Contributing to Refresh
+
+For changes to Refresh, follow the [project guidance](AGENTS.md). The policy below describes contributions to the upstream T3 Code project.
+
+## Upstream T3 Code contribution policy
 
 T3 Code is a project built by and for the community of agentic devs pushing the absolute limits of
 modern AI tools.

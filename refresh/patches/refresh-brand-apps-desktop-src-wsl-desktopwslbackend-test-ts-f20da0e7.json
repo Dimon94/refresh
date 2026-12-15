@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-desktop-src-wsl-desktopwslbackend-test-ts-f20da0e7",
+  "upstreamPath": "apps/desktop/src/wsl/DesktopWslBackend.test.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

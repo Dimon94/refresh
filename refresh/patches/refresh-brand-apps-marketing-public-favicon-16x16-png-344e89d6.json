@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-marketing-public-favicon-16x16-png-344e89d6",
+  "upstreamPath": "apps/marketing/public/favicon-16x16.png",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

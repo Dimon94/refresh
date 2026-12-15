@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-nitro-android-app-src-main-res-drawable-agent-activity-mark-xml-4a1b7122",
+  "upstreamPath": "apps/mobile-nitro/android/app/src/main/res/drawable/agent_activity_mark.xml",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

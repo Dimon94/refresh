@@ -2,15 +2,16 @@ import type { Messages } from "./en";
 
 export const sv: Messages = {
   layout: {
-    defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. Kontrollpanelen med öppen källkod för kodagenter.",
+    defaultTitle: "Refresh",
+    defaultDescription: "Refresh. Kontrollpanelen med öppen källkod för kodagenter.",
     socialImageAlt:
-      "T3 Code: kontrollpanelen med öppen källkod för kodagenter, med Claude Code, Codex, OpenCode, Grok Build, Muse Code och Antigravity.",
-    homeLabel: "T3 Codes startsida",
+      "Refresh: kontrollpanelen med öppen källkod för kodagenter, med Claude Code, Codex, OpenCode, Grok Build, Muse Code och Antigravity.",
+    upstreamAttribution: "Inofficiell fork av T3 Code",
+    homeLabel: "Refreshs startsida",
     docs: "Dokumentation",
     webApp: "Webbapp",
     download: "Ladda ned",
-    starsLabel: "Ge T3 Code en stjärna på GitHub, {stars} stjärnor",
+    starsLabel: "Ge Refresh en stjärna på GitHub, {stars} stjärnor",
     githubStars: "{stars} GitHub-stjärnor",
     language: "Språk",
     mitLicensed: "MIT-licensierad",
@@ -21,8 +22,8 @@ export const sv: Messages = {
     security: "Säkerhet",
   },
   home: {
-    title: "T3 Code | Kontrollpanelen med öppen källkod för kodagenter",
-    description: "T3 Code. Kontrollpanelen med öppen källkod för kodagenter.",
+    title: "Refresh | Kontrollpanelen med öppen källkod för kodagenter",
+    description: "Refresh. Kontrollpanelen med öppen källkod för kodagenter.",
     heroTitle: ["Kontrollpanelen", "med öppen källkod", "för kodagenter."],
     heroSub:
       "Styr Claude Code, Codex, Antigravity, OpenCode, Grok Build och Muse Code från ett och samma ställe. Använd ditt eget abonnemang. Forka hela grejen.",
@@ -33,14 +34,14 @@ export const sv: Messages = {
     downloadForAndroid: "Ladda ned för Android",
     sourceLink: "Sno koden (lagligt)",
     alsoOnPhone: "På mobilen:",
-    screenshotAlt: "T3 Code kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
+    screenshotAlt: "Refresh kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
     endorsementsTitle: "Tolererat av över {users} utvecklare",
     endorsementsSub: "Några har till och med tweetat om det.",
     endorsementsLabel: "Omdömen från utvecklare",
     readPost: "Läs inlägget från {handle} på X",
     harnessTitle: "Ta med eget abonnemang",
     harnessBody:
-      "T3 Code säljer inte vidare tokens. Anslut Claude Code, Codex, Antigravity, OpenCode, Grok Build eller Muse Code med de inloggningsuppgifter du redan har. Vi orkestrerar dem, du behåller ditt abonnemang.",
+      "Refresh säljer inte vidare tokens. Anslut Claude Code, Codex, Antigravity, OpenCode, Grok Build eller Muse Code med de inloggningsuppgifter du redan har. Vi orkestrerar dem, du behåller ditt abonnemang.",
     googleSignIn: "Inloggning med Google",
     harnessPoints: [
       "Inga vidaresålda nycklar. Inga kvottak.",
@@ -48,7 +49,7 @@ export const sv: Messages = {
       "Nya agenter tillkommer varje vecka.",
     ],
     gitVisualLabel:
-      "Illustration av Git-flödet i T3 Code: granska en diff, committa och pusha ändringar och öppna en pull request.",
+      "Illustration av Git-flödet i Refresh: granska en diff, committa och pusha ändringar och öppna en pull request.",
     prReady: "Klar",
     prCommits: "3 commits",
     viewDiff: "Visa diff",
@@ -77,15 +78,14 @@ export const sv: Messages = {
     browseSource: "Visa källkoden",
     ctaTitle: "Dina agenter förtjänar bättre än en terminal.",
     ctaSub:
-      "T3 Code är gratis, har öppen källkod och är snabbt. Installera det, anslut det abonnemang du redan betalar för och låt dina agenter sätta igång.",
+      "Refresh är gratis, har öppen källkod och är snabbt. Installera det, anslut det abonnemang du redan betalar för och låt dina agenter sätta igång.",
     otherPlatforms: "Andra plattformar",
   },
   download: {
-    title: "Ladda ned T3 Code för macOS, Windows och Linux | T3 Code",
-    description:
-      "Ladda ned den officiella skrivbordsappen T3 Code för macOS, Windows eller Linux, eller hämta apparna för iOS och Android. t3.codes är den enda officiella webbplatsen för nedladdning.",
+    title: "Ladda ned Refresh för macOS, Windows och Linux | Refresh",
+    description: "Refresh",
     breadcrumb: "Ladda ned",
-    heading: "Ladda ned T3 Code",
+    heading: "Ladda ned Refresh",
     channelLabel: "Releasekanal",
     stable: "Stable",
     nightly: "Nightly",

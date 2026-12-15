@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-preview-serverbrowser-test-ts-39cfb8a7",
+  "upstreamPath": "apps/server/src/preview/ServerBrowser.test.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

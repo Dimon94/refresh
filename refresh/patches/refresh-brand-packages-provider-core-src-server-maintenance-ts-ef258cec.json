@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-packages-provider-core-src-server-maintenance-ts-ef258cec",
+  "upstreamPath": "packages/provider-core/src/server/maintenance.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}

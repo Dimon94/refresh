@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-mobile-nitro-android-app-src-main-res-drawable-ic-t3-wordmark-xml-33d323f2",
+  "upstreamPath": "apps/mobile-nitro/android/app/src/main/res/drawable/ic_t3_wordmark.xml",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}
