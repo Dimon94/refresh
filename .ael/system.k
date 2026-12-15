@@ -1,0 +1,688 @@
+import ael
+import ael.impl
+import ael.ref
+
+# ==============================================================================
+# Core Architectural Decisions
+# ==============================================================================
+
+ael.Decision("server_owned_execution") {
+    title = "Server-Owned Execution"
+    statement = "Execution, provider processes, terminals, Git, checkpoints, durable state, and project files stay on the owning server; web, desktop, and mobile clients control it over authenticated RPC."
+    rationale = "Keeping all execution and state on the owning environment ensures local, remote, Tailscale, and T3 Connect relay sessions behave identically and prevents remote clients from substituting local machine state or credentials."
+    governs = [
+        ref.component("server"),
+        ref.component("client_runtime"),
+        ref.component("contracts"),
+        ref.component("web"),
+        ref.component("desktop"),
+        ref.component("mobile"),
+        ref.component("mobile_nitro"),
+    ]
+    rejected_alternatives = {
+        client_side_execution = "Letting clients access filesystems or provider credentials directly breaks remote/relay parity and leaks environment boundaries."
+    }
+}
+
+ael.Decision("pure_wire_contracts") {
+    title = "Pure Wire Contracts"
+    statement = "packages/contracts defines Effect/Schema wire contracts and small derived helpers only, with no heavy runtime logic or app/adapter dependencies."
+    rationale = "Independently versioned clients (web, desktop, mobile), servers, and edge services all import contracts; keeping it a pure leaf prevents runtime coupling and bundle bloat."
+    governs = [
+        ref.component("contracts"),
+        ref.component("shared"),
+    ]
+    rejected_alternatives = {
+        runtime_logic_in_contracts = "Pulling Node, Electron, or React runtime code into contracts breaks isomorphic imports across server, browser, mobile, and edge relay."
+    }
+}
+
+ael.Decision("shared_client_runtime") {
+    title = "Shared Client Runtime"
+    statement = "WebSocket connection management, reconnects, and multi-environment domain state live in packages/client-runtime; client apps supply platform services and UI."
+    rationale = "Centralizing connection and domain state prevents reconnect, sync, and multi-environment behavior from diverging across web, desktop, mobile, and mobile-nitro."
+    governs = [
+        ref.component("client_runtime"),
+        ref.component("web"),
+        ref.component("mobile"),
+        ref.component("mobile_nitro"),
+    ]
+    rejected_alternatives = {
+        per_client_sync_logic = "Maintaining separate WebSocket and state-sync loops in web and mobile causes subtle state drift and duplicated fixes."
+    }
+}
+
+ael.Decision("event_sourced_orchestration") {
+    title = "Pure Orchestration with Transactional Outbox"
+    statement = "Orchestrator serializes commands and decides events without doing I/O; EventSink commits events, projections, command receipts, and outbox effects in one SQLite transaction; EffectWorker runs side effects after commit."
+    rationale = "Separating pure event decisions from post-commit side effects keeps command handling deterministic, guarantees atomic state transitions, and makes crash recovery explicit."
+    governs = [
+        ref.component("server"),
+    ]
+    rejected_alternatives = {
+        io_inside_command_decision = "Performing external I/O inside command decisions or DB transactions breaks atomicity, stalls the command loop, and makes crash recovery non-deterministic."
+    }
+}
+
+ael.Decision("provider_adapter_isolation") {
+    title = "Provider Adapter Isolation"
+    statement = "Provider-specific CLI protocols and quirks stay behind provider-core and provider-* adapters; orchestration and clients read capabilities rather than provider names."
+    rationale = "Isolating provider complexity at the adapter boundary keeps orchestration pure and prevents provider-specific branching from leaking into web and mobile clients."
+    governs = [
+        ref.component("provider_core"),
+        ref.component("provider_adapters"),
+        ref.component("provider_protocols"),
+        ref.component("server"),
+        ref.component("client_runtime"),
+    ]
+    rejected_alternatives = {
+        provider_branching_in_clients = "Hardcoding provider-specific behavior in clients or core orchestration duplicates protocol quirks across surfaces."
+    }
+}
+
+# ==============================================================================
+# Core Invariants
+# ==============================================================================
+
+ael.Invariant("no_io_in_orchestrator_decision") {
+    title = "No External I/O in Orchestrator Decisions"
+    statement = "Orchestrator command decisions and EventSink SQLite transactions never perform external I/O; side effects execute only after commit in EffectWorker."
+    category = "consistency"
+    scope = [ref.component("server")]
+}
+
+impl.Bind(ref.invariant("no_io_in_orchestrator_decision")) {
+    verified_by = [
+        impl.file("apps/server/src/orchestration-v2/ProjectionStore.test.ts", "Verifies transactional projection and outbox persistence"),
+        impl.file("apps/server/src/orchestration-v2/RunCompletionReads.test.ts", "Verifies turn completion and post-commit checkpoint sequencing"),
+    ]
+}
+
+ael.Invariant("desktop_native_isolation") {
+    title = "Desktop Main-Process Native Isolation"
+    statement = "Native modules never load on the Electron main process startup path; crash-prone native capabilities run in isolated child processes or workers with deadlines."
+    category = "safety"
+    scope = [ref.component("desktop")]
+}
+
+impl.Bind(ref.invariant("desktop_native_isolation")) {
+    verified_by = [
+        impl.file("apps/desktop/src/app/DesktopEarlyElectronStartup.test.ts", "Verifies Electron early startup stays free of native module loads"),
+        impl.file("apps/desktop/src/app/DesktopExitChildren.test.ts", "Verifies isolated child process cleanup on desktop exit"),
+    ]
+}
+
+# ==============================================================================
+# Core Shared Packages
+# ==============================================================================
+
+ael.Component("contracts") {
+    title = "Wire Contracts"
+    statement = "Defines Effect/Schema wire contracts, RPC schemas, and derived domain helpers shared between independently versioned clients and servers."
+    runtime = "isomorphic_ts_package"
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Wire contracts must remain a pure isomorphic leaf with no server runtime imports."
+        },
+        ael.Forbid(ref.component("client_runtime")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Wire contracts must not depend on client runtime state."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Wire contracts must not depend on UI applications."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Wire contracts must not depend on Electron desktop code."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Wire contracts must not depend on React Native mobile code."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Wire contracts must not depend on Nitro mobile code."
+        },
+        ael.Forbid(ref.component("provider_adapters")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Wire contracts must not depend on concrete provider adapters."
+        },
+    ]
+}
+
+impl.Bind(ref.component("contracts")) {
+    owns = [impl.glob("packages/contracts/**", "Typed wire contracts and RPC schemas")]
+}
+
+ael.Component("shared") {
+    title = "Shared Utilities"
+    statement = "Provides pure shared runtime utilities via subpath exports with no barrel file."
+    runtime = "isomorphic_ts_package"
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Shared utilities must stay decoupled from server runtime internals."
+        },
+        ael.Forbid(ref.component("client_runtime")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Shared utilities must not depend on client-runtime."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Shared utilities must not depend on web UI."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Shared utilities must not depend on desktop shell."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Shared utilities must not depend on mobile UI."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("pure_wire_contracts")]
+            reason = "Shared utilities must not depend on mobile-nitro UI."
+        },
+    ]
+}
+
+impl.Bind(ref.component("shared")) {
+    owns = [impl.glob("packages/shared/**", "Shared runtime utilities")]
+}
+
+ael.Component("client_runtime") {
+    title = "Client Runtime"
+    statement = "Owns shared WebSocket connection management, multi-environment routing, and domain state across web, desktop, and mobile clients."
+    runtime = "isomorphic_ts_package"
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Client runtime communicates with server only over RPC contracts, never via direct server imports."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Client runtime is shared across all clients and must not import web UI."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Client runtime is shared across all clients and must not import desktop shell code."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Client runtime is shared across all clients and must not import mobile UI."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Client runtime is shared across all clients and must not import mobile-nitro UI."
+        },
+        ael.Forbid(ref.component("provider_adapters")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Clients read provider capabilities over contracts rather than importing provider adapters."
+        },
+    ]
+}
+
+impl.Bind(ref.component("client_runtime")) {
+    owns = [impl.glob("packages/client-runtime/**", "Shared client connection and domain state")]
+}
+
+# ==============================================================================
+# Applications
+# ==============================================================================
+
+ael.Component("server") {
+    title = "T3 Code Server"
+    statement = "Runs the Node WebSocket server, event-sourced orchestration (Orchestrator -> EventSink -> EffectWorker), provider processes, terminals, Git checkpoints, and durable SQLite state."
+    runtime = "node_service"
+    uses = [
+        ael.Use(ref.component("scripts")) {
+            purpose = "Shares CLI dev and build helper utilities for apps/server/scripts."
+        },
+    ]
+    forbids = [
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Server must never import browser web UI code."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Server must run standalone without depending on the Electron shell."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Server must never import React Native mobile UI code."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Server must never import Nitro mobile UI code."
+        },
+        ael.Forbid(ref.component("marketing")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Server must never import marketing site code."
+        },
+        ael.Forbid(ref.component("evals")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Production server code must not depend on model eval harnesses."
+        },
+    ]
+    preserves = [ref.invariant("no_io_in_orchestrator_decision")]
+}
+
+impl.Bind(ref.component("server")) {
+    owns = [impl.glob("apps/server/**", "Node WebSocket server and orchestration engine")]
+}
+
+ael.Component("web") {
+    title = "Web Client"
+    statement = "Provides the React/Vite web UI for local, remote, and relay-connected T3 Code environments."
+    runtime = "browser_spa"
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Web client communicates with the server only over authenticated RPC contracts."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Web client must run both standalone and inside Electron without importing Electron main internals."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Web and mobile share logic via client-runtime, not cross-app imports."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Web and mobile-nitro share logic via client-runtime, not cross-app imports."
+        },
+        ael.Forbid(ref.component("provider_adapters")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Web client reads provider capabilities over RPC rather than importing Node provider adapters."
+        },
+    ]
+}
+
+impl.Bind(ref.component("web")) {
+    owns = [impl.glob("apps/web/**", "React/Vite web application")]
+}
+
+ael.Component("desktop") {
+    title = "Desktop Shell"
+    statement = "Packages the Electron desktop shell that wraps the web renderer and manages the bundled local server and isolated native helpers."
+    runtime = "electron_app"
+    uses = [
+        ael.Use(ref.component("server")) {
+            purpose = "Bundles and locates local server state paths and pre-ready platform helpers."
+        },
+        ael.Use(ref.component("scripts")) {
+            purpose = "Shares Node compile-cache helpers during desktop startup."
+        },
+    ]
+    forbids = [
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Desktop shell must not import React Native mobile app code."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Desktop shell must not import Nitro mobile app code."
+        },
+    ]
+    preserves = [ref.invariant("desktop_native_isolation")]
+}
+
+impl.Bind(ref.component("desktop")) {
+    owns = [impl.glob("apps/desktop/**", "Electron main, preload, and desktop shell")]
+}
+
+ael.Component("mobile") {
+    title = "Mobile Client (React Native)"
+    statement = "Provides the React Native iOS and Android client for connecting to and controlling T3 Code servers remotely."
+    runtime = "react_native_app"
+    uses = [
+        ael.Use(ref.component("scripts")) {
+            purpose = "Uses shared build helpers in Expo app.config.ts."
+        },
+    ]
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Mobile client controls remote servers only over authenticated RPC."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Mobile shares domain logic through client-runtime, never by importing web UI."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Mobile client must not import Electron desktop code."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "React Native and Nitro mobile clients stay independent and share logic through client-runtime."
+        },
+        ael.Forbid(ref.component("provider_adapters")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Mobile client reads provider capabilities over RPC rather than importing server-side provider adapters."
+        },
+    ]
+}
+
+impl.Bind(ref.component("mobile")) {
+    owns = [impl.glob("apps/mobile/**", "React Native mobile app and native modules")]
+}
+
+ael.Component("mobile_nitro") {
+    title = "Mobile Client (Nitro UI)"
+    statement = "Provides the Nitro UI mobile client for iOS and Android."
+    runtime = "react_native_nitro_app"
+    uses = [
+        ael.Use(ref.component("mobile")) {
+            purpose = "Reads shared mobile i18n translation catalogs and static context-chip icon assets."
+        },
+    ]
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Mobile Nitro client controls remote servers only over authenticated RPC."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Mobile Nitro shares domain logic through client-runtime, never by importing web UI."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("shared_client_runtime")]
+            reason = "Mobile Nitro client must not import Electron desktop code."
+        },
+        ael.Forbid(ref.component("provider_adapters")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Mobile Nitro client reads provider capabilities over RPC rather than importing provider adapters."
+        },
+    ]
+}
+
+impl.Bind(ref.component("mobile_nitro")) {
+    owns = [impl.glob("apps/mobile-nitro/**", "Nitro UI mobile application")]
+}
+
+ael.Component("marketing") {
+    title = "Marketing Site"
+    statement = "Serves the public marketing website and download landing pages."
+    runtime = "web_site"
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Marketing site is a public web app and must not import server runtime internals."
+        },
+    ]
+}
+
+impl.Bind(ref.component("marketing")) {
+    owns = [impl.glob("apps/marketing/**", "Marketing website")]
+}
+
+# ==============================================================================
+# Domain Adapter Packages
+# ==============================================================================
+
+ael.Component("provider_core") {
+    title = "Provider Core"
+    statement = "Defines the shared provider adapter abstractions, capability descriptors, and common runtime helpers."
+    runtime = "node_ts_package"
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider core abstractions must not depend on server orchestration."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider core must not depend on client UI."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider core must not depend on mobile UI."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider core must not depend on mobile-nitro UI."
+        },
+    ]
+}
+
+impl.Bind(ref.component("provider_core")) {
+    owns = [impl.glob("packages/provider-core/**", "Shared provider adapter contracts and helpers")]
+}
+
+ael.Component("provider_protocols") {
+    title = "Provider Protocols"
+    statement = "Implements Effect-based client bindings for external agent protocols (ACP and Codex App Server)."
+    runtime = "node_ts_package"
+    forbids = [
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Protocol bindings are server-side and must not depend on web UI."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Protocol bindings are server-side and must not depend on mobile UI."
+        },
+    ]
+}
+
+impl.Bind(ref.component("provider_protocols")) {
+    owns = [
+        impl.glob("packages/effect-acp/**", "ACP protocol bindings"),
+        impl.glob("packages/effect-codex-app-server/**", "Codex App Server protocol bindings"),
+    ]
+}
+
+ael.Component("provider_adapters") {
+    title = "Provider Adapters"
+    statement = "Wraps individual coding-agent CLIs and protocols (ACP, Cursor, fx, Kiro, Muse, OpenCode, Pi, testing) behind provider-core interfaces."
+    runtime = "node_ts_package"
+    forbids = [
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider adapters are server-side only and must not import web UI."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider adapters must not depend on Electron desktop code."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider adapters must not depend on mobile UI."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider adapters must not depend on mobile-nitro UI."
+        },
+        ael.Forbid(ref.component("client_runtime")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Provider adapters must not depend on client-runtime."
+        },
+    ]
+}
+
+impl.Bind(ref.component("provider_adapters")) {
+    owns = [
+        impl.glob("packages/provider-acp/**", "ACP provider adapter"),
+        impl.glob("packages/provider-acp-registry/**", "ACP provider registry"),
+        impl.glob("packages/provider-cursor/**", "Cursor provider adapter"),
+        impl.glob("packages/provider-fx/**", "fx provider adapter"),
+        impl.glob("packages/provider-kiro/**", "Kiro provider adapter"),
+        impl.glob("packages/provider-muse/**", "Muse provider adapter"),
+        impl.glob("packages/provider-opencode/**", "OpenCode provider adapter"),
+        impl.glob("packages/provider-pi/**", "Pi provider adapter"),
+        impl.glob("packages/provider-testing/**", "Testing/replay provider adapter"),
+    ]
+}
+
+ael.Component("source_control") {
+    title = "Source Control Adapters"
+    statement = "Provides VCS and Git forge integrations (GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo, GitCafe, Cursor Origin, TanStack Source) behind shared source-control definitions."
+    runtime = "node_ts_package"
+}
+
+impl.Bind(ref.component("source_control")) {
+    owns = [
+        impl.glob("packages/source-control-core/**", "Source control core abstractions"),
+        impl.glob("packages/source-control-definitions/**", "Source control definitions"),
+        impl.glob("packages/source-control-azure-devops/**", "Azure DevOps adapter"),
+        impl.glob("packages/source-control-bitbucket/**", "Bitbucket adapter"),
+        impl.glob("packages/source-control-cursor-origin/**", "Cursor Origin adapter"),
+        impl.glob("packages/source-control-forgejo/**", "Forgejo adapter"),
+        impl.glob("packages/source-control-gitcafe/**", "GitCafe adapter"),
+        impl.glob("packages/source-control-github/**", "GitHub adapter"),
+        impl.glob("packages/source-control-gitlab/**", "GitLab adapter"),
+        impl.glob("packages/source-control-tanstack-source/**", "TanStack Source adapter"),
+        impl.glob("packages/source-control-testing/**", "Source control test fixtures"),
+    ]
+}
+
+ael.Component("issue_trackers") {
+    title = "Issue Tracker Adapters"
+    statement = "Integrates external issue trackers (Linear, Jira) with T3 Code workflows."
+    runtime = "node_ts_package"
+}
+
+impl.Bind(ref.component("issue_trackers")) {
+    owns = [
+        impl.glob("packages/issue-tracker-jira/**", "Jira integration"),
+        impl.glob("packages/issue-tracker-linear/**", "Linear integration"),
+    ]
+}
+
+ael.Component("secret_providers") {
+    title = "Secret Providers"
+    statement = "Provides secret provider abstractions, definitions, and concrete backends such as 1Password."
+    runtime = "node_ts_package"
+}
+
+impl.Bind(ref.component("secret_providers")) {
+    owns = [
+        impl.glob("packages/secret-provider-core/**", "Secret provider core"),
+        impl.glob("packages/secret-provider-definitions/**", "Secret provider definitions"),
+        impl.glob("packages/secret-provider-onepassword/**", "1Password secret provider"),
+    ]
+}
+
+ael.Component("connectivity") {
+    title = "Remote Connectivity"
+    statement = "Provides SSH and Tailscale transport integrations for connecting to remote T3 Code environments."
+    runtime = "node_ts_package"
+}
+
+impl.Bind(ref.component("connectivity")) {
+    owns = [
+        impl.glob("packages/ssh/**", "SSH transport helpers"),
+        impl.glob("packages/tailscale/**", "Tailscale connectivity helpers"),
+    ]
+}
+
+ael.Component("native_helpers") {
+    title = "Native Helpers"
+    statement = "Provides isolated native OS helpers (audio, speech, window capture, browser secrets, resource monitoring) executed out-of-process or via native bindings."
+    runtime = "native_helper_binaries"
+}
+
+impl.Bind(ref.component("native_helpers")) {
+    owns = [
+        impl.glob("packages/audio-cpp/**", "Native C++ audio helpers"),
+        impl.glob("native/**", "Standalone native Rust/C/Swift helpers"),
+    ]
+}
+
+# ==============================================================================
+# Infrastructure
+# ==============================================================================
+
+ael.Component("infra_relay") {
+    title = "T3 Connect Relay"
+    statement = "Runs the T3 Connect relay service mediating remote client-to-server tunnels."
+    runtime = "edge_service"
+    forbids = [
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Edge relay stays decoupled from the Node server runtime."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Edge relay stays decoupled from web UI."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Edge relay stays decoupled from desktop shell."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Edge relay stays decoupled from mobile UI."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("server_owned_execution")]
+            reason = "Edge relay stays decoupled from mobile-nitro UI."
+        },
+    ]
+}
+
+impl.Bind(ref.component("infra_relay")) {
+    owns = [impl.glob("infra/relay/**", "T3 Connect relay service")]
+}
+
+ael.Component("infra_task_cache") {
+    title = "Remote Task Cache"
+    statement = "Runs the remote build and task cache infrastructure service."
+    runtime = "edge_service"
+}
+
+impl.Bind(ref.component("infra_task_cache")) {
+    owns = [impl.glob("infra/task-cache/**", "Remote task cache service")]
+}
+
+# ==============================================================================
+# Repository Tooling and Verification
+# ==============================================================================
+
+ael.Component("oxlint_plugin") {
+    title = "Oxlint Plugin"
+    statement = "Enforces T3 Code architectural, React, and code-quality lint rules across the monorepo."
+    runtime = "dev_tooling"
+}
+
+impl.Bind(ref.component("oxlint_plugin")) {
+    owns = [impl.glob("oxlint-plugin-t3code/**", "Custom oxlint rules")]
+}
+
+ael.Component("evals") {
+    title = "Model Evaluations"
+    statement = "Evaluates model behavior against T3 Code agent instructions, MCP tool schemas, and generated outputs."
+    runtime = "dev_tooling"
+    uses = [
+        ael.Use(ref.component("server")) {
+            purpose = "Runs MCP tool and orchestration evals against server helpers."
+        },
+        ael.Use(ref.component("client_runtime")) {
+            purpose = "Grades file-link and client rendering evals against client-runtime helpers."
+        },
+        ael.Use(ref.component("provider_adapters")) {
+            purpose = "Evaluates voice-cleanup and provider adapter behavior."
+        },
+    ]
+}
+
+impl.Bind(ref.component("evals")) {
+    owns = [impl.glob("evals/**", "Model behavior eval suites")]
+}
+
+ael.Component("scripts") {
+    title = "Workspace Scripts & Scenarios"
+    statement = "Contains repository automation, dev seeding, metrics, release tooling, CI scripts, and end-to-end verification scenarios."
+    runtime = "dev_tooling"
+}
+
+impl.Bind(ref.component("scripts")) {
+    owns = [
+        impl.glob("scripts/**", "Repo scripts and scenarios"),
+        impl.glob(".github/scripts/**", "GitHub Actions CI and release scripts"),
+    ]
+}
