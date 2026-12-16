@@ -63,6 +63,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
+import * as Groups from "../groups/BotGroups.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
@@ -196,6 +197,14 @@ export const botConversationsLayer = Layer.effect(BotConversations, Conversation
   Layer.provide(BotDatabase.layer),
 );
 
+export class BotGroups extends Context.Service<BotGroups, Effect.Success<typeof Groups.make>>()(
+  "t3/bots/contract/services/BotGroups",
+) {}
+
+export const botGroupsLayer = Layer.effect(BotGroups, Groups.make).pipe(
+  Layer.provide(BotDatabase.layer),
+);
+
 // DD-785
 export class BotThreadGuard extends Context.Service<
   BotThreadGuard,
@@ -274,6 +283,7 @@ export const layer = Layer.mergeAll(
   topicBusLayer,
   botRunLayer,
   botConversationsLayer,
+  botGroupsLayer,
   botThreadGuardLayer,
   builtInDeskLayer,
 );

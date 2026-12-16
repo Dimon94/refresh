@@ -1,6 +1,8 @@
 import {
   botConversationsLayer,
   BotConversations,
+  botGroupsLayer,
+  BotGroups,
   botManagementLayer,
   BotRegistry,
   botRunLayer,
@@ -1358,6 +1360,7 @@ const BotManagementWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isBotManage
 const botWsLayer = Layer.mergeAll(
   botManagementLayer,
   botConversationsLayer,
+  botGroupsLayer,
   botRunLayer,
   builtInDeskLayer,
   botThreadGuardLayer,
@@ -1368,6 +1371,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const bots = yield* BotRegistry;
     const templates = yield* TemplateLoader;
     const conversations = yield* BotConversations;
+    const groups = yield* BotGroups;
     const runs = yield* BotRunService;
     const desk = yield* BuiltInDesk;
     const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
@@ -1432,6 +1436,15 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
         desk
           .sourceOf(messageId)
           .pipe(Effect.provideService(CanReadInboxSourceThread, canReadInboxSourceThread)),
+      [WS_METHODS.botGroupsSubscribe]: () => groups.subscribe(),
+      [WS_METHODS.botGroupsSubscribeRoom]: ({ groupId }) => groups.subscribeRoom(groupId),
+      [WS_METHODS.botGroupsCreate]: (input) => groups.create(input),
+      [WS_METHODS.botGroupsUpdate]: (input) => groups.update(input),
+      [WS_METHODS.botGroupsArchive]: ({ groupId }) => groups.archive(groupId),
+      [WS_METHODS.botGroupsUnarchive]: ({ groupId }) => groups.unarchive(groupId),
+      [WS_METHODS.botGroupsSendMessage]: (input) => groups.sendMessage(input),
+      [WS_METHODS.botGroupsCancelQueue]: ({ groupId }) => groups.cancelQueue(groupId),
+      [WS_METHODS.botGroupsClearContext]: ({ groupId }) => groups.clearContext(groupId),
     };
   }),
 );

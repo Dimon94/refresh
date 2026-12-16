@@ -467,6 +467,18 @@ export const RefreshBotsRequest = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("listActivity"), filter: DeskFilter, page: DeskPage }),
   Schema.Struct({ action: Schema.Literal("listInbox"), state: InboxState, page: DeskPage }),
+  Schema.Struct({ action: Schema.Literal("listGroups") }),
+  Schema.Struct({
+    action: Schema.Literal("createGroup"),
+    name: TrimmedNonEmptyString,
+    memberBotIds: Schema.Array(BotId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("sendGroupMessage"),
+    groupId: Schema.String,
+    text: TrimmedNonEmptyString,
+    mentionBotIds: Schema.optionalKey(Schema.Array(BotId)),
+  }),
 ]);
 export type RefreshBotsRequest = typeof RefreshBotsRequest.Type;
 
@@ -592,3 +604,152 @@ export class BotHandoffThreadNotFoundError extends Schema.TaggedError<BotHandoff
 }
 
 export { ActivityPhase } from "./orchestrationV2.ts";
+
+export const BotGroupId = TrimmedNonEmptyString.pipe(Schema.brand("BotGroupId"));
+export type BotGroupId = typeof BotGroupId.Type;
+export const BotGroupMessageId = TrimmedNonEmptyString.pipe(Schema.brand("BotGroupMessageId"));
+export type BotGroupMessageId = typeof BotGroupMessageId.Type;
+export const BotGroupTurnId = TrimmedNonEmptyString.pipe(Schema.brand("BotGroupTurnId"));
+export type BotGroupTurnId = typeof BotGroupTurnId.Type;
+
+export const BotGroupStatus = Schema.Literals(["active", "archived"]);
+export type BotGroupStatus = typeof BotGroupStatus.Type;
+
+export const BotGroupTurnStatus = Schema.Literals([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type BotGroupTurnStatus = typeof BotGroupTurnStatus.Type;
+
+export const BotGroupMember = Schema.Struct({
+  botId: BotId,
+  threadId: Schema.NullOr(ThreadId),
+  joinedAt: IsoDateTime,
+});
+export type BotGroupMember = typeof BotGroupMember.Type;
+
+export const BotGroupTurn = Schema.Struct({
+  id: BotGroupTurnId,
+  groupId: BotGroupId,
+  botId: BotId,
+  sourceMessageId: BotGroupMessageId,
+  threadId: Schema.NullOr(ThreadId),
+  status: BotGroupTurnStatus,
+  position: NonNegativeInt,
+  errorReason: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  startedAt: Schema.NullOr(IsoDateTime),
+  endedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotGroupTurn = typeof BotGroupTurn.Type;
+
+export const BotGroup = Schema.Struct({
+  id: BotGroupId,
+  name: TrimmedNonEmptyString,
+  epoch: PositiveInt,
+  status: BotGroupStatus,
+  memberBotIds: Schema.Array(BotId),
+  members: Schema.Array(BotGroupMember),
+  activeTurn: Schema.NullOr(BotGroupTurn),
+  pendingQueue: Schema.Array(BotGroupTurn),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotGroup = typeof BotGroup.Type;
+
+export const BotGroupSender = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("user") }),
+  Schema.Struct({
+    kind: Schema.Literal("bot"),
+    botId: BotId,
+    threadId: Schema.NullOr(ThreadId),
+  }),
+]);
+export type BotGroupSender = typeof BotGroupSender.Type;
+
+export const BotGroupMessage = Schema.Struct({
+  id: BotGroupMessageId,
+  groupId: BotGroupId,
+  seq: PositiveInt,
+  sender: BotGroupSender,
+  text: Schema.String,
+  mentions: Schema.Array(BotId),
+  turnId: Schema.NullOr(BotGroupTurnId),
+  createdAt: IsoDateTime,
+});
+export type BotGroupMessage = typeof BotGroupMessage.Type;
+
+export const BotGroupSnapshot = Schema.Struct({
+  group: BotGroup,
+  messages: Schema.Array(BotGroupMessage),
+});
+export type BotGroupSnapshot = typeof BotGroupSnapshot.Type;
+
+export const CreateBotGroupInput = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  memberBotIds: Schema.Array(BotId),
+});
+export type CreateBotGroupInput = typeof CreateBotGroupInput.Type;
+
+export const UpdateBotGroupInput = Schema.Struct({
+  groupId: BotGroupId,
+  name: Schema.optionalKey(TrimmedNonEmptyString),
+  memberBotIds: Schema.optionalKey(Schema.Array(BotId)),
+});
+export type UpdateBotGroupInput = typeof UpdateBotGroupInput.Type;
+
+export const SendBotGroupMessageInput = Schema.Struct({
+  groupId: BotGroupId,
+  text: TrimmedNonEmptyString,
+  mentionBotIds: Schema.optionalKey(Schema.Array(BotId)),
+});
+export type SendBotGroupMessageInput = typeof SendBotGroupMessageInput.Type;
+
+export const SendBotGroupMessageResult = Schema.Struct({
+  message: BotGroupMessage,
+  enqueuedTurns: Schema.Array(BotGroupTurn),
+});
+export type SendBotGroupMessageResult = typeof SendBotGroupMessageResult.Type;
+
+export class BotGroupNotFoundError extends Schema.TaggedError<BotGroupNotFoundError>()(
+  "BotGroupNotFoundError",
+  { groupId: BotGroupId },
+) {}
+
+export class BotGroupArchivedError extends Schema.TaggedError<BotGroupArchivedError>()(
+  "BotGroupArchivedError",
+  { groupId: BotGroupId },
+) {}
+
+const botGroupThreadPrefix = "bot-group:";
+
+export const botGroupThreadId = (groupId: BotGroupId, botId: BotId, epoch: number): ThreadId =>
+  ThreadId.make(`${botGroupThreadPrefix}${groupId}:${botId}:${epoch}`);
+
+export const isBotGroupThread = (threadId: ThreadId): boolean =>
+  threadId.startsWith(botGroupThreadPrefix);
+
+export function parseBotGroupThreadId(
+  threadId: ThreadId,
+): { readonly groupId: BotGroupId; readonly botId: BotId; readonly epoch: number } | null {
+  if (!isBotGroupThread(threadId)) return null;
+  const rest = threadId.slice(botGroupThreadPrefix.length);
+  const lastColon = rest.lastIndexOf(":");
+  if (lastColon <= 0) return null;
+  const epochStr = rest.slice(lastColon + 1);
+  if (!/^[1-9][0-9]*$/.test(epochStr)) return null;
+  const beforeEpoch = rest.slice(0, lastColon);
+  const midColon = beforeEpoch.lastIndexOf(":");
+  if (midColon <= 0 || midColon >= beforeEpoch.length - 1) return null;
+  const groupIdRaw = beforeEpoch.slice(0, midColon).trim();
+  const botIdRaw = beforeEpoch.slice(midColon + 1).trim();
+  if (!groupIdRaw || !botIdRaw) return null;
+  return {
+    groupId: BotGroupId.make(groupIdRaw),
+    botId: BotId.make(botIdRaw),
+    epoch: Number(epochStr),
+  };
+}

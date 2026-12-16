@@ -35,6 +35,15 @@ import {
   BotHandoffThreadNotFoundError,
   BotThreadAttribution,
   BotThreadAttributionInput,
+  BotGroup,
+  BotGroupArchivedError,
+  BotGroupId,
+  BotGroupNotFoundError,
+  BotGroupSnapshot,
+  CreateBotGroupInput,
+  SendBotGroupMessageInput,
+  SendBotGroupMessageResult,
+  UpdateBotGroupInput,
 } from "./bots.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -588,6 +597,15 @@ const BOT_WS_METHODS = {
   botInboxDecide: "botInbox.decide",
   botInboxPendingCount: "botInbox.pendingCount",
   botInboxSourceOf: "botInbox.sourceOf",
+  botGroupsSubscribe: "botGroups.subscribe",
+  botGroupsSubscribeRoom: "botGroups.subscribeRoom",
+  botGroupsCreate: "botGroups.create",
+  botGroupsUpdate: "botGroups.update",
+  botGroupsArchive: "botGroups.archive",
+  botGroupsUnarchive: "botGroups.unarchive",
+  botGroupsSendMessage: "botGroups.sendMessage",
+  botGroupsCancelQueue: "botGroups.cancelQueue",
+  botGroupsClearContext: "botGroups.clearContext",
 } as const;
 
 export const WS_METHODS = {
@@ -2913,6 +2931,69 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ state: InboxState, page: DeskPage }),
     success: Schema.Array(InboxItem),
     error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(WS_METHODS.botGroupsSubscribe, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(BotGroup),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botGroupsSubscribeRoom, {
+    payload: Schema.Struct({ groupId: BotGroupId }),
+    success: Schema.NullOr(BotGroupSnapshot),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.botGroupsCreate, {
+    payload: CreateBotGroupInput,
+    success: BotGroup,
+    error: Schema.Union([
+      BotValidationError,
+      BotNotFoundError,
+      BotDeletedError,
+      EnvironmentAuthorizationError,
+    ]),
+  }),
+  Rpc.make(WS_METHODS.botGroupsUpdate, {
+    payload: UpdateBotGroupInput,
+    success: BotGroup,
+    error: Schema.Union([
+      BotGroupNotFoundError,
+      BotValidationError,
+      BotNotFoundError,
+      BotDeletedError,
+      EnvironmentAuthorizationError,
+    ]),
+  }),
+  Rpc.make(WS_METHODS.botGroupsArchive, {
+    payload: Schema.Struct({ groupId: BotGroupId }),
+    success: BotGroup,
+    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botGroupsUnarchive, {
+    payload: Schema.Struct({ groupId: BotGroupId }),
+    success: BotGroup,
+    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botGroupsSendMessage, {
+    payload: SendBotGroupMessageInput,
+    success: SendBotGroupMessageResult,
+    error: Schema.Union([
+      BotGroupNotFoundError,
+      BotGroupArchivedError,
+      BotValidationError,
+      EnvironmentAuthorizationError,
+    ]),
+  }),
+  Rpc.make(WS_METHODS.botGroupsCancelQueue, {
+    payload: Schema.Struct({ groupId: BotGroupId }),
+    success: BotGroup,
+    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.botGroupsClearContext, {
+    payload: Schema.Struct({ groupId: BotGroupId }),
+    success: BotGroup,
+    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(WS_METHODS.botInboxDecide, {
     payload: Schema.Struct({ messageId: Schema.String, decision: DecideInboxInput }),

@@ -5,7 +5,7 @@ import {
   type BotPresenceThreadShell,
   type BotTodoKind,
 } from "@t3tools/client-runtime/state/bots";
-import type { Bot, BotId, BotRun, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { Bot, BotGroup, BotId, BotRun, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useMessages, Var } from "gt-react";
 import {
@@ -40,7 +40,12 @@ import { cn } from "~/lib/utils";
 import { BotAvatar } from "./BotAvatar";
 import type { BotAvatarActivityState } from "./botAvatarEngine";
 import { botsMessages } from "./messages";
-import { openBotDialog, primaryPendingBadgeCountAtom, useOpenBotConversation } from "./state";
+import {
+  openBotDialog,
+  openBotGroupDialog,
+  primaryPendingBadgeCountAtom,
+  useOpenBotConversation,
+} from "./state";
 
 type RosterFilter = "all" | "running" | "idle";
 
@@ -107,28 +112,34 @@ function renderTodoStatusIcon(kind: BotTodoKind) {
 
 export function SidebarBotsDock({
   bots,
+  groups,
   shells,
   runningRuns,
   environmentId,
   activeBotId,
+  activeGroupId,
   activeThreadId,
   jumpLabelByBotId,
 }: {
   bots: ReadonlyArray<Bot>;
+  groups?: ReadonlyArray<BotGroup>;
   shells: ReadonlyArray<BotPresenceThreadShell>;
   runningRuns?: ReadonlyArray<Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">>;
   environmentId: EnvironmentId;
   activeBotId: string | null;
+  activeGroupId?: string | null;
   activeThreadId: ThreadId | null;
   jumpLabelByBotId?: ReadonlyMap<BotId, string>;
 }) {
   const m = useMessages();
+  const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const conversation = useOpenBotConversation(environmentId);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>("all");
   const [rosterQuery, setRosterQuery] = useState("");
   const [todosExpanded, setTodosExpanded] = useState(false);
+  const [groupsExpanded, setGroupsExpanded] = useState(false);
   const [clearingBotId, setClearingBotId] = useState<BotId | null>(null);
 
   const containerRef = useRef<HTMLLIElement | null>(null);
@@ -466,6 +477,35 @@ export function SidebarBotsDock({
                 })
               )}
             </div>
+            <div className="flex items-center justify-between gap-1.5 border-t border-border/60 pt-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setRosterOpen(false);
+                  if (isMobile) setOpenMobile(false);
+                  openBotGroupDialog({ mode: "create", environmentId });
+                }}
+              >
+                <PlusIcon className="size-3" />
+                <span>{m(botsMessages.newGroup)}</span>
+              </Button>
+              {(groups ?? []).some((group) => group.status === "archived") ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setRosterOpen(false);
+                    if (isMobile) setOpenMobile(false);
+                    openBotGroupDialog({ mode: "archived", environmentId });
+                  }}
+                >
+                  <span>{m(botsMessages.groupArchivedRoomsLabel)}</span>
+                </Button>
+              ) : null}
+            </div>
           </div>
         </PopoverPopup>
       </Popover>
@@ -598,6 +638,90 @@ export function SidebarBotsDock({
           ) : null}
         </div>
       ) : null}
+      {(() => {
+        const activeGroups = (groups ?? []).filter((group) => group.status === "active");
+        if (activeGroups.length === 0) return null;
+        const botById = new Map(bots.map((bot) => [bot.id, bot]));
+        const visibleGroups = groupsExpanded ? activeGroups : activeGroups.slice(0, 3);
+        return (
+          <div data-bot-groups-list className="flex min-w-0 flex-col gap-0.5">
+            {visibleGroups.map((group) => {
+              const selected = activeGroupId === group.id;
+              const isRunning = group.activeTurn !== null;
+              const hasWaiting = group.members.some((member) => {
+                const entry = projection.byBotId.get(member.botId);
+                return (
+                  entry?.bucket === "todo" &&
+                  entry.todoKind === "waiting" &&
+                  member.threadId !== null &&
+                  entry.threadId === member.threadId
+                );
+              });
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  data-bot-group-row={group.id}
+                  aria-current={selected ? "page" : undefined}
+                  onClick={() => {
+                    if (isMobile) setOpenMobile(false);
+                    void navigate({
+                      to: "/bot-groups/$environmentId/$groupId",
+                      params: { environmentId, groupId: group.id },
+                    });
+                  }}
+                  className={cn(
+                    "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-sidebar-row-hover",
+                    selected
+                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                      : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+                  )}
+                >
+                  <span className="flex shrink-0 items-center -space-x-1.5">
+                    {group.memberBotIds.slice(0, 3).map((memberId) => {
+                      const bot = botById.get(memberId);
+                      return bot ? (
+                        <span key={memberId} className="rounded-full ring-1 ring-sidebar">
+                          <BotAvatar avatar={bot.avatar} small />
+                        </span>
+                      ) : null;
+                    })}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                  {hasWaiting ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-warning"
+                    />
+                  ) : isRunning ? (
+                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-info" />
+                  ) : null}
+                </button>
+              );
+            })}
+            {activeGroups.length > 3 ? (
+              <button
+                type="button"
+                data-bot-groups-toggle
+                onClick={() => setGroupsExpanded((prev) => !prev)}
+                className="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-left text-2xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              >
+                {groupsExpanded ? (
+                  <>
+                    <ChevronUpIcon className="size-3 shrink-0" />
+                    <span>{m(botsMessages.groupShowFewerGroups)}</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDownIcon className="size-3 shrink-0" />
+                    <span>{m(botsMessages.groupShowMoreGroups)}</span>
+                  </>
+                )}
+              </button>
+            ) : null}
+          </div>
+        );
+      })()}
     </li>
   );
 }

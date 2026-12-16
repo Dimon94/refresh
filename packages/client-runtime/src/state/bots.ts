@@ -1,5 +1,6 @@
 import {
   isBotConversationThread,
+  isBotGroupThread,
   WS_METHODS,
   type ActivityPhase,
   type Bot,
@@ -44,6 +45,21 @@ export function isEmptyBotConversationThread(
 ): boolean {
   return (
     isBotConversationThread(shell.id) &&
+    shell.itemCount === 0 &&
+    shell.visibleItemCount === 0 &&
+    shell.latestUserMessageAt === null &&
+    shell.latestRun === null
+  );
+}
+
+function isEmptyBotGroupThread(
+  shell: Pick<
+    BotConversationShellSummary,
+    "id" | "itemCount" | "visibleItemCount" | "latestUserMessageAt" | "latestRun"
+  >,
+): boolean {
+  return (
+    isBotGroupThread(shell.id) &&
     shell.itemCount === 0 &&
     shell.visibleItemCount === 0 &&
     shell.latestUserMessageAt === null &&
@@ -188,7 +204,7 @@ export function projectBotPresence(input: {
   const shellsById = new Map<ThreadId, BotPresenceThreadShell>();
   for (const shell of input.shells) {
     if (shell.deletedAt !== null || shell.archivedAt !== null) continue;
-    if (isEmptyBotConversationThread(shell)) continue;
+    if (isEmptyBotConversationThread(shell) || isEmptyBotGroupThread(shell)) continue;
     shellsById.set(shell.id, shell);
     const list = shellsByProject.get(shell.projectId);
     if (list) list.push(shell);
@@ -451,6 +467,59 @@ export function createBotEnvironmentAtoms<R, E>(
     activityGet,
     activityUndo,
     inbox: createInboxEnvironmentAtoms(runtime),
+    groups: createBotGroupsEnvironmentAtoms(runtime),
+  };
+}
+
+function createBotGroupsEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  const list = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bot-groups:list",
+    tag: WS_METHODS.botGroupsSubscribe,
+  });
+  const room = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bot-groups:room",
+    tag: WS_METHODS.botGroupsSubscribeRoom,
+  });
+  const create = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:create",
+    tag: WS_METHODS.botGroupsCreate,
+  });
+  const update = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:update",
+    tag: WS_METHODS.botGroupsUpdate,
+  });
+  const archive = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:archive",
+    tag: WS_METHODS.botGroupsArchive,
+  });
+  const unarchive = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:unarchive",
+    tag: WS_METHODS.botGroupsUnarchive,
+  });
+  const sendMessage = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:send-message",
+    tag: WS_METHODS.botGroupsSendMessage,
+  });
+  const cancelQueue = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:cancel-queue",
+    tag: WS_METHODS.botGroupsCancelQueue,
+  });
+  const clearContext = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:clear-context",
+    tag: WS_METHODS.botGroupsClearContext,
+  });
+  return {
+    list,
+    room,
+    create,
+    update,
+    archive,
+    unarchive,
+    sendMessage,
+    cancelQueue,
+    clearContext,
   };
 }
 

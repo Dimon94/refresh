@@ -149,6 +149,69 @@ const make = Effect.gen(function* () {
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_thread_links_by_thread ON bot_thread_links (thread_id)
     `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_groups (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        epoch INTEGER NOT NULL DEFAULT 1 CHECK (epoch >= 1),
+        context_floor_seq INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK (status IN ('active', 'archived')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
+      const groupColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_groups)`;
+      if (!groupColumns.some(({ name }) => name === "context_floor_seq")) {
+        yield* sql`ALTER TABLE bot_groups ADD COLUMN context_floor_seq INTEGER NOT NULL DEFAULT 0`;
+      }
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_group_members (
+        group_id TEXT NOT NULL REFERENCES bot_groups(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL REFERENCES bots(id),
+        thread_id TEXT,
+        last_seen_seq INTEGER NOT NULL DEFAULT 0,
+        joined_at TEXT NOT NULL,
+        PRIMARY KEY (group_id, bot_id)
+      )
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_group_members_by_thread ON bot_group_members (thread_id)
+    `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_group_messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        group_id TEXT NOT NULL REFERENCES bot_groups(id) ON DELETE CASCADE,
+        sender_kind TEXT NOT NULL CHECK (sender_kind IN ('user', 'bot')),
+        sender_bot_id TEXT,
+        sender_thread_id TEXT,
+        text TEXT NOT NULL,
+        mentions_json TEXT NOT NULL,
+        turn_id TEXT,
+        created_at TEXT NOT NULL
+      )
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_group_messages_by_group ON bot_group_messages (group_id, seq)
+    `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_group_turns (
+        id TEXT PRIMARY KEY NOT NULL,
+        group_id TEXT NOT NULL REFERENCES bot_groups(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL REFERENCES bots(id),
+        source_message_id TEXT NOT NULL,
+        thread_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
+        position INTEGER NOT NULL CHECK (position >= 0),
+        error_reason TEXT,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        ended_at TEXT
+      )
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_group_turns_by_group ON bot_group_turns (group_id, status, position, created_at)
+    `;
     }),
   );
   return sql;

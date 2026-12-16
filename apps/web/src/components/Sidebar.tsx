@@ -305,7 +305,12 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { SidebarBotInbox, SidebarBotsDock } from "../bots/BotSidebarSections";
 import { isEmptyBotConversationThread } from "@t3tools/client-runtime/state/bots";
-import { primaryBotsAtom, primaryRunningBotRunsAtom, useOpenBotConversation } from "../bots/state";
+import {
+  primaryBotGroupsAtom,
+  primaryBotsAtom,
+  primaryRunningBotRunsAtom,
+  useOpenBotConversation,
+} from "../bots/state";
 import { Button } from "./ui/button";
 import { isBotHomeProject } from "@t3tools/contracts";
 import { SidebarPluginsSection } from "../plugins/SidebarPluginsSection";
@@ -1131,6 +1136,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return match ? ((match.params as { botId?: string }).botId ?? null) : null;
     },
   });
+  const routeGroupId = useMatches({
+    select: (matches) => {
+      const match = matches.find(
+        (candidate) => candidate.routeId === "/_chat/bot-groups/$environmentId/$groupId",
+      );
+      return match ? ((match.params as { groupId?: string }).groupId ?? null) : null;
+    },
+  });
   const routeDraftThread = useComposerDraftStore((store) =>
     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
   );
@@ -1236,6 +1249,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const bots = useAtomValue(primaryBotsAtom);
+  const botGroupsResult = useAtomValue(primaryBotGroupsAtom);
+  const botGroupsList = botGroupsResult?._tag === "Success" ? botGroupsResult.value : [];
   const runningBotRunsResult = useAtomValue(primaryRunningBotRunsAtom);
   const runningBotRuns =
     runningBotRunsResult?._tag === "Success" ? runningBotRunsResult.value : undefined;
@@ -4136,12 +4151,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarBotsDock
                               key="bots-dock"
                               bots={botsList}
+                              groups={botGroupsList}
                               shells={allThreads.filter(
                                 (thread) => thread.environmentId === botEnvironmentId,
                               )}
                               {...(runningBotRuns ? { runningRuns: runningBotRuns } : {})}
                               environmentId={botEnvironmentId}
                               activeBotId={routeBotId}
+                              activeGroupId={routeGroupId}
                               activeThreadId={
                                 routeThreadRef?.environmentId === botEnvironmentId
                                   ? routeThreadRef.threadId

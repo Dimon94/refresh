@@ -18,6 +18,7 @@ import {
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   parseBotConversationThreadId,
+  type BotGroupId,
   type BotId,
   type EnvironmentId,
   type ThreadId,
@@ -44,6 +45,31 @@ export const primaryRunningBotRunsAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);
   return environmentId ? get(botEnvironment.runningRuns({ environmentId, input: {} })) : null;
 });
+
+export const primaryBotGroupsAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  return environmentId ? get(botEnvironment.groups.list({ environmentId, input: {} })) : null;
+});
+
+export type BotGroupDialogState =
+  | { readonly mode: "create"; readonly environmentId?: EnvironmentId }
+  | {
+      readonly mode: "manage";
+      readonly groupId: BotGroupId;
+      readonly environmentId?: EnvironmentId;
+    }
+  | { readonly mode: "archived"; readonly environmentId?: EnvironmentId };
+
+export const botGroupDialog = Atom.make<BotGroupDialogState | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("bots:group-dialog"),
+);
+
+export function openBotGroupDialog(state: BotGroupDialogState) {
+  appAtomRegistry.set(botGroupDialog, state);
+}
+
+export const closeBotGroupDialog = () => appAtomRegistry.set(botGroupDialog, null);
 
 export const inboxEnvironment = botEnvironment.inbox;
 

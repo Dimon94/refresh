@@ -94,7 +94,7 @@ import {
 import { openBotDialog } from "../bots/BotManagementDialog";
 import { BotAvatar } from "../bots/BotAvatar";
 import { botsMessages } from "../bots/messages";
-import { primaryBotsAtom } from "../bots/state";
+import { openBotGroupDialog, primaryBotGroupsAtom, primaryBotsAtom } from "../bots/state";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -2104,6 +2104,11 @@ function OpenCommandPaletteDialog(props: {
   const primaryBotsResult = useAtomValue(primaryBotsAtom);
   const primaryBots =
     primaryBotsResult && primaryBotsResult._tag === "Success" ? primaryBotsResult.value : [];
+  const primaryBotGroupsResult = useAtomValue(primaryBotGroupsAtom);
+  const primaryBotGroups =
+    primaryBotGroupsResult && primaryBotGroupsResult._tag === "Success"
+      ? primaryBotGroupsResult.value.filter((group) => group.status === "active")
+      : [];
 
   actionItems.push(
     {
@@ -2122,6 +2127,30 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => openBotDialog("conversation"),
     },
+    {
+      kind: "action",
+      value: "action:bot-group-create",
+      searchTerms: ["bot", "group", "room", "chat", "multi-bot", "create"],
+      title: messages(botsMessages.groupCommandCreate),
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openBotGroupDialog({ mode: "create" }),
+    },
+    ...(primaryEnvironmentId
+      ? primaryBotGroups.map((group) => ({
+          kind: "action" as const,
+          value: `action:bot-group:${group.id}`,
+          searchTerms: ["bot", "group", "room", "chat", group.name, group.id],
+          title: group.name,
+          description: messages(botsMessages.groupMembersLabel),
+          icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+          run: async () => {
+            await navigate({
+              to: "/bot-groups/$environmentId/$groupId",
+              params: { environmentId: primaryEnvironmentId, groupId: group.id },
+            });
+          },
+        }))
+      : []),
     ...(primaryEnvironmentId
       ? primaryBots.map((bot) => ({
           kind: "action" as const,

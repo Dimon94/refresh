@@ -77,6 +77,16 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botInboxSourceOf]: AuthOrchestrationReadScope,
   [WS_METHODS.botSchedulesSetEnabled]:
     BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botSchedulesSetEnabled],
+  [WS_METHODS.botGroupsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botGroupsSubscribeRoom]: AuthOrchestrationReadScope,
+  [WS_METHODS.botGroupsCreate]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsCreate],
+  [WS_METHODS.botGroupsUpdate]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsUpdate],
+  [WS_METHODS.botGroupsArchive]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsArchive],
+  [WS_METHODS.botGroupsUnarchive]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsUnarchive],
+  [WS_METHODS.botGroupsSendMessage]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsSendMessage],
+  [WS_METHODS.botGroupsCancelQueue]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsCancelQueue],
+  [WS_METHODS.botGroupsClearContext]:
+    BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsClearContext],
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
