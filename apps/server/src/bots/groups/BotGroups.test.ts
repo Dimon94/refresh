@@ -59,6 +59,25 @@ describe("parseGroupMentions & formatGroupTurnInput", () => {
     ).toEqual([BotId.make("arch"), BotId.make("rev")]);
   });
 
+  it("uses longest-token matching for overlapping names and handles CJK punctuation", () => {
+    const overlapping = [
+      { botId: BotId.make("code"), name: "Code", enabled: true },
+      { botId: BotId.make("code-review"), name: "Code Review", enabled: true },
+    ];
+    expect(
+      parseGroupMentions({
+        text: "@Code Review please check this, then @Code，看看结果",
+        members: overlapping,
+      }),
+    ).toEqual([BotId.make("code-review"), BotId.make("code")]);
+    expect(
+      parseGroupMentions({
+        text: "@Code Review please",
+        members: overlapping,
+      }),
+    ).toEqual([BotId.make("code-review")]);
+  });
+
   it("formats shared context delta with speaker labels", () => {
     expect(
       formatGroupTurnInput({
@@ -368,6 +387,258 @@ it.effect(
         expect(archived.status).toBe("archived");
         const restored = yield* groups.unarchive(created.id);
         expect(restored.status).toBe("active");
+
+        // 5. After clearContext, adding a new member does not replay epoch-1 history
+        const third = yield* registry.create(makeBotInput("Third"), { kind: "user" });
+        yield* registry.setEnabled(third.id, true);
+        yield* groups.update({
+          groupId: created.id,
+          memberBotIds: [arch.id, rev.id, third.id],
+        });
+        const afterClearCount = (yield* groups.getRoom(created.id))!.messages.length;
+        const roomAfterClear = groups.subscribeRoom(created.id);
+        yield* groups.sendMessage({
+          groupId: created.id,
+          text: "@Third fresh epoch check",
+        });
+        const settledAfterClear = yield* roomAfterClear.pipe(
+          Stream.filter(
+            (s) =>
+              s !== null &&
+              s.group.activeTurn === null &&
+              s.group.pendingQueue.length === 0 &&
+              s.messages.length >= afterClearCount + 2,
+          ),
+          Stream.take(1),
+          Stream.runHead,
+        );
+        expect(Option.isSome(settledAfterClear)).toBe(true);
+        const thirdThread = botGroupThreadId(created.id, third.id, 2);
+        const thirdPrompts = harness.threadsById.get(thirdThread)?.prompts ?? [];
+        expect(thirdPrompts).toHaveLength(1);
+        expect(thirdPrompts[0]).toContain("fresh epoch check");
+        expect(thirdPrompts[0]).not.toContain("Context note before we begin");
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("isolates launch failures, interrupts on timeout, and never reuses stale replies", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-groups-p1-test-" });
+    const interrupted: Array<ThreadId> = [];
+    let failNextLaunch = true;
+    let timeoutNextWait = false;
+    let emptyNextReply = false;
+    let runSeq = 0;
+    const threadsById = new Map<ThreadId, MockThreadState>();
+
+    const projectsLayer = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+      ensureBotHomeProject: (botId: BotId) =>
+        Effect.succeed({
+          projectId: ProjectId.make(`bot-home:${botId}`),
+          workspaceRoot: `${baseDir}/bots/${botId}`,
+          created: true,
+        }),
+    } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]);
+
+    const launchLayer = Layer.succeed(ThreadLaunch.ThreadLaunchService, {
+      launch: (input: ThreadLaunch.ThreadLaunchInput) =>
+        Effect.gen(function* () {
+          if (failNextLaunch) {
+            failNextLaunch = false;
+            return yield* Effect.fail({
+              _tag: "SimulatedLaunchError",
+              message: "Simulated launch failure",
+            });
+          }
+          runSeq += 1;
+          const runId = RunId.make(`run-${runSeq}`);
+          const threadId = input.threadId!;
+          const state: MockThreadState = {
+            projectId: input.projectId,
+            prompts: [input.initialMessage?.text ?? ""],
+            messages: emptyNextReply
+              ? []
+              : [
+                  {
+                    id: MessageId.make(`asst-${runSeq}`),
+                    role: "assistant",
+                    runId,
+                    text: `Reply ${runSeq}`,
+                  },
+                ],
+            settled: false,
+          };
+          threadsById.set(threadId, state);
+          return { threadId, projection: { runs: [{ id: runId }] }, resumed: false };
+        }),
+    } as unknown as ThreadLaunch.ThreadLaunchService["Service"]);
+
+    const managementLayer = Layer.succeed(ThreadManagement.ThreadManagementService, {
+      getThreadShell: (threadId: ThreadId) =>
+        Effect.sync(() => {
+          const state = threadsById.get(threadId);
+          if (!state) return null;
+          return {
+            id: threadId,
+            projectId: state.projectId,
+            deletedAt: null,
+            archivedAt: null,
+            settledOverride: state.settled ? "settled" : null,
+            activeRunId: RunId.make(`run-${runSeq}`),
+            latestRunId: RunId.make(`run-${runSeq}`),
+            lastError: null,
+          } as unknown as OrchestrationV2ThreadShell;
+        }),
+      waitForThread: (input: { readonly threadId: ThreadId; readonly runId?: RunId }) =>
+        Effect.sync(() => {
+          if (timeoutNextWait) {
+            timeoutNextWait = false;
+            return { threadId: input.threadId, run: null, timedOut: true };
+          }
+          return {
+            threadId: input.threadId,
+            run: {
+              id: input.runId ?? RunId.make(`run-${runSeq}`),
+              status: "completed",
+              completedAt: now,
+            },
+            timedOut: false,
+          };
+        }),
+      getThreadProjection: (threadId: ThreadId) =>
+        Effect.sync(() => ({ messages: threadsById.get(threadId)?.messages ?? [] })),
+      dispatch: (command: {
+        readonly type: string;
+        readonly threadId?: ThreadId;
+        readonly text?: string;
+      }) =>
+        Effect.sync(() => {
+          if (command.type === "message.dispatch" && command.threadId) {
+            const state = threadsById.get(command.threadId);
+            if (state) {
+              runSeq += 1;
+              state.prompts.push(command.text ?? "");
+              if (!emptyNextReply) {
+                state.messages.push({
+                  id: MessageId.make(`asst-${runSeq}`),
+                  role: "assistant",
+                  runId: RunId.make(`run-${runSeq}`),
+                  text: `Reply ${runSeq}`,
+                });
+              }
+            }
+          }
+          return {};
+        }),
+      interruptThread: (input: { readonly threadId: ThreadId }) =>
+        Effect.sync(() => {
+          interrupted.push(input.threadId);
+          return { type: "interrupt_requested" };
+        }),
+    } as unknown as ThreadManagement.ThreadManagementService["Service"]);
+
+    const providerRegistryLayer = Layer.succeed(ProviderInstanceRegistry, {
+      getInstance: () =>
+        Effect.succeed({
+          id: ProviderInstanceId.make("codex"),
+          driver: "codex",
+          name: "Codex",
+        }),
+    } as unknown as ProviderInstanceRegistry["Service"]);
+
+    const configLayer = ServerConfig.ServerConfig.layerTest(baseDir, {
+      prefix: "t3-bot-groups-p1-",
+    });
+    const infraLayer = Layer.mergeAll(
+      configLayer,
+      ProcessRunner.layer,
+      projectsLayer,
+      providerRegistryLayer,
+      launchLayer,
+      managementLayer,
+    ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+    const layer = Layer.mergeAll(Contract.layer, BotDatabase.layer).pipe(
+      Layer.provideMerge(infraLayer),
+    );
+
+    yield* Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const groups = yield* Contract.BotGroups;
+
+      const makeBotInput = (name: string): CreateBotInput => ({
+        name,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        from: { kind: "manual", prompt: `You are ${name}.` },
+      });
+
+      const botA = yield* registry.create(makeBotInput("Alpha"), { kind: "user" });
+      const botB = yield* registry.create(makeBotInput("Beta"), { kind: "user" });
+      yield* registry.setEnabled(botA.id, true);
+      yield* registry.setEnabled(botB.id, true);
+
+      const group = yield* groups.create({
+        name: "Fault Room",
+        memberBotIds: [botA.id, botB.id],
+      });
+
+      // 1. Alpha fails launch -> Beta still runs and replies!
+      const updates1 = groups.subscribeRoom(group.id);
+      yield* groups.sendMessage({ groupId: group.id, text: "@Alpha fail then @Beta succeed" });
+      const snap1 = Option.getOrThrow(
+        yield* updates1.pipe(
+          Stream.filter(
+            (s) =>
+              s !== null &&
+              s.group.activeTurn === null &&
+              s.group.pendingQueue.length === 0 &&
+              s.messages.some((m) => m.sender.kind === "bot" && m.sender.botId === botB.id),
+          ),
+          Stream.take(1),
+          Stream.runHead,
+        ),
+      )!;
+      expect(snap1.messages.filter((m) => m.sender.kind === "bot")).toHaveLength(1);
+
+      // 2. Second turn for Beta produces no assistant message -> must NOT reuse "Reply 1"
+      emptyNextReply = true;
+      const beforeCount2 = snap1.messages.length;
+      const updates2 = groups.subscribeRoom(group.id);
+      yield* groups.sendMessage({ groupId: group.id, text: "@Beta silent turn" });
+      const snap2 = Option.getOrThrow(
+        yield* updates2.pipe(
+          Stream.filter(
+            (s) =>
+              s !== null &&
+              s.group.activeTurn === null &&
+              s.group.pendingQueue.length === 0 &&
+              s.messages.length >= beforeCount2 + 2,
+          ),
+          Stream.take(1),
+          Stream.runHead,
+        ),
+      )!;
+      expect(snap2.messages[snap2.messages.length - 1]?.text).toBe("(no text reply)");
+
+      // 3. Timeout on Alpha must call interruptThread before advancing to Beta
+      emptyNextReply = false;
+      timeoutNextWait = true;
+      const beforeCount3 = snap2.messages.length;
+      const updates3 = groups.subscribeRoom(group.id);
+      yield* groups.sendMessage({ groupId: group.id, text: "@Alpha timeout then @Beta go" });
+      yield* updates3.pipe(
+        Stream.filter(
+          (s) =>
+            s !== null &&
+            s.group.activeTurn === null &&
+            s.group.pendingQueue.length === 0 &&
+            s.messages.length >= beforeCount3 + 2,
+        ),
+        Stream.take(1),
+        Stream.runHead,
+      );
+      expect(interrupted).toContain(botGroupThreadId(group.id, botA.id, 1));
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

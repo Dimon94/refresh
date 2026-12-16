@@ -154,11 +154,16 @@ const make = Effect.gen(function* () {
         id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
         epoch INTEGER NOT NULL DEFAULT 1 CHECK (epoch >= 1),
+        context_floor_seq INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL CHECK (status IN ('active', 'archived')),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )
     `;
+      const groupColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_groups)`;
+      if (!groupColumns.some(({ name }) => name === "context_floor_seq")) {
+        yield* sql`ALTER TABLE bot_groups ADD COLUMN context_floor_seq INTEGER NOT NULL DEFAULT 0`;
+      }
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_group_members (
         group_id TEXT NOT NULL REFERENCES bot_groups(id) ON DELETE CASCADE,

@@ -20,6 +20,7 @@ import { useLocale, useMessages } from "gt-react";
 import {
   ArchiveIcon,
   AtSignIcon,
+  CircleAlertIcon,
   RotateCcwIcon,
   SendIcon,
   ShieldAlertIcon,
@@ -329,14 +330,17 @@ function BotGroupWorkbenchView({
             const member = group.members.find((candidate) => candidate.botId === bot.id);
             const isRunning = entry?.bucket === "running";
             const isWaiting = entry?.bucket === "todo" && entry.todoKind === "waiting";
+            const isError = entry?.bucket === "todo" && entry.todoKind === "error";
             const phaseText = isWaiting
               ? m(botsMessages.triageWaitingLabel)
-              : isRunning
-                ? entry.activityLabel ||
-                  (entry.activityPhase === "tool"
-                    ? m(botsMessages.dockRunningPhaseTool)
-                    : m(botsMessages.dockRunningPhaseThinking))
-                : m(botsMessages.dockIdleLabel);
+              : isError
+                ? entry.activityLabel || m(botsMessages.triageErrorLabel)
+                : isRunning
+                  ? entry.activityLabel ||
+                    (entry.activityPhase === "tool"
+                      ? m(botsMessages.dockRunningPhaseTool)
+                      : m(botsMessages.dockRunningPhaseThinking))
+                  : m(botsMessages.dockIdleLabel);
             return (
               <button
                 key={bot.id}
@@ -352,9 +356,11 @@ function BotGroupWorkbenchView({
                   "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-accent/60",
                   isWaiting
                     ? "border-warning/50 bg-warning/10 text-foreground"
-                    : isRunning
-                      ? "border-primary/40 bg-primary/10 text-foreground"
-                      : "border-border/60 bg-muted/30 text-muted-foreground",
+                    : isError
+                      ? "border-destructive/50 bg-destructive/10 text-foreground"
+                      : isRunning
+                        ? "border-primary/40 bg-primary/10 text-foreground"
+                        : "border-border/60 bg-muted/30 text-muted-foreground",
                 )}
               >
                 <BotAvatar avatar={bot.avatar} small />
@@ -363,6 +369,7 @@ function BotGroupWorkbenchView({
                   <TerminalIcon className="size-3 shrink-0 text-primary" />
                 )}
                 {isWaiting && <ShieldAlertIcon className="size-3 shrink-0 text-warning" />}
+                {isError && <CircleAlertIcon className="size-3 shrink-0 text-destructive" />}
                 <span className="max-w-28 truncate text-2xs opacity-80">{phaseText}</span>
               </button>
             );

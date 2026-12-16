@@ -47,6 +47,7 @@ interface GroupRow {
   readonly id: string;
   readonly name: string;
   readonly epoch: number;
+  readonly context_floor_seq: number;
   readonly status: "active" | "archived";
   readonly created_at: string;
   readonly updated_at: string;
@@ -106,14 +107,14 @@ export interface GroupMentionCandidate {
   readonly enabled: boolean;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+const MENTION_PREFIX_BOUNDARY = /(?:^|[\s([{"'`，。！？；：（）【】「」])/;
+const MENTION_SUFFIX_BOUNDARY = /^(?:$|[\s.,!?;:)\]}"'`，。！？；：（）【】「」])/;
 
 /**
- * Parses `@mention` targets in left-to-right appearance order, deduplicating repeats
- * and filtering strictly to enabled group members. `@all` expands to all enabled
- * members in roster order; plain messages without mentions return `[]`.
+ * Parses `@mention` targets in left-to-right appearance order using greedy longest-token
+ * matching (so `@Code Review` matches `Code Review` and not `Code`), deduplicating repeats
+ * and filtering strictly to enabled group members. `@all` expands to all enabled members
+ * in roster order; plain messages without mentions return `[]`.
  */
 export function parseGroupMentions(input: {
   readonly text: string;
@@ -124,45 +125,70 @@ export function parseGroupMentions(input: {
   if (enabledMembers.length === 0) return [];
   const enabledSet = new Set(enabledMembers.map((member) => member.botId));
 
-  const matches: Array<{ readonly index: number; readonly botIds: ReadonlyArray<BotId> }> = [];
-
-  const allMatch = /(?:^|[\s([{"'`])@all(?=$|[\s.,!?;:)\]}"'`])/i.exec(input.text);
-  if (allMatch !== null) {
-    matches.push({
-      index: allMatch.index,
+  const candidates: Array<{
+    readonly lowerToken: string;
+    readonly length: number;
+    readonly botIds: ReadonlyArray<BotId>;
+  }> = [
+    {
+      lowerToken: "all",
+      length: 3,
       botIds: enabledMembers.map((member) => member.botId),
-    });
-  }
+    },
+  ];
 
   for (const member of enabledMembers) {
-    const patterns = [member.name.trim(), member.botId].filter((token) => token.length > 0);
-    let earliest = Number.POSITIVE_INFINITY;
-    for (const token of patterns) {
-      const regex = new RegExp(
-        `(?:^|[\\s([{"'\`])@${escapeRegExp(token)}(?=$|[\\s.,!?;:)\\]}"'\`])`,
-        "i",
-      );
-      const found = regex.exec(input.text);
-      if (found !== null && found.index < earliest) {
-        earliest = found.index;
-      }
+    const trimmedName = member.name.trim();
+    if (trimmedName.length > 0) {
+      candidates.push({
+        lowerToken: trimmedName.toLowerCase(),
+        length: trimmedName.length,
+        botIds: [member.botId],
+      });
     }
-    if (Number.isFinite(earliest)) {
-      matches.push({ index: earliest, botIds: [member.botId] });
+    if (member.botId.length > 0 && member.botId.toLowerCase() !== trimmedName.toLowerCase()) {
+      candidates.push({
+        lowerToken: member.botId.toLowerCase(),
+        length: member.botId.length,
+        botIds: [member.botId],
+      });
     }
   }
 
-  matches.sort((left, right) => left.index - right.index);
+  // Longest token first prevents overlapping names (e.g. "Code" vs "Code Review") from double-matching.
+  candidates.sort((left, right) => right.length - left.length);
 
+  const lowerText = input.text.toLowerCase();
   const ordered: Array<BotId> = [];
   const seen = new Set<BotId>();
-  for (const match of matches) {
-    for (const botId of match.botIds) {
-      if (!seen.has(botId) && enabledSet.has(botId)) {
-        seen.add(botId);
-        ordered.push(botId);
+
+  let pos = 0;
+  while (pos < input.text.length) {
+    const atIndex = lowerText.indexOf("@", pos);
+    if (atIndex === -1) break;
+    const prevChar = atIndex === 0 ? "" : input.text[atIndex - 1]!;
+    if (atIndex > 0 && !MENTION_PREFIX_BOUNDARY.test(prevChar)) {
+      pos = atIndex + 1;
+      continue;
+    }
+    const afterAt = lowerText.slice(atIndex + 1);
+    let matchedLen = 0;
+    for (const candidate of candidates) {
+      if (
+        afterAt.startsWith(candidate.lowerToken) &&
+        MENTION_SUFFIX_BOUNDARY.test(input.text.slice(atIndex + 1 + candidate.length))
+      ) {
+        for (const botId of candidate.botIds) {
+          if (!seen.has(botId) && enabledSet.has(botId)) {
+            seen.add(botId);
+            ordered.push(botId);
+          }
+        }
+        matchedLen = candidate.length;
+        break;
       }
     }
+    pos = atIndex + 1 + matchedLen;
   }
 
   for (const botId of input.explicitMentionBotIds ?? []) {
@@ -257,7 +283,7 @@ export const make = Effect.gen(function* () {
 
   const readGroupById = Effect.fnUntraced(function* (groupId: BotGroupId) {
     const [row] = yield* sql<GroupRow>`
-        SELECT id, name, epoch, status, created_at, updated_at
+        SELECT id, name, epoch, context_floor_seq, status, created_at, updated_at
         FROM bot_groups
         WHERE id = ${groupId}
       `;
@@ -371,6 +397,12 @@ export const make = Effect.gen(function* () {
       existing.archivedAt === null &&
       existing.settledOverride !== "settled";
 
+    let priorAssistantCount = 0;
+    if (reusable) {
+      const priorProj = yield* threads.getThreadProjection(targetThreadId);
+      priorAssistantCount = priorProj.messages.filter((msg) => msg.role === "assistant").length;
+    }
+
     let runId: RunId | null = null;
     if (!reusable) {
       const launched = yield* launch.launch({
@@ -409,14 +441,32 @@ export const make = Effect.gen(function* () {
       runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
     }
 
-    yield* sql`
-        UPDATE bot_group_members
-        SET thread_id = ${targetThreadId}
-        WHERE group_id = ${input.groupId} AND bot_id = ${input.botId}
-      `;
+    // Only bind thread_id if this turn is still active and the group epoch did not advance while launching.
+    const [bound] = yield* sql<{ thread_id: string | null }>`
+      UPDATE bot_group_members
+      SET thread_id = ${targetThreadId}
+      WHERE group_id = ${input.groupId}
+        AND bot_id = ${input.botId}
+        AND EXISTS (SELECT 1 FROM bot_groups WHERE id = ${input.groupId} AND epoch = ${input.epoch})
+        AND EXISTS (SELECT 1 FROM bot_group_turns WHERE id = ${input.turnId} AND status = 'running')
+      RETURNING thread_id
+    `;
 
-    return { projectId, threadId: targetThreadId, runId };
-  }, Effect.orDie);
+    if (bound === undefined) {
+      yield* threads
+        .interruptThread({
+          projectId,
+          threadId: targetThreadId,
+          ...(runId !== null ? { runId } : {}),
+          commandId: CommandId.make(`bot-group-stale:${input.turnId}`),
+          reason: "Group turn was cancelled or reset during launch.",
+        })
+        .pipe(Effect.ignore);
+      return { projectId, threadId: targetThreadId, runId, priorAssistantCount, stale: true };
+    }
+
+    return { projectId, threadId: targetThreadId, runId, priorAssistantCount, stale: false };
+  });
 
   const executeTurn = Effect.fn("BotGroups.executeTurn")(function* (turn: TurnRow) {
     const groupId = BotGroupId.make(turn.group_id);
@@ -447,7 +497,7 @@ export const make = Effect.gen(function* () {
     });
 
     const [groupRow] = yield* sql<GroupRow>`
-      SELECT id, name, epoch, status, created_at, updated_at
+      SELECT id, name, epoch, context_floor_seq, status, created_at, updated_at
       FROM bot_groups WHERE id = ${groupId}
     `.pipe(Effect.orDie);
     if (groupRow === undefined || groupRow.status !== "active") {
@@ -474,12 +524,17 @@ export const make = Effect.gen(function* () {
       return;
     }
 
+    const effectiveCursor = Math.max(memberRow.last_seen_seq, groupRow.context_floor_seq);
     const deltaMessages = yield* sql<MessageRow>`
       SELECT seq, id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
       FROM bot_group_messages
-      WHERE group_id = ${groupId} AND seq > ${memberRow.last_seen_seq}
+      WHERE group_id = ${groupId}
+        AND seq > ${effectiveCursor}
+        AND NOT (sender_kind = 'bot' AND sender_bot_id = ${botId})
       ORDER BY seq ASC
     `.pipe(Effect.orDie);
+    const consumedMaxSeq =
+      deltaMessages.length > 0 ? deltaMessages[deltaMessages.length - 1]!.seq : effectiveCursor;
 
     const botNameRows = yield* sql<{ id: string; name: string }>`
       SELECT id, name FROM bots
@@ -497,7 +552,7 @@ export const make = Effect.gen(function* () {
       })),
     });
 
-    const { projectId, threadId, runId } = yield* ensureMemberGroupThread({
+    const launched = yield* ensureMemberGroupThread({
       groupId,
       groupName: groupRow.name,
       epoch: groupRow.epoch,
@@ -507,12 +562,27 @@ export const make = Effect.gen(function* () {
       existingThreadId: memberRow.thread_id === null ? null : ThreadId.make(memberRow.thread_id),
       promptText,
       turnId,
-    });
+    }).pipe(
+      Effect.map((value) => ({ ok: true as const, value })),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    if (!launched.ok) {
+      yield* finishFailed(launched.errorMessage);
+      return;
+    }
+    if (launched.value.stale) return;
+
+    const { projectId, threadId, runId, priorAssistantCount } = launched.value;
 
     yield* sql`
       UPDATE bot_group_turns
       SET thread_id = ${threadId}
-      WHERE id = ${turn.id}
+      WHERE id = ${turn.id} AND status = 'running'
     `.pipe(Effect.orDie);
     yield* notify(groupId);
 
@@ -544,45 +614,71 @@ export const make = Effect.gen(function* () {
       return;
     }
     if (waited.timedOut) {
+      yield* threads
+        .interruptThread({
+          projectId,
+          threadId,
+          ...(runId !== null ? { runId } : {}),
+          commandId: CommandId.make(`bot-group-timeout:${turnId}`),
+          followRestart: true,
+          reason: "Group chat Bot turn timed out.",
+        })
+        .pipe(Effect.ignore);
       yield* finishFailed("Turn timed out");
       return;
     }
     if (waited.run?.status !== "completed") {
-      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orDie);
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
       yield* finishFailed(
         shell?.lastError ?? `Turn ended with status ${waited.run?.status ?? "unknown"}`,
       );
       return;
     }
 
-    const projection = yield* threads.getThreadProjection(threadId).pipe(Effect.orDie);
-    const assistantMessages = projection.messages.filter((msg) => msg.role === "assistant");
-    const matchingRunMessage =
+    const projectionResult = yield* threads.getThreadProjection(threadId).pipe(
+      Effect.map((projection) => ({ ok: true as const, projection })),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    if (!projectionResult.ok) {
+      yield* finishFailed(projectionResult.errorMessage);
+      return;
+    }
+
+    const assistantMessages = projectionResult.projection.messages.filter(
+      (msg) => msg.role === "assistant",
+    );
+    const currentRunMessage =
       runId !== null
         ? [...assistantMessages].reverse().find((msg) => msg.runId === runId)
-        : undefined;
-    const latestAssistant = matchingRunMessage ?? assistantMessages[assistantMessages.length - 1];
-    const replyText = latestAssistant?.text?.trim() || "(no text reply)";
+        : assistantMessages.length > priorAssistantCount
+          ? assistantMessages[assistantMessages.length - 1]
+          : undefined;
+    const replyText = currentRunMessage?.text?.trim() || "(no text reply)";
 
     const endedAt = DateTime.formatIso(yield* DateTime.now);
     const replyMessageId = BotGroupMessageId.make(`bgm-${SecureRandom.uuidV4Unsafe()}`);
 
     // Persist Bot reply into shared context without re-parsing for @mention auto-dispatch (maxBotAutoHops = 0).
+    // Advance last_seen_seq only to consumedMaxSeq so concurrent user messages arriving during this turn are not skipped.
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const [inserted] = yield* sql<{ seq: number }>`
+          yield* sql`
             INSERT INTO bot_group_messages (
               id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
             )
             VALUES (
               ${replyMessageId}, ${groupId}, 'bot', ${botId}, ${threadId}, ${replyText}, '[]', ${turnId}, ${endedAt}
             )
-            RETURNING seq
           `;
           yield* sql`
             UPDATE bot_group_members
-            SET last_seen_seq = ${inserted?.seq ?? memberRow.last_seen_seq}
+            SET last_seen_seq = MAX(last_seen_seq, ${consumedMaxSeq})
             WHERE group_id = ${groupId} AND bot_id = ${botId}
           `;
           yield* sql`
@@ -676,6 +772,10 @@ export const make = Effect.gen(function* () {
           }
 
           if (nextMemberIds !== undefined) {
+            const [floorRow] = yield* sql<{ context_floor_seq: number }>`
+              SELECT context_floor_seq FROM bot_groups WHERE id = ${input.groupId}
+            `;
+            const floorSeq = floorRow?.context_floor_seq ?? 0;
             const nextSet = new Set(nextMemberIds);
             const currentSet = new Set(existing.memberBotIds);
             for (const botId of existing.memberBotIds) {
@@ -695,7 +795,7 @@ export const make = Effect.gen(function* () {
               if (!currentSet.has(botId)) {
                 yield* sql`
                   INSERT INTO bot_group_members (group_id, bot_id, thread_id, last_seen_seq, joined_at)
-                  VALUES (${input.groupId}, ${botId}, NULL, 0, ${now})
+                  VALUES (${input.groupId}, ${botId}, NULL, ${floorSeq}, ${now})
                 `;
               }
             }
@@ -802,15 +902,18 @@ export const make = Effect.gen(function* () {
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          const [maxRow] = yield* sql<{ maxSeq: number }>`
+            SELECT COALESCE(MAX(seq), 0) AS "maxSeq" FROM bot_group_messages WHERE group_id = ${groupId}
+          `;
+          const floorSeq = maxRow?.maxSeq ?? 0;
           yield* sql`
-            UPDATE bot_groups SET epoch = epoch + 1, updated_at = ${now}
+            UPDATE bot_groups
+            SET epoch = epoch + 1, context_floor_seq = ${floorSeq}, updated_at = ${now}
             WHERE id = ${groupId}
           `;
           yield* sql`
             UPDATE bot_group_members
-            SET thread_id = NULL, last_seen_seq = (
-              SELECT COALESCE(MAX(seq), 0) FROM bot_group_messages WHERE group_id = ${groupId}
-            )
+            SET thread_id = NULL, last_seen_seq = ${floorSeq}
             WHERE group_id = ${groupId}
           `;
         }),
