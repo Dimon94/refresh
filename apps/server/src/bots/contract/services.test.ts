@@ -176,6 +176,32 @@ it.effect(
       if (!first) throw new Error("Missing probe");
       const second = yield* registry.create(probe, by);
       expect(first.avatar).not.toEqual(second.avatar);
+      const customized = yield* registry.create(
+        {
+          ...probe,
+          avatar: {
+            shape: "cat",
+            color: "teal",
+            customColor: "#38bdf8",
+            eyes: "oval",
+            accessory: "visor",
+          },
+        },
+        by,
+      );
+      expect(customized.avatar).toEqual({
+        shape: "cat",
+        color: "teal",
+        customColor: "#38bdf8",
+        eyes: "oval",
+        accessory: "visor",
+      });
+      const updatedAvatar = yield* registry.update(customized.id, {
+        avatar: { shape: "hex", color: "amber", eyes: "marks" },
+      });
+      expect(updatedAvatar.avatar).toEqual({ shape: "hex", color: "amber", eyes: "marks" });
+      expect(updatedAvatar.avatar.accessory).toBeUndefined();
+      expect(updatedAvatar.avatar.customColor).toBeUndefined();
       expect(first.credentialRefs).toEqual([]);
       expect(first.allowedTopics).toEqual(["refresh.activity", "refresh.inbox"]);
       expect(first.status).toBe("disabled");

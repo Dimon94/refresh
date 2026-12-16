@@ -59,10 +59,16 @@ export const AvatarColor = Schema.Literals([
 export type AvatarColor = typeof AvatarColor.Type;
 export const AvatarEyes = Schema.Literals(["marks", "dot", "oval", "pixel", "sleepy"]);
 export type AvatarEyes = typeof AvatarEyes.Type;
+export const AvatarAccessory = Schema.Literals(["loupe", "bolt", "visor", "quill", "code"]);
+export type AvatarAccessory = typeof AvatarAccessory.Type;
+export const AvatarCustomColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/));
+export type AvatarCustomColor = typeof AvatarCustomColor.Type;
 export const BotAvatar = Schema.Struct({
   shape: AvatarShape,
   color: AvatarColor,
   eyes: AvatarEyes,
+  accessory: Schema.optionalKey(AvatarAccessory),
+  customColor: Schema.optionalKey(AvatarCustomColor),
 });
 export type BotAvatar = typeof BotAvatar.Type;
 
@@ -114,6 +120,7 @@ export type Bot = typeof Bot.Type;
 
 export const BotPatch = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
+  avatar: Schema.optionalKey(BotAvatar),
   modelSelection: Schema.optionalKey(ModelSelection),
   credentialRefs: Schema.optionalKey(Schema.Array(Schema.String)),
   allowedTopics: Schema.optionalKey(Schema.Array(Schema.String)),

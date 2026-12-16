@@ -23587,5 +23587,22 @@
   "c5eda1e8d4567270": ["Pending: ", ["pending"], " · Alerts: ", ["alerts"]],
   "66122553f92435b5": "无法加载此卡片，其他功能不受影响。",
   "f8dac7a62f057093": "This card could not load. Other features are still available.",
-  "483e2d6b9687b5af": "插件设置"
+  "483e2d6b9687b5af": "插件设置",
+  "e26439701e6593e7": "Could not save avatar.",
+  "9f872815eb633fb3": "You don't have permission to edit this Bot.",
+  "fd942022b9af2018": "Hide appearance",
+  "cff83f587a9f214b": "Customize",
+  "842f60f1e7756e7f": "Live preview",
+  "876430d0d8d3d002": "Loupe",
+  "7e1fcf1549f81e25": "Bolt",
+  "868182a0476a1bd4": "Visor",
+  "44e6adf63b99308c": "Quill",
+  "88dcf4d537aaf47c": "Customize avatar",
+  "6b7329a83616b990": "Avatar",
+  "42c550438a206e01": "Color",
+  "e25a7a45eabb4287": "Custom color",
+  "d8331ab6b65b3c91": "Shape",
+  "2bab4ffeb37ee224": "Eyes",
+  "bc8c7b1586dbb144": "Accessory",
+  "03fdd92c676463a8": "Changes save automatically"
 }

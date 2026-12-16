@@ -10,6 +10,8 @@ import { AsyncResult } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { useState } from "react";
 
+import { BotAvatar } from "../bots/BotAvatar";
+import { LiveBotAvatarCustomizer } from "../bots/BotAvatarCustomizer";
 import { botsMessages } from "../bots/messages";
 import { botEnvironment, openBotDialog } from "../bots/state";
 import {
@@ -257,11 +259,88 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
   );
 }
 
+function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const botsResult = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
+  const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
+  const [expandedBotId, setExpandedBotId] = useState<string | null>(null);
+  const bots = AsyncResult.getOrElse(botsResult, () => emptyBots);
+
+  return (
+    <SettingsSection
+      title={m(botsMessages.name)}
+      titleAction={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!canCreate}
+          onClick={() => openBotDialog("new")}
+        >
+          {m(botsMessages.newBot)}
+        </Button>
+      }
+    >
+      {botsResult._tag !== "Success" ? (
+        <SettingsRow
+          title={m(botsResult._tag === "Failure" ? botsMessages.loadFailed : botsMessages.loading)}
+        />
+      ) : bots.length === 0 ? (
+        <SettingsRow title={m(botsMessages.empty)} />
+      ) : (
+        bots.map((bot) => {
+          const isExpanded = expandedBotId === bot.id;
+          return (
+            <div key={bot.id} data-settings-bot-row={bot.id}>
+              <SettingsRow
+                title={
+                  <span className="inline-flex items-center gap-2.5">
+                    <BotAvatar avatar={bot.avatar} />
+                    <span>{bot.name}</span>
+                  </span>
+                }
+                description={`${bot.modelSelection.model} · ${m(bot.status === "enabled" ? botsMessages.enabled : botsMessages.disabled)}`}
+                control={
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="sm"
+                      variant={isExpanded ? "secondary" : "outline"}
+                      onClick={() => setExpandedBotId(isExpanded ? null : bot.id)}
+                    >
+                      {m(isExpanded ? botsMessages.avatarHide : botsMessages.avatarCustomize)}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => openBotDialog("manage", { botId: bot.id, environmentId })}
+                    >
+                      {m(botsMessages.settings)}
+                    </Button>
+                  </div>
+                }
+              />
+              {isExpanded ? (
+                <div className="border-t border-border bg-muted/20 px-4 py-3">
+                  <LiveBotAvatarCustomizer bot={bot} environmentId={environmentId} />
+                </div>
+              ) : null}
+            </div>
+          );
+        })
+      )}
+    </SettingsSection>
+  );
+}
+
 function BotSettings() {
   const environmentId = usePrimaryEnvironmentId();
   return (
     <SettingsPageContainer>
-      {environmentId && <TemplateSettings key={environmentId} environmentId={environmentId} />}
+      {environmentId && (
+        <>
+          <BotsAppearanceSettings key={`bots-${environmentId}`} environmentId={environmentId} />
+          <TemplateSettings key={environmentId} environmentId={environmentId} />
+        </>
+      )}
     </SettingsPageContainer>
   );
 }

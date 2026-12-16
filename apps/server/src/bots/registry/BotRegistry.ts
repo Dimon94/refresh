@@ -231,9 +231,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const occupied = new Set(
           (yield* readRows()).map((row) => avatarKey(decodeAvatar(row.avatar_json))),
         );
-        const avatar = [template?.defaultAvatar, ...avatars].find(
-          (candidate) => candidate !== undefined && !occupied.has(avatarKey(candidate)),
-        );
+        const avatar =
+          input.avatar ??
+          [template?.defaultAvatar, ...avatars].find(
+            (candidate) => candidate !== undefined && !occupied.has(avatarKey(candidate)),
+          );
         if (!avatar) return yield* invalid("All Bot avatars are in use.");
         const source =
           from.kind === "template"
@@ -259,6 +261,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const bot = yield* get(id);
         yield* sql`
         UPDATE bots SET name = ${patch.name?.trim() ?? bot.name},
+          avatar_json = ${encodeAvatar(patch.avatar ?? bot.avatar)},
           model_selection_json = ${encodeModel(patch.modelSelection ?? bot.modelSelection)},
           credential_refs_json = ${encodeCredentials(patch.credentialRefs ?? bot.credentialRefs)},
           allowed_topics_json = ${encodeTopics(patch.allowedTopics ?? bot.allowedTopics)}
