@@ -1,4 +1,4 @@
-import "~/index.css";
+import appCss from "../index.css?inline";
 import { RegistryContext } from "@effect/atom-react";
 import {
   HOME_WIDGETS_CONTRACT_VERSION,
@@ -896,6 +896,7 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
     const rootRoute = createRootRoute({
       component: () => (
         <RegistryContext.Provider value={registry}>
+          <style>{appCss}</style>
           <SidebarProvider>
             <ul style={{ width: "236px", margin: 0, padding: 0 }}>
               <SidebarBotsDock
