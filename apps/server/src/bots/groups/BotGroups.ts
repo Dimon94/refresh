@@ -107,7 +107,7 @@ export interface GroupMentionCandidate {
   readonly enabled: boolean;
 }
 
-const MENTION_PREFIX_BOUNDARY = /(?:^|[\s([{"'`，。！？；：（）【】「」])/;
+const MENTION_PREFIX_BOUNDARY = /^[\s([{"'`，。！？；：（）【】「」]$/;
 const MENTION_SUFFIX_BOUNDARY = /^(?:$|[\s.,!?;:)\]}"'`，。！？；：（）【】「」])/;
 
 /**
@@ -664,10 +664,16 @@ export const make = Effect.gen(function* () {
     const replyMessageId = BotGroupMessageId.make(`bgm-${SecureRandom.uuidV4Unsafe()}`);
 
     // Persist Bot reply into shared context without re-parsing for @mention auto-dispatch (maxBotAutoHops = 0).
-    // Advance last_seen_seq only to consumedMaxSeq so concurrent user messages arriving during this turn are not skipped.
+    // Guard on group epoch & turn still running so a late reply after clearContext/cancelQueue never leaks into the new epoch.
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          const [stillValid] = yield* sql<{ id: string }>`
+            SELECT t.id
+            FROM bot_group_turns t JOIN bot_groups g ON g.id = t.group_id
+            WHERE t.id = ${turn.id} AND t.status = 'running' AND g.epoch = ${groupRow.epoch}
+          `;
+          if (stillValid === undefined) return;
           yield* sql`
             INSERT INTO bot_group_messages (
               id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at

@@ -76,6 +76,12 @@ describe("parseGroupMentions & formatGroupTurnInput", () => {
         members: overlapping,
       }),
     ).toEqual([BotId.make("code-review")]);
+    expect(
+      parseGroupMentions({
+        text: "contact user@all.com or dev@Code.io for details",
+        members: overlapping,
+      }),
+    ).toEqual([]);
   });
 
   it("formats shared context delta with speaker labels", () => {
