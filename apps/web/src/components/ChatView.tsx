@@ -505,6 +505,7 @@ type ChatViewProps =
       embedded?: SideChatParentPanel;
       /** Omit the built-in ChatHeader when an outer shell (such as BotWorkbench) owns the header. */
       hideHeader?: boolean;
+      hideComposer?: boolean;
       routeKind: "server";
       draftId?: never;
     }
@@ -597,6 +598,7 @@ export default function ChatView(props: ChatViewProps) {
     embedded: parentPanel,
   } = props;
   const hideHeader = props.routeKind === "server" && props.hideHeader === true;
+  const hideComposer = props.routeKind === "server" && props.hideComposer === true;
   const embedded = parentPanel !== undefined;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
@@ -4357,7 +4359,7 @@ export default function ChatView(props: ChatViewProps) {
                               <p className="px-3 py-2 text-sm text-muted-foreground">
                                 {messages(botsMessages.deletedConversation)}
                               </p>
-                            ) : !composerMounted ? null : (
+                            ) : hideComposer || !composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

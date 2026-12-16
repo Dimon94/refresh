@@ -1664,10 +1664,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
+  const listedBots = isSearchingThreads || botEnvironmentId === null ? [] : botsList;
+  const botByRowKey = new Map<string, (typeof listedBots)[number]>(
+    listedBots.map((bot) => [`bot:${botEnvironmentId}:${bot.id}`, bot] as const),
+  );
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = [...draftIdByRowKey.keys(), ...regularOrderedThreadKeys];
+  const orderedRowKeys = [
+    ...botByRowKey.keys(),
+    ...draftIdByRowKey.keys(),
+    ...regularOrderedThreadKeys,
+  ];
+  const routeBotRowKey =
+    botEnvironmentId !== null && routeBotId !== null
+      ? `bot:${botEnvironmentId}:${routeBotId}`
+      : null;
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
-  const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
+  const routeRowKey =
+    routeBotRowKey !== null && botByRowKey.has(routeBotRowKey)
+      ? routeBotRowKey
+      : draftIdByRowKey.has(routeDraftRowKey)
+        ? routeDraftRowKey
+        : routeRowThreadKey;
 
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
@@ -3659,14 +3676,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
+        const targetBot = botByRowKey.get(targetRowKey);
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
         const targetThread = threadByKey.get(targetRowKey);
-        if (targetDraftId === undefined && !targetThread) return false;
+        if (targetBot === undefined && targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
-        if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
-        else if (targetThread)
+        if (targetBot !== undefined && botEnvironmentId !== null) {
+          if (isMobile) setOpenMobile(false);
+          void router.navigate({
+            to: "/bots/$environmentId/$botId",
+            params: { environmentId: botEnvironmentId, botId: targetBot.id },
+          });
+        } else if (targetDraftId !== undefined) {
+          navigateToDraft(targetDraftId);
+        } else if (targetThread) {
           navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
+        }
         return true;
       };
       // Traversal runs before a focused editor can consume the key. Jumps wait for the
@@ -3697,13 +3723,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       window.removeEventListener("keydown", onBubbleKeyDown);
     };
   }, [
+    botByRowKey,
+    botEnvironmentId,
     draftIdByRowKey,
+    isMobile,
     keybindings,
     navigateToDraft,
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    router,
+    setOpenMobile,
     threadByKey,
   ]);
 
@@ -4109,6 +4140,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   routeBotId === bot.id ||
                                   (routeThreadRef?.environmentId === botEnvironmentId &&
                                     bot.conversationThreadId === routeThreadRef.threadId)
+                                }
+                                jumpLabel={
+                                  showJumpHints
+                                    ? jumpLabelByKey.get(`bot:${botEnvironmentId}:${bot.id}`)
+                                    : undefined
                                 }
                               />
                             )),

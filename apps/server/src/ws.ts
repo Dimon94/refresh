@@ -1409,7 +1409,8 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
           })),
         ),
       [WS_METHODS.botTemplatesImport]: ({ dir }) => templates.importDir(dir),
-      [WS_METHODS.botsOpenConversation]: ({ botId }) => conversations.open(botId),
+      [WS_METHODS.botsOpenConversation]: ({ botId, initialMessage }) =>
+        conversations.open(botId, initialMessage),
       [WS_METHODS.botsResetConversation]: ({ botId, expectedThreadId }) =>
         conversations.resetConversation(botId, expectedThreadId),
       [WS_METHODS.botsClearConversation]: ({ botId, expectedThreadId }) =>

@@ -38,6 +38,7 @@ import {
   type InboxSource,
   type InboxState,
   type LoadedTemplate,
+  type MessageId,
   type MessageSource,
   type NotUndoableError,
   type PayloadInvalidError,
@@ -169,6 +170,7 @@ export class BotConversations extends Context.Service<
   {
     readonly open: (
       botId: BotId,
+      initialMessage?: { readonly messageId: MessageId; readonly text: string },
     ) => Effect.Effect<BotConversation, BotNotFoundError | BotDeletedError>;
     readonly resetConversation: (
       botId: BotId,

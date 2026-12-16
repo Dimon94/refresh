@@ -5,7 +5,14 @@ import {
   resolveBotActiveThreadId,
 } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { BotId, EnvironmentId, ThreadId, type Bot, type BotRun } from "@t3tools/contracts";
+import {
+  BotId,
+  EnvironmentId,
+  ThreadId,
+  isBotConversationThread,
+  type Bot,
+  type BotRun,
+} from "@t3tools/contracts";
 import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
@@ -38,6 +45,10 @@ import { botsMessages, runStatusMessages } from "./messages";
 import { botEnvironment, openBotDialog } from "./state";
 
 const RUNS_LIMIT = 15;
+
+function isConversationOwnedByBot(botId: BotId, threadId: ThreadId): boolean {
+  return isBotConversationThread(threadId) && threadId.startsWith(`bot-conversation:${botId}:`);
+}
 
 export function BotWorkbench({
   environmentId,
@@ -77,9 +88,97 @@ export function BotWorkbench({
   }
 
   const activeThreadId = resolveBotActiveThreadId(bot, envShells);
-  const viewedThreadId = selectedThreadId ?? activeThreadId;
-  const isViewingHistory = viewedThreadId !== null && viewedThreadId !== activeThreadId;
 
+  if (selectedThreadId !== null && selectedThreadId !== activeThreadId) {
+    return (
+      <BotSelectedThreadWorkbench
+        bot={bot}
+        environmentId={environmentId}
+        activeThreadId={activeThreadId}
+        selectedThreadId={selectedThreadId}
+        envShells={envShells}
+      />
+    );
+  }
+
+  return (
+    <BotWorkbenchShell
+      bot={bot}
+      environmentId={environmentId}
+      activeThreadId={activeThreadId}
+      viewedThreadId={activeThreadId}
+      isViewingHistory={false}
+      isViewedConversation={activeThreadId !== null}
+      envShells={envShells}
+    />
+  );
+}
+
+function BotSelectedThreadWorkbench({
+  bot,
+  environmentId,
+  activeThreadId,
+  selectedThreadId,
+  envShells,
+}: {
+  bot: Bot;
+  environmentId: EnvironmentId;
+  activeThreadId: ThreadId | null;
+  selectedThreadId: ThreadId;
+  envShells: ReturnType<typeof useQuietThreadShells>;
+}) {
+  const linksResult = useAtomValue(
+    botEnvironment.listThreads({ environmentId, input: { botId: bot.id } }),
+  );
+  const runsResult = useAtomValue(
+    botEnvironment.runs({ environmentId, input: { botId: bot.id, page: { limit: RUNS_LIMIT } } }),
+  );
+
+  const links = AsyncResult.isSuccess(linksResult) ? linksResult.value : [];
+  const runs = AsyncResult.isSuccess(runsResult) ? runsResult.value : [];
+  const matchesConversationLink =
+    isConversationOwnedByBot(bot.id, selectedThreadId) ||
+    links.some((link) => link.threadId === selectedThreadId && link.relation === "conversation");
+  const matchesRun = runs.some(
+    (run) => run.threadState === "opened" && run.threadId === selectedThreadId,
+  );
+  const owned = matchesConversationLink || matchesRun;
+  const loadingOwnership =
+    !owned && (linksResult._tag === "Initial" || runsResult._tag === "Initial");
+
+  const resolvedThreadId = owned ? selectedThreadId : loadingOwnership ? null : activeThreadId;
+  const isViewingHistory = owned && resolvedThreadId !== activeThreadId;
+
+  return (
+    <BotWorkbenchShell
+      bot={bot}
+      environmentId={environmentId}
+      activeThreadId={activeThreadId}
+      viewedThreadId={resolvedThreadId}
+      isViewingHistory={isViewingHistory}
+      isViewedConversation={matchesConversationLink}
+      envShells={envShells}
+    />
+  );
+}
+
+function BotWorkbenchShell({
+  bot,
+  environmentId,
+  activeThreadId,
+  viewedThreadId,
+  isViewingHistory,
+  isViewedConversation,
+  envShells,
+}: {
+  bot: Bot;
+  environmentId: EnvironmentId;
+  activeThreadId: ThreadId | null;
+  viewedThreadId: ThreadId | null;
+  isViewingHistory: boolean;
+  isViewedConversation: boolean;
+  envShells: ReturnType<typeof useQuietThreadShells>;
+}) {
   return (
     <SidebarInset
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -103,6 +202,7 @@ export function BotWorkbench({
               threadId={viewedThreadId}
               routeKind="server"
               hideHeader
+              hideComposer={isViewingHistory}
             />
           </div>
           {isViewingHistory && (
@@ -110,6 +210,7 @@ export function BotWorkbench({
               bot={bot}
               environmentId={environmentId}
               viewedThreadId={viewedThreadId}
+              isConversation={isViewedConversation}
             />
           )}
         </div>
@@ -134,40 +235,17 @@ function BotWorkbenchHeader({
   envShells: ReturnType<typeof useQuietThreadShells>;
 }) {
   const m = useMessages();
-  const locale = useLocale();
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const clearCommand = useAtomCommand(botEnvironment.clearConversation);
   const canClear = useAtomValue(botEnvironment.clearConversation.permissionAtom(environmentId));
-  const linksResult = useAtomValue(
-    botEnvironment.listThreads({ environmentId, input: { botId: bot.id } }),
-  );
-  const runsResult = useAtomValue(
-    botEnvironment.runs({ environmentId, input: { botId: bot.id, page: { limit: RUNS_LIMIT } } }),
-  );
 
   const shellById = new Map(envShells.map((shell) => [shell.id, shell] as const));
-  const conversationLinks = (AsyncResult.isSuccess(linksResult) ? linksResult.value : []).filter(
-    (link) => {
-      if (link.relation !== "conversation") return false;
-      const shell = shellById.get(link.threadId);
-      if (!shell) return false;
-      if (shell.deletedAt !== null) return false;
-      return !isEmptyBotConversationThread(shell);
-    },
-  );
-  const runs: readonly BotRun[] = AsyncResult.isSuccess(runsResult) ? runsResult.value : [];
   const viewedShell = viewedThreadId ? shellById.get(viewedThreadId) : undefined;
-  const viewedRun = viewedThreadId
-    ? runs.find((run) => run.threadId === viewedThreadId)
-    : undefined;
-  const historyTitle = viewedShell?.title ?? viewedRun?.id ?? viewedThreadId ?? "";
-  const timeFormatter = new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const historyTitle = viewedShell?.title ?? viewedThreadId ?? "";
+  const canStartNewChat =
+    activeThreadId !== null || bot.conversationThreadId !== null || isViewingHistory;
 
   const navigateToThread = (threadId?: ThreadId) => {
     void navigate({
@@ -208,7 +286,7 @@ function BotWorkbenchHeader({
           : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1.5 border-b border-border bg-background px-4"
       }
     >
-      <Menu>
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger
           render={
             <button
@@ -225,7 +303,7 @@ function BotWorkbenchHeader({
         </MenuTrigger>
         <MenuPopup align="start" className="w-72">
           <MenuItem
-            disabled={!canClear || clearing || (activeThreadId === null && !isViewingHistory)}
+            disabled={!canClear || clearing || !canStartNewChat}
             onClick={() => void handleNewChat()}
           >
             <PlusIcon />
@@ -237,60 +315,15 @@ function BotWorkbenchHeader({
             <span>{m(botsMessages.botSettings)}</span>
           </MenuItem>
           <MenuSeparator />
-          {conversationLinks.length === 0 && runs.length === 0 ? (
-            <p className="px-2.5 py-2 text-xs text-muted-foreground">{m(botsMessages.noHistory)}</p>
-          ) : (
-            <>
-              {conversationLinks.length > 0 && (
-                <MenuGroup>
-                  <MenuGroupLabel>{m(botsMessages.historySection)}</MenuGroupLabel>
-                  {conversationLinks.map((link) => {
-                    const shell = shellById.get(link.threadId);
-                    const isCurrent = link.threadId === activeThreadId;
-                    return (
-                      <MenuItem
-                        key={link.threadId}
-                        onClick={() => navigateToThread(isCurrent ? undefined : link.threadId)}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {shell?.title ?? link.threadId}
-                        </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {isCurrent
-                            ? m(botsMessages.currentBadge)
-                            : timeFormatter.format(new Date(link.at))}
-                        </span>
-                      </MenuItem>
-                    );
-                  })}
-                </MenuGroup>
-              )}
-              {runs.length > 0 && (
-                <MenuGroup>
-                  <MenuGroupLabel>{m(botsMessages.backgroundRuns)}</MenuGroupLabel>
-                  {runs.map((run) => {
-                    const runThreadId = run.threadState === "opened" ? run.threadId : null;
-                    return (
-                      <MenuItem
-                        key={run.id}
-                        disabled={runThreadId === null}
-                        onClick={() => {
-                          if (runThreadId) navigateToThread(runThreadId);
-                        }}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {m(runStatusMessages[run.outcome.status])}
-                        </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {timeFormatter.format(new Date(run.startedAt))}
-                        </span>
-                      </MenuItem>
-                    );
-                  })}
-                </MenuGroup>
-              )}
-            </>
-          )}
+          {menuOpen ? (
+            <BotWorkbenchMenuHistory
+              botId={bot.id}
+              environmentId={environmentId}
+              activeThreadId={activeThreadId}
+              shellById={shellById}
+              onSelectThread={navigateToThread}
+            />
+          ) : null}
         </MenuPopup>
       </Menu>
 
@@ -299,21 +332,105 @@ function BotWorkbenchHeader({
           <span aria-hidden className="text-muted-foreground/50">
             /
           </span>
-          <span className="min-w-0 max-w-60 truncate text-sm text-muted-foreground">
+          <span className="min-w-0 max-w-64 truncate text-sm text-muted-foreground">
             {historyTitle}
           </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            className="[-webkit-app-region:no-drag]"
-            onClick={() => navigateToThread()}
-          >
-            {m(botsMessages.backToCurrent)}
-          </Button>
         </>
       )}
     </header>
+  );
+}
+
+function BotWorkbenchMenuHistory({
+  botId,
+  environmentId,
+  activeThreadId,
+  shellById,
+  onSelectThread,
+}: {
+  botId: BotId;
+  environmentId: EnvironmentId;
+  activeThreadId: ThreadId | null;
+  shellById: ReadonlyMap<ThreadId, ReturnType<typeof useQuietThreadShells>[number]>;
+  onSelectThread: (threadId?: ThreadId) => void;
+}) {
+  const m = useMessages();
+  const locale = useLocale();
+  const linksResult = useAtomValue(botEnvironment.listThreads({ environmentId, input: { botId } }));
+  const runsResult = useAtomValue(
+    botEnvironment.runs({ environmentId, input: { botId, page: { limit: RUNS_LIMIT } } }),
+  );
+
+  const conversationLinks = (AsyncResult.isSuccess(linksResult) ? linksResult.value : []).filter(
+    (link) => {
+      if (link.relation !== "conversation") return false;
+      const shell = shellById.get(link.threadId);
+      if (!shell) return false;
+      if (shell.deletedAt !== null) return false;
+      return !isEmptyBotConversationThread(shell);
+    },
+  );
+  const runs: readonly BotRun[] = AsyncResult.isSuccess(runsResult) ? runsResult.value : [];
+  const timeFormatter = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  if (conversationLinks.length === 0 && runs.length === 0) {
+    return <p className="px-2.5 py-2 text-xs text-muted-foreground">{m(botsMessages.noHistory)}</p>;
+  }
+
+  return (
+    <>
+      {conversationLinks.length > 0 && (
+        <MenuGroup>
+          <MenuGroupLabel>{m(botsMessages.historySection)}</MenuGroupLabel>
+          {conversationLinks.map((link) => {
+            const shell = shellById.get(link.threadId);
+            const isCurrent = link.threadId === activeThreadId;
+            return (
+              <MenuItem
+                key={link.threadId}
+                onClick={() => onSelectThread(isCurrent ? undefined : link.threadId)}
+              >
+                <span className="min-w-0 flex-1 truncate">{shell?.title ?? link.threadId}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {isCurrent
+                    ? m(botsMessages.currentBadge)
+                    : timeFormatter.format(new Date(link.at))}
+                </span>
+              </MenuItem>
+            );
+          })}
+        </MenuGroup>
+      )}
+      {runs.length > 0 && (
+        <MenuGroup>
+          <MenuGroupLabel>{m(botsMessages.backgroundRuns)}</MenuGroupLabel>
+          {runs.map((run) => {
+            const runThreadId = run.threadState === "opened" ? run.threadId : null;
+            return (
+              <MenuItem
+                key={run.id}
+                disabled={runThreadId === null}
+                onClick={() => {
+                  if (runThreadId) onSelectThread(runThreadId);
+                }}
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {m(runStatusMessages[run.outcome.status])}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {timeFormatter.format(new Date(run.startedAt))}
+                </span>
+              </MenuItem>
+            );
+          })}
+        </MenuGroup>
+      )}
+    </>
   );
 }
 
@@ -323,46 +440,56 @@ function BotDraftStage({ bot, environmentId }: { bot: Bot; environmentId: Enviro
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const openConversation = useAtomCommand(botEnvironment.openConversation);
+  const clearCommand = useAtomCommand(botEnvironment.clearConversation);
   const canOpen = useAtomValue(botEnvironment.openConversation.permissionAtom(environmentId));
-  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
-    reportFailure: false,
-  });
+  const canClear = useAtomValue(botEnvironment.clearConversation.permissionAtom(environmentId));
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = text.trim();
+  const starters = [
+    m(botsMessages.starterSummarize),
+    m(botsMessages.starterAttention),
+    m(botsMessages.starterPlan),
+  ];
+
+  const sendMessage = async (rawText: string) => {
+    const trimmed = rawText.trim();
     if (!trimmed || sending || !canOpen) return;
     if (isClearComposerCommand(trimmed)) {
+      if (bot.conversationThreadId !== null && canClear) {
+        setSending(true);
+        const cleared = await clearCommand({
+          environmentId,
+          input: { botId: bot.id, expectedThreadId: bot.conversationThreadId },
+        });
+        setSending(false);
+        if (!AsyncResult.isSuccess(cleared)) {
+          toastManager.add({
+            type: "error",
+            title: m(botsMessages.clearConversationFailed),
+            description: thrownErrorMessage(squashAtomCommandFailure(cleared), m),
+          });
+          return;
+        }
+        appAtomRegistry.refresh(
+          botEnvironment.listThreads({ environmentId, input: { botId: bot.id } }),
+        );
+      }
       setText("");
       return;
     }
     setSending(true);
-    const opened = await openConversation({ environmentId, input: { botId: bot.id } });
+    const opened = await openConversation({
+      environmentId,
+      input: {
+        botId: bot.id,
+        initialMessage: { messageId: newMessageId(), text: trimmed },
+      },
+    });
+    setSending(false);
     if (!AsyncResult.isSuccess(opened)) {
-      setSending(false);
       toastManager.add({
         type: "error",
         title: m(botsMessages.actionFailed),
         description: thrownErrorMessage(squashAtomCommandFailure(opened), m),
-      });
-      return;
-    }
-    const turn = await startThreadTurn({
-      environmentId,
-      input: {
-        threadId: opened.value.threadId,
-        message: { messageId: newMessageId(), role: "user", text: trimmed, attachments: [] },
-        runtimeMode: "approval-required",
-        interactionMode: "default",
-        dispatchMode: "queue",
-      },
-    });
-    setSending(false);
-    if (!AsyncResult.isSuccess(turn)) {
-      toastManager.add({
-        type: "error",
-        title: m(botsMessages.actionFailed),
-        description: thrownErrorMessage(squashAtomCommandFailure(turn), m),
       });
       return;
     }
@@ -372,15 +499,35 @@ function BotDraftStage({ bot, environmentId }: { bot: Bot; environmentId: Enviro
     );
   };
 
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void sendMessage(text);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-bot-draft-stage={bot.id}>
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
         <BotAvatar avatar={bot.avatar} />
-        <h1 className="text-lg font-semibold text-foreground">{bot.name}</h1>
-        <p className="text-xs text-muted-foreground">{bot.modelSelection.model}</p>
+        <div className="space-y-1">
+          <h1 className="text-lg font-semibold text-foreground">{bot.name}</h1>
+          <p className="max-w-md text-sm text-muted-foreground">{m(botsMessages.draftSubtitle)}</p>
+        </div>
+        <div className="flex flex-wrap justify-center gap-2">
+          {starters.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              disabled={sending || !canOpen}
+              onClick={() => void sendMessage(prompt)}
+              className="cursor-pointer rounded-full border border-border bg-muted/40 px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
       </div>
       <form
-        onSubmit={(event) => void handleSubmit(event)}
+        onSubmit={handleSubmit}
         className="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 pb-5 pt-2"
       >
         <input
@@ -404,20 +551,16 @@ function BotHistoryFooter({
   bot,
   environmentId,
   viewedThreadId,
+  isConversation,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
   viewedThreadId: ThreadId;
+  isConversation: boolean;
 }) {
   const m = useMessages();
   const navigate = useNavigate();
   const [restoring, setRestoring] = useState(false);
-  const linksResult = useAtomValue(
-    botEnvironment.listThreads({ environmentId, input: { botId: bot.id } }),
-  );
-  const isConversation = (AsyncResult.isSuccess(linksResult) ? linksResult.value : []).some(
-    (link) => link.threadId === viewedThreadId && link.relation === "conversation",
-  );
   const unsettle = useOrchestrationCommand(
     threadEnvironment.unsettle,
     undefined,

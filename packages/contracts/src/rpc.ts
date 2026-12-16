@@ -93,6 +93,7 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import {
   EnvironmentId,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   ProjectId,
   ThreadId,
@@ -2829,7 +2830,15 @@ export const BotManagementWsRpcs = [
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(WS_METHODS.botsOpenConversation, {
-    payload: Schema.Struct({ botId: BotId }),
+    payload: Schema.Struct({
+      botId: BotId,
+      initialMessage: Schema.optional(
+        Schema.Struct({
+          messageId: MessageId,
+          text: TrimmedNonEmptyString,
+        }),
+      ),
+    }),
     success: BotConversation,
     error: Schema.Union([BotNotFoundError, BotDeletedError, EnvironmentAuthorizationError]),
   }),

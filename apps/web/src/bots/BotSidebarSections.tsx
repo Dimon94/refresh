@@ -63,10 +63,12 @@ export function SidebarBotItem({
   bot,
   environmentId,
   isActive,
+  jumpLabel,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
   isActive: boolean;
+  jumpLabel?: string | undefined;
 }) {
   const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -89,6 +91,11 @@ export function SidebarBotItem({
       >
         <BotAvatar avatar={bot.avatar} small />
         <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+        {jumpLabel ? (
+          <kbd className="ml-auto shrink-0 rounded bg-accent px-1 font-mono text-3xs text-muted-foreground">
+            {jumpLabel}
+          </kbd>
+        ) : null}
       </SidebarMenuButton>
       <span className="opacity-0 transition-opacity group-hover/bot-item:opacity-100 focus-within:opacity-100">
         <Menu>

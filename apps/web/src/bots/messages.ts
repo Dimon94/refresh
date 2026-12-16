@@ -183,6 +183,10 @@ export const botsMessages = {
   clearConversationFailed: msg("Could not start a new chat."),
   clearConversationSucceeded: msg("Started a new chat. Previous conversation saved to history."),
   botRestored: msg("Conversation restored as current."),
+  draftSubtitle: msg("Ready whenever you are. Send a message or pick a starter below."),
+  starterSummarize: msg("Summarize what happened recently"),
+  starterAttention: msg("Check what needs my attention"),
+  starterPlan: msg("Help me draft a quick plan"),
 } as const;
 
 export const runStatusMessages = {

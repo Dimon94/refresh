@@ -12,6 +12,7 @@ function BotWorkbenchRoute() {
   const { threadId } = Route.useSearch();
   return (
     <BotWorkbench
+      key={`${environmentId}:${botId}`}
       environmentId={EnvironmentId.make(environmentId)}
       botId={BotId.make(botId)}
       selectedThreadId={threadId ? ThreadId.make(threadId) : null}
