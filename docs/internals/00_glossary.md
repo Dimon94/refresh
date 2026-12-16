@@ -5,16 +5,17 @@ Shared vocabulary across Refresh. Architecture and lifecycle constraints belong 
 
 ## Workspace and conversation
 
-| Term           | Meaning                                                                                           |
-| -------------- | ------------------------------------------------------------------------------------------------- |
-| Environment    | One running server and the machine, credentials, workspace access, and state it owns.             |
-| Client         | A web, desktop, or mobile UI connected to an environment. The desktop app can also host a server. |
-| Project        | An environment-local workspace record rooted at a directory.                                      |
-| Workspace root | The project's base filesystem directory on the environment.                                       |
-| Worktree       | A separate Git checkout a thread can use instead of the project's main checkout.                  |
-| Thread         | The durable conversation and work history for a project. Survives provider process exits.         |
-| Turn           | One user-to-agent cycle (a run). Provider work can end before checkpoint and diff work settles.   |
-| Refresh home   | The base data directory. Runtime state normally lives under its `userdata` directory.             |
+| Term           | Meaning                                                                                                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environment    | One running server and the machine, credentials, workspace access, and state it owns.                                                                       |
+| Client         | A web, desktop, or mobile UI connected to an environment. The desktop app can also host a server.                                                           |
+| Project        | An environment-local workspace record rooted at a directory.                                                                                                |
+| Workspace root | The project's base filesystem directory on the environment.                                                                                                 |
+| Worktree       | A separate Git checkout a thread can use instead of the project's main checkout.                                                                            |
+| Thread         | The durable conversation and work history for a project. Survives provider process exits.                                                                   |
+| Turn           | One user-to-agent cycle (a run). Provider work can end before checkpoint and diff work settles.                                                             |
+| Activity Phase | Coarse execution phase of an active turn or Bot run (`thinking` while reasoning, `tool` while running a tool), representing current work state at a glance. |
+| Refresh home   | The base data directory. Runtime state normally lives under its `userdata` directory.                                                                       |
 
 ## Orchestration
 
@@ -40,3 +41,9 @@ Shared vocabulary across Refresh. Architecture and lifecycle constraints belong 
 | Runtime mode      | The thread's permission policy. See [permission modes](../user/permission-modes.md).                         |
 | Interaction mode  | How the agent approaches the task, such as planning. Separate from permission policy.                        |
 | Checkpoint        | A saved workspace state used for diffs and restore, stored as a hidden Git ref.                              |
+
+## Bots
+
+| Term      | Meaning                                                                                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Quiet Run | A background Bot run that finishes normally with zero actionable outputs (no pending approvals, errors, or unread findings) and returns to idle without surfacing a triage item or notification. |

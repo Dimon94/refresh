@@ -595,6 +595,28 @@ it.effect("DD-872 rotates, lists legacy runs, and restores one current conversat
         ]),
       );
       expect(yield* conversations.listThreads(bot.id)).toHaveLength(5);
+
+      const staleClear = yield* conversations.clearActiveConversation(bot.id, first);
+      expect(staleClear).toEqual({ settledThreadId: null });
+      expect((yield* registry.list())[0]?.conversationThreadId).toBe(restoredReset.threadId);
+
+      const cleared = yield* conversations.clearActiveConversation(bot.id, restoredReset.threadId);
+      expect(cleared).toEqual({ settledThreadId: restoredReset.threadId });
+      expect((yield* registry.list())[0]?.conversationThreadId).toBeNull();
+      expect(yield* nativeThreads.getThreadShell(restoredReset.threadId)).toMatchObject({
+        settledOverride: "settled",
+      });
+      expect(yield* conversations.listThreads(bot.id)).toHaveLength(5);
+
+      const clearedAgain = yield* conversations.clearActiveConversation(bot.id);
+      expect(clearedAgain).toEqual({ settledThreadId: null });
+      expect(yield* conversations.listThreads(bot.id)).toHaveLength(5);
+
+      const materializedAfterClear = yield* conversations.open(bot.id);
+      expect(materializedAfterClear).toEqual({
+        threadId: botConversationThreadId(bot.id, 5),
+        created: true,
+      });
     }),
   ),
 );
@@ -974,6 +996,9 @@ it("reserves authorization for Bot RPC writes before handlers ship", () => {
     AuthOrchestrationOperateScope,
   ]);
   expect(clientRpcRequiredScopes(WS_METHODS.botsResetConversation, { botId })).toEqual([
+    AuthOrchestrationOperateScope,
+  ]);
+  expect(clientRpcRequiredScopes(WS_METHODS.botsClearConversation, { botId })).toEqual([
     AuthOrchestrationOperateScope,
   ]);
   expect(clientRpcRequiredScopes(WS_METHODS.botInboxDecide, { kind: "adopted" })).toEqual([

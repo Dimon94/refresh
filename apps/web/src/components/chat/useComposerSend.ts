@@ -28,6 +28,7 @@ import {
   DEFAULT_MODEL,
   type EnvironmentId,
   type ModelSelection,
+  parseBotConversationThreadId,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
@@ -107,6 +108,7 @@ import {
   responseContextReference,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { botEnvironment } from "../../bots/state";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
@@ -427,6 +429,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
+  const clearBotConversation = useAtomCommand(botEnvironment.clearConversation);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const sendToMultipleModels = useMultipleModelSend({
@@ -985,6 +988,32 @@ export function useComposerSend(input: ComposerSendInput) {
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
       replyTo === null;
+    const botConversation = parseBotConversationThreadId(activeThread.id);
+    if (botConversation && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
+      const clearResult = await clearBotConversation({
+        environmentId: activeThread.environmentId,
+        input: { botId: botConversation.botId, expectedThreadId: activeThread.id },
+      });
+      if (clearResult._tag === "Success") {
+        clearComposerDraftContent(composerDraftTarget);
+        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+        appAtomRegistry.refresh(
+          botEnvironment.listThreads({
+            environmentId: activeThread.environmentId,
+            input: { botId: botConversation.botId },
+          }),
+        );
+        await navigate({
+          to: "/bots/$environmentId/$botId",
+          params: { environmentId: activeThread.environmentId, botId: botConversation.botId },
+          search: {},
+        });
+      }
+      return;
+    }
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);

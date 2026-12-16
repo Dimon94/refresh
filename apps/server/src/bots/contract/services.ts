@@ -7,6 +7,7 @@ import {
   type Bot,
   type BotBusyError,
   type BotConversation,
+  type BotConversationClearResult,
   type BotConversationResetError,
   type BotDeletedError,
   type BotHandoffThreadNotFoundError,
@@ -37,6 +38,7 @@ import {
   type InboxSource,
   type InboxState,
   type LoadedTemplate,
+  type MessageId,
   type MessageSource,
   type NotUndoableError,
   type PayloadInvalidError,
@@ -168,12 +170,20 @@ export class BotConversations extends Context.Service<
   {
     readonly open: (
       botId: BotId,
+      initialMessage?: { readonly messageId: MessageId; readonly text: string },
     ) => Effect.Effect<BotConversation, BotNotFoundError | BotDeletedError>;
     readonly resetConversation: (
       botId: BotId,
       expectedThreadId?: ThreadId | null,
     ) => Effect.Effect<
       BotConversation,
+      BotNotFoundError | BotDeletedError | BotConversationResetError
+    >;
+    readonly clearActiveConversation: (
+      botId: BotId,
+      expectedThreadId?: ThreadId | null,
+    ) => Effect.Effect<
+      BotConversationClearResult,
       BotNotFoundError | BotDeletedError | BotConversationResetError
     >;
     readonly listThreads: (botId: BotId) => Effect.Effect<readonly BotThreadLink[]>;

@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isEmptyBotConversationThread } from "@t3tools/client-runtime/state/bots";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   claimThreadOpen,
@@ -131,7 +132,7 @@ function useThreadActionItems(input: {
   const { projectByKey } = useProjectLookups();
   return buildThreadActionItems(
     {
-      threads,
+      threads: threads.filter((thread) => !isEmptyBotConversationThread(thread)),
       ...(environments.length > 1
         ? {
             environmentLabelOf: (thread: (typeof threads)[number]) =>

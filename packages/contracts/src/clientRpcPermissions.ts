@@ -28,6 +28,7 @@ export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botSchedulesSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsOpenConversation]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsResetConversation]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsClearConversation]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsHandTo]: AuthOrchestrationOperateScope,
   [WS_METHODS.botActivityUndo]: AuthOrchestrationOperateScope,
   [WS_METHODS.botInboxDecide]: AuthOrchestrationOperateScope,

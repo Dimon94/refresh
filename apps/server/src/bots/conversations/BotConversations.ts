@@ -6,6 +6,7 @@ import {
   BotNotFoundError,
   BotThreadLink,
   CommandId,
+  MessageId,
   botConversationThreadId,
   isBotConversationThread,
   type OrchestrationV2Command,
@@ -15,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -41,6 +43,9 @@ export const make = Effect.gen(function* () {
   const launch = yield* ThreadLaunchService;
   const threads = yield* ThreadManagementService;
   const changes = yield* PubSub.sliding<void>(1);
+  // Serializes cross-DB (bots.sqlite + orchestration) pointer transitions so concurrent
+  // clearActiveConversation and restoreOnUnsettle cannot interleave and leave a settled pointer.
+  const conversationLock = yield* Semaphore.make(1);
 
   const readBot = Effect.fnUntraced(function* (botId: BotId) {
     const [row] = yield* sql`
@@ -55,9 +60,42 @@ export const make = Effect.gen(function* () {
     return bot;
   });
 
+  const isReusableConversation = <
+    T extends {
+      readonly deletedAt: unknown;
+      readonly archivedAt?: unknown;
+      readonly settledOverride: unknown;
+    },
+  >(
+    thread: T | null,
+  ): thread is T =>
+    thread !== null &&
+    thread.deletedAt === null &&
+    (thread.archivedAt ?? null) === null &&
+    thread.settledOverride !== "settled";
+
+  const dispatchInitialMessage = (
+    threadId: ThreadId,
+    initialMessage: { readonly messageId: MessageId; readonly text: string },
+  ) =>
+    threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(SecureRandom.uuidV4Unsafe()),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: initialMessage.messageId,
+        text: initialMessage.text,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      })
+      .pipe(Effect.orDie);
+
   const create = Effect.fn("BotConversations.create")(function* (
     botId: BotId,
     bot: ReturnType<typeof decodeConversationBot>,
+    initialMessage?: { readonly messageId: MessageId; readonly text: string },
   ) {
     const { projectId } = yield* folders.ensureBotHomeProject(botId, bot.name).pipe(Effect.orDie);
     const threadId = botConversationThreadId(botId, bot.conversation_count + 1);
@@ -75,10 +113,21 @@ export const make = Effect.gen(function* () {
           runtimeMode: "approval-required",
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
+          ...(initialMessage
+            ? {
+                initialMessage: {
+                  messageId: initialMessage.messageId,
+                  text: initialMessage.text,
+                  attachments: [],
+                },
+              }
+            : {}),
           createdBy: "user",
           creationSource: "server",
         })
         .pipe(Effect.orDie);
+    } else if (initialMessage !== undefined) {
+      yield* dispatchInitialMessage(threadId, initialMessage);
     }
 
     const at = DateTime.formatIso(yield* DateTime.now);
@@ -91,21 +140,29 @@ export const make = Effect.gen(function* () {
   });
 
   const open = Effect.fn("BotConversations.open")(
-    function* (botId: BotId) {
+    function* (
+      botId: BotId,
+      initialMessage?: { readonly messageId: MessageId; readonly text: string },
+    ) {
       const bot = yield* readBot(botId);
       if (bot.conversation_thread_id !== null) {
         const thread = yield* threads.getThreadShell(bot.conversation_thread_id).pipe(Effect.orDie);
-        if (thread?.deletedAt === null && thread.settledOverride !== "settled") {
+        if (isReusableConversation(thread)) {
+          if (initialMessage !== undefined) {
+            yield* dispatchInitialMessage(thread.id, initialMessage);
+          }
           return { threadId: thread.id, created: false };
         }
       }
-      return yield* create(botId, bot);
+      return yield* create(botId, bot, initialMessage);
     },
     (effect) =>
-      sql.withTransaction(effect).pipe(
-        Effect.catchTags({ SqlError: Effect.die }),
-        Effect.tap(({ created }) => (created ? PubSub.publish(changes, undefined) : Effect.void)),
-        Effect.uninterruptible,
+      conversationLock.withPermits(1)(
+        sql.withTransaction(effect).pipe(
+          Effect.catchTags({ SqlError: Effect.die }),
+          Effect.tap(({ created }) => (created ? PubSub.publish(changes, undefined) : Effect.void)),
+          Effect.uninterruptible,
+        ),
       ),
   );
 
@@ -115,7 +172,7 @@ export const make = Effect.gen(function* () {
       const currentId = bot.conversation_thread_id;
       if (currentId !== null) {
         const current = yield* threads.getThreadShell(currentId).pipe(Effect.orDie);
-        if (current?.deletedAt === null && current.settledOverride !== "settled") {
+        if (isReusableConversation(current)) {
           if (expectedThreadId !== undefined && expectedThreadId !== currentId) {
             return { threadId: currentId, created: false };
           }
@@ -141,57 +198,132 @@ export const make = Effect.gen(function* () {
       return yield* create(botId, bot);
     },
     (effect) =>
-      sql.withTransaction(effect).pipe(
-        Effect.catchTags({ SqlError: Effect.die }),
-        Effect.tap(({ created }) => (created ? PubSub.publish(changes, undefined) : Effect.void)),
-        Effect.uninterruptible,
+      conversationLock.withPermits(1)(
+        sql.withTransaction(effect).pipe(
+          Effect.catchTags({ SqlError: Effect.die }),
+          Effect.tap(({ created }) => (created ? PubSub.publish(changes, undefined) : Effect.void)),
+          Effect.uninterruptible,
+        ),
       ),
+  );
+
+  const clearActiveConversation = Effect.fn("BotConversations.clearActiveConversation")(
+    function* (botId: BotId, expectedThreadId?: ThreadId | null) {
+      // Detach in bots.sqlite before settling in orchestration so a local DB failure never
+      // leaves conversation_thread_id pointing at an already-settled thread.
+      const detached = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const bot = yield* readBot(botId);
+            const currentId = bot.conversation_thread_id;
+            if (currentId === null) {
+              return { previousId: null as ThreadId | null, changed: false };
+            }
+            if (expectedThreadId !== undefined && expectedThreadId !== currentId) {
+              return { previousId: null as ThreadId | null, changed: false };
+            }
+            yield* sql`
+              UPDATE bots
+              SET conversation_thread_id = NULL
+              WHERE id = ${botId} AND conversation_thread_id = ${currentId}
+            `;
+            return { previousId: currentId, changed: true };
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: Effect.die }));
+
+      if (!detached.changed || detached.previousId === null) {
+        return { settledThreadId: null };
+      }
+
+      const previousId = detached.previousId;
+      const current = yield* threads.getThreadShell(previousId).pipe(Effect.orDie);
+      if (isReusableConversation(current)) {
+        yield* threads
+          .dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(SecureRandom.uuidV4Unsafe()),
+            threadId: previousId,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              sql`
+                UPDATE bots
+                SET conversation_thread_id = ${previousId}
+                WHERE id = ${botId} AND conversation_thread_id IS NULL
+              `.pipe(
+                Effect.ignore,
+                Effect.andThen(
+                  Effect.fail(
+                    new BotConversationResetError({
+                      botId,
+                      message:
+                        userFacingDispatchErrorMessage(cause) ??
+                        "Could not settle the current conversation.",
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          );
+      }
+
+      yield* PubSub.publish(changes, undefined);
+      return {
+        settledThreadId: current?.deletedAt === null ? previousId : null,
+      };
+    },
+    (effect) => conversationLock.withPermits(1)(Effect.uninterruptible(effect)),
   );
 
   const restoreOnUnsettle = Effect.fn("BotConversations.restoreOnUnsettle")(function* (
     command: Extract<OrchestrationV2Command, { type: "thread.unsettle" }>,
   ) {
     if (!isBotConversationThread(command.threadId)) return yield* threads.dispatch(command);
-    const outcome = yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const [owner] = yield* sql<{ botId: string; currentId: string | null }>`
+    return yield* conversationLock.withPermits(1)(
+      Effect.gen(function* () {
+        const outcome = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const [owner] = yield* sql<{ botId: string; currentId: string | null }>`
           SELECT b.id AS "botId", b.conversation_thread_id AS "currentId"
           FROM bot_thread_links l JOIN bots b ON b.id = l.bot_id
           WHERE l.thread_id = ${command.threadId} AND l.relation = 'conversation'
             AND b.status <> 'deleted'
         `;
-          if (!owner || owner.currentId === command.threadId) {
-            return { result: yield* threads.dispatch(command), changed: false };
-          }
-          const target = yield* threads.getThreadShell(command.threadId).pipe(Effect.orDie);
-          const replayed = yield* threads.hasReceipt(command.commandId);
-          if (
-            target === null ||
-            target.deletedAt !== null ||
-            (replayed && target.settledOverride === "settled")
-          ) {
-            return { result: yield* threads.dispatch(command), changed: false };
-          }
-          if (owner.currentId !== null) {
-            const currentId = ThreadId.make(owner.currentId);
-            const current = yield* threads.getThreadShell(currentId).pipe(Effect.orDie);
-            if (current?.deletedAt === null && current.settledOverride !== "settled") {
-              yield* threads.dispatch({
-                type: "thread.settle",
-                commandId: CommandId.make(SecureRandom.uuidV4Unsafe()),
-                threadId: currentId,
-              });
-            }
-          }
-          const result = yield* threads.dispatch(command);
-          yield* sql`UPDATE bots SET conversation_thread_id = ${command.threadId} WHERE id = ${owner.botId}`;
-          return { result, changed: true };
-        }),
-      )
-      .pipe(Effect.catchTags({ SqlError: Effect.die }), Effect.uninterruptible);
-    if (outcome.changed) yield* PubSub.publish(changes, undefined);
-    return outcome.result;
+              if (!owner || owner.currentId === command.threadId) {
+                return { result: yield* threads.dispatch(command), changed: false };
+              }
+              const target = yield* threads.getThreadShell(command.threadId).pipe(Effect.orDie);
+              const replayed = yield* threads.hasReceipt(command.commandId);
+              if (
+                target === null ||
+                target.deletedAt !== null ||
+                (replayed && target.settledOverride === "settled")
+              ) {
+                return { result: yield* threads.dispatch(command), changed: false };
+              }
+              if (owner.currentId !== null) {
+                const currentId = ThreadId.make(owner.currentId);
+                const current = yield* threads.getThreadShell(currentId).pipe(Effect.orDie);
+                if (current?.deletedAt === null && current.settledOverride !== "settled") {
+                  yield* threads.dispatch({
+                    type: "thread.settle",
+                    commandId: CommandId.make(SecureRandom.uuidV4Unsafe()),
+                    threadId: currentId,
+                  });
+                }
+              }
+              const result = yield* threads.dispatch(command);
+              yield* sql`UPDATE bots SET conversation_thread_id = ${command.threadId} WHERE id = ${owner.botId}`;
+              return { result, changed: true };
+            }),
+          )
+          .pipe(Effect.catchTags({ SqlError: Effect.die }), Effect.uninterruptible);
+        if (outcome.changed) yield* PubSub.publish(changes, undefined);
+        return outcome.result;
+      }),
+    );
   });
 
   const listThreads = Effect.fn("BotConversations.listThreads")(function* (botId: BotId) {
@@ -216,6 +348,7 @@ export const make = Effect.gen(function* () {
   return {
     open,
     resetConversation,
+    clearActiveConversation,
     restoreOnUnsettle,
     listThreads,
     changes: Stream.fromPubSub(changes),

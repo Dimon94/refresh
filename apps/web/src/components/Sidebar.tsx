@@ -72,7 +72,6 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
-  type ProjectId,
   type ScopedThreadRef,
   type ThreadGroup,
   type ThreadId,
@@ -304,8 +303,8 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { SidebarBotGroup, SidebarBotInbox, SidebarBotsHeader } from "../bots/BotSidebarSections";
-import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { SidebarBotInbox, SidebarBotItem, SidebarBotsHeader } from "../bots/BotSidebarSections";
+import { isEmptyBotConversationThread } from "@t3tools/client-runtime/state/bots";
 import { primaryBotsAtom, useOpenBotConversation } from "../bots/state";
 import { Button } from "./ui/button";
 import { isBotHomeProject } from "@t3tools/contracts";
@@ -1124,6 +1123,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     select: (matches) =>
       matches.find((match) => isSidebarUtilityPage(match.pathname))?.pathname ?? null,
   });
+  const routeBotId = useMatches({
+    select: (matches) => {
+      const match = matches.find(
+        (candidate) => candidate.routeId === "/_chat/bots/$environmentId/$botId",
+      );
+      return match ? ((match.params as { botId?: string }).botId ?? null) : null;
+    },
+  });
   const routeDraftThread = useComposerDraftStore((store) =>
     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
   );
@@ -1231,26 +1238,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const bots = useAtomValue(primaryBotsAtom);
   const botEnvironmentId = usePrimaryEnvironmentId();
   const botConversation = useOpenBotConversation(botEnvironmentId);
-  const botsByProject = new Map(
-    bots?._tag === "Success" ? bots.value.map((bot) => [bot.homeProjectId, bot] as const) : [],
-  );
+  const botsList = bots?._tag === "Success" ? bots.value : [];
+  const botsByProject = new Map(botsList.map((bot) => [bot.homeProjectId, bot] as const));
   const hasBotHistory =
     botsByProject.size > 0 ||
     [...projectByKey.values()].some((project) => isBotHomeProject(project.id));
-  const botThreadsByProject = new Map<ProjectId, EnvironmentThreadShell[]>();
   const threads = allThreads.filter((thread) => {
+    if (isEmptyBotConversationThread(thread)) return false;
     if (
-      thread.environmentId !== botEnvironmentId ||
-      !botsByProject.has(thread.projectId) ||
-      thread.settledOverride === "settled" ||
-      thread.archivedAt != null ||
-      thread.deletedAt != null
-    )
-      return true;
-    const existing = botThreadsByProject.get(thread.projectId);
-    if (existing) existing.push(thread);
-    else botThreadsByProject.set(thread.projectId, [thread]);
-    return false;
+      thread.environmentId === botEnvironmentId &&
+      botsByProject.has(thread.projectId) &&
+      thread.settledOverride !== "settled" &&
+      thread.archivedAt == null &&
+      thread.deletedAt == null
+    ) {
+      return false;
+    }
+    return true;
   });
   const [preferredSettledFilter, setSettledFilter] = useState<SettledFilter>("all");
   const settledFilter = hasBotHistory ? preferredSettledFilter : "all";
@@ -1518,7 +1522,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     outlines,
     groupOutlines,
     groupOutlinesByGroup,
-    isGroupCollapsed,
     setGroupCollapsed,
     orderedThreadKeys: regularOrderedThreadKeys,
   } = useSidebarOutlines({
@@ -1534,38 +1537,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreads,
     loadedThreads: threads,
   });
-  const botGroups =
-    botEnvironmentId === null
-      ? []
-      : [...botsByProject.values()].map((bot) => {
-          const id = `bot:${botEnvironmentId}:${bot.id}`;
-          const threads = botThreadsByProject.get(bot.homeProjectId) ?? EMPTY_THREADS;
-          const current = threads.find((thread) => thread.id === bot.conversationThreadId);
-          const others = sortThreads(
-            threads.filter((thread) => thread !== current),
-            "updated_at",
-          );
-          const members = current ? [current, ...others] : others;
-          const collapsed = isGroupCollapsed("active", id);
-          const active = members.some((thread) => threadShellKey(thread) === routeRowThreadKey);
-          return {
-            bot,
-            outline: { id, section: "active" as const, members, collapsed, active, partial: false },
-            visibleMembers: collapsed
-              ? members.filter((thread) => threadShellKey(thread) === routeRowThreadKey)
-              : members,
-          };
-        });
-  const botThreadByKey = new Map(
-    botGroups.flatMap(({ outline }) =>
-      outline.members.map((thread) => [threadShellKey(thread), thread] as const),
-    ),
-  );
-  const threadByKey = new Map([...regularThreadByKey, ...botThreadByKey]);
-  const visibleBotThreadKeys = botGroups.flatMap(({ visibleMembers }) =>
-    visibleMembers.map(threadShellKey),
-  );
-  const orderedThreadKeys = [...visibleBotThreadKeys, ...regularOrderedThreadKeys];
+  const threadByKey = regularThreadByKey;
+  const orderedThreadKeys = regularOrderedThreadKeys;
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
@@ -1691,14 +1664,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
+  const listedBots = isSearchingThreads || botEnvironmentId === null ? [] : botsList;
+  const botByRowKey = new Map<string, (typeof listedBots)[number]>(
+    listedBots.map((bot) => [`bot:${botEnvironmentId}:${bot.id}`, bot] as const),
+  );
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [
-    ...visibleBotThreadKeys,
+    ...botByRowKey.keys(),
     ...draftIdByRowKey.keys(),
     ...regularOrderedThreadKeys,
   ];
+  const routeBotRowKey =
+    botEnvironmentId !== null && routeBotId !== null
+      ? `bot:${botEnvironmentId}:${routeBotId}`
+      : null;
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
-  const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
+  const routeRowKey =
+    routeBotRowKey !== null && botByRowKey.has(routeBotRowKey)
+      ? routeBotRowKey
+      : draftIdByRowKey.has(routeDraftRowKey)
+        ? routeDraftRowKey
+        : routeRowThreadKey;
 
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
@@ -2626,12 +2612,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
-    botGroups
-      .map(
-        ({ outline, visibleMembers }) =>
-          `${outline.id}:${visibleMembers.map(threadShellKey).join(",")}`,
-      )
-      .join("\n"),
+    botsList.map((bot) => bot.id).join(","),
     projectFolders
       ?.map(
         (folder) =>
@@ -2641,7 +2622,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draftIds.join("\n"),
   ].join("\0");
   const listMotionAnimate =
-    dragState === null && sidebarListItems.length + draftIds.length + botGroups.length > 0;
+    dragState === null && sidebarListItems.length + draftIds.length + botsList.length > 0;
   const shelfLayoutKey = [
     workingShelfExpanded,
     snoozedShelfExpanded,
@@ -3076,7 +3057,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
-          !botThreadByKey.has(threadShellKey(thread)) &&
           canSnooze(thread, { now: selectionNow.toISOString() }),
       );
       const titleRegenerationThreads = selectedThreads.filter((thread) =>
@@ -3114,9 +3094,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         selectedThreads[0]!.environmentId,
         messages,
       );
-      const groups = selectedThreads.some((thread) => botThreadByKey.has(threadShellKey(thread)))
-        ? null
-        : joinableGroups(selectedThreads);
+      const groups = joinableGroups(selectedThreads);
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           // Same groups as the single-thread menu: status, edit and organize, remove.
@@ -3430,7 +3408,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
-        const isBotMember = botThreadByKey.has(threadKey);
+        const isBotMember = false;
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
@@ -3698,14 +3676,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
+        const targetBot = botByRowKey.get(targetRowKey);
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
         const targetThread = threadByKey.get(targetRowKey);
-        if (targetDraftId === undefined && !targetThread) return false;
+        if (targetBot === undefined && targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
-        if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
-        else if (targetThread)
+        if (targetBot !== undefined && botEnvironmentId !== null) {
+          if (isMobile) setOpenMobile(false);
+          void router.navigate({
+            to: "/bots/$environmentId/$botId",
+            params: { environmentId: botEnvironmentId, botId: targetBot.id },
+          });
+        } else if (targetDraftId !== undefined) {
+          navigateToDraft(targetDraftId);
+        } else if (targetThread) {
           navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
+        }
         return true;
       };
       // Traversal runs before a focused editor can consume the key. Jumps wait for the
@@ -3736,13 +3723,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       window.removeEventListener("keydown", onBubbleKeyDown);
     };
   }, [
+    botByRowKey,
+    botEnvironmentId,
     draftIdByRowKey,
+    isMobile,
     keybindings,
     navigateToDraft,
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    router,
+    setOpenMobile,
     threadByKey,
   ]);
 
@@ -3998,7 +3990,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
-                      botOutline?: (typeof botGroups)[number]["outline"],
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -4006,16 +3997,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant =
-                        outline || botOutline
-                          ? "outline"
-                          : folderRow
-                            ? folderRowsMultiline
-                              ? "folder-multiline"
-                              : "folder"
-                            : isCard
-                              ? "card"
-                              : "slim";
+                      const rowVariant = outline
+                        ? "outline"
+                        : folderRow
+                          ? folderRowsMultiline
+                            ? "folder-multiline"
+                            : "folder"
+                          : isCard
+                            ? "card"
+                            : "slim";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -4029,10 +4019,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           lastInGroup={
-                            botOutline?.collapsed === true ||
-                            botOutline?.members.at(-1) === thread ||
-                            outline?.collapsed === true ||
-                            outline?.members.at(-1) === thread
+                            outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
@@ -4041,14 +4028,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 dragState.targetGroup !== null
                               : null
                           }
-                          activeGroup={botOutline?.active ?? outline?.active}
+                          activeGroup={outline?.active}
                           groupTint={
                             groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                           }
                           layout={rowLayout}
                           section={section}
                           navigationParent={
-                            botOutline?.id ??
                             outline?.id ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
@@ -4063,14 +4049,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : "settle"
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
-                          snoozeSupported={
-                            botOutline === undefined && serverConfigs.has(thread.environmentId)
-                          }
-                          pinningSupported={
-                            botOutline === undefined && serverConfigs.has(thread.environmentId)
-                          }
+                          snoozeSupported={serverConfigs.has(thread.environmentId)}
+                          pinningSupported={serverConfigs.has(thread.environmentId)}
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
-                          isPinned={botOutline === undefined && thread.pinnedAt != null}
+                          isPinned={thread.pinnedAt != null}
                           dropVerb={
                             dragState?.activeKey === threadKey
                               ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
@@ -4145,25 +4127,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
-                      <SidebarBotsHeader key="bots-heading" />,
-                      ...(botEnvironmentId === null
+                      ...(botEnvironmentId === null || botsList.length === 0
                         ? []
-                        : botGroups.flatMap(({ bot, outline, visibleMembers }) => [
-                            <SidebarBotGroup
-                              key={outline.id}
-                              bot={bot}
-                              environmentId={botEnvironmentId}
-                              outline={outline}
-                              onToggle={() => setGroupCollapsed("active", outline.id)}
-                              onReset={() => {
-                                setGroupCollapsed("active", outline.id, false);
-                                openSettledShelf();
-                              }}
-                            />,
-                            ...visibleMembers.map((thread) =>
-                              renderThreadRow(thread, "active", undefined, outline),
-                            ),
-                          ])),
+                        : [
+                            <SidebarBotsHeader key="bots-heading" />,
+                            ...botsList.map((bot) => (
+                              <SidebarBotItem
+                                key={`bot:${botEnvironmentId}:${bot.id}`}
+                                bot={bot}
+                                environmentId={botEnvironmentId}
+                                isActive={
+                                  routeBotId === bot.id ||
+                                  (routeThreadRef?.environmentId === botEnvironmentId &&
+                                    bot.conversationThreadId === routeThreadRef.threadId)
+                                }
+                                jumpLabel={
+                                  showJumpHints
+                                    ? jumpLabelByKey.get(`bot:${botEnvironmentId}:${bot.id}`)
+                                    : undefined
+                                }
+                              />
+                            )),
+                          ]),
                       emptyState,
                       <SidebarDraftBlock
                         key="draft-sessions"

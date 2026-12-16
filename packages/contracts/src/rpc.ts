@@ -1,6 +1,7 @@
 import {
   Bot,
   BotConversation,
+  BotConversationClearResult,
   BotConversationResetError,
   BotDeletedError,
   BotId,
@@ -92,6 +93,7 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import {
   EnvironmentId,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   ProjectId,
   ThreadId,
@@ -574,6 +576,7 @@ const BOT_WS_METHODS = {
   botSchedulesSetEnabled: "botSchedules.setEnabled",
   botsOpenConversation: "bots.openConversation",
   botsResetConversation: "bots.resetConversation",
+  botsClearConversation: "bots.clearConversation",
   botsListThreads: "bots.listThreads",
   botsHandTo: "bots.handTo",
   botThreadAttribution: "bots.threadAttribution",
@@ -2827,7 +2830,15 @@ export const BotManagementWsRpcs = [
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(WS_METHODS.botsOpenConversation, {
-    payload: Schema.Struct({ botId: BotId }),
+    payload: Schema.Struct({
+      botId: BotId,
+      initialMessage: Schema.optional(
+        Schema.Struct({
+          messageId: MessageId,
+          text: TrimmedNonEmptyString,
+        }),
+      ),
+    }),
     success: BotConversation,
     error: Schema.Union([BotNotFoundError, BotDeletedError, EnvironmentAuthorizationError]),
   }),
@@ -2837,6 +2848,19 @@ export const BotManagementWsRpcs = [
       expectedThreadId: Schema.optional(Schema.NullOr(ThreadId)),
     }),
     success: BotConversation,
+    error: Schema.Union([
+      BotNotFoundError,
+      BotDeletedError,
+      BotConversationResetError,
+      EnvironmentAuthorizationError,
+    ]),
+  }),
+  Rpc.make(WS_METHODS.botsClearConversation, {
+    payload: Schema.Struct({
+      botId: BotId,
+      expectedThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    }),
+    success: BotConversationClearResult,
     error: Schema.Union([
       BotNotFoundError,
       BotDeletedError,
