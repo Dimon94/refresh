@@ -92,7 +92,9 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openBotDialog } from "../bots/BotManagementDialog";
+import { BotAvatar } from "../bots/BotAvatar";
 import { botsMessages } from "../bots/messages";
+import { primaryBotsAtom } from "../bots/state";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -2099,6 +2101,10 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  const primaryBotsResult = useAtomValue(primaryBotsAtom);
+  const primaryBots =
+    primaryBotsResult && primaryBotsResult._tag === "Success" ? primaryBotsResult.value : [];
+
   actionItems.push(
     {
       kind: "action",
@@ -2116,6 +2122,23 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => openBotDialog("conversation"),
     },
+    ...(primaryEnvironmentId
+      ? primaryBots.map((bot) => ({
+          kind: "action" as const,
+          value: `action:bot-workbench:${bot.id}`,
+          searchTerms: ["bot", "chat", "conversation", bot.name, bot.id],
+          title: bot.name,
+          description: messages(botsMessages.conversation),
+          icon: <BotAvatar avatar={bot.avatar} small />,
+          run: async () => {
+            await navigate({
+              to: "/bots/$environmentId/$botId",
+              params: { environmentId: primaryEnvironmentId, botId: bot.id },
+              search: {},
+            });
+          },
+        }))
+      : []),
     {
       kind: "action",
       value: "action:bot-activity",

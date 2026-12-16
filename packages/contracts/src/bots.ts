@@ -376,6 +376,10 @@ export const BotThreadAction = Schema.Literals(["send", "stop", "end"]);
 export type BotThreadAction = typeof BotThreadAction.Type;
 export const BotConversation = Schema.Struct({ threadId: ThreadId, created: Schema.Boolean });
 export type BotConversation = typeof BotConversation.Type;
+export const BotConversationClearResult = Schema.Struct({
+  settledThreadId: Schema.NullOr(ThreadId),
+});
+export type BotConversationClearResult = typeof BotConversationClearResult.Type;
 
 const botHomeProjectPrefix = "bot-home:";
 const botConversationThreadPrefix = "bot-conversation:";

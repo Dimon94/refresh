@@ -1,18 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { Bot, EnvironmentId } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useState, type ComponentProps } from "react";
+import { useState } from "react";
 import { useMessages } from "gt-react";
-import { HomeIcon, MessageSquareIcon, PlusIcon, Settings2Icon } from "lucide-react";
+import { EllipsisIcon, HomeIcon, PlusIcon, Settings2Icon } from "lucide-react";
 
-import { MenuItem, MenuSeparator } from "../components/ui/menu";
+import { Button } from "../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebarMobile,
 } from "../components/ui/sidebar";
-import { SidebarThreadGroupFrame } from "../components/sidebar/SidebarThreadGroup";
 import { BotAvatar } from "./BotAvatar";
 import { openBotDialog, primaryPendingBadgeCountAtom, useOpenBotConversation } from "./state";
 import { botsMessages } from "./messages";
@@ -59,65 +59,78 @@ export function SidebarBotsHeader() {
   );
 }
 
-export function SidebarBotGroup({
+export function SidebarBotItem({
   bot,
   environmentId,
-  outline,
-  onToggle,
-  onReset,
+  isActive,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
-  outline: ComponentProps<typeof SidebarThreadGroupFrame>["outline"];
-  onToggle: () => void;
-  onReset: () => void;
+  isActive: boolean;
 }) {
   const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const conversation = useOpenBotConversation(environmentId);
-  const [resetting, setResetting] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const closeMobile = () => {
     if (isMobile) setOpenMobile(false);
   };
   const open = () => {
-    if (conversation.canOpen && !resetting) void conversation.open(bot.id, closeMobile);
+    if (conversation.canOpen && !clearing) void conversation.open(bot.id, closeMobile);
   };
+
   return (
-    <SidebarThreadGroupFrame
-      outline={outline}
-      name={bot.name}
-      icon={<BotAvatar avatar={bot.avatar} small />}
-      onToggle={outline.members.length > 0 ? onToggle : open}
-    >
-      <MenuItem disabled={!conversation.canOpen || resetting} onClick={open}>
-        <MessageSquareIcon />
-        {m(botsMessages.openConversationButton)}
-      </MenuItem>
-      <MenuItem
-        disabled={!conversation.canReset || resetting}
-        onClick={() => {
-          setResetting(true);
-          void conversation
-            .reset(bot.id, bot.conversationThreadId, () => {
-              closeMobile();
-              onReset();
-            })
-            .finally(() => setResetting(false));
-        }}
+    <SidebarMenuItem data-sidebar-bot={bot.id} className="group/bot-item flex items-center">
+      <SidebarMenuButton
+        aria-current={isActive ? "page" : undefined}
+        isActive={isActive}
+        onClick={open}
+        className="flex-1"
       >
-        <PlusIcon />
-        {m(botsMessages.newConversation)}
-      </MenuItem>
-      <MenuSeparator />
-      <MenuItem
-        onClick={() => {
-          closeMobile();
-          openBotDialog("manage", { botId: bot.id });
-        }}
-      >
-        <Settings2Icon />
-        {m(botsMessages.manageBot)}
-      </MenuItem>
-    </SidebarThreadGroupFrame>
+        <BotAvatar avatar={bot.avatar} small />
+        <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+      </SidebarMenuButton>
+      <span className="opacity-0 transition-opacity group-hover/bot-item:opacity-100 focus-within:opacity-100">
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={m(botsMessages.botActions)}
+                onClick={(event) => event.stopPropagation()}
+              />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem
+              disabled={!conversation.canClear || clearing}
+              onClick={() => {
+                setClearing(true);
+                void conversation
+                  .clear(bot.id, bot.conversationThreadId, closeMobile)
+                  .finally(() => setClearing(false));
+              }}
+            >
+              <PlusIcon />
+              {m(botsMessages.newChat)}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              onClick={() => {
+                closeMobile();
+                openBotDialog("manage", { botId: bot.id, environmentId });
+              }}
+            >
+              <Settings2Icon />
+              {m(botsMessages.botSettings)}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </span>
+    </SidebarMenuItem>
   );
 }

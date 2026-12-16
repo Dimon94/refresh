@@ -1,18 +1,30 @@
+import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { createFileRoute } from "@tanstack/react-router";
-import { useMessages } from "gt-react";
 
-import { botsMessages } from "../bots/messages";
-import { SidebarInset } from "../components/ui/sidebar";
+import { BotWorkbench } from "../bots/BotWorkbench";
 
-function BotConversation() {
-  const m = useMessages();
+type BotWorkbenchSearch = {
+  threadId?: string | undefined;
+};
+
+function BotWorkbenchRoute() {
+  const { environmentId, botId } = Route.useParams();
+  const { threadId } = Route.useSearch();
   return (
-    <SidebarInset className="min-h-0">
-      <h1 className="m-4 text-lg font-semibold">{m(botsMessages.conversation)}</h1>
-    </SidebarInset>
+    <BotWorkbench
+      environmentId={EnvironmentId.make(environmentId)}
+      botId={BotId.make(botId)}
+      selectedThreadId={threadId ? ThreadId.make(threadId) : null}
+    />
   );
 }
 
 export const Route = createFileRoute("/_chat/bots/$environmentId/$botId")({
-  component: BotConversation,
+  validateSearch: (search: Record<string, unknown>): BotWorkbenchSearch => ({
+    threadId:
+      typeof search.threadId === "string" && search.threadId.length > 0
+        ? search.threadId
+        : undefined,
+  }),
+  component: BotWorkbenchRoute,
 });

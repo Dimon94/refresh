@@ -7,6 +7,7 @@ import {
   type Bot,
   type BotBusyError,
   type BotConversation,
+  type BotConversationClearResult,
   type BotConversationResetError,
   type BotDeletedError,
   type BotHandoffThreadNotFoundError,
@@ -174,6 +175,13 @@ export class BotConversations extends Context.Service<
       expectedThreadId?: ThreadId | null,
     ) => Effect.Effect<
       BotConversation,
+      BotNotFoundError | BotDeletedError | BotConversationResetError
+    >;
+    readonly clearActiveConversation: (
+      botId: BotId,
+      expectedThreadId?: ThreadId | null,
+    ) => Effect.Effect<
+      BotConversationClearResult,
       BotNotFoundError | BotDeletedError | BotConversationResetError
     >;
     readonly listThreads: (botId: BotId) => Effect.Effect<readonly BotThreadLink[]>;

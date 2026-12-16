@@ -167,6 +167,22 @@ export const botsMessages = {
   inboxPrevious: msg("Previous page"),
   inboxNext: msg("Next page"),
   // DD-788 reserves no standalone UI.
+  // DD-900
+  newChat: msg("New chat"),
+  botSettings: msg("Bot settings"),
+  historySection: msg("History"),
+  backgroundRuns: msg("Background runs"),
+  noHistory: msg("No history yet"),
+  backToCurrent: msg("Back to current"),
+  viewingHistory: msg("Viewing a past conversation"),
+  viewingBackgroundRun: msg("Viewing a background run (read-only)"),
+  continueConversation: msg("Continue this conversation"),
+  currentBadge: msg("Current"),
+  send: msg("Send"),
+  botNotFound: msg("Bot not found."),
+  clearConversationFailed: msg("Could not start a new chat."),
+  clearConversationSucceeded: msg("Started a new chat. Previous conversation saved to history."),
+  botRestored: msg("Conversation restored as current."),
 } as const;
 
 export const runStatusMessages = {

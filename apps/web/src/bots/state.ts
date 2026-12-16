@@ -32,7 +32,6 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
-import { buildThreadRouteParams } from "../threadRoutes";
 
 export const botEnvironment = createBotEnvironmentAtoms(connectionAtomRuntime);
 
@@ -87,42 +86,53 @@ export function useBotConversation(environmentId: EnvironmentId, threadId: Threa
 export function useOpenBotConversation(environmentId: EnvironmentId | null) {
   const navigate = useNavigate();
   const m = useMessages();
-  const open = useAtomCommand(botEnvironment.openConversation);
-  const canOpen = useAtomValue(
-    environmentId ? botEnvironment.openConversation.permissionAtom(environmentId) : noBots,
+  const clearCommand = useAtomCommand(botEnvironment.clearConversation);
+  const canClear = useAtomValue(
+    environmentId ? botEnvironment.clearConversation.permissionAtom(environmentId) : noBots,
   );
-  const reset = useAtomCommand(botEnvironment.resetConversation);
-  const canReset = useAtomValue(
-    environmentId ? botEnvironment.resetConversation.permissionAtom(environmentId) : noBots,
-  );
-  const navigateToConversation = async (environmentId: EnvironmentId, threadId: ThreadId) =>
+  const navigateToWorkbench = async (
+    targetEnvironmentId: EnvironmentId,
+    botId: BotId,
+    threadId?: ThreadId,
+  ) =>
     navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+      to: "/bots/$environmentId/$botId",
+      params: { environmentId: targetEnvironmentId, botId },
+      search: threadId ? { threadId } : {},
     });
+  const clear = async (botId: BotId, expectedThreadId: ThreadId | null, onCleared?: () => void) => {
+    if (!environmentId) return;
+    const result = await clearCommand({
+      environmentId,
+      input: { botId, expectedThreadId },
+    });
+    if (!AsyncResult.isSuccess(result)) {
+      toastManager.add({
+        type: "error",
+        title: m(botsMessages.clearConversationFailed),
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+      });
+      return;
+    }
+    appAtomRegistry.refresh(botEnvironment.listThreads({ environmentId, input: { botId } }));
+    onCleared?.();
+    await navigateToWorkbench(environmentId, botId);
+  };
   return {
-    canReset: canReset === true,
-    reset: async (botId: BotId, expectedThreadId: ThreadId | null, onOpen: () => void) => {
-      if (!environmentId) return;
-      const result = await reset({ environmentId, input: { botId, expectedThreadId } });
-      if (!AsyncResult.isSuccess(result)) {
-        toastManager.add({
-          type: "error",
-          title: m(botsMessages.resetConversationFailed),
-          description: thrownErrorMessage(squashAtomCommandFailure(result), m),
-        });
-        return;
-      }
-      onOpen();
-      await navigateToConversation(environmentId, result.value.threadId);
-    },
-    canOpen: canOpen === true,
+    canClear: canClear === true,
+    clear,
+    canReset: canClear === true,
+    reset: clear,
+    canOpen: environmentId !== null,
     open: async (botId: BotId, onOpen?: () => void) => {
       if (!environmentId) return;
-      const result = await open({ environmentId, input: { botId } });
-      if (!AsyncResult.isSuccess(result)) return;
       onOpen?.();
-      await navigateToConversation(environmentId, result.value.threadId);
+      await navigateToWorkbench(environmentId, botId);
+    },
+    openThread: async (botId: BotId, threadId: ThreadId, onOpen?: () => void) => {
+      if (!environmentId) return;
+      onOpen?.();
+      await navigateToWorkbench(environmentId, botId, threadId);
     },
   };
 }

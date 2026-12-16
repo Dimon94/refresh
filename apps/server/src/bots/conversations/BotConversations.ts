@@ -148,6 +148,51 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  const clearActiveConversation = Effect.fn("BotConversations.clearActiveConversation")(
+    function* (botId: BotId, expectedThreadId?: ThreadId | null) {
+      const bot = yield* readBot(botId);
+      const currentId = bot.conversation_thread_id;
+      if (currentId === null) {
+        return { settledThreadId: null, changed: false };
+      }
+      if (expectedThreadId !== undefined && expectedThreadId !== currentId) {
+        return { settledThreadId: null, changed: false };
+      }
+      const current = yield* threads.getThreadShell(currentId).pipe(Effect.orDie);
+      if (current?.deletedAt === null && current.settledOverride !== "settled") {
+        yield* threads
+          .dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(SecureRandom.uuidV4Unsafe()),
+            threadId: currentId,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new BotConversationResetError({
+                  botId,
+                  message:
+                    userFacingDispatchErrorMessage(cause) ??
+                    "Could not settle the current conversation.",
+                }),
+            ),
+          );
+      }
+      yield* sql`UPDATE bots SET conversation_thread_id = NULL WHERE id = ${botId}`;
+      return {
+        settledThreadId: current?.deletedAt === null ? currentId : null,
+        changed: true,
+      };
+    },
+    (effect) =>
+      sql.withTransaction(effect).pipe(
+        Effect.catchTags({ SqlError: Effect.die }),
+        Effect.tap(({ changed }) => (changed ? PubSub.publish(changes, undefined) : Effect.void)),
+        Effect.map(({ settledThreadId }) => ({ settledThreadId })),
+        Effect.uninterruptible,
+      ),
+  );
+
   const restoreOnUnsettle = Effect.fn("BotConversations.restoreOnUnsettle")(function* (
     command: Extract<OrchestrationV2Command, { type: "thread.unsettle" }>,
   ) {
@@ -216,6 +261,7 @@ export const make = Effect.gen(function* () {
   return {
     open,
     resetConversation,
+    clearActiveConversation,
     restoreOnUnsettle,
     listThreads,
     changes: Stream.fromPubSub(changes),

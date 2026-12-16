@@ -1,13 +1,60 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { isBotConversationThread, WS_METHODS, type Bot, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
+
+export type BotConversationShellSummary = Pick<
+  EnvironmentThreadShell,
+  | "id"
+  | "deletedAt"
+  | "archivedAt"
+  | "settledOverride"
+  | "itemCount"
+  | "visibleItemCount"
+  | "latestUserMessageAt"
+  | "latestRun"
+>;
+
+export function isEmptyBotConversationThread(
+  shell: Pick<
+    BotConversationShellSummary,
+    "id" | "itemCount" | "visibleItemCount" | "latestUserMessageAt" | "latestRun"
+  >,
+): boolean {
+  return (
+    isBotConversationThread(shell.id) &&
+    shell.itemCount === 0 &&
+    shell.visibleItemCount === 0 &&
+    shell.latestUserMessageAt === null &&
+    shell.latestRun === null
+  );
+}
+
+export function resolveBotActiveThreadId(
+  bot: Pick<Bot, "conversationThreadId">,
+  shells: ReadonlyArray<BotConversationShellSummary>,
+): ThreadId | null {
+  const currentId = bot.conversationThreadId;
+  if (currentId === null) return null;
+  const shell = shells.find((candidate) => candidate.id === currentId);
+  if (!shell) return null;
+  if (
+    shell.deletedAt !== null ||
+    shell.archivedAt !== null ||
+    shell.settledOverride === "settled" ||
+    isEmptyBotConversationThread(shell)
+  ) {
+    return null;
+  }
+  return shell.id;
+}
 
 export function createBotEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -51,6 +98,14 @@ export function createBotEnvironmentAtoms<R, E>(
   const resetConversation = createEnvironmentRpcCommand(runtime, {
     label: "bots:reset-conversation",
     tag: WS_METHODS.botsResetConversation,
+  });
+  const clearConversation = createEnvironmentRpcCommand(runtime, {
+    label: "bots:clear-conversation",
+    tag: WS_METHODS.botsClearConversation,
+  });
+  const listThreads = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:threads",
+    tag: WS_METHODS.botsListThreads,
   });
   const importTemplate = createEnvironmentRpcCommand(runtime, {
     label: "bots:import-template",
@@ -108,6 +163,8 @@ export function createBotEnvironmentAtoms<R, E>(
     importTemplate,
     openConversation,
     resetConversation,
+    clearConversation,
+    listThreads,
     runs,
     runningRuns,
     runNow,

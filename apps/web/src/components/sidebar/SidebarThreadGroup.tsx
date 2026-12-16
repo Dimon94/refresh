@@ -396,7 +396,7 @@ export function SidebarThreadGroup(props: {
   );
 }
 
-export function SidebarThreadGroupFrame(props: {
+function SidebarThreadGroupFrame(props: {
   outline: Omit<Outline, "group" | "sharedWakeAt">;
   name: string;
   icon: ReactNode;
