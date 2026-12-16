@@ -8,6 +8,8 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { useAtomCommand } from "../state/use-atom-command";
+import { BotAvatar } from "./BotAvatar";
+import { BotAvatarCustomizer } from "./BotAvatarCustomizer";
 import { BotModelField } from "./BotModelField";
 import { botsMessages } from "./messages";
 import { botEnvironment } from "./state";
@@ -31,6 +33,7 @@ export function BotSettingsForm({
   const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
   const update = useAtomCommand(botEnvironment.update, { reportFailure: false });
   const [name, setName] = useState(bot.name);
+  const [avatar, setAvatar] = useState(bot.avatar);
   const [model, setModel] = useState(bot.modelSelection);
   const [refs, setRefs] = useState(bot.credentialRefs.join(", "));
   const [topics, setTopics] = useState(bot.allowedTopics.join(", "));
@@ -56,6 +59,7 @@ export function BotSettingsForm({
             botId: bot.id,
             patch: {
               name,
+              avatar,
               modelSelection: model,
               credentialRefs,
               allowedTopics: commaList(topics),
@@ -74,6 +78,15 @@ export function BotSettingsForm({
           onChange={(event) => setName(event.target.value)}
           required
         />
+      </div>
+      <div className="grid gap-1.5">
+        <div className="flex items-center justify-between">
+          <Label>{m(botsMessages.avatar)}</Label>
+          <BotAvatar avatar={avatar} />
+        </div>
+        <div className="rounded-lg border border-border bg-muted/20 p-3">
+          <BotAvatarCustomizer value={avatar} onChange={setAvatar} disabled={!canUpdate || busy} />
+        </div>
       </div>
       <BotModelField value={model} onChange={setModel} />
       <div className="grid gap-1.5">

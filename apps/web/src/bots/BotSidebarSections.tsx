@@ -38,6 +38,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "~/lib/utils";
 import { BotAvatar } from "./BotAvatar";
+import type { BotAvatarActivityState } from "./botAvatarEngine";
 import { botsMessages } from "./messages";
 import { openBotDialog, primaryPendingBadgeCountAtom, useOpenBotConversation } from "./state";
 
@@ -80,6 +81,17 @@ function prefersReducedMotion(): boolean {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
+}
+
+function presenceToAvatarState(entry: BotPresenceEntry): BotAvatarActivityState {
+  switch (entry.bucket) {
+    case "running":
+      return entry.activityPhase === "tool" ? "working" : "thinking";
+    case "todo":
+      return entry.todoKind;
+    case "idle":
+      return "idle";
+  }
 }
 
 function renderTodoStatusIcon(kind: BotTodoKind) {
@@ -255,7 +267,11 @@ export function SidebarBotsDock({
                         />
                       }
                     >
-                      <BotAvatar avatar={entry.bot.avatar} small />
+                      <BotAvatar
+                        avatar={entry.bot.avatar}
+                        activityState={presenceToAvatarState(entry)}
+                        small
+                      />
                       <span
                         aria-hidden="true"
                         className={cn(
@@ -317,7 +333,7 @@ export function SidebarBotsDock({
                     />
                   }
                 >
-                  <BotAvatar avatar={entry.bot.avatar} small />
+                  <BotAvatar avatar={entry.bot.avatar} activityState="idle" small />
                 </TooltipTrigger>
                 <TooltipPopup side="bottom">{entry.bot.name}</TooltipPopup>
               </Tooltip>
@@ -428,7 +444,11 @@ export function SidebarBotsDock({
                         selected && "bg-accent font-medium",
                       )}
                     >
-                      <BotAvatar avatar={entry.bot.avatar} small />
+                      <BotAvatar
+                        avatar={entry.bot.avatar}
+                        activityState={presenceToAvatarState(entry)}
+                        small
+                      />
                       <span className="min-w-0 flex-1 truncate">{entry.bot.name}</span>
                       {entry.bucket === "todo" ? (
                         renderTodoStatusIcon(entry.todoKind)
@@ -485,7 +505,11 @@ export function SidebarBotsDock({
                   className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <span className="mt-0.5 shrink-0">
-                    <BotAvatar avatar={entry.bot.avatar} small />
+                    <BotAvatar
+                      avatar={entry.bot.avatar}
+                      activityState={presenceToAvatarState(entry)}
+                      small
+                    />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex min-w-0 items-center gap-1.5">

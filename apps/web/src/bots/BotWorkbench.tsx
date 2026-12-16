@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   isEmptyBotConversationThread,
   resolveBotActiveThreadId,
@@ -17,8 +18,8 @@ import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { ChevronDownIcon, PlusIcon, Settings2Icon } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ChevronDownIcon, PaletteIcon, PlusIcon, Settings2Icon } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
 
 import ChatView from "../components/ChatView";
 import { Button } from "../components/ui/button";
@@ -31,6 +32,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../components/ui/menu";
+import { Popover, PopoverPopup } from "../components/ui/popover";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
@@ -41,6 +43,8 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { BotAvatar } from "./BotAvatar";
+import { LiveBotAvatarCustomizer } from "./BotAvatarCustomizer";
+import type { BotAvatarActivityState } from "./botAvatarEngine";
 import { botsMessages, runStatusMessages } from "./messages";
 import { botEnvironment, openBotDialog } from "./state";
 
@@ -184,6 +188,8 @@ function BotWorkbenchShell({
   isViewedConversation: boolean;
   envShells: ReturnType<typeof useQuietThreadShells>;
 }) {
+  const [avatarPopoverOpen, setAvatarPopoverOpen] = useState(false);
+
   return (
     <SidebarInset
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -196,9 +202,15 @@ function BotWorkbenchShell({
         viewedThreadId={viewedThreadId}
         isViewingHistory={isViewingHistory}
         envShells={envShells}
+        avatarPopoverOpen={avatarPopoverOpen}
+        onAvatarPopoverOpenChange={setAvatarPopoverOpen}
       />
       {viewedThreadId === null ? (
-        <BotDraftStage bot={bot} environmentId={environmentId} />
+        <BotDraftStage
+          bot={bot}
+          environmentId={environmentId}
+          onCustomizeAvatar={() => setAvatarPopoverOpen(true)}
+        />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -231,6 +243,8 @@ function BotWorkbenchHeader({
   viewedThreadId,
   isViewingHistory,
   envShells,
+  avatarPopoverOpen,
+  onAvatarPopoverOpenChange,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
@@ -238,15 +252,26 @@ function BotWorkbenchHeader({
   viewedThreadId: ThreadId | null;
   isViewingHistory: boolean;
   envShells: ReturnType<typeof useQuietThreadShells>;
+  avatarPopoverOpen: boolean;
+  onAvatarPopoverOpenChange: (open: boolean) => void;
 }) {
   const m = useMessages();
   const navigate = useNavigate();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const clearCommand = useAtomCommand(botEnvironment.clearConversation);
   const canClear = useAtomValue(botEnvironment.clearConversation.permissionAtom(environmentId));
+  const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
 
   const shellById = new Map(envShells.map((shell) => [shell.id, shell] as const));
+  const activeShell = activeThreadId ? shellById.get(activeThreadId) : undefined;
+  const headerActivityState: BotAvatarActivityState =
+    activeShell && isThreadWorking(activeShell)
+      ? activeShell.activityPhase === "tool"
+        ? "working"
+        : "thinking"
+      : "idle";
   const viewedShell = viewedThreadId ? shellById.get(viewedThreadId) : undefined;
   const historyTitle = viewedShell?.title ?? viewedThreadId ?? "";
   const canStartNewChat =
@@ -295,6 +320,7 @@ function BotWorkbenchHeader({
         <MenuTrigger
           render={
             <button
+              ref={triggerRef}
               type="button"
               data-bot-header-menu-trigger
               aria-label={m(botsMessages.botActions)}
@@ -302,7 +328,7 @@ function BotWorkbenchHeader({
             />
           }
         >
-          <BotAvatar avatar={bot.avatar} small />
+          <BotAvatar avatar={bot.avatar} activityState={headerActivityState} small />
           <span className="truncate">{bot.name}</span>
           <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100" />
         </MenuTrigger>
@@ -314,6 +340,21 @@ function BotWorkbenchHeader({
             <PlusIcon />
             <span className="flex-1">{m(botsMessages.newChat)}</span>
             <span className="font-mono text-xs text-muted-foreground">/clear</span>
+          </MenuItem>
+          <MenuItem
+            disabled={!canUpdate}
+            onClick={() => {
+              setMenuOpen(false);
+              onAvatarPopoverOpenChange(true);
+            }}
+          >
+            <PaletteIcon />
+            <span className="flex-1">{m(botsMessages.customizeAvatar)}</span>
+            {!canUpdate ? (
+              <span className="text-xs text-muted-foreground">
+                {m(botsMessages.avatarReadOnlyShort)}
+              </span>
+            ) : null}
           </MenuItem>
           <MenuItem onClick={() => openBotDialog("manage", { botId: bot.id, environmentId })}>
             <Settings2Icon />
@@ -331,6 +372,23 @@ function BotWorkbenchHeader({
           ) : null}
         </MenuPopup>
       </Menu>
+
+      <Popover open={avatarPopoverOpen} onOpenChange={onAvatarPopoverOpenChange}>
+        <PopoverPopup anchor={triggerRef} align="start" width="md" padding="compact">
+          <div className="grid gap-3" data-bot-avatar-popover={bot.id}>
+            <div className="flex items-center gap-2.5">
+              <BotAvatar avatar={bot.avatar} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {m(botsMessages.customizeAvatar)}
+                </p>
+                <p className="truncate text-xs text-muted-foreground">{bot.name}</p>
+              </div>
+            </div>
+            <LiveBotAvatarCustomizer bot={bot} environmentId={environmentId} />
+          </div>
+        </PopoverPopup>
+      </Popover>
 
       {isViewingHistory && (
         <>
@@ -439,7 +497,15 @@ function BotWorkbenchMenuHistory({
   );
 }
 
-function BotDraftStage({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+function BotDraftStage({
+  bot,
+  environmentId,
+  onCustomizeAvatar,
+}: {
+  bot: Bot;
+  environmentId: EnvironmentId;
+  onCustomizeAvatar: () => void;
+}) {
   const m = useMessages();
   const gt = useGT();
   const [text, setText] = useState("");
@@ -448,6 +514,7 @@ function BotDraftStage({ bot, environmentId }: { bot: Bot; environmentId: Enviro
   const clearCommand = useAtomCommand(botEnvironment.clearConversation);
   const canOpen = useAtomValue(botEnvironment.openConversation.permissionAtom(environmentId));
   const canClear = useAtomValue(botEnvironment.clearConversation.permissionAtom(environmentId));
+  const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
 
   const starters = [
     m(botsMessages.starterSummarize),
@@ -512,7 +579,16 @@ function BotDraftStage({ bot, environmentId }: { bot: Bot; environmentId: Enviro
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-bot-draft-stage={bot.id}>
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-        <BotAvatar avatar={bot.avatar} />
+        <button
+          type="button"
+          disabled={!canUpdate}
+          aria-label={m(botsMessages.customizeAvatar)}
+          data-bot-draft-avatar-trigger
+          onClick={onCustomizeAvatar}
+          className="cursor-pointer rounded-2xl p-2 transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
+        >
+          <BotAvatar avatar={bot.avatar} size="lg" interactive />
+        </button>
         <div className="space-y-1">
           <h1 className="text-lg font-semibold text-foreground">{bot.name}</h1>
           <p className="max-w-md text-sm text-muted-foreground">{m(botsMessages.draftSubtitle)}</p>

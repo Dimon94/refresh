@@ -76,7 +76,7 @@ export function useRunningPulseCard(environmentId: EnvironmentId): HomePulseCard
                   }}
                   className="flex w-full items-center gap-3 py-2 text-start text-sm enabled:hover:underline"
                 >
-                  {bot && <BotAvatar avatar={bot.avatar} />}
+                  {bot && <BotAvatar avatar={bot.avatar} activityState="working" />}
                   <span className="min-w-0 grow wrap-anywhere">{bot?.name ?? run.botId}</span>
                   <span className="text-muted-foreground">{m(trigger)}</span>
                   <time dateTime={run.startedAt} className="text-end tabular-nums">

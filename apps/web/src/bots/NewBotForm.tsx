@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   isBotCredentialReferenceName,
   type Bot,
+  type BotAvatar as BotAvatarContract,
   type EnvironmentId,
   type ModelSelection,
   type TemplateManifest,
@@ -23,11 +24,18 @@ import {
 } from "../components/ui/select";
 import { Textarea } from "../components/ui/textarea";
 import { useAtomCommand } from "../state/use-atom-command";
+import { BotAvatar } from "./BotAvatar";
+import { BotAvatarCustomizer } from "./BotAvatarCustomizer";
 import { BotModelField, defaultBotModel } from "./BotModelField";
 import { botsMessages } from "./messages";
 import { botEnvironment } from "./state";
 
 const emptyTemplates: readonly TemplateManifest[] = [];
+const defaultNewBotAvatar: BotAvatarContract = {
+  shape: "blob",
+  color: "orange",
+  eyes: "oval",
+};
 
 export function NewBotForm({
   environmentId,
@@ -48,6 +56,7 @@ export function NewBotForm({
   const [blank, setBlank] = useState(false);
   const [templateId, setTemplateId] = useState(initialTemplateId ?? "");
   const [name, setName] = useState<string>();
+  const [customAvatar, setCustomAvatar] = useState<BotAvatarContract | undefined>(undefined);
   const [model, setModel] = useState<ModelSelection>(defaultBotModel);
   const [soul, setSoul] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -57,6 +66,9 @@ export function NewBotForm({
   const template = templates.find((item) => item.id === templateId);
   const displayRefs = refs ?? (blank ? "" : (template?.credentialRefs.join(", ") ?? ""));
   const displayName = name ?? (blank ? "" : (template?.displayName ?? ""));
+  const displayAvatar =
+    customAvatar ??
+    (blank ? defaultNewBotAvatar : (template?.defaultAvatar ?? defaultNewBotAvatar));
   const ready =
     displayName.trim() !== "" && (blank ? soul.trim() !== "" && prompt.trim() !== "" : !!template);
   const choices = templates.map((item) => ({ value: item.id, label: item.displayName }));
@@ -81,6 +93,7 @@ export function NewBotForm({
           environmentId,
           input: {
             name: displayName,
+            ...(customAvatar ? { avatar: customAvatar } : {}),
             modelSelection: model,
             credentialRefs,
             from: blank
@@ -166,6 +179,22 @@ export function NewBotForm({
             onChange={(event) => setName(event.target.value)}
             required
           />
+        </div>
+        <div className="grid gap-1.5">
+          <div className="flex items-center justify-between">
+            <Label>{m(botsMessages.avatar)}</Label>
+            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+              <span>{m(botsMessages.avatarPreview)}</span>
+              <BotAvatar avatar={displayAvatar} />
+            </span>
+          </div>
+          <div className="rounded-lg border border-border bg-muted/20 p-3">
+            <BotAvatarCustomizer
+              value={displayAvatar}
+              onChange={setCustomAvatar}
+              disabled={!canCreate || busy}
+            />
+          </div>
         </div>
         {blank && (
           <>

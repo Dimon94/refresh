@@ -204,6 +204,28 @@ export const botsMessages = {
   triageErrorLabel: msg("Run failed"),
   triageUnseenLabel: msg("New output ready"),
   triageShowFewer: msg("Show fewer"),
+  // DD-902
+  customizeAvatar: msg("Customize avatar"),
+  avatar: msg("Avatar"),
+  avatarColor: msg("Color"),
+  avatarCustomColor: msg("Custom color"),
+  avatarShape: msg("Shape"),
+  avatarEyes: msg("Eyes"),
+  avatarAccessory: msg("Accessory"),
+  avatarAutoSaveHint: msg("Changes save automatically"),
+  avatarSaving: msg("Saving…"),
+  avatarSaveFailed: msg("Could not save avatar."),
+  avatarReadOnly: msg("You don't have permission to edit this Bot."),
+  avatarReadOnlyShort: msg("Read-only"),
+  avatarRetry: msg("Retry"),
+  avatarHide: msg("Hide appearance"),
+  avatarCustomize: msg("Customize"),
+  avatarPreview: msg("Live preview"),
+  accessoryLoupe: msg("Loupe"),
+  accessoryBolt: msg("Bolt"),
+  accessoryVisor: msg("Visor"),
+  accessoryQuill: msg("Quill"),
+  accessoryCode: msg("Code"),
 } as const;
 
 export const runStatusMessages = {
