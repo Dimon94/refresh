@@ -1,4 +1,5 @@
 import {
+  BotGroupId,
   BotNotImplementedError,
   OrchestratorMcpFailure,
   REFRESH_BOTS_MCP_TOOL,
@@ -141,6 +142,7 @@ export const layer = McpToolAccess.toLayer(
   Effect.gen(function* () {
     const services = yield* Effect.context<
       | BotServices.BotRegistry
+      | BotServices.BotGroups
       | BotServices.BotRunService
       | BotServices.TopicBus
       | BotDatabase
@@ -170,13 +172,22 @@ export const layer = McpToolAccess.toLayer(
             Effect.flatMap(result),
             Effect.provide(services),
           );
+        case "listGroups":
+          return Effect.flatMap(BotServices.BotGroups, (groups) => groups.list()).pipe(
+            Effect.flatMap(result),
+            Effect.provide(services),
+          );
         default:
           return unavailable(request);
       }
     };
     return {
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
-        ({ action }) => action === "list" || action === "listActivity" || action === "listInbox",
+        ({ action }) =>
+          action === "list" ||
+          action === "listActivity" ||
+          action === "listInbox" ||
+          action === "listGroups",
         McpToolAccess.reads(list),
         McpToolAccess.either(
           ({ action }) => action === "emit" || action === "runStart" || action === "runFinish",
@@ -194,6 +205,43 @@ export const layer = McpToolAccess.toLayer(
                 );
               case "setScheduleEnabled":
                 return setScheduleEnabled(request).pipe(Effect.provide(services));
+              case "createGroup":
+                return Effect.flatMap(BotServices.BotGroups, (groups) =>
+                  groups.create({
+                    name: request.name,
+                    memberBotIds: request.memberBotIds,
+                  }),
+                ).pipe(
+                  Effect.flatMap(result),
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: String(cause),
+                      }),
+                  ),
+                  Effect.provide(services),
+                );
+              case "sendGroupMessage":
+                return Effect.flatMap(BotServices.BotGroups, (groups) =>
+                  groups.sendMessage({
+                    groupId: BotGroupId.make(request.groupId),
+                    text: request.text,
+                    ...(request.mentionBotIds !== undefined
+                      ? { mentionBotIds: request.mentionBotIds }
+                      : {}),
+                  }),
+                ).pipe(
+                  Effect.flatMap(result),
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: String(cause),
+                      }),
+                  ),
+                  Effect.provide(services),
+                );
               default:
                 return trigger(request).pipe(Effect.provide(services));
             }

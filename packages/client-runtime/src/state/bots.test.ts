@@ -1,6 +1,8 @@
 import {
+  BotGroupId,
   BotId,
   botConversationThreadId,
+  botGroupThreadId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -248,5 +250,41 @@ describe("projectBotPresence", () => {
     expect(projection.todos.visible.map((entry) => entry.bot.id)).toEqual([enabled.id]);
     expect(projection.todos.overflowCount).toBe(0);
     expect(projection.idle.total).toBe(0);
+  });
+
+  it("projects materialized group threads into running/waiting presence and ignores empty group threads", () => {
+    const groupId = BotGroupId.make("war-room");
+    const runningBot = { ...makeBot("arch"), conversationThreadId: null };
+    const waitingBot = { ...makeBot("rev"), conversationThreadId: null };
+    const emptyBot = { ...makeBot("qa"), conversationThreadId: null };
+    const projection = projectBotPresence({
+      bots: [runningBot, waitingBot, emptyBot],
+      shells: [
+        makePresenceShell(runningBot, {
+          id: botGroupThreadId(groupId, runningBot.id, 1),
+          runtime: makeRuntime("running", "r-arch"),
+          activityPhase: "tool",
+          activityLabel: "rg contracts",
+        }),
+        makePresenceShell(waitingBot, {
+          id: botGroupThreadId(groupId, waitingBot.id, 1),
+          hasPendingApprovals: true,
+        }),
+        makePresenceShell(emptyBot, {
+          id: botGroupThreadId(groupId, emptyBot.id, 1),
+          itemCount: 0,
+          visibleItemCount: 0,
+          latestUserMessageAt: null,
+          latestRun: null,
+          hasPendingApprovals: true,
+        }),
+      ],
+    });
+    expect(projection.running.visible.map((entry) => entry.bot.id)).toEqual([runningBot.id]);
+    expect(projection.running.visible[0]?.activityPhase).toBe("tool");
+    expect(projection.running.visible[0]?.activityLabel).toBe("rg contracts");
+    expect(projection.todos.visible.map((entry) => entry.bot.id)).toEqual([waitingBot.id]);
+    expect(projection.todos.visible[0]?.todoKind).toBe("waiting");
+    expect(projection.idle.visible.map((entry) => entry.bot.id)).toEqual([emptyBot.id]);
   });
 });

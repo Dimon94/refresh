@@ -1,4 +1,9 @@
-import { botManagementLayer, botRunLayer, topicBusLayer } from "../bots/contract/services.ts";
+import {
+  botGroupsLayer,
+  botManagementLayer,
+  botRunLayer,
+  topicBusLayer,
+} from "../bots/contract/services.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -304,7 +309,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provide(Layer.mergeAll(botManagementLayer, botRunLayer, topicBusLayer)),
+  Layer.provide(Layer.mergeAll(botManagementLayer, botGroupsLayer, botRunLayer, topicBusLayer)),
   Layer.provide(layerPeersAndHandoff),
 );
 

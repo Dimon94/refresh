@@ -1,0 +1,942 @@
+import {
+  Bot,
+  BotDeletedError,
+  BotGroup,
+  BotGroupArchivedError,
+  BotGroupId,
+  BotGroupMessage,
+  BotGroupMessageId,
+  BotGroupNotFoundError,
+  BotGroupSnapshot,
+  BotGroupTurn,
+  BotGroupTurnId,
+  BotId,
+  BotNotFoundError,
+  BotValidationError,
+  CommandId,
+  IsoDateTime,
+  MessageId,
+  ThreadId,
+  botGroupThreadId,
+  type BotGroupMember,
+  type BotGroupSender,
+  type CreateBotGroupInput,
+  type ModelSelection,
+  type RunId,
+  type SendBotGroupMessageInput,
+  type SendBotGroupMessageResult,
+  type UpdateBotGroupInput,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { BotDatabase } from "../BotDatabase.ts";
+
+const TURN_TIMEOUT_MS = 30 * 60_000;
+
+interface GroupRow {
+  readonly id: string;
+  readonly name: string;
+  readonly epoch: number;
+  readonly status: "active" | "archived";
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+interface MemberRow {
+  readonly group_id: string;
+  readonly bot_id: string;
+  readonly thread_id: string | null;
+  readonly last_seen_seq: number;
+  readonly joined_at: string;
+}
+
+interface MessageRow {
+  readonly seq: number;
+  readonly id: string;
+  readonly group_id: string;
+  readonly sender_kind: "user" | "bot";
+  readonly sender_bot_id: string | null;
+  readonly sender_thread_id: string | null;
+  readonly text: string;
+  readonly mentions_json: string;
+  readonly turn_id: string | null;
+  readonly created_at: string;
+}
+
+interface TurnRow {
+  readonly id: string;
+  readonly group_id: string;
+  readonly bot_id: string;
+  readonly source_message_id: string;
+  readonly thread_id: string | null;
+  readonly status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  readonly position: number;
+  readonly error_reason: string | null;
+  readonly created_at: string;
+  readonly started_at: string | null;
+  readonly ended_at: string | null;
+}
+
+interface BotInfoRow {
+  readonly id: string;
+  readonly name: string;
+  readonly status: "disabled" | "enabled" | "deleted";
+  readonly model_selection_json: string;
+}
+
+const decodeMentions = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(BotId)));
+const encodeMentions = Schema.encodeSync(Schema.fromJsonString(Schema.Array(BotId)));
+const decodeModelSelection = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Bot.fields.modelSelection),
+);
+
+export interface GroupMentionCandidate {
+  readonly botId: BotId;
+  readonly name: string;
+  readonly enabled: boolean;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Parses `@mention` targets in left-to-right appearance order, deduplicating repeats
+ * and filtering strictly to enabled group members. `@all` expands to all enabled
+ * members in roster order; plain messages without mentions return `[]`.
+ */
+export function parseGroupMentions(input: {
+  readonly text: string;
+  readonly explicitMentionBotIds?: ReadonlyArray<BotId> | undefined;
+  readonly members: ReadonlyArray<GroupMentionCandidate>;
+}): ReadonlyArray<BotId> {
+  const enabledMembers = input.members.filter((member) => member.enabled);
+  if (enabledMembers.length === 0) return [];
+  const enabledSet = new Set(enabledMembers.map((member) => member.botId));
+
+  const matches: Array<{ readonly index: number; readonly botIds: ReadonlyArray<BotId> }> = [];
+
+  const allMatch = /(?:^|[\s([{"'`])@all(?=$|[\s.,!?;:)\]}"'`])/i.exec(input.text);
+  if (allMatch !== null) {
+    matches.push({
+      index: allMatch.index,
+      botIds: enabledMembers.map((member) => member.botId),
+    });
+  }
+
+  for (const member of enabledMembers) {
+    const patterns = [member.name.trim(), member.botId].filter((token) => token.length > 0);
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const token of patterns) {
+      const regex = new RegExp(
+        `(?:^|[\\s([{"'\`])@${escapeRegExp(token)}(?=$|[\\s.,!?;:)\\]}"'\`])`,
+        "i",
+      );
+      const found = regex.exec(input.text);
+      if (found !== null && found.index < earliest) {
+        earliest = found.index;
+      }
+    }
+    if (Number.isFinite(earliest)) {
+      matches.push({ index: earliest, botIds: [member.botId] });
+    }
+  }
+
+  matches.sort((left, right) => left.index - right.index);
+
+  const ordered: Array<BotId> = [];
+  const seen = new Set<BotId>();
+  for (const match of matches) {
+    for (const botId of match.botIds) {
+      if (!seen.has(botId) && enabledSet.has(botId)) {
+        seen.add(botId);
+        ordered.push(botId);
+      }
+    }
+  }
+
+  for (const botId of input.explicitMentionBotIds ?? []) {
+    if (!seen.has(botId) && enabledSet.has(botId)) {
+      seen.add(botId);
+      ordered.push(botId);
+    }
+  }
+
+  return ordered;
+}
+
+export function formatGroupTurnInput(input: {
+  readonly groupName: string;
+  readonly messages: ReadonlyArray<{
+    readonly senderLabel: string;
+    readonly text: string;
+  }>;
+}): string {
+  const lines = input.messages.map((message) => `[${message.senderLabel}]: ${message.text}`);
+  return [`[Group Room: ${input.groupName}]`, ...lines].join("\n\n");
+}
+
+function toTurn(row: TurnRow): BotGroupTurn {
+  return {
+    id: BotGroupTurnId.make(row.id),
+    groupId: BotGroupId.make(row.group_id),
+    botId: BotId.make(row.bot_id),
+    sourceMessageId: BotGroupMessageId.make(row.source_message_id),
+    threadId: row.thread_id === null ? null : ThreadId.make(row.thread_id),
+    status: row.status,
+    position: row.position,
+    errorReason: row.error_reason,
+    createdAt: IsoDateTime.make(row.created_at),
+    startedAt: row.started_at === null ? null : IsoDateTime.make(row.started_at),
+    endedAt: row.ended_at === null ? null : IsoDateTime.make(row.ended_at),
+  };
+}
+
+function toMessage(row: MessageRow): BotGroupMessage {
+  const sender: BotGroupSender =
+    row.sender_kind === "bot" && row.sender_bot_id !== null
+      ? {
+          kind: "bot",
+          botId: BotId.make(row.sender_bot_id),
+          threadId: row.sender_thread_id === null ? null : ThreadId.make(row.sender_thread_id),
+        }
+      : { kind: "user" };
+  return {
+    id: BotGroupMessageId.make(row.id),
+    groupId: BotGroupId.make(row.group_id),
+    seq: row.seq,
+    sender,
+    text: row.text,
+    mentions: decodeMentions(row.mentions_json),
+    turnId: row.turn_id === null ? null : BotGroupTurnId.make(row.turn_id),
+    createdAt: IsoDateTime.make(row.created_at),
+  };
+}
+
+function toMember(row: MemberRow): BotGroupMember {
+  return {
+    botId: BotId.make(row.bot_id),
+    threadId: row.thread_id === null ? null : ThreadId.make(row.thread_id),
+    joinedAt: IsoDateTime.make(row.joined_at),
+  };
+}
+
+export const make = Effect.gen(function* () {
+  const sql = yield* BotDatabase;
+  const folders = yield* ManagedProjectFolders;
+  const launch = yield* ThreadLaunchService;
+  const threads = yield* ThreadManagementService;
+  const scope = yield* Scope.Scope;
+  const changes = yield* PubSub.sliding<BotGroupId | null>(16);
+
+  // One serial runner fiber per groupId prevents concurrent bot replies in the same room.
+  const activeRunners = new Map<BotGroupId, Fiber.Fiber<void, never>>();
+
+  // Reconcile any orphaned turns left from a prior process crash so rooms never wedge.
+  const startupNow = DateTime.formatIso(yield* DateTime.now);
+  yield* sql`
+    UPDATE bot_group_turns
+    SET status = 'cancelled',
+        error_reason = COALESCE(error_reason, 'Server restarted before turn completed'),
+        ended_at = COALESCE(ended_at, ${startupNow})
+    WHERE status IN ('running', 'queued')
+  `.pipe(Effect.orDie);
+
+  const notify = (groupId: BotGroupId | null) =>
+    PubSub.publish(changes, groupId).pipe(Effect.asVoid);
+
+  const readGroupById = Effect.fnUntraced(function* (groupId: BotGroupId) {
+    const [row] = yield* sql<GroupRow>`
+        SELECT id, name, epoch, status, created_at, updated_at
+        FROM bot_groups
+        WHERE id = ${groupId}
+      `;
+    if (row === undefined) return null;
+
+    const memberRows = yield* sql<MemberRow>`
+        SELECT group_id, bot_id, thread_id, last_seen_seq, joined_at
+        FROM bot_group_members
+        WHERE group_id = ${groupId}
+        ORDER BY joined_at ASC, bot_id ASC
+      `;
+
+    const turnRows = yield* sql<TurnRow>`
+        SELECT id, group_id, bot_id, source_message_id, thread_id, status, position, error_reason, created_at, started_at, ended_at
+        FROM bot_group_turns
+        WHERE group_id = ${groupId} AND status IN ('running', 'queued')
+        ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, position ASC, created_at ASC, id ASC
+      `;
+
+    const turns = turnRows.map(toTurn);
+    const activeTurn = turns.find((turn) => turn.status === "running") ?? null;
+    const pendingQueue = turns.filter((turn) => turn.status === "queued");
+    const members = memberRows.map(toMember);
+
+    const group: BotGroup = {
+      id: BotGroupId.make(row.id),
+      name: row.name,
+      epoch: row.epoch,
+      status: row.status,
+      memberBotIds: members.map((member) => member.botId),
+      members,
+      activeTurn,
+      pendingQueue,
+      createdAt: IsoDateTime.make(row.created_at),
+      updatedAt: IsoDateTime.make(row.updated_at),
+    };
+    return group;
+  }, Effect.orDie);
+
+  const list = Effect.fn("BotGroups.list")(function* () {
+    const rows = yield* sql<{ id: string }>`
+      SELECT id FROM bot_groups
+      ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, updated_at DESC, id ASC
+    `.pipe(Effect.orDie);
+    const groups: Array<BotGroup> = [];
+    for (const row of rows) {
+      const group = yield* readGroupById(BotGroupId.make(row.id));
+      if (group !== null) groups.push(group);
+    }
+    return groups as ReadonlyArray<BotGroup>;
+  });
+
+  const getRoom = Effect.fn("BotGroups.getRoom")(function* (groupId: BotGroupId) {
+    const group = yield* readGroupById(groupId);
+    if (group === null) return null;
+    const messageRows = yield* sql<MessageRow>`
+      SELECT seq, id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
+      FROM bot_group_messages
+      WHERE group_id = ${groupId}
+      ORDER BY seq ASC
+    `.pipe(Effect.orDie);
+    const snapshot: BotGroupSnapshot = {
+      group,
+      messages: messageRows.map(toMessage),
+    };
+    return snapshot;
+  });
+
+  const validateMemberBots = Effect.fnUntraced(function* (memberBotIds: ReadonlyArray<BotId>) {
+    const deduped: Array<BotId> = [];
+    const seen = new Set<BotId>();
+    for (const botId of memberBotIds) {
+      if (!seen.has(botId)) {
+        seen.add(botId);
+        deduped.push(botId);
+      }
+    }
+    if (deduped.length === 0) {
+      return yield* new BotValidationError({ message: "Select at least one Bot for the group." });
+    }
+    for (const botId of deduped) {
+      const [bot] = yield* sql<{ id: string; status: "disabled" | "enabled" | "deleted" }>`
+        SELECT id, status FROM bots WHERE id = ${botId}
+      `.pipe(Effect.orDie);
+      if (bot === undefined) return yield* new BotNotFoundError({ botId });
+      if (bot.status === "deleted") return yield* new BotDeletedError({ botId });
+    }
+    return deduped;
+  });
+
+  const ensureMemberGroupThread = Effect.fn("BotGroups.ensureMemberGroupThread")(function* (input: {
+    readonly groupId: BotGroupId;
+    readonly groupName: string;
+    readonly epoch: number;
+    readonly botId: BotId;
+    readonly botName: string;
+    readonly modelSelection: ModelSelection;
+    readonly existingThreadId: ThreadId | null;
+    readonly promptText: string;
+    readonly turnId: BotGroupTurnId;
+  }) {
+    const { projectId } = yield* folders.ensureBotHomeProject(input.botId, input.botName);
+
+    const targetThreadId =
+      input.existingThreadId ?? botGroupThreadId(input.groupId, input.botId, input.epoch);
+    const messageId = MessageId.make(`bot-group-turn:${input.turnId}`);
+    const existing = yield* threads.getThreadShell(targetThreadId);
+    const reusable =
+      existing !== null &&
+      existing.deletedAt === null &&
+      existing.archivedAt === null &&
+      existing.settledOverride !== "settled";
+
+    let runId: RunId | null = null;
+    if (!reusable) {
+      const launched = yield* launch.launch({
+        commandId: CommandId.make(`bot-group-launch:${input.turnId}`),
+        threadId: targetThreadId,
+        projectId,
+        title: `${input.groupName} · ${input.botName}`,
+        titleRenamed: true,
+        modelSelection: input.modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+        initialMessage: {
+          messageId,
+          text: input.promptText,
+          attachments: [],
+        },
+        createdBy: "user",
+        creationSource: "server",
+      });
+      const latestRun = launched.projection.runs[launched.projection.runs.length - 1];
+      runId = latestRun?.id ?? null;
+    } else {
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`bot-group-send:${input.turnId}`),
+        threadId: targetThreadId,
+        messageId,
+        text: input.promptText,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "server",
+      });
+      const shell = yield* threads.getThreadShell(targetThreadId);
+      runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
+    }
+
+    yield* sql`
+        UPDATE bot_group_members
+        SET thread_id = ${targetThreadId}
+        WHERE group_id = ${input.groupId} AND bot_id = ${input.botId}
+      `;
+
+    return { projectId, threadId: targetThreadId, runId };
+  }, Effect.orDie);
+
+  const executeTurn = Effect.fn("BotGroups.executeTurn")(function* (turn: TurnRow) {
+    const groupId = BotGroupId.make(turn.group_id);
+    const botId = BotId.make(turn.bot_id);
+    const turnId = BotGroupTurnId.make(turn.id);
+    const startedAt = DateTime.formatIso(yield* DateTime.now);
+
+    const [claimed] = yield* sql<TurnRow>`
+      UPDATE bot_group_turns
+      SET status = 'running', started_at = ${startedAt}
+      WHERE id = ${turn.id} AND status = 'queued'
+      RETURNING *
+    `.pipe(Effect.orDie);
+    if (claimed === undefined) return;
+    yield* notify(groupId);
+
+    const finishFailed = Effect.fn("BotGroups.finishFailed")(function* (reason: string) {
+      const endedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+          UPDATE bot_group_turns
+          SET status = 'failed', error_reason = ${reason}, ended_at = ${endedAt}
+          WHERE id = ${turn.id} AND status = 'running'
+        `.pipe(Effect.orDie);
+      yield* sql`UPDATE bot_groups SET updated_at = ${endedAt} WHERE id = ${groupId}`.pipe(
+        Effect.orDie,
+      );
+      yield* notify(groupId);
+    });
+
+    const [groupRow] = yield* sql<GroupRow>`
+      SELECT id, name, epoch, status, created_at, updated_at
+      FROM bot_groups WHERE id = ${groupId}
+    `.pipe(Effect.orDie);
+    if (groupRow === undefined || groupRow.status !== "active") {
+      yield* finishFailed("Group is no longer active");
+      return;
+    }
+
+    const [memberRow] = yield* sql<MemberRow>`
+      SELECT group_id, bot_id, thread_id, last_seen_seq, joined_at
+      FROM bot_group_members
+      WHERE group_id = ${groupId} AND bot_id = ${botId}
+    `.pipe(Effect.orDie);
+    if (memberRow === undefined) {
+      yield* finishFailed("Bot is no longer a member of this group");
+      return;
+    }
+
+    const [botRow] = yield* sql<BotInfoRow>`
+      SELECT id, name, status, model_selection_json
+      FROM bots WHERE id = ${botId}
+    `.pipe(Effect.orDie);
+    if (botRow === undefined || botRow.status !== "enabled") {
+      yield* finishFailed("Bot is disabled or deleted");
+      return;
+    }
+
+    const deltaMessages = yield* sql<MessageRow>`
+      SELECT seq, id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
+      FROM bot_group_messages
+      WHERE group_id = ${groupId} AND seq > ${memberRow.last_seen_seq}
+      ORDER BY seq ASC
+    `.pipe(Effect.orDie);
+
+    const botNameRows = yield* sql<{ id: string; name: string }>`
+      SELECT id, name FROM bots
+    `.pipe(Effect.orDie);
+    const botNameById = new Map(botNameRows.map((entry) => [entry.id, entry.name]));
+
+    const promptText = formatGroupTurnInput({
+      groupName: groupRow.name,
+      messages: deltaMessages.map((msg) => ({
+        senderLabel:
+          msg.sender_kind === "bot" && msg.sender_bot_id !== null
+            ? (botNameById.get(msg.sender_bot_id) ?? msg.sender_bot_id)
+            : "User",
+        text: msg.text,
+      })),
+    });
+
+    const { projectId, threadId, runId } = yield* ensureMemberGroupThread({
+      groupId,
+      groupName: groupRow.name,
+      epoch: groupRow.epoch,
+      botId,
+      botName: botRow.name,
+      modelSelection: decodeModelSelection(botRow.model_selection_json),
+      existingThreadId: memberRow.thread_id === null ? null : ThreadId.make(memberRow.thread_id),
+      promptText,
+      turnId,
+    });
+
+    yield* sql`
+      UPDATE bot_group_turns
+      SET thread_id = ${threadId}
+      WHERE id = ${turn.id}
+    `.pipe(Effect.orDie);
+    yield* notify(groupId);
+
+    const waited = yield* threads
+      .waitForThread({
+        projectId,
+        threadId,
+        ...(runId !== null ? { runId } : {}),
+        timeoutMs: TURN_TIMEOUT_MS,
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.succeed({
+            run: null,
+            timedOut: false,
+            errorMessage: error instanceof Error ? error.message : String(error),
+          }),
+        ),
+      );
+
+    // Check if the turn was cancelled while waiting.
+    const [latestTurn] = yield* sql<{ status: TurnRow["status"] }>`
+      SELECT status FROM bot_group_turns WHERE id = ${turn.id}
+    `.pipe(Effect.orDie);
+    if (latestTurn?.status !== "running") return;
+
+    if ("errorMessage" in waited) {
+      yield* finishFailed(waited.errorMessage);
+      return;
+    }
+    if (waited.timedOut) {
+      yield* finishFailed("Turn timed out");
+      return;
+    }
+    if (waited.run?.status !== "completed") {
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orDie);
+      yield* finishFailed(
+        shell?.lastError ?? `Turn ended with status ${waited.run?.status ?? "unknown"}`,
+      );
+      return;
+    }
+
+    const projection = yield* threads.getThreadProjection(threadId).pipe(Effect.orDie);
+    const assistantMessages = projection.messages.filter((msg) => msg.role === "assistant");
+    const matchingRunMessage =
+      runId !== null
+        ? [...assistantMessages].reverse().find((msg) => msg.runId === runId)
+        : undefined;
+    const latestAssistant = matchingRunMessage ?? assistantMessages[assistantMessages.length - 1];
+    const replyText = latestAssistant?.text?.trim() || "(no text reply)";
+
+    const endedAt = DateTime.formatIso(yield* DateTime.now);
+    const replyMessageId = BotGroupMessageId.make(`bgm-${SecureRandom.uuidV4Unsafe()}`);
+
+    // Persist Bot reply into shared context without re-parsing for @mention auto-dispatch (maxBotAutoHops = 0).
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [inserted] = yield* sql<{ seq: number }>`
+            INSERT INTO bot_group_messages (
+              id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
+            )
+            VALUES (
+              ${replyMessageId}, ${groupId}, 'bot', ${botId}, ${threadId}, ${replyText}, '[]', ${turnId}, ${endedAt}
+            )
+            RETURNING seq
+          `;
+          yield* sql`
+            UPDATE bot_group_members
+            SET last_seen_seq = ${inserted?.seq ?? memberRow.last_seen_seq}
+            WHERE group_id = ${groupId} AND bot_id = ${botId}
+          `;
+          yield* sql`
+            UPDATE bot_group_turns
+            SET status = 'completed', ended_at = ${endedAt}
+            WHERE id = ${turn.id} AND status = 'running'
+          `;
+          yield* sql`
+            UPDATE bot_groups SET updated_at = ${endedAt} WHERE id = ${groupId}
+          `;
+        }),
+      )
+      .pipe(Effect.orDie);
+
+    yield* notify(groupId);
+  });
+
+  // Fork drain safely inside the service Scope so fibers terminate cleanly with the server.
+  const ensureDrainRunning = Effect.fn("BotGroups.ensureDrainRunning")(function* (
+    groupId: BotGroupId,
+  ) {
+    if (activeRunners.has(groupId)) return;
+    const drainEffect = Effect.gen(function* () {
+      while (true) {
+        const [nextTurn] = yield* sql<TurnRow>`
+            SELECT id, group_id, bot_id, source_message_id, thread_id, status, position, error_reason, created_at, started_at, ended_at
+            FROM bot_group_turns
+            WHERE group_id = ${groupId} AND status = 'queued'
+            ORDER BY position ASC, created_at ASC, id ASC
+            LIMIT 1
+          `.pipe(Effect.orDie);
+        if (nextTurn === undefined) break;
+        yield* executeTurn(nextTurn);
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          activeRunners.delete(groupId);
+        }),
+      ),
+    );
+    const fiber = yield* Effect.forkIn(drainEffect, scope);
+    activeRunners.set(groupId, fiber);
+  });
+
+  const create = Effect.fn("BotGroups.create")(function* (input: CreateBotGroupInput) {
+    const memberBotIds = yield* validateMemberBots(input.memberBotIds);
+    const id = BotGroupId.make(`group-${SecureRandom.uuidV4Unsafe()}`);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            INSERT INTO bot_groups (id, name, epoch, status, created_at, updated_at)
+            VALUES (${id}, ${input.name}, 1, 'active', ${now}, ${now})
+          `;
+          for (const botId of memberBotIds) {
+            yield* sql`
+              INSERT INTO bot_group_members (group_id, bot_id, thread_id, last_seen_seq, joined_at)
+              VALUES (${id}, ${botId}, NULL, 0, ${now})
+            `;
+          }
+        }),
+      )
+      .pipe(Effect.orDie);
+    yield* notify(id);
+    return (yield* readGroupById(id))!;
+  });
+
+  const update = Effect.fn("BotGroups.update")(function* (input: UpdateBotGroupInput) {
+    const existing = yield* readGroupById(input.groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId: input.groupId });
+
+    const nextMemberIds =
+      input.memberBotIds !== undefined ? yield* validateMemberBots(input.memberBotIds) : undefined;
+    const now = DateTime.formatIso(yield* DateTime.now);
+
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (input.name !== undefined) {
+            yield* sql`
+              UPDATE bot_groups SET name = ${input.name}, updated_at = ${now}
+              WHERE id = ${input.groupId}
+            `;
+          } else {
+            yield* sql`
+              UPDATE bot_groups SET updated_at = ${now}
+              WHERE id = ${input.groupId}
+            `;
+          }
+
+          if (nextMemberIds !== undefined) {
+            const nextSet = new Set(nextMemberIds);
+            const currentSet = new Set(existing.memberBotIds);
+            for (const botId of existing.memberBotIds) {
+              if (!nextSet.has(botId)) {
+                yield* sql`
+                  DELETE FROM bot_group_members
+                  WHERE group_id = ${input.groupId} AND bot_id = ${botId}
+                `;
+                yield* sql`
+                  UPDATE bot_group_turns
+                  SET status = 'cancelled', error_reason = 'Bot removed from group', ended_at = ${now}
+                  WHERE group_id = ${input.groupId} AND bot_id = ${botId} AND status = 'queued'
+                `;
+              }
+            }
+            for (const botId of nextMemberIds) {
+              if (!currentSet.has(botId)) {
+                yield* sql`
+                  INSERT INTO bot_group_members (group_id, bot_id, thread_id, last_seen_seq, joined_at)
+                  VALUES (${input.groupId}, ${botId}, NULL, 0, ${now})
+                `;
+              }
+            }
+          }
+        }),
+      )
+      .pipe(Effect.orDie);
+
+    yield* notify(input.groupId);
+    return (yield* readGroupById(input.groupId))!;
+  });
+
+  const cancelQueue = Effect.fn("BotGroups.cancelQueue")(function* (groupId: BotGroupId) {
+    const existing = yield* readGroupById(groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
+
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const runningTurns = yield* sql<TurnRow>`
+      SELECT id, group_id, bot_id, source_message_id, thread_id, status, position, error_reason, created_at, started_at, ended_at
+      FROM bot_group_turns
+      WHERE group_id = ${groupId} AND status = 'running'
+    `.pipe(Effect.orDie);
+
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            UPDATE bot_group_turns
+            SET status = 'cancelled', error_reason = 'Cancelled by user', ended_at = ${now}
+            WHERE group_id = ${groupId} AND status IN ('queued', 'running')
+          `;
+          yield* sql`UPDATE bot_groups SET updated_at = ${now} WHERE id = ${groupId}`;
+        }),
+      )
+      .pipe(Effect.orDie);
+
+    for (const running of runningTurns) {
+      if (running.thread_id !== null) {
+        const threadId = ThreadId.make(running.thread_id);
+        const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orDie);
+        if (shell !== null) {
+          yield* threads
+            .interruptThread({
+              projectId: shell.projectId,
+              threadId,
+              commandId: CommandId.make(`bot-group-cancel:${running.id}`),
+              reason: "Group chat turn queue cancelled by user.",
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+    }
+
+    yield* notify(groupId);
+    return (yield* readGroupById(groupId))!;
+  });
+
+  const archive = Effect.fn("BotGroups.archive")(function* (groupId: BotGroupId) {
+    const existing = yield* readGroupById(groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
+    yield* cancelQueue(groupId);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
+      UPDATE bot_groups SET status = 'archived', updated_at = ${now} WHERE id = ${groupId}
+    `.pipe(Effect.orDie);
+    yield* notify(groupId);
+    return (yield* readGroupById(groupId))!;
+  });
+
+  const unarchive = Effect.fn("BotGroups.unarchive")(function* (groupId: BotGroupId) {
+    const existing = yield* readGroupById(groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
+      UPDATE bot_groups SET status = 'active', updated_at = ${now} WHERE id = ${groupId}
+    `.pipe(Effect.orDie);
+    yield* notify(groupId);
+    return (yield* readGroupById(groupId))!;
+  });
+
+  const clearContext = Effect.fn("BotGroups.clearContext")(function* (groupId: BotGroupId) {
+    const existing = yield* readGroupById(groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
+    yield* cancelQueue(groupId);
+
+    for (const member of existing.members) {
+      if (member.threadId !== null) {
+        const shell = yield* threads.getThreadShell(member.threadId).pipe(Effect.orDie);
+        if (shell !== null && shell.deletedAt === null && shell.settledOverride !== "settled") {
+          yield* threads
+            .dispatch({
+              type: "thread.settle",
+              commandId: CommandId.make(
+                `bot-group-clear:${groupId}:${member.botId}:${existing.epoch}`,
+              ),
+              threadId: member.threadId,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+    }
+
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            UPDATE bot_groups SET epoch = epoch + 1, updated_at = ${now}
+            WHERE id = ${groupId}
+          `;
+          yield* sql`
+            UPDATE bot_group_members
+            SET thread_id = NULL, last_seen_seq = (
+              SELECT COALESCE(MAX(seq), 0) FROM bot_group_messages WHERE group_id = ${groupId}
+            )
+            WHERE group_id = ${groupId}
+          `;
+        }),
+      )
+      .pipe(Effect.orDie);
+
+    yield* notify(groupId);
+    return (yield* readGroupById(groupId))!;
+  });
+
+  const sendMessage = Effect.fn("BotGroups.sendMessage")(function* (
+    input: SendBotGroupMessageInput,
+  ) {
+    const group = yield* readGroupById(input.groupId);
+    if (group === null) return yield* new BotGroupNotFoundError({ groupId: input.groupId });
+    if (group.status === "archived") {
+      return yield* new BotGroupArchivedError({ groupId: input.groupId });
+    }
+
+    const memberInfoRows = yield* sql<{
+      bot_id: string;
+      name: string;
+      status: "disabled" | "enabled" | "deleted";
+    }>`
+      SELECT m.bot_id, b.name, b.status
+      FROM bot_group_members m JOIN bots b ON b.id = m.bot_id
+      WHERE m.group_id = ${input.groupId}
+      ORDER BY m.joined_at ASC, m.bot_id ASC
+    `.pipe(Effect.orDie);
+
+    const mentions = parseGroupMentions({
+      text: input.text,
+      explicitMentionBotIds: input.mentionBotIds,
+      members: memberInfoRows.map((row) => ({
+        botId: BotId.make(row.bot_id),
+        name: row.name,
+        enabled: row.status === "enabled",
+      })),
+    });
+
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const messageId = BotGroupMessageId.make(`bgm-${SecureRandom.uuidV4Unsafe()}`);
+
+    const { messageRow, turnRows } = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [insertedMsg] = yield* sql<MessageRow>`
+            INSERT INTO bot_group_messages (
+              id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
+            )
+            VALUES (
+              ${messageId}, ${input.groupId}, 'user', NULL, NULL, ${input.text}, ${encodeMentions(mentions)}, NULL, ${now}
+            )
+            RETURNING *
+          `;
+
+          const [maxPosRow] = yield* sql<{ maxPos: number | null }>`
+            SELECT MAX(position) AS "maxPos"
+            FROM bot_group_turns
+            WHERE group_id = ${input.groupId} AND status IN ('queued', 'running')
+          `;
+          let nextPos = (maxPosRow?.maxPos ?? -1) + 1;
+          const insertedTurns: Array<TurnRow> = [];
+
+          for (const botId of mentions) {
+            const turnId = BotGroupTurnId.make(`bgt-${SecureRandom.uuidV4Unsafe()}`);
+            const [insertedTurn] = yield* sql<TurnRow>`
+              INSERT INTO bot_group_turns (
+                id, group_id, bot_id, source_message_id, thread_id, status, position, error_reason, created_at, started_at, ended_at
+              )
+              VALUES (
+                ${turnId}, ${input.groupId}, ${botId}, ${messageId}, NULL, 'queued', ${nextPos}, NULL, ${now}, NULL, NULL
+              )
+              RETURNING *
+            `;
+            if (insertedTurn !== undefined) insertedTurns.push(insertedTurn);
+            nextPos += 1;
+          }
+
+          yield* sql`
+            UPDATE bot_groups SET updated_at = ${now} WHERE id = ${input.groupId}
+          `;
+
+          return { messageRow: insertedMsg!, turnRows: insertedTurns };
+        }),
+      )
+      .pipe(Effect.orDie);
+
+    yield* notify(input.groupId);
+    if (turnRows.length > 0) {
+      yield* ensureDrainRunning(input.groupId);
+    }
+
+    const result: SendBotGroupMessageResult = {
+      message: toMessage(messageRow),
+      enqueuedTurns: turnRows.map(toTurn),
+    };
+    return result;
+  });
+
+  const subscribe = () =>
+    Stream.concat(
+      Stream.fromEffect(list()),
+      Stream.fromPubSub(changes).pipe(Stream.mapEffect(() => list())),
+    );
+
+  const subscribeRoom = (groupId: BotGroupId) =>
+    Stream.concat(
+      Stream.fromEffect(getRoom(groupId)),
+      Stream.fromPubSub(changes).pipe(
+        Stream.filter((changedId) => changedId === null || changedId === groupId),
+        Stream.mapEffect(() => getRoom(groupId)),
+      ),
+    );
+
+  return {
+    list,
+    getRoom,
+    create,
+    update,
+    archive,
+    unarchive,
+    sendMessage,
+    cancelQueue,
+    clearContext,
+    subscribe,
+    subscribeRoom,
+  };
+});

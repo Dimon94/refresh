@@ -2,8 +2,10 @@ import appCss from "../index.css?inline";
 import { RegistryContext } from "@effect/atom-react";
 import {
   HOME_WIDGETS_CONTRACT_VERSION,
+  BotGroupId,
   BotId,
   BotRunId,
+  IsoDateTime,
   botConversationThreadId,
   EnvironmentId,
   ProjectId,
@@ -12,6 +14,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   type Bot,
+  type BotGroup,
   type InboxItem,
   type BotRun,
 } from "@t3tools/contracts";
@@ -987,4 +990,104 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
       await expect.element(page.getByText("Bot 19")).toBeVisible();
     }
   }
+});
+
+it("SidebarBotsDock renders active multi-bot groups with 3-row fold and zero overflow at 236px", async () => {
+  const envId = EnvironmentId.make("env-groups");
+  const bots = Array.from({ length: 4 }, (_, idx) => {
+    const id = BotId.make(`gbot-${idx}`);
+    return {
+      id,
+      name: `Member ${idx}`,
+      avatar: { shape: "blob", color: "blue", eyes: "dot" },
+      homeProjectId: ProjectId.make(`bot-home:${id}`),
+      conversationThreadId: null,
+      modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+      credentialRefs: [],
+      allowedTopics: [],
+      schedules: [],
+      source: { kind: "manual" },
+      status: "enabled",
+      createdBy: { kind: "user" },
+    } satisfies Bot;
+  });
+
+  const groups: Array<BotGroup> = Array.from({ length: 5 }, (_, idx) => ({
+    id: BotGroupId.make(`group-${idx}`),
+    name: `Release War Room With Long Name ${idx}`,
+    epoch: 1,
+    status: "active",
+    memberBotIds: [bots[0]!.id, bots[1]!.id, bots[2]!.id],
+    members: [
+      {
+        botId: bots[0]!.id,
+        threadId: null,
+        joinedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+      },
+      {
+        botId: bots[1]!.id,
+        threadId: null,
+        joinedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+      },
+      {
+        botId: bots[2]!.id,
+        threadId: null,
+        joinedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+      },
+    ],
+    activeTurn: null,
+    pendingQueue: [],
+    createdAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+    updatedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+  }));
+
+  const registry = AtomRegistry.make();
+  const rootRoute = createRootRoute({
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <style>{appCss}</style>
+        <SidebarProvider>
+          <ul style={{ width: "236px", margin: 0, padding: 0 }}>
+            <SidebarBotsDock
+              bots={bots}
+              groups={groups}
+              shells={[]}
+              environmentId={envId}
+              activeBotId={null}
+              activeGroupId={groups[0]!.id}
+              activeThreadId={null}
+            />
+          </ul>
+          <Outlet />
+        </SidebarProvider>
+      </RegistryContext.Provider>
+    ),
+  });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => null,
+  });
+  const groupRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/bot-groups/$environmentId/$groupId",
+    component: () => null,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, groupRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using screen = await render(<RouterProvider router={router} />);
+  const dock = document.querySelector<HTMLElement>("[data-sidebar-bots-dock]");
+  const groupsList = document.querySelector<HTMLElement>("[data-bot-groups-list]");
+  expect(dock).not.toBeNull();
+  expect(groupsList).not.toBeNull();
+  expect(dock!.scrollWidth).toBeLessThanOrEqual(dock!.clientWidth);
+  expect(groupsList!.scrollWidth).toBeLessThanOrEqual(groupsList!.clientWidth);
+  expect(document.querySelectorAll("[data-bot-group-row]").length).toBe(3);
+
+  await screen.container.querySelector<HTMLButtonElement>("[data-bot-groups-toggle]")!.click();
+  expect(document.querySelectorAll("[data-bot-group-row]").length).toBe(5);
+  expect(groupsList!.scrollWidth).toBeLessThanOrEqual(groupsList!.clientWidth);
 });
