@@ -493,6 +493,7 @@ const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
+const NOOP_REVERT_TURN_COUNT = () => {};
 
 type ChatViewProps =
   | {
@@ -606,7 +607,8 @@ export default function ChatView(props: ChatViewProps) {
   const poppedOut = !embedded && view !== window;
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const conversation = useBotConversation(environmentId, threadId);
-  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const hasOperateScope = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperateThread = !hideComposer && hasOperateScope;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -4226,17 +4228,23 @@ export default function ChatView(props: ChatViewProps) {
                   announceTurnStatus={!isProviderSubagent}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                   // A fork would promote the side chat.
-                  {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
+                  {...(embedded || hideComposer ? {} : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
                   subagentRequests={subagentRequests}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}
-                  threadStartCheckpointAvailable={threadStartCheckpointAvailable}
-                  availableRevertTurnCounts={availableRevertTurnCounts}
-                  onRevertToTurnCount={onRevertTimelineTurnStable}
-                  onUseArtifactTemplate={insertArtifactTemplateStable}
-                  onSendAppMessage={sendAppMessageStable}
+                  threadStartCheckpointAvailable={!hideComposer && threadStartCheckpointAvailable}
+                  onRevertToTurnCount={
+                    hideComposer ? NOOP_REVERT_TURN_COUNT : onRevertTimelineTurnStable
+                  }
+                  {...(hideComposer
+                    ? {}
+                    : {
+                        availableRevertTurnCounts,
+                        onUseArtifactTemplate: insertArtifactTemplateStable,
+                        onSendAppMessage: sendAppMessageStable,
+                      })}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}
@@ -4830,14 +4838,16 @@ export default function ChatView(props: ChatViewProps) {
         </ChatRightPanel>
       ) : null}
 
-      <RevertConfirmHost
-        threadKey={routeThreadKey}
-        environmentId={environmentId}
-        taskFolderPath={activeThreadWorktreePath}
-        projection={checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null}
-        worktreePath={activeThread?.worktreePath ?? null}
-        onConfirm={onConfirmRevertStable}
-      />
+      {hideComposer ? null : (
+        <RevertConfirmHost
+          threadKey={routeThreadKey}
+          environmentId={environmentId}
+          taskFolderPath={activeThreadWorktreePath}
+          projection={checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null}
+          worktreePath={activeThread?.worktreePath ?? null}
+          onConfirm={onConfirmRevertStable}
+        />
+      )}
       {embedded ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread || poppedOut ? null : (
         <ThreadHandoffFollower shell={activeThreadShell} />

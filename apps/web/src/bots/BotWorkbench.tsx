@@ -47,7 +47,12 @@ import { botEnvironment, openBotDialog } from "./state";
 const RUNS_LIMIT = 15;
 
 function isConversationOwnedByBot(botId: BotId, threadId: ThreadId): boolean {
-  return isBotConversationThread(threadId) && threadId.startsWith(`bot-conversation:${botId}:`);
+  const prefix = `bot-conversation:${botId}:`;
+  return (
+    isBotConversationThread(threadId) &&
+    threadId.startsWith(prefix) &&
+    /^\d+$/.test(threadId.slice(prefix.length))
+  );
 }
 
 export function BotWorkbench({
