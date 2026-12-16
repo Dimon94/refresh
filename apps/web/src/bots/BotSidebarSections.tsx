@@ -1,21 +1,47 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import {
+  projectBotPresence,
+  type BotPresenceEntry,
+  type BotPresenceThreadShell,
+  type BotTodoKind,
+} from "@t3tools/client-runtime/state/bots";
+import type { Bot, BotId, BotRun, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
-import { useMessages } from "gt-react";
-import { EllipsisIcon, HomeIcon, PlusIcon, Settings2Icon } from "lucide-react";
+import { T, useMessages, Var } from "gt-react";
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  EllipsisIcon,
+  HomeIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  SearchIcon,
+  Settings2Icon,
+  TerminalIcon,
+} from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 
+import {
+  CircleAlertFilledIcon,
+  CircleCheckFilledIcon,
+  ShieldAlertFilledIcon,
+} from "../components/Icons";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
+import { Popover, PopoverPopup } from "../components/ui/popover";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebarMobile,
 } from "../components/ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
+import { cn } from "~/lib/utils";
 import { BotAvatar } from "./BotAvatar";
-import { openBotDialog, primaryPendingBadgeCountAtom, useOpenBotConversation } from "./state";
 import { botsMessages } from "./messages";
+import { openBotDialog, primaryPendingBadgeCountAtom, useOpenBotConversation } from "./state";
+
+type RosterFilter = "all" | "running" | "idle";
 
 export function SidebarBotInbox() {
   const m = useMessages();
@@ -48,96 +74,506 @@ export function SidebarBotInbox() {
   );
 }
 
-export function SidebarBotsHeader() {
-  const m = useMessages();
+function prefersReducedMotion(): boolean {
   return (
-    <li data-sidebar-bots className="mt-2 list-none border-t border-sidebar-border px-2 pt-2">
-      <h3 className="text-xs font-medium text-sidebar-muted-foreground/80">
-        {m(botsMessages.name)}
-      </h3>
-    </li>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
 }
 
-export function SidebarBotItem({
-  bot,
+function renderTodoStatusIcon(kind: BotTodoKind) {
+  switch (kind) {
+    case "waiting":
+      return <ShieldAlertFilledIcon className="size-3.5 shrink-0 text-warning" />;
+    case "error":
+      return <CircleAlertFilledIcon className="size-3.5 shrink-0 text-destructive" />;
+    case "unseen":
+      return <CircleCheckFilledIcon className="size-3.5 shrink-0 text-success" />;
+  }
+}
+
+export function SidebarBotsDock({
+  bots,
+  shells,
+  runningRuns,
   environmentId,
-  isActive,
-  jumpLabel,
+  activeBotId,
+  activeThreadId,
+  jumpLabelByBotId,
 }: {
-  bot: Bot;
+  bots: ReadonlyArray<Bot>;
+  shells: ReadonlyArray<BotPresenceThreadShell>;
+  runningRuns?: ReadonlyArray<Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">>;
   environmentId: EnvironmentId;
-  isActive: boolean;
-  jumpLabel?: string | undefined;
+  activeBotId: string | null;
+  activeThreadId: ThreadId | null;
+  jumpLabelByBotId?: ReadonlyMap<BotId, string>;
 }) {
   const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const conversation = useOpenBotConversation(environmentId);
-  const [clearing, setClearing] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [rosterFilter, setRosterFilter] = useState<RosterFilter>("all");
+  const [rosterQuery, setRosterQuery] = useState("");
+  const [todosExpanded, setTodosExpanded] = useState(false);
+  const [clearingBotId, setClearingBotId] = useState<BotId | null>(null);
+
+  const containerRef = useRef<HTMLLIElement | null>(null);
+  const dockAnchorRef = useRef<HTMLDivElement | null>(null);
+  const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
+
+  const projection = projectBotPresence({ bots, shells, ...(runningRuns ? { runningRuns } : {}) });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- FLIP reads post-layout DOM rects and drives Web Animations API across zone moves.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const elements = container.querySelectorAll<HTMLElement>("[data-flip-bot]");
+    const nextRects = new Map<string, DOMRect>();
+    for (const el of elements) {
+      const key = el.dataset.flipBot;
+      if (key) nextRects.set(key, el.getBoundingClientRect());
+    }
+    if (!prefersReducedMotion() && prevRectsRef.current.size > 0) {
+      for (const el of elements) {
+        const key = el.dataset.flipBot;
+        if (!key) continue;
+        const prev = prevRectsRef.current.get(key);
+        const next = nextRects.get(key);
+        if (!prev || !next) continue;
+        const dx = prev.left - next.left;
+        const dy = prev.top - next.top;
+        const sx = prev.width / Math.max(1, next.width);
+        const sy = prev.height / Math.max(1, next.height);
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.02) continue;
+        if (typeof el.animate === "function") {
+          el.animate(
+            [
+              {
+                transformOrigin: "top left",
+                transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+                opacity: 0.72,
+              },
+              {
+                transformOrigin: "top left",
+                transform: "translate(0, 0) scale(1, 1)",
+                opacity: 1,
+              },
+            ],
+            { duration: 300, easing: "cubic-bezier(0.22, 1.12, 0.36, 1)" },
+          );
+        }
+      }
+    }
+    prevRectsRef.current = nextRects;
+  });
+
   const closeMobile = () => {
     if (isMobile) setOpenMobile(false);
   };
-  const open = () => {
-    if (conversation.canOpen && !clearing) void conversation.open(bot.id, closeMobile);
+
+  const isBotSelected = (bot: Bot) =>
+    activeBotId === bot.id ||
+    (activeThreadId !== null && bot.conversationThreadId === activeThreadId);
+
+  const openBot = (bot: Bot, targetThreadId?: ThreadId | null) => {
+    if (!conversation.canOpen || clearingBotId === bot.id) return;
+    setRosterOpen(false);
+    if (targetThreadId && targetThreadId !== bot.conversationThreadId) {
+      void conversation.openThread(bot.id, targetThreadId, closeMobile);
+      return;
+    }
+    void conversation.open(bot.id, closeMobile);
   };
 
+  const openRosterWithFilter = (filter: RosterFilter) => {
+    setRosterFilter(filter);
+    setRosterQuery("");
+    setRosterOpen(true);
+  };
+
+  const normalizedQuery = rosterQuery.trim().toLowerCase();
+  const rosterEntries: ReadonlyArray<BotPresenceEntry> = bots.flatMap((bot) => {
+    const entry = projection.byBotId.get(bot.id);
+    if (!entry) return [];
+    if (rosterFilter === "running" && entry.bucket !== "running") return [];
+    if (rosterFilter === "idle" && entry.bucket !== "idle") return [];
+    if (normalizedQuery && !bot.name.toLowerCase().includes(normalizedQuery)) return [];
+    return [entry];
+  });
+
+  const visibleTodos = todosExpanded ? projection.todos.all : projection.todos.visible;
+
   return (
-    <SidebarMenuItem data-sidebar-bot={bot.id} className="group/bot-item flex items-center">
-      <SidebarMenuButton
-        aria-current={isActive ? "page" : undefined}
-        isActive={isActive}
-        onClick={open}
-        className="flex-1"
+    <li
+      ref={containerRef}
+      data-sidebar-bots
+      className="mt-1.5 flex min-w-0 list-none flex-col gap-1 px-1.5 pb-1"
+    >
+      <div
+        ref={dockAnchorRef}
+        data-sidebar-bots-dock
+        aria-label={m(botsMessages.dockAriaLabel)}
+        className="flex min-h-9 min-w-0 items-center justify-between gap-1 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-row-hover/60 px-1 py-1"
       >
-        <BotAvatar avatar={bot.avatar} small />
-        <span className="min-w-0 flex-1 truncate">{bot.name}</span>
-        {jumpLabel ? (
-          <kbd className="ml-auto shrink-0 rounded bg-accent px-1 font-mono text-3xs text-muted-foreground">
-            {jumpLabel}
-          </kbd>
-        ) : null}
-      </SidebarMenuButton>
-      <span className="opacity-0 transition-opacity group-hover/bot-item:opacity-100 focus-within:opacity-100">
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={m(botsMessages.botActions)}
-                onClick={(event) => event.stopPropagation()}
-              />
-            }
-          >
-            <EllipsisIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem
-              disabled={!conversation.canClear || clearing}
-              onClick={() => {
-                setClearing(true);
-                void conversation
-                  .clear(bot.id, bot.conversationThreadId, closeMobile)
-                  .finally(() => setClearing(false));
-              }}
+        <div data-bot-running-stage className="flex min-w-0 flex-nowrap items-center gap-0.5">
+          {projection.running.total === 0 ? (
+            <span className="truncate pl-1 text-2xs text-sidebar-muted-foreground/60">
+              {m(botsMessages.dockNoRunning)}
+            </span>
+          ) : (
+            <>
+              {projection.running.visible.map((entry) => {
+                const phaseText =
+                  entry.activityPhase === "tool"
+                    ? m(botsMessages.dockRunningPhaseTool)
+                    : m(botsMessages.dockRunningPhaseThinking);
+                const tooltip = entry.activityLabel
+                  ? `${entry.bot.name} · ${phaseText}: ${entry.activityLabel}`
+                  : `${entry.bot.name} · ${phaseText}`;
+                const selected = isBotSelected(entry.bot);
+                return (
+                  <Tooltip key={entry.bot.id}>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-sidebar-bot={entry.bot.id}
+                          data-flip-bot={entry.bot.id}
+                          data-bot-phase={entry.activityPhase}
+                          aria-current={selected ? "page" : undefined}
+                          aria-label={tooltip}
+                          onClick={() => openBot(entry.bot, entry.threadId)}
+                          className={cn(
+                            "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            entry.activityPhase === "tool"
+                              ? "border-success/45 bg-success/10 hover:bg-success/15"
+                              : "border-info/45 bg-info/10 hover:bg-info/15",
+                            selected && "ring-2 ring-inset ring-ring",
+                          )}
+                        />
+                      }
+                    >
+                      <BotAvatar avatar={entry.bot.avatar} small />
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "pointer-events-none absolute -right-0.5 -bottom-0.5 inline-flex size-3 items-center justify-center rounded-full border bg-sidebar",
+                          entry.activityPhase === "tool"
+                            ? "border-success/60 text-success"
+                            : "border-info/60 text-info",
+                        )}
+                      >
+                        {entry.activityPhase === "tool" ? (
+                          <TerminalIcon className="size-2" />
+                        ) : (
+                          <MoreHorizontalIcon className="size-2" />
+                        )}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom">{tooltip}</TooltipPopup>
+                  </Tooltip>
+                );
+              })}
+              {projection.running.overflowCount > 0 ? (
+                <button
+                  type="button"
+                  data-bot-running-overflow
+                  aria-label={m(botsMessages.dockOpenRoster)}
+                  onClick={() => openRosterWithFilter("running")}
+                  className="inline-flex h-6 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-1 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  +{projection.running.overflowCount}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
+
+        <div
+          data-bot-idle-stack
+          className="group/idle-stack flex shrink-0 items-center justify-end"
+        >
+          {projection.idle.visible.map((entry, index) => {
+            const selected = isBotSelected(entry.bot);
+            return (
+              <Tooltip key={entry.bot.id}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-sidebar-bot={entry.bot.id}
+                      data-flip-bot={entry.bot.id}
+                      aria-current={selected ? "page" : undefined}
+                      aria-label={`${entry.bot.name} · ${m(botsMessages.dockIdleLabel)}`}
+                      style={{ zIndex: projection.idle.visible.length - index }}
+                      onClick={() => openBot(entry.bot)}
+                      className={cn(
+                        "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-[margin,transform] duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        index > 0 && "-ml-2.5 group-hover/idle-stack:-ml-1.5",
+                        selected && "border-primary",
+                      )}
+                    />
+                  }
+                >
+                  <BotAvatar avatar={entry.bot.avatar} small />
+                </TooltipTrigger>
+                <TooltipPopup side="bottom">{entry.bot.name}</TooltipPopup>
+              </Tooltip>
+            );
+          })}
+          {projection.idle.overflowCount > 0 ? (
+            <button
+              type="button"
+              data-bot-idle-overflow
+              data-bot-roster-trigger
+              aria-label={m(botsMessages.dockOpenRoster)}
+              onClick={() => openRosterWithFilter("idle")}
+              className="relative z-25 -ml-1.5 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-1 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
-              <PlusIcon />
-              {m(botsMessages.newChat)}
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem
-              onClick={() => {
-                closeMobile();
-                openBotDialog("manage", { botId: bot.id, environmentId });
-              }}
+              +{projection.idle.overflowCount}
+            </button>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-bot-roster-trigger
+                    aria-label={m(botsMessages.dockOpenRoster)}
+                    onClick={() => openRosterWithFilter("all")}
+                    className={cn(
+                      "relative z-25 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover text-sidebar-muted-foreground hover:bg-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      projection.idle.visible.length > 0 && "-ml-1.5",
+                    )}
+                  />
+                }
+              >
+                <SearchIcon className="size-3" />
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{m(botsMessages.dockOpenRoster)}</TooltipPopup>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+
+      <Popover open={rosterOpen} onOpenChange={setRosterOpen}>
+        <PopoverPopup
+          anchor={dockAnchorRef}
+          side="bottom"
+          align="start"
+          padding="compact"
+          width="sm"
+          data-bot-roster-popover
+        >
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                {m(botsMessages.name)} ({bots.length})
+              </span>
+              <div className="flex items-center gap-1" role="tablist">
+                {(
+                  [
+                    ["all", botsMessages.rosterFilterAll],
+                    ["running", botsMessages.rosterFilterRunning],
+                    ["idle", botsMessages.rosterFilterIdle],
+                  ] as const
+                ).map(([filterKey, label]) => (
+                  <button
+                    key={filterKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={rosterFilter === filterKey}
+                    data-bot-roster-filter={filterKey}
+                    onClick={() => setRosterFilter(filterKey)}
+                    className={cn(
+                      "cursor-pointer rounded-md px-1.5 py-0.5 text-2xs transition-colors",
+                      rosterFilter === filterKey
+                        ? "bg-accent font-medium text-accent-foreground"
+                        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                    )}
+                  >
+                    {m(label)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              type="search"
+              data-bot-roster-search
+              value={rosterQuery}
+              onChange={(event) => setRosterQuery(event.target.value)}
+              placeholder={m(botsMessages.rosterSearchPlaceholder)}
+              aria-label={m(botsMessages.rosterSearchPlaceholder)}
+              autoFocus
+              className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+            <div className="grid max-h-56 grid-cols-2 gap-1 overflow-y-auto">
+              {rosterEntries.length === 0 ? (
+                <p className="col-span-2 py-3 text-center text-xs text-muted-foreground">
+                  {m(botsMessages.rosterNoMatches)}
+                </p>
+              ) : (
+                rosterEntries.map((entry) => {
+                  const selected = isBotSelected(entry.bot);
+                  return (
+                    <button
+                      key={entry.bot.id}
+                      type="button"
+                      data-bot-roster-item={entry.bot.id}
+                      onClick={() => openBot(entry.bot, entry.threadId)}
+                      className={cn(
+                        "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent",
+                        selected && "bg-accent font-medium",
+                      )}
+                    >
+                      <BotAvatar avatar={entry.bot.avatar} small />
+                      <span className="min-w-0 flex-1 truncate">{entry.bot.name}</span>
+                      {entry.bucket === "todo" ? (
+                        renderTodoStatusIcon(entry.todoKind)
+                      ) : entry.bucket === "running" ? (
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            entry.activityPhase === "tool" ? "bg-success" : "bg-info",
+                          )}
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </PopoverPopup>
+      </Popover>
+
+      {projection.todos.total > 0 ? (
+        <div
+          data-bot-triage-queue
+          aria-label={m(botsMessages.triageQueueAriaLabel)}
+          className="flex min-w-0 flex-col gap-0.5"
+        >
+          {visibleTodos.map((entry) => {
+            const selected = isBotSelected(entry.bot);
+            const fallbackSubtitle =
+              entry.todoKind === "waiting"
+                ? m(botsMessages.triageWaitingLabel)
+                : entry.todoKind === "error"
+                  ? m(botsMessages.triageErrorLabel)
+                  : m(botsMessages.triageUnseenLabel);
+            const subtitle = entry.activityLabel ?? fallbackSubtitle;
+            const jumpLabel = jumpLabelByBotId?.get(entry.bot.id);
+            return (
+              <div
+                key={entry.bot.id}
+                data-sidebar-bot={entry.bot.id}
+                data-flip-bot={entry.bot.id}
+                data-bot-triage-row={entry.bot.id}
+                data-bot-triage-kind={entry.todoKind}
+                className={cn(
+                  "group/bot-triage relative flex min-w-0 items-center rounded-md transition-colors hover:bg-sidebar-row-hover",
+                  selected && "bg-sidebar-row-hover",
+                )}
+              >
+                <button
+                  type="button"
+                  aria-current={selected ? "page" : undefined}
+                  onClick={() => openBot(entry.bot, entry.threadId)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <span className="mt-0.5 shrink-0">
+                    <BotAvatar avatar={entry.bot.avatar} small />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {renderTodoStatusIcon(entry.todoKind)}
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-foreground">
+                        {entry.bot.name}
+                      </span>
+                      {jumpLabel ? (
+                        <kbd className="shrink-0 rounded bg-accent px-1 font-mono text-3xs text-muted-foreground">
+                          {jumpLabel}
+                        </kbd>
+                      ) : null}
+                    </span>
+                    <span className="truncate text-2xs text-sidebar-muted-foreground">
+                      {subtitle}
+                    </span>
+                  </span>
+                </button>
+                <span className="pr-1 opacity-0 transition-opacity group-hover/bot-triage:opacity-100 focus-within:opacity-100">
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={m(botsMessages.botActions)}
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      }
+                    >
+                      <EllipsisIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      <MenuItem
+                        disabled={!conversation.canClear || clearingBotId === entry.bot.id}
+                        onClick={() => {
+                          setClearingBotId(entry.bot.id);
+                          void conversation
+                            .clear(entry.bot.id, entry.bot.conversationThreadId, closeMobile)
+                            .finally(() => setClearingBotId(null));
+                        }}
+                      >
+                        <PlusIcon />
+                        {m(botsMessages.newChat)}
+                      </MenuItem>
+                      <MenuSeparator />
+                      <MenuItem
+                        onClick={() => {
+                          closeMobile();
+                          openBotDialog("manage", { botId: entry.bot.id, environmentId });
+                        }}
+                      >
+                        <Settings2Icon />
+                        {m(botsMessages.botSettings)}
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
+                </span>
+              </div>
+            );
+          })}
+          {projection.todos.total > 3 ? (
+            <button
+              type="button"
+              data-bot-triage-toggle
+              onClick={() => setTodosExpanded((prev) => !prev)}
+              className="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-left text-2xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             >
-              <Settings2Icon />
-              {m(botsMessages.botSettings)}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </span>
-    </SidebarMenuItem>
+              {todosExpanded ? (
+                <>
+                  <ChevronUpIcon className="size-3 shrink-0" />
+                  <span>{m(botsMessages.triageShowFewer)}</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDownIcon className="size-3 shrink-0" />
+                  <span>
+                    <T>
+                      <Var>{projection.todos.overflowCount}</Var> more actionable
+                    </T>
+                  </span>
+                </>
+              )}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
   );
 }

@@ -6142,6 +6142,13 @@
   "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
   "d8c6ecae71665200": "Det här projektet förbereder worktrees med ett eget kommando, som ingen har godkänt som det är skrivet nu. Den här anslutningen kan inte godkänna det: godkänn det från en klient som får använda terminalen.",
   "10daa080e8af2b4c": "Det gick inte att godkänna layoutkommandot för worktrees.",
+  "1d4b76afcda8935a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fler att hantera"
+  ],
   "97b85134b9d73306": "Responsiv",
   "03728d59d210ff9e": "Enhetsverktygsfält för webbläsaren",
   "1d68e640c7feba0c": "Enhetsförval för webbläsaren",
@@ -12376,6 +12383,14 @@
   "61a7a0bac94b08fb": "Summarize what happened recently",
   "b8e81b60295e1b37": "Check what needs my attention",
   "d7b53921e8269fdc": "Help me draft a quick plan",
+  "dcea11bb1cc20fc1": "Statusfält för Bots",
+  "fa30d9501e166245": "Inga aktiva bots",
+  "43be1057c5d97b7d": "Kör verktyg",
+  "f908b637f2c5c295": "Öppna Bot-lista",
+  "b31026f3a3f0de5f": "Sök bots…",
+  "e000613916a6a3ec": "Inga matchande bots",
+  "0527d2482ae9f701": "Åtgärdskö för Bots",
+  "4ca2baf7556ee2af": "Väntar på svar",
   "67c16462cae72b42": "Nästa bild",
   "b4c3fbeba12067e8": "Blad",
   "574b6dbc53fdd351": ["Bild ", ["page"], " av ", ["count"]],
@@ -20668,6 +20683,7 @@
   "29b296900c01419b": "Ogiltiga webhook-inställningar",
   "8e946af2ec660847": "Sammanslagningsfönstret måste vara hela sekunder från 10 till 3600.",
   "72dba8a6224b38cf": "Körningen misslyckades",
+  "984721768c494778": "Nytt resultat klart",
   "a24cfa941c8517d5": "Dubblett",
   "e41c3578557b5093": "Sammanslagen",
   "f8eddc4f38cb578f": "Filtrerad",

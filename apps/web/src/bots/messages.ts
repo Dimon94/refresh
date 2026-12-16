@@ -187,6 +187,23 @@ export const botsMessages = {
   starterSummarize: msg("Summarize what happened recently"),
   starterAttention: msg("Check what needs my attention"),
   starterPlan: msg("Help me draft a quick plan"),
+  // DD-901
+  dockAriaLabel: msg("Bots status dock"),
+  dockNoRunning: msg("No bots running"),
+  dockRunningPhaseThinking: msg("Thinking"),
+  dockRunningPhaseTool: msg("Running tool"),
+  dockIdleLabel: msg("Idle"),
+  dockOpenRoster: msg("Open Bot roster"),
+  rosterSearchPlaceholder: msg("Search bots…"),
+  rosterFilterAll: msg("All"),
+  rosterFilterRunning: msg("Running"),
+  rosterFilterIdle: msg("Idle"),
+  rosterNoMatches: msg("No matching bots"),
+  triageQueueAriaLabel: msg("Actionable Bot queue"),
+  triageWaitingLabel: msg("Waiting for input"),
+  triageErrorLabel: msg("Run failed"),
+  triageUnseenLabel: msg("New output ready"),
+  triageShowFewer: msg("Show fewer"),
 } as const;
 
 export const runStatusMessages = {

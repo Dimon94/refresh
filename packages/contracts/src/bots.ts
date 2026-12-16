@@ -583,3 +583,5 @@ export class BotHandoffThreadNotFoundError extends Schema.TaggedError<BotHandoff
     return "The thread to hand off was not found.";
   }
 }
+
+export { ActivityPhase } from "./orchestrationV2.ts";

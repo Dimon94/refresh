@@ -40,6 +40,11 @@ export const primaryBotsAtom = Atom.make((get) => {
   return environmentId ? get(botEnvironment.list({ environmentId, input: {} })) : null;
 });
 
+export const primaryRunningBotRunsAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  return environmentId ? get(botEnvironment.runningRuns({ environmentId, input: {} })) : null;
+});
+
 export const inboxEnvironment = botEnvironment.inbox;
 
 const primaryInboxPendingCountAtom = Atom.make((get) => {

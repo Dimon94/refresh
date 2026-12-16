@@ -303,9 +303,9 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { SidebarBotInbox, SidebarBotItem, SidebarBotsHeader } from "../bots/BotSidebarSections";
+import { SidebarBotInbox, SidebarBotsDock } from "../bots/BotSidebarSections";
 import { isEmptyBotConversationThread } from "@t3tools/client-runtime/state/bots";
-import { primaryBotsAtom, useOpenBotConversation } from "../bots/state";
+import { primaryBotsAtom, primaryRunningBotRunsAtom, useOpenBotConversation } from "../bots/state";
 import { Button } from "./ui/button";
 import { isBotHomeProject } from "@t3tools/contracts";
 import { SidebarPluginsSection } from "../plugins/SidebarPluginsSection";
@@ -1236,6 +1236,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const bots = useAtomValue(primaryBotsAtom);
+  const runningBotRunsResult = useAtomValue(primaryRunningBotRunsAtom);
+  const runningBotRuns =
+    runningBotRunsResult?._tag === "Success" ? runningBotRunsResult.value : undefined;
   const botEnvironmentId = usePrimaryEnvironmentId();
   const botConversation = useOpenBotConversation(botEnvironmentId);
   const botsList = bots?._tag === "Success" ? bots.value : [];
@@ -4130,24 +4133,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       ...(botEnvironmentId === null || botsList.length === 0
                         ? []
                         : [
-                            <SidebarBotsHeader key="bots-heading" />,
-                            ...botsList.map((bot) => (
-                              <SidebarBotItem
-                                key={`bot:${botEnvironmentId}:${bot.id}`}
-                                bot={bot}
-                                environmentId={botEnvironmentId}
-                                isActive={
-                                  routeBotId === bot.id ||
-                                  (routeThreadRef?.environmentId === botEnvironmentId &&
-                                    bot.conversationThreadId === routeThreadRef.threadId)
-                                }
-                                jumpLabel={
-                                  showJumpHints
-                                    ? jumpLabelByKey.get(`bot:${botEnvironmentId}:${bot.id}`)
-                                    : undefined
-                                }
-                              />
-                            )),
+                            <SidebarBotsDock
+                              key="bots-dock"
+                              bots={botsList}
+                              shells={allThreads.filter(
+                                (thread) => thread.environmentId === botEnvironmentId,
+                              )}
+                              {...(runningBotRuns ? { runningRuns: runningBotRuns } : {})}
+                              environmentId={botEnvironmentId}
+                              activeBotId={routeBotId}
+                              activeThreadId={
+                                routeThreadRef?.environmentId === botEnvironmentId
+                                  ? routeThreadRef.threadId
+                                  : null
+                              }
+                              {...(showJumpHints
+                                ? {
+                                    jumpLabelByBotId: new Map(
+                                      botsList.flatMap((bot) => {
+                                        const label = jumpLabelByKey.get(
+                                          `bot:${botEnvironmentId}:${bot.id}`,
+                                        );
+                                        return label ? ([[bot.id, label]] as const) : [];
+                                      }),
+                                    ),
+                                  }
+                                : {})}
+                            />,
                           ]),
                       emptyState,
                       <SidebarDraftBlock

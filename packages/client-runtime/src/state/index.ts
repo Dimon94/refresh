@@ -1,6 +1,17 @@
 export {
   createBotEnvironmentAtoms,
   isEmptyBotConversationThread,
+  projectBotPresence,
   resolveBotActiveThreadId,
   type BotConversationShellSummary,
+  type BotIdlePresence,
+  type BotPresenceBucket,
+  type BotPresenceEntry,
+  type BotPresenceProjection,
+  type BotPresenceSlice,
+  type BotPresenceThreadShell,
+  type BotRunningPresence,
+  type BotTodoKind,
+  type BotTodoPresence,
+  type ProjectBotPresenceOptions,
 } from "./bots.ts";

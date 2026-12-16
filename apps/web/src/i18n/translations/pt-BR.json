@@ -6189,6 +6189,14 @@
   "a7bcc4ed3e4e3383": "Esse tema do VS Code não tem a cor \"editor.background\", então não há base para criar uma paleta.",
   "d8c6ecae71665200": "Este projeto prepara os worktrees com um comando próprio, que ninguém aprovou como está escrito agora. Esta conexão não pode aprová-lo: aprove-o em um cliente que possa usar o terminal.",
   "10daa080e8af2b4c": "Não foi possível aprovar o comando de layout de worktree.",
+  "1d4b76afcda8935a": [
+    "Mais ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pendentes"
+  ],
   "97b85134b9d73306": "Responsivo",
   "03728d59d210ff9e": "Barra de dispositivos do navegador",
   "1d68e640c7feba0c": "Predefinição de dispositivo do navegador",
@@ -12464,6 +12472,14 @@
   "61a7a0bac94b08fb": "Summarize what happened recently",
   "b8e81b60295e1b37": "Check what needs my attention",
   "d7b53921e8269fdc": "Help me draft a quick plan",
+  "dcea11bb1cc20fc1": "Barra de status de Bots",
+  "fa30d9501e166245": "Nenhum bot em execução",
+  "43be1057c5d97b7d": "Executando ferramenta",
+  "f908b637f2c5c295": "Abrir lista de Bots",
+  "b31026f3a3f0de5f": "Pesquisar bots…",
+  "e000613916a6a3ec": "Nenhum bot encontrado",
+  "0527d2482ae9f701": "Fila de ações de Bots",
+  "4ca2baf7556ee2af": "Aguardando resposta",
   "67c16462cae72b42": "Próximo slide",
   "b4c3fbeba12067e8": "Planilha",
   "574b6dbc53fdd351": ["Slide ", ["page"], " de ", ["count"]],
@@ -20789,6 +20805,7 @@
   "29b296900c01419b": "Configurações de webhook inválidas",
   "8e946af2ec660847": "A janela de agrupamento deve ter segundos inteiros de 10 a 3600.",
   "72dba8a6224b38cf": "A execução falhou",
+  "984721768c494778": "Novo resultado pronto",
   "a24cfa941c8517d5": "Duplicada",
   "e41c3578557b5093": "Agrupada",
   "f8eddc4f38cb578f": "Filtrada",

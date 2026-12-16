@@ -6909,6 +6909,13 @@
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
   "d8c6ecae71665200": "Ten projekt konfiguruje worktree własnym poleceniem, którego w obecnej formie nikt nie zatwierdził. To połączenie nie może go zatwierdzić: zatwierdź go z klienta, który może korzystać z terminala.",
   "10daa080e8af2b4c": "Nie udało się zatwierdzić polecenia układu worktree.",
+  "1d4b76afcda8935a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " więcej do sprawdzenia"
+  ],
   "97b85134b9d73306": "Responsywny",
   "03728d59d210ff9e": "Pasek narzędzi urządzenia przeglądarki",
   "1d68e640c7feba0c": "Profil urządzenia przeglądarki",
@@ -13533,6 +13540,14 @@
   "61a7a0bac94b08fb": "Summarize what happened recently",
   "b8e81b60295e1b37": "Check what needs my attention",
   "d7b53921e8269fdc": "Help me draft a quick plan",
+  "dcea11bb1cc20fc1": "Pasek stanu Botów",
+  "fa30d9501e166245": "Brak aktywnych botów",
+  "43be1057c5d97b7d": "Uruchamianie narzędzia",
+  "f908b637f2c5c295": "Otwórz listę Botów",
+  "b31026f3a3f0de5f": "Szukaj botów…",
+  "e000613916a6a3ec": "Brak pasujących botów",
+  "0527d2482ae9f701": "Kolejka zadań Botów",
+  "4ca2baf7556ee2af": "Oczekuje na odpowiedź",
   "67c16462cae72b42": "Następny slajd",
   "b4c3fbeba12067e8": "Arkusz",
   "574b6dbc53fdd351": ["Slajd ", ["page"], " z ", ["count"]],
@@ -22303,6 +22318,7 @@
   "29b296900c01419b": "Nieprawidłowe ustawienia webhooka",
   "8e946af2ec660847": "Okno scalania musi być pełnymi sekundami od 10 do 3600.",
   "72dba8a6224b38cf": "Uruchomienie nie powiodło się",
+  "984721768c494778": "Nowy wynik gotowy",
   "a24cfa941c8517d5": "Duplikat",
   "e41c3578557b5093": "Scalona",
   "f8eddc4f38cb578f": "Odfiltrowane",

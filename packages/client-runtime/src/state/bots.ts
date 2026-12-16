@@ -1,4 +1,12 @@
-import { isBotConversationThread, WS_METHODS, type Bot, type ThreadId } from "@t3tools/contracts";
+import {
+  isBotConversationThread,
+  WS_METHODS,
+  type ActivityPhase,
+  type Bot,
+  type BotId,
+  type BotRun,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
 
@@ -9,6 +17,12 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  resolveThreadRequest,
+  type ThreadListRowStatusInput,
+} from "./threadStatus.ts";
 
 export type BotConversationShellSummary = Pick<
   EnvironmentThreadShell,
@@ -54,6 +68,271 @@ export function resolveBotActiveThreadId(
     return null;
   }
   return shell.id;
+}
+
+export type BotPresenceBucket = "running" | "todo" | "idle";
+export type BotTodoKind = "waiting" | "error" | "unseen";
+
+export type BotPresenceThreadShell = BotConversationShellSummary &
+  ThreadListRowStatusInput &
+  Pick<
+    EnvironmentThreadShell,
+    "projectId" | "title" | "updatedAt" | "activityPhase" | "activityLabel"
+  > & {
+    readonly lastVisitedAt?: string | null | undefined;
+  };
+
+export interface BotRunningPresence {
+  readonly bucket: "running";
+  readonly bot: Bot;
+  readonly activityPhase: ActivityPhase;
+  readonly activityLabel: string | null;
+  readonly threadId: ThreadId | null;
+  readonly updatedAt: string | null;
+}
+
+export interface BotTodoPresence {
+  readonly bucket: "todo";
+  readonly bot: Bot;
+  readonly todoKind: BotTodoKind;
+  readonly activityLabel: string | null;
+  readonly threadId: ThreadId | null;
+  readonly updatedAt: string | null;
+}
+
+export interface BotIdlePresence {
+  readonly bucket: "idle";
+  readonly bot: Bot;
+  readonly threadId: ThreadId | null;
+  readonly updatedAt: string | null;
+}
+
+export type BotPresenceEntry = BotRunningPresence | BotTodoPresence | BotIdlePresence;
+
+export interface BotPresenceSlice<T> {
+  readonly all: ReadonlyArray<T>;
+  readonly visible: ReadonlyArray<T>;
+  readonly overflow: ReadonlyArray<T>;
+  readonly overflowCount: number;
+  readonly total: number;
+}
+
+export interface BotPresenceProjection {
+  readonly running: BotPresenceSlice<BotRunningPresence>;
+  readonly idle: BotPresenceSlice<BotIdlePresence>;
+  readonly todos: BotPresenceSlice<BotTodoPresence>;
+  readonly byBotId: ReadonlyMap<BotId, BotPresenceEntry>;
+}
+
+export interface ProjectBotPresenceOptions {
+  readonly runningCap?: number;
+  readonly idleCap?: number;
+  readonly todoCap?: number;
+}
+
+const DEFAULT_PRESENCE_CAP = 3;
+
+const TODO_KIND_PRIORITY: Record<BotTodoKind, number> = {
+  waiting: 0,
+  error: 1,
+  unseen: 2,
+};
+
+function parseTimestampMs(value: string | null | undefined): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function makeSlice<T>(items: ReadonlyArray<T>, cap: number): BotPresenceSlice<T> {
+  const safeCap = Math.max(0, cap);
+  const visible = items.slice(0, safeCap);
+  const overflow = items.slice(safeCap);
+  return {
+    all: items,
+    visible,
+    overflow,
+    overflowCount: overflow.length,
+    total: items.length,
+  };
+}
+
+function newestShell(
+  shells: ReadonlyArray<BotPresenceThreadShell>,
+): BotPresenceThreadShell | undefined {
+  let best: BotPresenceThreadShell | undefined;
+  let bestMs = -1;
+  for (const shell of shells) {
+    const ms = parseTimestampMs(shell.updatedAt);
+    if (best === undefined || ms > bestMs) {
+      best = shell;
+      bestMs = ms;
+    }
+  }
+  return best;
+}
+
+export function projectBotPresence(input: {
+  readonly bots: ReadonlyArray<Bot>;
+  readonly shells: ReadonlyArray<BotPresenceThreadShell>;
+  readonly runningRuns?: ReadonlyArray<
+    Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">
+  >;
+  readonly options?: ProjectBotPresenceOptions;
+}): BotPresenceProjection {
+  const runningCap = input.options?.runningCap ?? DEFAULT_PRESENCE_CAP;
+  const idleCap = input.options?.idleCap ?? DEFAULT_PRESENCE_CAP;
+  const todoCap = input.options?.todoCap ?? DEFAULT_PRESENCE_CAP;
+
+  const shellsByProject = new Map<string, Array<BotPresenceThreadShell>>();
+  const shellsById = new Map<ThreadId, BotPresenceThreadShell>();
+  for (const shell of input.shells) {
+    if (shell.deletedAt !== null || shell.archivedAt !== null) continue;
+    if (isEmptyBotConversationThread(shell)) continue;
+    shellsById.set(shell.id, shell);
+    const list = shellsByProject.get(shell.projectId);
+    if (list) list.push(shell);
+    else shellsByProject.set(shell.projectId, [shell]);
+  }
+
+  const activeRunByBotId = new Map<
+    BotId,
+    Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">
+  >();
+  for (const run of input.runningRuns ?? []) {
+    if (run.outcome.status !== "running") continue;
+    const prev = activeRunByBotId.get(run.botId);
+    if (!prev || parseTimestampMs(run.startedAt) > parseTimestampMs(prev.startedAt)) {
+      activeRunByBotId.set(run.botId, run);
+    }
+  }
+
+  const running: Array<BotRunningPresence> = [];
+  const todos: Array<BotTodoPresence> = [];
+  const idle: Array<BotIdlePresence> = [];
+  const byBotId = new Map<BotId, BotPresenceEntry>();
+
+  for (const bot of input.bots) {
+    if (bot.status !== "enabled") continue;
+    const candidateMap = new Map<ThreadId, BotPresenceThreadShell>();
+    for (const shell of shellsByProject.get(bot.homeProjectId) ?? []) {
+      candidateMap.set(shell.id, shell);
+    }
+    if (bot.conversationThreadId !== null) {
+      const direct = shellsById.get(bot.conversationThreadId);
+      if (direct) candidateMap.set(direct.id, direct);
+    }
+    const botShells = [...candidateMap.values()];
+
+    const waitingShells: Array<BotPresenceThreadShell> = [];
+    const runningShells: Array<BotPresenceThreadShell> = [];
+    const errorShells: Array<BotPresenceThreadShell> = [];
+    const unseenShells: Array<BotPresenceThreadShell> = [];
+
+    for (const shell of botShells) {
+      if (resolveThreadRequest(shell) !== null) {
+        waitingShells.push(shell);
+        continue;
+      }
+      const status = resolveThreadListRowStatus(shell);
+      if (status === "working" || status === "preparing") {
+        runningShells.push(shell);
+        continue;
+      }
+      if (status === "failed" || status === "limited") {
+        errorShells.push(shell);
+        continue;
+      }
+      if (hasUnseenCompletion(shell)) {
+        unseenShells.push(shell);
+      }
+    }
+
+    const activeRun = activeRunByBotId.get(bot.id);
+    let entry: BotPresenceEntry;
+
+    if (waitingShells.length > 0) {
+      const target = newestShell(waitingShells)!;
+      entry = {
+        bucket: "todo",
+        bot,
+        todoKind: "waiting",
+        activityLabel: target.title.trim() || null,
+        threadId: target.id,
+        updatedAt: target.updatedAt,
+      };
+      todos.push(entry);
+    } else if (runningShells.length > 0 || activeRun !== undefined) {
+      const toolShell = runningShells.find((shell) => shell.activityPhase === "tool");
+      const primary = toolShell ?? newestShell(runningShells);
+      const activityPhase: ActivityPhase = toolShell ? "tool" : "thinking";
+      const activityLabel =
+        primary?.activityLabel?.trim() ||
+        runningShells.find((shell) => shell.activityLabel?.trim())?.activityLabel?.trim() ||
+        null;
+      entry = {
+        bucket: "running",
+        bot,
+        activityPhase,
+        activityLabel,
+        threadId: primary?.id ?? activeRun?.threadId ?? bot.conversationThreadId,
+        updatedAt: primary?.updatedAt ?? activeRun?.startedAt ?? null,
+      };
+      running.push(entry);
+    } else if (errorShells.length > 0) {
+      const target = newestShell(errorShells)!;
+      entry = {
+        bucket: "todo",
+        bot,
+        todoKind: "error",
+        activityLabel: target.runtime?.lastError?.trim() || target.title.trim() || null,
+        threadId: target.id,
+        updatedAt: target.updatedAt,
+      };
+      todos.push(entry);
+    } else if (unseenShells.length > 0) {
+      const target = newestShell(unseenShells)!;
+      entry = {
+        bucket: "todo",
+        bot,
+        todoKind: "unseen",
+        activityLabel: target.title.trim() || null,
+        threadId: target.id,
+        updatedAt: target.updatedAt,
+      };
+      todos.push(entry);
+    } else {
+      const latest = newestShell(botShells);
+      entry = {
+        bucket: "idle",
+        bot,
+        threadId: bot.conversationThreadId,
+        updatedAt: latest?.updatedAt ?? null,
+      };
+      idle.push(entry);
+    }
+
+    byBotId.set(bot.id, entry);
+  }
+
+  running.sort(
+    (left, right) =>
+      parseTimestampMs(right.updatedAt) - parseTimestampMs(left.updatedAt) ||
+      left.bot.id.localeCompare(right.bot.id),
+  );
+  todos.sort(
+    (left, right) =>
+      TODO_KIND_PRIORITY[left.todoKind] - TODO_KIND_PRIORITY[right.todoKind] ||
+      parseTimestampMs(right.updatedAt) - parseTimestampMs(left.updatedAt) ||
+      left.bot.id.localeCompare(right.bot.id),
+  );
+
+  return {
+    running: makeSlice(running, runningCap),
+    idle: makeSlice(idle, idleCap),
+    todos: makeSlice(todos, todoCap),
+    byBotId,
+  };
 }
 
 export function createBotEnvironmentAtoms<R, E>(
