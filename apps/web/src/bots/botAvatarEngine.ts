@@ -38,7 +38,7 @@ export interface BotAvatarTransform {
   readonly settled: boolean;
 }
 
-export function expressionForActivityState(state: BotAvatarActivityState): BotAvatarExpression {
+function expressionForActivityState(state: BotAvatarActivityState): BotAvatarExpression {
   if (state === "unseen") return "happy";
   if (state === "error") return "error";
   return "normal";

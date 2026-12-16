@@ -267,7 +267,11 @@ function BotWorkbenchHeader({
   const shellById = new Map(envShells.map((shell) => [shell.id, shell] as const));
   const activeShell = activeThreadId ? shellById.get(activeThreadId) : undefined;
   const headerActivityState: BotAvatarActivityState =
-    activeShell && isThreadWorking(activeShell) ? "working" : "idle";
+    activeShell && isThreadWorking(activeShell)
+      ? activeShell.activityPhase === "tool"
+        ? "working"
+        : "thinking"
+      : "idle";
   const viewedShell = viewedThreadId ? shellById.get(viewedThreadId) : undefined;
   const historyTitle = viewedShell?.title ?? viewedThreadId ?? "";
   const canStartNewChat =
