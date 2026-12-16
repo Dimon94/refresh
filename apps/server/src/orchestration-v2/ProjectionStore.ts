@@ -104,6 +104,7 @@ import {
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 import {
+  deriveActivityPhase,
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
@@ -2299,6 +2300,12 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const activityRunStatus = activityRun?.status ?? runlessWorkStatus;
+  const activity = deriveActivityPhase({
+    activityRunStatus,
+    activeRunId: activeRun?.id ?? null,
+    turnItems: projection.turnItems,
+  });
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2361,7 +2368,9 @@ export function threadShellFromProjection(
     latestRunQuiet: latestRun != null && isQuietRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
-    activityRunStatus: activityRun?.status ?? runlessWorkStatus,
+    activityRunStatus,
+    ...(activity.activityPhase === null ? {} : { activityPhase: activity.activityPhase }),
+    ...(activity.activityLabel === null ? {} : { activityLabel: activity.activityLabel }),
     activityRunStartedAt:
       activityRun !== null
         ? orchestrationV2RunWorkStartedAt(activityRun)
@@ -2564,6 +2573,8 @@ type ShellThreadState = {
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
+  readonly activityPhase: OrchestrationV2ThreadShell["activityPhase"];
+  readonly activityLabel: OrchestrationV2ThreadShell["activityLabel"];
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
@@ -2660,6 +2671,8 @@ function shellFromState(input: {
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     activityRunStatus: input.state.activityRunStatus,
+    ...(input.state.activityPhase == null ? {} : { activityPhase: input.state.activityPhase }),
+    ...(input.state.activityLabel == null ? {} : { activityLabel: input.state.activityLabel }),
     activityRunStartedAt: input.state.activityRunStartedAt,
     status: input.state.latestRunStatus,
     lastError: input.state.lastError,
@@ -12240,6 +12253,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
           }),
           ...shellActivity(row),
+          ...deriveActivityPhase({
+            activityRunStatus: shellActivity(row).activityRunStatus,
+            activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
+            turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
+          }),
           ...threadErrorSummary(
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
             row.last_error,

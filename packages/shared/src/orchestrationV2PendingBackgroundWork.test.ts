@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
+  deriveActivityPhase,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
@@ -623,5 +624,73 @@ describe("deriveRunningSubagentCount", () => {
         ],
       }),
     ).toBe(1);
+  });
+});
+
+describe("deriveActivityPhase", () => {
+  it("returns null when idle or waiting", () => {
+    expect(
+      deriveActivityPhase({ activityRunStatus: null, activeRunId: null, turnItems: [] }),
+    ).toEqual({ activityPhase: null, activityLabel: null });
+    expect(
+      deriveActivityPhase({
+        activityRunStatus: "waiting",
+        activeRunId: "run-1" as never,
+        turnItems: [],
+      }),
+    ).toEqual({ activityPhase: null, activityLabel: null });
+  });
+
+  it("projects thinking when running without active tool items, using reasoning summary if present", () => {
+    expect(
+      deriveActivityPhase({
+        activityRunStatus: "running",
+        activeRunId: "run-1" as never,
+        turnItems: [],
+      }),
+    ).toEqual({ activityPhase: "thinking", activityLabel: null });
+
+    expect(
+      deriveActivityPhase({
+        activityRunStatus: "running",
+        activeRunId: "run-1" as never,
+        turnItems: [
+          {
+            runId: "run-1" as never,
+            ordinal: 2,
+            type: "reasoning",
+            status: "running",
+            text: "Checking schema compatibility\nsecond line",
+          } as never,
+        ],
+      }),
+    ).toEqual({ activityPhase: "thinking", activityLabel: "Checking schema compatibility" });
+  });
+
+  it("projects tool with single-line truncated activityLabel when a tool item is active", () => {
+    const longCommand = `vp test run ${"a".repeat(120)}`;
+    const result = deriveActivityPhase({
+      activityRunStatus: "running",
+      activeRunId: "run-1" as never,
+      turnItems: [
+        {
+          runId: "run-1" as never,
+          ordinal: 1,
+          type: "reasoning",
+          status: "running",
+          text: "Planning",
+        } as never,
+        {
+          runId: "run-1" as never,
+          ordinal: 3,
+          type: "command_execution",
+          status: "running",
+          input: longCommand,
+        } as never,
+      ],
+    });
+    expect(result.activityPhase).toBe("tool");
+    expect(result.activityLabel?.length).toBeLessThanOrEqual(80);
+    expect(result.activityLabel?.endsWith("…")).toBe(true);
   });
 });

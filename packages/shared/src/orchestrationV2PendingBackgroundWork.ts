@@ -1,4 +1,5 @@
 import type {
+  ActivityPhase,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
@@ -85,6 +86,86 @@ export function deriveBlockedOnThreadWait(input: {
     hasWait = true;
   }
   return hasWait;
+}
+
+const TOOL_ACTIVITY_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+  "command_execution",
+  "dynamic_tool",
+  "subagent",
+  "file_change",
+  "file_search",
+  "web_search",
+]);
+
+const ACTIVITY_LABEL_MAX_CHARS = 80;
+
+function truncateActivityLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const firstLine = raw.split(/\r?\n/, 1)[0]?.replace(/\s+/g, " ").trim() ?? "";
+  if (firstLine.length === 0) return null;
+  if (firstLine.length <= ACTIVITY_LABEL_MAX_CHARS) return firstLine;
+  return `${firstLine.slice(0, ACTIVITY_LABEL_MAX_CHARS - 1).trimEnd()}…`;
+}
+
+function summarizeToolActivityLabel(item: OrchestrationV2TurnItem): string | null {
+  switch (item.type) {
+    case "command_execution":
+      return truncateActivityLabel(item.input);
+    case "dynamic_tool":
+      return truncateActivityLabel(item.toolName);
+    case "file_change":
+      return truncateActivityLabel(item.fileName);
+    case "file_search":
+      return truncateActivityLabel(item.pattern);
+    case "web_search":
+      return truncateActivityLabel(item.patterns?.[0]);
+    case "subagent":
+      return truncateActivityLabel(item.title);
+    default:
+      return null;
+  }
+}
+
+export interface DerivedActivityPhase {
+  readonly activityPhase: ActivityPhase | null;
+  readonly activityLabel: string | null;
+}
+
+export function deriveActivityPhase(input: {
+  readonly activityRunStatus: NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null;
+  readonly activeRunId: OrchestrationV2Run["id"] | null;
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}): DerivedActivityPhase {
+  if (input.activityRunStatus === null || input.activityRunStatus === "waiting") {
+    return { activityPhase: null, activityLabel: null };
+  }
+  let latestTool: OrchestrationV2TurnItem | null = null;
+  let latestReasoning: Extract<OrchestrationV2TurnItem, { type: "reasoning" }> | null = null;
+  for (const item of input.turnItems) {
+    if (input.activeRunId !== null && item.runId !== input.activeRunId) continue;
+    if (!isOrchestrationV2WorkActive(item.status)) continue;
+    if (TOOL_ACTIVITY_TURN_ITEM_TYPES.has(item.type)) {
+      if (latestTool === null || item.ordinal >= latestTool.ordinal) {
+        latestTool = item;
+      }
+      continue;
+    }
+    if (item.type === "reasoning") {
+      if (latestReasoning === null || item.ordinal >= latestReasoning.ordinal) {
+        latestReasoning = item;
+      }
+    }
+  }
+  if (latestTool !== null) {
+    return {
+      activityPhase: "tool",
+      activityLabel: summarizeToolActivityLabel(latestTool),
+    };
+  }
+  return {
+    activityPhase: "thinking",
+    activityLabel: latestReasoning ? truncateActivityLabel(latestReasoning.text) : null,
+  };
 }
 
 /** A provider instance's background subagent outlives its run and still calls tools. */

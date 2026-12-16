@@ -1,11 +1,22 @@
-import { BotId, botConversationThreadId, ThreadId } from "@t3tools/contracts";
+import {
+  BotId,
+  botConversationThreadId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type Bot,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   isEmptyBotConversationThread,
+  projectBotPresence,
   resolveBotActiveThreadId,
   type BotConversationShellSummary,
+  type BotPresenceThreadShell,
 } from "./bots.ts";
+import type { ThreadRunSummary, ThreadRuntimeSummary } from "./models.ts";
 
 const botId = BotId.make("weekly-bot");
 const conv1 = botConversationThreadId(botId, 1);
@@ -58,5 +69,169 @@ describe("bot lazy materialization helpers", () => {
         makeShell({ id: conv2, itemCount: 2 }),
       ]),
     ).toBe(conv2);
+  });
+});
+
+function makeBot(id: string): Bot {
+  const typedId = BotId.make(id);
+  return {
+    id: typedId,
+    name: id,
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make(`project:${id}`),
+    conversationThreadId: botConversationThreadId(typedId, 1),
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+}
+
+function makePresenceShell(
+  bot: Bot,
+  overrides: Partial<BotPresenceThreadShell> = {},
+): BotPresenceThreadShell {
+  return {
+    id: bot.conversationThreadId ?? botConversationThreadId(bot.id, 1),
+    projectId: bot.homeProjectId,
+    title: `${bot.name} thread`,
+    deletedAt: null,
+    archivedAt: null,
+    settledOverride: null,
+    itemCount: 2,
+    visibleItemCount: 2,
+    latestUserMessageAt: "2026-12-16T00:00:00.000Z",
+    latestRun: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime: null,
+    blockedOnThreadWait: false,
+    connectionPhase: undefined,
+    remoteWorking: false,
+    activityPhase: null,
+    activityLabel: null,
+    updatedAt: "2026-12-16T00:00:00.000Z",
+    lastVisitedAt: "2026-12-16T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeRuntime(
+  status: ThreadRuntimeSummary["status"],
+  activeRunId: string | null,
+  lastError: string | null = null,
+): ThreadRuntimeSummary {
+  return {
+    status,
+    activeRunId: activeRunId === null ? null : RunId.make(activeRunId),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError,
+    updatedAt: "2026-12-16T00:00:00.000Z",
+  };
+}
+
+function makeRunSummary(
+  runId: string,
+  status: ThreadRunSummary["status"],
+  completedAt: string | null,
+): ThreadRunSummary {
+  return {
+    runId: RunId.make(runId),
+    status,
+    requestedAt: "2026-12-16T00:00:00.000Z",
+    startedAt: "2026-12-16T00:00:00.000Z",
+    completedAt,
+    assistantMessageId: null,
+  };
+}
+
+describe("projectBotPresence", () => {
+  it("classifies bots into mutually exclusive running, todo (waiting > error > unseen), and idle with 3/3/3 caps", () => {
+    const bots = Array.from({ length: 12 }, (_, idx) => makeBot(`bot-${idx}`));
+    const shells: Array<BotPresenceThreadShell> = [
+      makePresenceShell(bots[0]!, {
+        runtime: makeRuntime("running", "r0"),
+        activityPhase: "tool",
+        activityLabel: "vp test run",
+        updatedAt: "2026-12-16T01:04:00.000Z",
+      }),
+      makePresenceShell(bots[1]!, {
+        runtime: makeRuntime("running", "r1"),
+        activityPhase: "thinking",
+        updatedAt: "2026-12-16T01:03:00.000Z",
+      }),
+      makePresenceShell(bots[2]!, {
+        runtime: makeRuntime("running", "r2"),
+        activityPhase: "tool",
+        updatedAt: "2026-12-16T01:02:00.000Z",
+      }),
+      makePresenceShell(bots[3]!, {
+        runtime: makeRuntime("preparing", "r3"),
+        updatedAt: "2026-12-16T01:01:00.000Z",
+      }),
+      makePresenceShell(bots[4]!, {
+        latestRun: makeRunSummary("r4", "completed", "2026-12-16T02:00:00.000Z"),
+        lastVisitedAt: "2026-12-16T01:00:00.000Z",
+      }),
+      makePresenceShell(bots[5]!, {
+        runtime: makeRuntime("failed", null, "timeout"),
+        latestRun: makeRunSummary("r5", "failed", "2026-12-16T02:00:00.000Z"),
+        lastVisitedAt: "2026-12-16T01:00:00.000Z",
+      }),
+      makePresenceShell(bots[6]!, {
+        hasPendingApprovals: true,
+        runtime: makeRuntime("running", "r6"),
+      }),
+      makePresenceShell(bots[7]!, {
+        latestRun: makeRunSummary("r7", "completed", "2026-12-16T02:05:00.000Z"),
+        lastVisitedAt: "2026-12-16T01:00:00.000Z",
+      }),
+    ];
+
+    const projection = projectBotPresence({ bots, shells });
+    expect(projection.running.total).toBe(4);
+    expect(projection.running.visible).toHaveLength(3);
+    expect(projection.running.overflowCount).toBe(1);
+    expect(projection.running.visible[0]?.activityPhase).toBe("tool");
+    expect(projection.running.visible[0]?.activityLabel).toBe("vp test run");
+
+    const runningIds = new Set(projection.running.all.map((entry) => entry.bot.id));
+    expect(projection.todos.all.some((entry) => runningIds.has(entry.bot.id))).toBe(false);
+
+    expect(projection.todos.all.map((entry) => entry.todoKind)).toEqual([
+      "waiting",
+      "error",
+      "unseen",
+      "unseen",
+    ]);
+    expect(projection.todos.visible).toHaveLength(3);
+    expect(projection.todos.overflowCount).toBe(1);
+
+    expect(projection.idle.total).toBe(4);
+    expect(projection.idle.visible).toHaveLength(3);
+    expect(projection.idle.overflowCount).toBe(1);
+  });
+
+  it("converges Quiet Runs directly to idle without surfacing an unseen todo", () => {
+    const quietBot = makeBot("quiet-bot");
+    const projection = projectBotPresence({
+      bots: [quietBot],
+      shells: [
+        makePresenceShell(quietBot, {
+          latestRun: makeRunSummary("r-quiet", "completed", "2026-12-16T02:00:00.000Z"),
+          lastVisitedAt: "2026-12-16T01:00:00.000Z",
+          source: { latestRunQuiet: true, pendingRuntimeRequest: null },
+        }),
+      ],
+    });
+    expect(projection.todos.total).toBe(0);
+    expect(projection.running.total).toBe(0);
+    expect(projection.idle.total).toBe(1);
   });
 });

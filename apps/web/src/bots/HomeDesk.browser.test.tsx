@@ -3,12 +3,18 @@ import {
   HOME_WIDGETS_CONTRACT_VERSION,
   BotId,
   BotRunId,
+  botConversationThreadId,
   EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
+  type Bot,
   type InboxItem,
   type BotRun,
 } from "@t3tools/contracts";
+import type { BotPresenceThreadShell } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   makeThreadRequestsResolvedAnnouncer,
@@ -29,7 +35,7 @@ import {
 } from "../questionAttachments";
 import { toastManager } from "../components/ui/toast";
 import { SidebarProvider } from "../components/ui/sidebar";
-import { SidebarBotInbox } from "./BotSidebarSections";
+import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
 
 import {
   environmentThreadShells,
@@ -780,4 +786,185 @@ it("S2/S3 keeps Pulse focus temporary and preserves loaded metrics and manual co
   await refresh.click();
   await expect.element(stormCard.getByText("Storm report")).toBeVisible();
   expect(order()).toEqual(["Storm", "Flood", "Forecast", "Running"]);
+});
+
+it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots, and opens searchable roster", async () => {
+  const registry = AtomRegistry.make();
+  const envId = EnvironmentId.make("local");
+  const makeFixtureBot = (idx: number): Bot => {
+    const id = BotId.make(`stress-bot-${idx}`);
+    return {
+      id,
+      name: `Bot ${idx}`,
+      avatar: { shape: "blob", color: "green", eyes: "dot" },
+      homeProjectId: ProjectId.make(`project:stress-bot-${idx}`),
+      conversationThreadId: botConversationThreadId(id, 1),
+      modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+      credentialRefs: [],
+      allowedTopics: [],
+      schedules: [],
+      source: { kind: "manual" },
+      status: "enabled",
+      createdBy: { kind: "user" },
+    };
+  };
+  const makeShell = (
+    bot: Bot,
+    overrides: Partial<BotPresenceThreadShell> = {},
+  ): BotPresenceThreadShell => ({
+    id: bot.conversationThreadId ?? botConversationThreadId(bot.id, 1),
+    projectId: bot.homeProjectId,
+    title: `${bot.name} work`,
+    deletedAt: null,
+    archivedAt: null,
+    settledOverride: null,
+    itemCount: 2,
+    visibleItemCount: 2,
+    latestUserMessageAt: "2026-12-16T00:00:00.000Z",
+    latestRun: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime: null,
+    blockedOnThreadWait: false,
+    connectionPhase: undefined,
+    remoteWorking: false,
+    activityPhase: null,
+    activityLabel: null,
+    updatedAt: "2026-12-16T00:00:00.000Z",
+    lastVisitedAt: "2026-12-16T00:00:00.000Z",
+    ...overrides,
+  });
+
+  const makeRouterWithDock = (count: number, runCount: number, todoCount: number) => {
+    const bots = Array.from({ length: count }, (_, idx) => makeFixtureBot(idx));
+    const shells: Array<BotPresenceThreadShell> = bots.map((bot, idx) => {
+      if (idx < runCount) {
+        return makeShell(bot, {
+          runtime: {
+            status: "running",
+            activeRunId: RunId.make(`run-${idx}`),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "Codex",
+            lastError: null,
+            updatedAt: "2026-12-16T00:00:00.000Z",
+          },
+          activityPhase: idx % 2 === 0 ? "tool" : "thinking",
+          activityLabel: idx % 2 === 0 ? "vp test run" : "Planning",
+        });
+      }
+      if (idx < runCount + todoCount) {
+        const kind = (idx - runCount) % 3;
+        if (kind === 0) return makeShell(bot, { hasPendingApprovals: true });
+        if (kind === 1) {
+          return makeShell(bot, {
+            runtime: {
+              status: "failed",
+              activeRunId: null,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              providerName: "Codex",
+              lastError: "timeout",
+              updatedAt: "2026-12-16T02:00:00.000Z",
+            },
+            latestRun: {
+              runId: RunId.make(`r-err-${idx}`),
+              status: "failed",
+              requestedAt: "2026-12-16T02:00:00.000Z",
+              startedAt: "2026-12-16T02:00:00.000Z",
+              completedAt: "2026-12-16T02:00:00.000Z",
+              assistantMessageId: null,
+            },
+            lastVisitedAt: "2026-12-16T01:00:00.000Z",
+          });
+        }
+        return makeShell(bot, {
+          latestRun: {
+            runId: RunId.make(`r-done-${idx}`),
+            status: "completed",
+            requestedAt: "2026-12-16T02:00:00.000Z",
+            startedAt: "2026-12-16T02:00:00.000Z",
+            completedAt: "2026-12-16T02:00:00.000Z",
+            assistantMessageId: null,
+          },
+          lastVisitedAt: "2026-12-16T01:00:00.000Z",
+        });
+      }
+      return makeShell(bot);
+    });
+    const rootRoute = createRootRoute({
+      component: () => (
+        <RegistryContext.Provider value={registry}>
+          <SidebarProvider>
+            <ul style={{ width: "236px", margin: 0, padding: 0 }}>
+              <SidebarBotsDock
+                bots={bots}
+                shells={shells}
+                environmentId={envId}
+                activeBotId={null}
+                activeThreadId={null}
+              />
+            </ul>
+            <Outlet />
+          </SidebarProvider>
+        </RegistryContext.Provider>
+      ),
+    });
+    const indexRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: () => null,
+    });
+    const botRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/bots/$environmentId/$botId",
+      component: () => null,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([indexRoute, botRoute]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    return <RouterProvider router={router} />;
+  };
+
+  for (const [count, runCount, todoCount] of [
+    [5, 2, 1],
+    [12, 4, 4],
+    [20, 6, 5],
+  ] as const) {
+    await using screen = await render(makeRouterWithDock(count, runCount, todoCount));
+    const dock = document.querySelector<HTMLElement>("[data-sidebar-bots-dock]");
+    expect(dock).not.toBeNull();
+    expect(dock!.scrollWidth).toBeLessThanOrEqual(dock!.clientWidth);
+    // Chromeless: no heading element inside bots container
+    expect(document.querySelector("[data-sidebar-bots] h3")).toBeNull();
+
+    if (count === 20) {
+      // Capped at 3 running + +3 overflow, 3 idle + +6 overflow, 3 triage rows + toggle
+      expect(document.querySelectorAll("[data-bot-running-stage] [data-sidebar-bot]").length).toBe(
+        3,
+      );
+      expect(document.querySelector("[data-bot-running-overflow]")?.textContent).toBe("+3");
+      expect(document.querySelectorAll("[data-bot-idle-stack] [data-sidebar-bot]").length).toBe(3);
+      expect(document.querySelector("[data-bot-idle-overflow]")?.textContent).toBe("+6");
+      const triageRows = [...document.querySelectorAll("[data-bot-triage-row]")];
+      expect(triageRows.length).toBe(3);
+      expect(triageRows.map((el) => el.getAttribute("data-bot-triage-kind"))).toEqual([
+        "waiting",
+        "waiting",
+        "error",
+      ]);
+
+      // Toggle expands all 5 todos
+      await page.getByRole("button", { name: /2 more actionable/i }).click();
+      expect(document.querySelectorAll("[data-bot-triage-row]").length).toBe(5);
+
+      // Clicking +N opens searchable Bot Roster popover
+      await screen.container.querySelector<HTMLButtonElement>("[data-bot-idle-overflow]")!.click();
+      const search = page.getByPlaceholder("Search bots…");
+      await expect.element(search).toBeVisible();
+      await search.fill("Bot 19");
+      await expect.element(page.getByText("Bot 19")).toBeVisible();
+    }
+  }
 });
