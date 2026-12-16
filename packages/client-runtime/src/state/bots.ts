@@ -213,7 +213,7 @@ export function projectBotPresence(input: {
   const byBotId = new Map<BotId, BotPresenceEntry>();
 
   for (const bot of input.bots) {
-    if (bot.status === "deleted") continue;
+    if (bot.status !== "enabled") continue;
     const candidateMap = new Map<ThreadId, BotPresenceThreadShell>();
     for (const shell of shellsByProject.get(bot.homeProjectId) ?? []) {
       candidateMap.set(shell.id, shell);

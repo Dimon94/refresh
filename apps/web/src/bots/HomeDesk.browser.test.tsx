@@ -1,3 +1,4 @@
+import "~/index.css";
 import { RegistryContext } from "@effect/atom-react";
 import {
   HOME_WIDGETS_CONTRACT_VERSION,
@@ -930,17 +931,37 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
   for (const [count, runCount, todoCount] of [
     [5, 2, 1],
     [12, 4, 4],
+    [20, 4, 0],
     [20, 6, 5],
   ] as const) {
     await using screen = await render(makeRouterWithDock(count, runCount, todoCount));
     const dock = document.querySelector<HTMLElement>("[data-sidebar-bots-dock]");
+    const runningStage = document.querySelector<HTMLElement>("[data-bot-running-stage]");
+    const idleStack = document.querySelector<HTMLElement>("[data-bot-idle-stack]");
     expect(dock).not.toBeNull();
+    expect(runningStage).not.toBeNull();
+    expect(idleStack).not.toBeNull();
     expect(dock!.scrollWidth).toBeLessThanOrEqual(dock!.clientWidth);
-    // Chromeless: no heading element inside bots container
+    expect(runningStage!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      idleStack!.getBoundingClientRect().left + 0.5,
+    );
     expect(document.querySelector("[data-sidebar-bots] h3")).toBeNull();
+    expect(document.querySelector("[data-bot-roster-trigger]")).not.toBeNull();
 
-    if (count === 20) {
-      // Capped at 3 running + +3 overflow, 3 idle + +6 overflow, 3 triage rows + toggle
+    if (count === 5) {
+      await screen.container.querySelector<HTMLButtonElement>("[data-bot-roster-trigger]")!.click();
+      await expect.element(page.getByPlaceholder("Search bots…")).toBeVisible();
+    }
+
+    if (count === 20 && todoCount === 0) {
+      const plusRun = document.querySelector<HTMLButtonElement>("[data-bot-running-overflow]");
+      expect(plusRun).not.toBeNull();
+      const rect = plusRun!.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      expect(plusRun!.contains(hit)).toBe(true);
+    }
+
+    if (count === 20 && todoCount === 5) {
       expect(document.querySelectorAll("[data-bot-running-stage] [data-sidebar-bot]").length).toBe(
         3,
       );
@@ -955,11 +976,9 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
         "error",
       ]);
 
-      // Toggle expands all 5 todos
       await page.getByRole("button", { name: /2 more actionable/i }).click();
       expect(document.querySelectorAll("[data-bot-triage-row]").length).toBe(5);
 
-      // Clicking +N opens searchable Bot Roster popover
       await screen.container.querySelector<HTMLButtonElement>("[data-bot-idle-overflow]")!.click();
       const search = page.getByPlaceholder("Search bots…");
       await expect.element(search).toBeVisible();

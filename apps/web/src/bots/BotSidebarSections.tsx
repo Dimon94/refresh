@@ -15,6 +15,7 @@ import {
   HomeIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  SearchIcon,
   Settings2Icon,
   TerminalIcon,
 } from "lucide-react";
@@ -214,9 +215,9 @@ export function SidebarBotsDock({
         ref={dockAnchorRef}
         data-sidebar-bots-dock
         aria-label={m(botsMessages.dockAriaLabel)}
-        className="flex min-h-10 min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-row-hover/60 px-1.5 py-1"
+        className="flex min-h-9 min-w-0 items-center justify-between gap-1 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-row-hover/60 px-1 py-1"
       >
-        <div data-bot-running-stage className="flex min-w-0 flex-nowrap items-center gap-1">
+        <div data-bot-running-stage className="flex min-w-0 flex-nowrap items-center gap-0.5">
           {projection.running.total === 0 ? (
             <span className="truncate pl-1 text-2xs text-sidebar-muted-foreground/60">
               {m(botsMessages.dockNoRunning)}
@@ -245,7 +246,7 @@ export function SidebarBotsDock({
                           aria-label={tooltip}
                           onClick={() => openBot(entry.bot, entry.threadId)}
                           className={cn(
-                            "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                             entry.activityPhase === "tool"
                               ? "border-success/45 bg-success/10 hover:bg-success/15"
                               : "border-info/45 bg-info/10 hover:bg-info/15",
@@ -258,16 +259,16 @@ export function SidebarBotsDock({
                       <span
                         aria-hidden="true"
                         className={cn(
-                          "pointer-events-none absolute -right-0.5 -bottom-0.5 inline-flex size-3.5 items-center justify-center rounded-full border bg-sidebar",
+                          "pointer-events-none absolute -right-0.5 -bottom-0.5 inline-flex size-3 items-center justify-center rounded-full border bg-sidebar",
                           entry.activityPhase === "tool"
                             ? "border-success/60 text-success"
                             : "border-info/60 text-info",
                         )}
                       >
                         {entry.activityPhase === "tool" ? (
-                          <TerminalIcon className="size-2.5" />
+                          <TerminalIcon className="size-2" />
                         ) : (
-                          <MoreHorizontalIcon className="size-2.5" />
+                          <MoreHorizontalIcon className="size-2" />
                         )}
                       </span>
                     </TooltipTrigger>
@@ -281,7 +282,7 @@ export function SidebarBotsDock({
                   data-bot-running-overflow
                   aria-label={m(botsMessages.dockOpenRoster)}
                   onClick={() => openRosterWithFilter("running")}
-                  className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-1.5 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex h-6 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-1 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   +{projection.running.overflowCount}
                 </button>
@@ -309,7 +310,7 @@ export function SidebarBotsDock({
                       style={{ zIndex: projection.idle.visible.length - index }}
                       onClick={() => openBot(entry.bot)}
                       className={cn(
-                        "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-[margin,transform] duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-[margin,transform] duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         index > 0 && "-ml-2.5 group-hover/idle-stack:-ml-1.5",
                         selected && "border-primary",
                       )}
@@ -326,13 +327,34 @@ export function SidebarBotsDock({
             <button
               type="button"
               data-bot-idle-overflow
+              data-bot-roster-trigger
               aria-label={m(botsMessages.dockOpenRoster)}
               onClick={() => openRosterWithFilter("idle")}
-              className="relative z-25 -ml-1.5 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-1.5 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="relative z-25 -ml-1.5 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-1 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               +{projection.idle.overflowCount}
             </button>
-          ) : null}
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-bot-roster-trigger
+                    aria-label={m(botsMessages.dockOpenRoster)}
+                    onClick={() => openRosterWithFilter("all")}
+                    className={cn(
+                      "relative z-25 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover text-sidebar-muted-foreground hover:bg-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      projection.idle.visible.length > 0 && "-ml-1.5",
+                    )}
+                  />
+                }
+              >
+                <SearchIcon className="size-3" />
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{m(botsMessages.dockOpenRoster)}</TooltipPopup>
+            </Tooltip>
+          )}
         </div>
       </div>
 

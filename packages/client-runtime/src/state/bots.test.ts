@@ -234,4 +234,19 @@ describe("projectBotPresence", () => {
     expect(projection.running.total).toBe(0);
     expect(projection.idle.total).toBe(1);
   });
+
+  it("excludes disabled bots from all buckets and caps", () => {
+    const disabled = Array.from({ length: 3 }, (_, idx) => ({
+      ...makeBot(`disabled-${idx}`),
+      status: "disabled" as const,
+    }));
+    const enabled = makeBot("enabled-only");
+    const bots = [...disabled, enabled];
+    const shells = bots.map((bot) => makePresenceShell(bot, { hasPendingApprovals: true }));
+    const projection = projectBotPresence({ bots, shells });
+    expect(projection.todos.total).toBe(1);
+    expect(projection.todos.visible.map((entry) => entry.bot.id)).toEqual([enabled.id]);
+    expect(projection.todos.overflowCount).toBe(0);
+    expect(projection.idle.total).toBe(0);
+  });
 });
