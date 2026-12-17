@@ -55,3 +55,11 @@ Shared vocabulary across Refresh. Architecture and lifecycle constraints belong 
 | Contribution Point | A declarative manifest hook through which a plugin registers into a host-owned UI surface while the host retains layout authority.                        |
 | Opt-In Pinning     | Placement policy where plugins collapse into a secondary surface by default and occupy a prominent top slot only when explicitly declared and permitted.  |
 | Utility Navigation | The secondary icon-level navigation strip in the sidebar footer for auxiliary tools and collapsed extensions, separated from primary conversation chrome. |
+
+## Home
+
+| Term                   | Meaning                                                                                                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Composer-First Entry   | A home-screen launch pattern that places a ready-to-use task or prompt input at the primary focus so users can start work immediately without navigating projects first.    |
+| Unified Triage Queue   | A single prioritized stream that consolidates all items requiring human judgment—blocking thread prompts, async Inbox decisions, and plugin requests—for inline resolution. |
+| Actionable Empty State | A zero-item or first-run view that replaces passive "nothing here" copy with concrete starter actions, guided onboarding, or recent work to resume.                         |
