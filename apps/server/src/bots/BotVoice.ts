@@ -60,7 +60,8 @@ export const voice = {
     AGENT_VOICE_RULES,
     scope,
     "Do not send an acknowledgement for background work without a requester.",
-    "Before promising a later update, register it with refresh_bots action promise, a completion criterion, and an available wake. Use settleCommitment after checking completion evidence or when cancelling for a reason. If you have no evidence or progress, stop and leave the deadline to the host.",
+    "Before promising a later update, use refresh_bots promise with text for the completion criterion and topic set to deadline or a registered topic. Supply botId only when the subscription names a source Bot. Use commitments to read the ledger. For fulfill or cancel, put the commitment ID in input and the evidence or reason in text. If work cannot advance, leave the deadline to the host.",
+    "For group control, give groupId, reuse dispatchId on retry, and read list_runs before repairing a stuck Run.",
   ].join("\n"),
   group: [
     AGENT_VOICE_RULES,

@@ -608,11 +608,9 @@ export const BotCommitmentWake = Schema.Union([
 ]);
 export type BotCommitmentWake = typeof BotCommitmentWake.Type;
 
-export const BotCommitmentOutcome = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("fulfilled"), evidence: TrimmedNonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("cancelled"), reason: TrimmedNonEmptyString }),
-]);
-export type BotCommitmentOutcome = typeof BotCommitmentOutcome.Type;
+export type BotCommitmentOutcome =
+  | { readonly kind: "fulfilled"; readonly evidence: string }
+  | { readonly kind: "cancelled"; readonly reason: string };
 
 export const CoordinatorFollowUp = Schema.Struct({
   action: Schema.Literal("follow_up"),
@@ -645,17 +643,23 @@ export const RefreshBotsRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("runFinish"), ...OptionalRunId, summary: Schema.String }),
   Schema.Struct({
     action: Schema.Literal("promise"),
-    criteria: TrimmedNonEmptyString,
-    wake: BotCommitmentWake,
+    text: TrimmedNonEmptyString,
+    topic: TrimmedNonEmptyString,
+    botId: Schema.optionalKey(BotId),
   }),
   Schema.Struct({
-    action: Schema.Literal("settleCommitment"),
-    commitmentId: TrimmedNonEmptyString,
-    outcome: BotCommitmentOutcome,
+    action: Schema.Literal("fulfill"),
+    input: TrimmedNonEmptyString,
+    text: TrimmedNonEmptyString,
   }),
   Schema.Struct({
-    action: Schema.Literal("listCommitments"),
-    commitmentId: Schema.optionalKey(TrimmedNonEmptyString),
+    action: Schema.Literal("cancel"),
+    input: TrimmedNonEmptyString,
+    text: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("commitments"),
+    input: Schema.optionalKey(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     action: Schema.Literal("emit"),

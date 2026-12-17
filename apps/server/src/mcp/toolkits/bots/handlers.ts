@@ -46,18 +46,39 @@ const missingRun = () =>
 const commitment = Effect.fn("mcp.refreshBots.commitment")(function* (
   request: Extract<
     RefreshBotsRequest,
-    { action: "promise" | "settleCommitment" | "listCommitments" }
+    { action: "promise" | "fulfill" | "cancel" | "commitments" }
   >,
 ) {
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   if (!thread) return yield* missingRun();
   const runs = yield* BotServices.BotRunService;
+  if (request.action === "promise" && request.topic === "deadline" && request.botId !== undefined)
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "A deadline wake does not take a source Bot.",
+    });
   const operation: Effect.Effect<unknown, BotValidationError> =
     request.action === "promise"
-      ? runs.promise(thread.threadId, request.criteria, request.wake)
-      : request.action === "settleCommitment"
-        ? runs.settleCommitment(thread.threadId, request.commitmentId, request.outcome)
-        : runs.listCommitments(thread.threadId, request.commitmentId);
+      ? runs.promise(
+          thread.threadId,
+          request.text,
+          request.topic === "deadline"
+            ? { kind: "deadline" }
+            : {
+                kind: "topic",
+                topic: request.topic,
+                ...(request.botId === undefined ? {} : { sourceBotId: request.botId }),
+              },
+        )
+      : request.action === "commitments"
+        ? runs.listCommitments(thread.threadId, request.input)
+        : runs.settleCommitment(
+            thread.threadId,
+            request.input,
+            request.action === "fulfill"
+              ? { kind: "fulfilled", evidence: request.text }
+              : { kind: "cancelled", reason: request.text },
+          );
   return yield* operation.pipe(
     Effect.catchTags({
       BotValidationError: (error) =>
@@ -356,9 +377,9 @@ export const layer = McpToolAccess.toLayer(
           action === "listActivity" ||
           action === "listInbox" ||
           action === "listGroups" ||
-          action === "listCommitments",
+          action === "commitments",
         McpToolAccess.reads((request: RefreshBotsRequest) =>
-          request.action === "listCommitments"
+          request.action === "commitments"
             ? commitment(request).pipe(Effect.provide(services))
             : restricted(request),
         ),
@@ -370,7 +391,8 @@ export const layer = McpToolAccess.toLayer(
             action === "runStart" ||
             action === "runFinish" ||
             action === "promise" ||
-            action === "settleCommitment",
+            action === "fulfill" ||
+            action === "cancel",
           McpToolAccess.writes((request: RefreshBotsRequest) => {
             switch (request.action) {
               case "propose_inference":
@@ -379,7 +401,8 @@ export const layer = McpToolAccess.toLayer(
               case "emit":
                 return dispatchWrite(request).pipe(Effect.provide(services));
               case "promise":
-              case "settleCommitment":
+              case "fulfill":
+              case "cancel":
                 return commitment(request).pipe(Effect.provide(services));
               default:
                 return runReceipt(request).pipe(Effect.provide(services));

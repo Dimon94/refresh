@@ -507,7 +507,7 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       ])
         expect((yield* call(REFRESH_BOTS_MCP_TOOL, args)).isError).toBe(true);
       const criteria = "Read the rebuild receipt";
-      const promise = { action: "promise", criteria, wake: { kind: "deadline" } };
+      const promise = { action: "promise", text: criteria, topic: "deadline" };
       expect((yield* call(REFRESH_BOTS_MCP_TOOL, promise)).isError).toBe(true);
       const fixtureRunId = "dd928-active-run";
       bots
@@ -517,18 +517,16 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       `)
         .run(fixtureRunId, botId, botThread);
       yield* Effect.promise(() =>
-        expect(botMcp(REFRESH_BOTS_MCP_TOOL, { action: "promise", criteria })).rejects.toThrow(
-          "Missing key",
-        ),
+        expect(
+          botMcp(REFRESH_BOTS_MCP_TOOL, { action: "promise", text: criteria }),
+        ).rejects.toThrow("Missing key"),
       );
       expect((yield* call(REFRESH_BOTS_MCP_TOOL, promise)).isError).toBe(false);
       expect(
-        JSON.stringify((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "listCommitments" })).content),
+        JSON.stringify((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "commitments" })).content),
       ).toContain(criteria);
       bots.prepare("UPDATE bot_runs SET status='silent_failure' WHERE id=?").run(fixtureRunId);
-      expect((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "listCommitments" })).isError).toBe(
-        true,
-      );
+      expect((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "commitments" })).isError).toBe(true);
       const group = yield* user[WS_METHODS.botGroupsCreate]({
         name: "Review",
         memberBotIds: [botId, target],

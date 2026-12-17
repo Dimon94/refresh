@@ -1452,14 +1452,14 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           expect(runtimeModes.get(wake)).toBe("approval-required");
           expect(
             isClaimToolApproved(wake, "refresh_bots", {
-              action: "settleCommitment",
-              commitmentId: promise.id,
+              action: "fulfill",
+              input: promise.id,
             }),
           ).toBe(true);
           expect(
             isClaimToolApproved(wake, "refresh_bots", {
-              action: "settleCommitment",
-              commitmentId: fulfilled.id,
+              action: "fulfill",
+              input: fulfilled.id,
             }),
           ).toBe(false);
           expect(launches.at(-1)?.text).toContain(promise.criteria);

@@ -33,9 +33,9 @@ export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unkn
   if (!("action" in args)) return false;
   if (args.action === "runStart" || args.action === "runFinish") return true;
   if (run.commitmentId !== undefined) {
-    if (args.action === "listCommitments") return true;
-    if (args.action === "settleCommitment")
-      return "commitmentId" in args && args.commitmentId === run.commitmentId;
+    if (args.action === "commitments") return true;
+    if (args.action === "fulfill" || args.action === "cancel")
+      return "input" in args && args.input === run.commitmentId;
   }
   return (
     args.action === "emit" &&
