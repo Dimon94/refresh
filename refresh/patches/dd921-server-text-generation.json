@@ -1,0 +1,7 @@
+{
+  "id": "dd921-server-text-generation",
+  "upstreamPath": "apps/server/src/textGeneration/TextGeneration.ts",
+  "summary": "Honor requests that forbid fallback during text generation preflight.",
+  "reason": "A scheduled Bot gate must not charge a different model when its selected model is unavailable.",
+  "exitCondition": "Remove when upstream supports strict model selection for text generation."
+}

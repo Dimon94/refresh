@@ -1,0 +1,7 @@
+{
+  "id": "dd921-acp-registry-text-generation",
+  "upstreamPath": "packages/provider-acp-registry/src/server/textGeneration.ts",
+  "summary": "Check that ACP selected the requested model before sending a strict generation prompt.",
+  "reason": "A scheduled Bot gate must not silently use the current ACP model when selection fails.",
+  "exitCondition": "Remove when upstream ACP generation rejects unconfirmed model selection on strict requests."
+}

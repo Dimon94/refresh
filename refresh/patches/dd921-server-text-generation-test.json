@@ -1,0 +1,7 @@
+{
+  "id": "dd921-server-text-generation-test",
+  "upstreamPath": "apps/server/src/textGeneration/TextGeneration.test.ts",
+  "summary": "Verify that disabled or exhausted models fail without invoking a fallback.",
+  "reason": "Ordinary generation may switch providers, while a Bot gate must stop before any fallback call.",
+  "exitCondition": "Remove when upstream tests cover strict selection for unavailable models."
+}
