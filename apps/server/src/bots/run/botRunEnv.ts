@@ -2,7 +2,7 @@ import type { BotRunId, ThreadId } from "@t3tools/contracts";
 
 const runningByThread = new Map<
   ThreadId,
-  { runId: BotRunId; claimed: boolean; tools: readonly string[] }
+  { runId: BotRunId; claimed: boolean; tools: readonly string[]; commitmentId: string | undefined }
 >();
 
 export function registerBotRunThread(
@@ -10,8 +10,9 @@ export function registerBotRunThread(
   runId: BotRunId,
   claimed = false,
   tools: readonly string[] = [],
+  commitmentId?: string,
 ) {
-  runningByThread.set(threadId, { runId, claimed, tools });
+  runningByThread.set(threadId, { runId, claimed, tools, commitmentId });
   return () => runningByThread.delete(threadId);
 }
 
@@ -31,6 +32,11 @@ export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unkn
   if (tool !== "refresh_bots") return run.tools.includes(tool);
   if (!("action" in args)) return false;
   if (args.action === "runStart" || args.action === "runFinish") return true;
+  if (run.commitmentId !== undefined) {
+    if (args.action === "commitments") return true;
+    if (args.action === "fulfill" || args.action === "cancel")
+      return "input" in args && args.input === run.commitmentId;
+  }
   return (
     args.action === "emit" &&
     run.tools.includes(tool) &&

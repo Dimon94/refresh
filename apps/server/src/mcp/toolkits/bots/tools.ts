@@ -11,7 +11,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const RefreshBotsTool = Tool.make(REFRESH_BOTS_MCP_TOOL, {
-  description: "Bots: groupId for control, reuse dispatchId on retry, list_runs before repair.",
+  description: "Bot runs, groups and commitments.",
   parameters: RefreshBotsRequest,
   success: Schema.Struct({ result: Schema.Json }),
   failure: Schema.Union([BotNotImplementedError, OrchestratorMcpFailure]),

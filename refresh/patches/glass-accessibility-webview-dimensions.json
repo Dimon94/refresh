@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-webview-dimensions",
+  "upstreamPath": "apps/web/src/browser/HostedBrowserWebview.tsx",
+  "summary": "Use the shared glass surface for the hosted browser dimension label.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream hosted browser dimension label honors reduced transparency and high contrast."
+}

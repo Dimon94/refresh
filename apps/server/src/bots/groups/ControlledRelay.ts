@@ -4,6 +4,7 @@ import {
   type BotRunId,
   BotValidationError,
   BotControlRequest,
+  CoordinatorFollowUp,
   type BotCoordinatorAction,
   type BotDispatchHistory,
   type BotDispatchScope,
@@ -17,12 +18,19 @@ import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import type { BotDatabase } from "../BotDatabase.ts";
+import {
+  adoptFollowThrough,
+  followThroughKey,
+  ownsFollowThrough,
+  recordFollowThroughEscalation,
+} from "../commitments/followThrough.ts";
 import type { BotRunService, TopicBus } from "../contract/services.ts";
 
 const invalid = (message: string) => new BotValidationError({ message });
 const denied = () => invalid("Coordinator access denied.");
 const decodeControl = Schema.decodeOption(BotControlRequest);
 const decodeEnd = Schema.decodeUnknownOption(BotRunEndedNotification);
+const decodeFollowUp = Schema.decodeUnknownOption(CoordinatorFollowUp);
 export const makeRelay = (
   sql: BotDatabase["Service"],
   runs: BotRunService["Service"],
@@ -233,6 +241,7 @@ export const makeRelay = (
   const control = Effect.fn("BotGroups.control")(function* (
     thread: ThreadId,
     req: BotControlRequest,
+    hostScope?: { readonly coordinator: BotId; readonly generation: number },
   ) {
     const { row, members } = yield* authorize(thread, req);
     if (req.action === "list_bots")
@@ -249,6 +258,14 @@ export const makeRelay = (
         authorize(thread, req).pipe(Effect.asVoid),
       );
     const group = BotGroupId.make(req.groupId);
+    if (
+      hostScope &&
+      (hostScope.coordinator !== row.coordinator || hostScope.generation !== row.generation)
+    )
+      return yield* denied();
+    const hostTarget = hostScope && req.botId;
+    if (!(yield* ownsFollowThrough(sql, group, req.dispatchId, "dispatch", hostTarget)))
+      return yield* denied();
     const previous = () =>
       sql<{
         run_id: BotRunId;
@@ -269,7 +286,8 @@ export const makeRelay = (
           current.generation !== row.generation ||
           current.paused ||
           current.tripped ||
-          current.used >= current.max_rounds
+          current.used >= current.max_rounds ||
+          !(yield* ownsFollowThrough(sql, group, req.dispatchId, "dispatch", hostTarget))
         )
           return false;
         const [active] =
@@ -372,32 +390,130 @@ export const makeRelay = (
           : Effect.void;
       }),
     );
+  const coordinatorRun = Effect.fn("BotGroups.coordinatorRun")(function* (
+    thread: ThreadId,
+    request: BotControlRequest,
+  ) {
+    const scope = yield* authorize(thread, request);
+    const [run] = yield* sql<{ id: BotRunId }>`
+      SELECT id FROM bot_runs WHERE thread_id=${thread}
+        AND bot_id=${scope.row.coordinator} AND status='running'
+    `.pipe(Effect.orDie);
+    if (!run) return yield* denied();
+    return { ...scope, runId: run.id };
+  });
+
+  const escalate = Effect.fn("BotGroups.escalateCoordinatorWork")(function* (
+    thread: ThreadId,
+    request: Extract<BotCoordinatorAction, { action: "escalate_inbox" }>,
+    hostScope?: {
+      readonly coordinator: BotId;
+      readonly generation: number;
+      readonly work: CoordinatorFollowUp;
+    },
+  ) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const { row, runId, members } = yield* coordinatorRun(thread, {
+            action: "list_bots",
+            groupId: request.groupId,
+          });
+          if (
+            hostScope &&
+            (row.coordinator !== hostScope.coordinator ||
+              row.generation !== hostScope.generation ||
+              !members.some((member) => member.id === hostScope.work.botId && !member.running))
+          )
+            return yield* denied();
+          if (
+            !(yield* ownsFollowThrough(
+              sql,
+              request.groupId,
+              request.dedupeKey,
+              "inbox",
+              hostScope?.work.botId,
+            ))
+          )
+            return yield* denied();
+          const receipt = yield* bus.emit(
+            { kind: "bot_run", botId: row.coordinator, botRunId: runId },
+            {
+              topic: "refresh.inbox",
+              dedupeScope: "bot",
+              dedupeKey: request.dedupeKey,
+              payload: request.payload,
+            },
+          );
+          if (hostScope)
+            yield* recordFollowThroughEscalation(sql, hostScope.work, receipt.message.id);
+          return receipt;
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+  });
+
+  const followUp = Effect.fn("BotGroups.followUp")(function* (
+    thread: ThreadId,
+    request: CoordinatorFollowUp,
+  ) {
+    const { groupId, botId, input } = request;
+    const dispatch = { action: "trigger_bot", groupId, botId, input } as const;
+    const { plan, row, members } = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const scope = yield* coordinatorRun(thread, {
+            ...dispatch,
+            dispatchId: followThroughKey(request.subjectId, request.openedAt, 0),
+          });
+          const plan = yield* adoptFollowThrough(sql, request, scope.row.coordinator);
+          return { ...scope, plan };
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+    if (plan.kind === "wait" || members.some((member) => member.id === botId && member.running))
+      return { action: "wait" };
+    if (plan.kind === "escalate") {
+      const result = yield* escalate(
+        thread,
+        {
+          action: "escalate_inbox",
+          groupId,
+          dedupeKey: plan.dedupeKey,
+          payload: request.escalation,
+        },
+        { ...row, work: request },
+      );
+      return { action: "escalate_inbox", result };
+    }
+    if (row.paused || row.tripped || row.used >= row.max_rounds || members.some((m) => m.running))
+      return { action: "wait" };
+    const result = yield* control(thread, { ...dispatch, dispatchId: plan.id }, row);
+    return { action: plan.n === 0 ? "dispatch" : "nudge", result };
+  });
+
   const executeCoordinatorAction = Effect.fn("BotGroups.executeCoordinatorAction")(function* (
     thread: ThreadId,
     request: BotCoordinatorAction,
   ) {
-    const { row } = yield* authorize(thread, { action: "list_bots", groupId: request.groupId });
-    const [caller] = yield* sql<{
-      id: BotRunId;
-    }>`SELECT id FROM bot_runs WHERE thread_id=${thread} AND bot_id=${row.coordinator} AND status='running'`.pipe(
-      Effect.orDie,
-    );
-    if (!caller) return yield* denied();
-    if (request.action === "trigger_bot") {
-      const decoded = decodeControl(request);
-      if (decoded._tag === "None" || decoded.value.action !== "trigger_bot") return yield* denied();
-      return yield* control(thread, decoded.value);
+    switch (request.action) {
+      case "trigger_bot": {
+        const decoded = decodeControl(request);
+        if (decoded._tag === "None" || decoded.value.action !== "trigger_bot")
+          return yield* denied();
+        yield* coordinatorRun(thread, decoded.value);
+        return yield* control(thread, decoded.value);
+      }
+      case "escalate_inbox":
+        return yield* escalate(thread, request);
+      case "follow_up": {
+        const decoded = decodeFollowUp(request);
+        if (decoded._tag === "None") return yield* denied();
+        return yield* followUp(thread, decoded.value);
+      }
+      default:
+        return yield* denied();
     }
-    if (request.action !== "escalate_inbox") return yield* denied();
-    return yield* bus.emit(
-      { kind: "bot_run", botId: row.coordinator, botRunId: caller.id },
-      {
-        topic: "refresh.inbox",
-        dedupeScope: "bot",
-        dedupeKey: request.dedupeKey,
-        payload: request.payload,
-      },
-    );
   });
   return {
     executeCoordinatorAction,
@@ -405,7 +521,7 @@ export const makeRelay = (
     read,
     configure,
     invalidate,
-    control,
+    control: (thread: ThreadId, request: BotControlRequest) => control(thread, request),
     dispatchReceipts,
     onRunEnded,
     reconcile,

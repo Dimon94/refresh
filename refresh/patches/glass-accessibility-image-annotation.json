@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-image-annotation",
+  "upstreamPath": "apps/web/src/components/chat/ImageAnnotationOverlay.tsx",
+  "summary": "Use the shared glass dropdown for the image annotation controls.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream image annotation controls honor reduced transparency and high contrast."
+}

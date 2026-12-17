@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-project-search",
+  "upstreamPath": "apps/web/src/components/search/ProjectContentSearchDialog.tsx",
+  "summary": "Use the shared glass surface for sticky project search result headings.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream project search result headings honor reduced transparency and high contrast."
+}

@@ -17,6 +17,7 @@ import * as ServerConfig from "../../config.ts";
 import { botHomeDirectory } from "../../project/ManagedProjectFolders.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as BotDatabase from "../BotDatabase.ts";
+import { recall } from "../commitments/BotCommitments.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
 
@@ -59,6 +60,9 @@ const make = Effect.gen(function* () {
     if (row === undefined) return undefined;
     const bot = decodeBot(row);
     if (bot.status === "deleted") return yield* new BotDeletedError({ botId: bot.id });
+    const commitments = isConversation
+      ? yield* recall(bot.id).pipe(Effect.provideService(BotDatabase.BotDatabase, sql))
+      : undefined;
     const home = botHomeDirectory(baseDir, bot.id, path);
     const context = yield* promptMemory(
       home,
@@ -67,7 +71,7 @@ const make = Effect.gen(function* () {
       turn?.messageId,
       parsedGroup ? "group:" + parsedGroup.groupId : "private",
     );
-    if (ordinal !== 1) return context || undefined;
+    if (ordinal !== 1) return [commitments, context].filter(Boolean).join("\n\n") || undefined;
 
     const template =
       bot.source_json.kind === "template"
@@ -98,6 +102,7 @@ const make = Effect.gen(function* () {
       parsedGroup ? voice.group : voice.direct,
       template?.soul,
       template?.prompt ?? bot.manual_prompt,
+      commitments,
       groupContext,
       groupContext || template
         ? "This conversation is not a scheduled or delegated Bot Run. Do not execute Run steps."

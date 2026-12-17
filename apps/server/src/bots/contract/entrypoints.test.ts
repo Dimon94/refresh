@@ -40,6 +40,8 @@ import * as ServerConfig from "../../config.ts";
 import { BotId } from "@t3tools/contracts";
 
 const botTables = [
+  "bot_commitment_coordinator_work",
+  "bot_commitments",
   "bot_group_dispatch",
   "bot_group_members",
   "bot_group_messages",
@@ -504,6 +506,27 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
         { action: "list" },
       ])
         expect((yield* call(REFRESH_BOTS_MCP_TOOL, args)).isError).toBe(true);
+      const criteria = "Read the rebuild receipt";
+      const promise = { action: "promise", text: criteria, topic: "deadline" };
+      expect((yield* call(REFRESH_BOTS_MCP_TOOL, promise)).isError).toBe(true);
+      const fixtureRunId = "dd928-active-run";
+      bots
+        .prepare(`
+        INSERT INTO bot_runs (id,bot_id,trigger_json,thread_id,started_at,status)
+        VALUES (?,?,'{"kind":"manual","by":"user"}',?,'2026-12-09T00:00:00.000Z','running')
+      `)
+        .run(fixtureRunId, botId, botThread);
+      yield* Effect.promise(() =>
+        expect(
+          botMcp(REFRESH_BOTS_MCP_TOOL, { action: "promise", text: criteria }),
+        ).rejects.toThrow("Missing key"),
+      );
+      expect((yield* call(REFRESH_BOTS_MCP_TOOL, promise)).isError).toBe(false);
+      expect(
+        JSON.stringify((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "commitments" })).content),
+      ).toContain(criteria);
+      bots.prepare("UPDATE bot_runs SET status='silent_failure' WHERE id=?").run(fixtureRunId);
+      expect((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "commitments" })).isError).toBe(true);
       const group = yield* user[WS_METHODS.botGroupsCreate]({
         name: "Review",
         memberBotIds: [botId, target],
