@@ -12,7 +12,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 
 const RefreshBotsTool = Tool.make(REFRESH_BOTS_MCP_TOOL, {
   description:
-    "Operate Refresh Bots. List Bots and Schedule IDs, enable or disable a Schedule, trigger Runs, or emit JSON topic messages.",
+    "Refresh Bots, schedules, runs and topics. Coordinators use groupId, reuse dispatchId on retries and confirm stuck via list_runs before repair.",
   parameters: RefreshBotsRequest,
   success: Schema.Struct({ result: Schema.Json }),
   failure: Schema.Union([BotNotImplementedError, OrchestratorMcpFailure]),

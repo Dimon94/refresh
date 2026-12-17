@@ -86,6 +86,7 @@ const avatars = AvatarEyes.literals.flatMap((eyes) =>
 );
 
 interface BotRow {
+  can_manage_bots: number;
   id: string;
   name: string;
   avatar_json: string;
@@ -321,7 +322,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       Effect.gen(function* () {
         const bot = yield* get(id);
         yield* sql`
-        UPDATE bots SET name = ${patch.name?.trim() ?? bot.name},
+        UPDATE bots SET can_manage_bots = ${(patch.canManageBots ?? bot.canManageBots) ? 1 : 0}, name = ${patch.name?.trim() ?? bot.name},
           avatar_json = ${encodeAvatar(patch.avatar ?? bot.avatar)},
           model_selection_json = ${encodeModel(patch.modelSelection ?? bot.modelSelection)},
           credential_refs_json = ${encodeCredentials(patch.credentialRefs ?? bot.credentialRefs)},
@@ -434,6 +435,7 @@ function botFromRow(row: BotRow): Bot {
     conversationThreadId: decoded.conversation_thread_id,
     modelSelection: decoded.model_selection_json,
     credentialRefs: decoded.credential_refs_json,
+    canManageBots: row.can_manage_bots === 1,
     allowedTopics: decoded.allowed_topics_json,
     topicSubscriptions: decodeSubscriptions(row.subscriptions),
     schedules: decoded.schedules,

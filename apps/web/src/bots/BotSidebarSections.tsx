@@ -1,3 +1,16 @@
+import { ArchiveIcon } from "lucide-react";
+import { AsyncResult } from "effect/reactivity";
+import { useAtomCommand } from "../state/use-atom-command";
+import { toastManager } from "../components/ui/toast";
+import {
+  Dialog,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "../components/ui/dialog";
+import { botEnvironment } from "./state";
 import { useAtomValue } from "@effect/atom-react";
 import {
   projectBotPresence,
@@ -139,6 +152,17 @@ export function SidebarBotsDock({
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>("all");
   const [rosterQuery, setRosterQuery] = useState("");
   const [todosExpanded, setTodosExpanded] = useState(false);
+  const [menuId, setMenuId] = useState<BotGroup["id"] | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<BotGroup | null>(null);
+  const archive = useAtomCommand(botEnvironment.groups.archive);
+  const canArchive = useAtomValue(botEnvironment.groups.archive.permissionAtom(environmentId));
+  async function archiveSelected() {
+    if (!archiveTarget || !canArchive) return;
+    setArchiveTarget(null);
+    const result = await archive({ environmentId, input: { groupId: archiveTarget.id } });
+    if (!AsyncResult.isSuccess(result))
+      toastManager.add({ type: "error", title: m(botsMessages.groupArchiveFailed) });
+  }
   const [groupsExpanded, setGroupsExpanded] = useState(false);
   const [clearingBotId, setClearingBotId] = useState<BotId | null>(null);
 
@@ -658,47 +682,104 @@ export function SidebarBotsDock({
                 );
               });
               return (
-                <button
+                <div
                   key={group.id}
-                  type="button"
-                  data-bot-group-row={group.id}
-                  aria-current={selected ? "page" : undefined}
-                  onClick={() => {
-                    if (isMobile) setOpenMobile(false);
-                    void navigate({
-                      to: "/bot-groups/$environmentId/$groupId",
-                      params: { environmentId, groupId: group.id },
-                    });
+                  className="group/room relative"
+                  onContextMenu={(event) => {
+                    if (canArchive) {
+                      event.preventDefault();
+                      setMenuId(group.id);
+                    }
                   }}
-                  className={cn(
-                    "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-sidebar-row-hover",
-                    selected
-                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
-                      : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
-                  )}
                 >
-                  <span className="flex shrink-0 items-center -space-x-1.5">
-                    {group.memberBotIds.slice(0, 3).map((memberId) => {
-                      const bot = botById.get(memberId);
-                      return bot ? (
-                        <span key={memberId} className="rounded-full ring-1 ring-sidebar">
-                          <BotAvatar avatar={bot.avatar} small />
-                        </span>
-                      ) : null;
-                    })}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                  {hasWaiting ? (
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full bg-warning"
-                    />
-                  ) : isRunning ? (
-                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-info" />
-                  ) : null}
-                </button>
+                  <button
+                    type="button"
+                    data-bot-group-row={group.id}
+                    aria-current={selected ? "page" : undefined}
+                    onClick={() => {
+                      if (isMobile) setOpenMobile(false);
+                      void navigate({
+                        to: "/bot-groups/$environmentId/$groupId",
+                        params: { environmentId, groupId: group.id },
+                      });
+                    }}
+                    className={cn(
+                      "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md py-1 pr-7 pl-1.5 text-left text-xs transition-colors hover:bg-sidebar-row-hover",
+                      selected
+                        ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                        : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+                    )}
+                  >
+                    <span className="flex shrink-0 items-center -space-x-1.5">
+                      {group.memberBotIds.slice(0, 3).map((memberId) => {
+                        const bot = botById.get(memberId);
+                        return bot ? (
+                          <span key={memberId} className="rounded-full ring-1 ring-sidebar">
+                            <BotAvatar avatar={bot.avatar} small />
+                          </span>
+                        ) : null;
+                      })}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                    {hasWaiting ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 shrink-0 rounded-full bg-warning"
+                      />
+                    ) : isRunning ? (
+                      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-info" />
+                    ) : null}
+                  </button>
+                  {canArchive && (
+                    <Menu
+                      open={menuId === group.id}
+                      onOpenChange={(open) => setMenuId(open ? group.id : null)}
+                    >
+                      <MenuTrigger
+                        render={
+                          <button
+                            type="button"
+                            aria-label={m(botsMessages.groupArchiveAction) + " · " + group.name}
+                            className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 hover:bg-sidebar-row-hover [@media(hover:hover)]:opacity-0 group-hover/room:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+                          />
+                        }
+                      >
+                        <EllipsisIcon className="size-3.5" />
+                      </MenuTrigger>
+                      <MenuPopup align="end">
+                        <MenuItem onClick={() => setArchiveTarget(group)}>
+                          <ArchiveIcon />
+                          {m(botsMessages.groupArchiveAction)}
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  )}
+                </div>
               );
             })}
+            <Dialog
+              open={!!archiveTarget}
+              onOpenChange={(open) => {
+                if (!open) setArchiveTarget(null);
+              }}
+            >
+              <DialogPopup>
+                <DialogHeader>
+                  <DialogTitle>
+                    {m(botsMessages.groupArchiveAction)} · {archiveTarget?.name}
+                  </DialogTitle>
+                  <DialogDescription>{m(botsMessages.archiveGroupHint)}</DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button variant="ghost" onClick={() => setArchiveTarget(null)}>
+                    {m(botsMessages.cancel)}
+                  </Button>
+                  <Button onClick={() => void archiveSelected()}>
+                    {m(botsMessages.groupArchiveAction)}
+                  </Button>
+                </DialogFooter>
+              </DialogPopup>
+            </Dialog>
             {activeGroups.length > 3 ? (
               <button
                 type="button"

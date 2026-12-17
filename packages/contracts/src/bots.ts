@@ -130,6 +130,7 @@ export const TopicSubscriptions = Schema.Array(
 const subscriptions = Schema.optionalKey(TopicSubscriptions);
 export const Bot = Schema.Struct({
   topicSubscriptions: subscriptions,
+  canManageBots: Schema.optionalKey(Schema.Boolean),
   id: BotId,
   name: Schema.String,
   avatar: BotAvatar,
@@ -145,7 +146,7 @@ export const Bot = Schema.Struct({
 });
 export type Bot = typeof Bot.Type;
 
-export const BotPatch = Schema.Struct({
+const BotSettings = Schema.Struct({
   topicSubscriptions: subscriptions,
   name: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(BotAvatar),
@@ -154,9 +155,13 @@ export const BotPatch = Schema.Struct({
   allowedTopics: Schema.optionalKey(Schema.Array(Schema.String)),
   schedules: Schema.optionalKey(Schema.Array(ScheduleDefinition)),
 });
+export const BotPatch = Schema.Struct({
+  ...BotSettings.fields,
+  canManageBots: Schema.optionalKey(Schema.Boolean),
+});
 export type BotPatch = typeof BotPatch.Type;
 export const CreateBotInput = Schema.Struct({
-  ...BotPatch.fields,
+  ...BotSettings.fields,
   from: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("template"), templateId: Schema.String }),
     Schema.Struct({ kind: Schema.Literal("manual"), prompt: Schema.String }),
@@ -498,7 +503,28 @@ export const BotScheduleSetEnabledInput = Schema.Struct({
   enabled: Schema.Boolean,
 });
 const OptionalRunId = { runId: Schema.optionalKey(BotRunId) };
+const coordinatorScope = { groupId: TrimmedNonEmptyString };
+export const BotControlRequest = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list_bots"), ...coordinatorScope }),
+  Schema.Struct({ action: Schema.Literal("list_runs"), ...coordinatorScope, botId: BotId }),
+  Schema.Struct({
+    action: Schema.Literal("trigger_bot"),
+    ...coordinatorScope,
+    botId: BotId,
+    dispatchId: TrimmedNonEmptyString,
+    input: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("repair_stuck_run"),
+    ...coordinatorScope,
+    botId: BotId,
+    runId: BotRunId,
+    observedRevision: TrimmedNonEmptyString,
+  }),
+]);
+export type BotControlRequest = typeof BotControlRequest.Type;
 export const RefreshBotsRequest = Schema.Union([
+  ...BotControlRequest.members,
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("create"), input: CreateBotInput }),
   Schema.Struct({ action: Schema.Literal("setEnabled"), botId: BotId, enabled: Schema.Boolean }),
@@ -705,7 +731,16 @@ export const BotGroupTurn = Schema.Struct({
 });
 export type BotGroupTurn = typeof BotGroupTurn.Type;
 
+const relayConfig = {
+  coordinatorBotId: Schema.optionalKey(Schema.NullOr(BotId)),
+  maxAutoRounds: Schema.optionalKey(NonNegativeInt.check(Schema.isLessThanOrEqualTo(20))),
+};
 export const BotGroup = Schema.Struct({
+  ...relayConfig,
+  usedAutoRounds: Schema.optionalKey(NonNegativeInt),
+  relayPaused: Schema.optionalKey(Schema.Boolean),
+  relayTripped: Schema.optionalKey(Schema.Boolean),
+  pendingReturn: Schema.optionalKey(Schema.Boolean),
   id: BotGroupId,
   name: TrimmedNonEmptyString,
   epoch: PositiveInt,
@@ -748,12 +783,15 @@ export const BotGroupSnapshot = Schema.Struct({
 export type BotGroupSnapshot = typeof BotGroupSnapshot.Type;
 
 export const CreateBotGroupInput = Schema.Struct({
+  ...relayConfig,
   name: TrimmedNonEmptyString,
   memberBotIds: Schema.Array(BotId),
 });
 export type CreateBotGroupInput = typeof CreateBotGroupInput.Type;
 
 export const UpdateBotGroupInput = Schema.Struct({
+  ...relayConfig,
+  relayAction: Schema.optionalKey(Schema.Literals(["pause", "resume", "reset"])),
   groupId: BotGroupId,
   name: Schema.optionalKey(TrimmedNonEmptyString),
   memberBotIds: Schema.optionalKey(Schema.Array(BotId)),

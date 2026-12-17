@@ -43,6 +43,8 @@ const collect = (sql: BotDatabase["Service"], through: number) =>
         AND json_extract(m.payload_json,'$.message.source.botId')=r.bot_id
       WHEN 'refresh.bot.run.ended' THEN json_extract(m.source_json,'$.kind')='host'
         AND json_extract(m.payload_json,'$.botId')=r.source
+        AND NOT EXISTS (SELECT 1 FROM bot_group_dispatch d
+          WHERE d.run_id=json_extract(m.payload_json,'$.runId') AND d.coordinator=r.bot_id)
       ELSE 1 END
     ORDER BY m.seq`;
       for (const row of rows) {
