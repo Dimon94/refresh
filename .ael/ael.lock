@@ -1,12 +1,25 @@
 {
   "entities": {
+    "invariant.bot_room_voice": {
+      "verifier_files": {
+        "apps/server/src/bots/contract/services.test.ts": {
+          "content_hash": "1e6dff51131d02f9125054a3d23705fe321a022e69d61bcff0ea53cf42960e89"
+        },
+        "apps/server/src/bots/groups/BotGroups.test.ts": {
+          "content_hash": "4fcd26004d83905ad49b5ce73a8ba3b37d74c18bca7ddeebf280ee99d28635d6"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "2f8e7aa65ac8c14291f0147dc926694177c7ac6312167d987e8c06dd1c40ee24"
+        }
+      }
+    },
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "67b3f90b554c13b8696fcc3e3963a8af646ce959fe0a399620566e4510c289ee"
+          "content_hash": "2f8e7aa65ac8c14291f0147dc926694177c7ac6312167d987e8c06dd1c40ee24"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
-          "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"
+          "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"
         }
       }
     },
@@ -23,7 +36,7 @@
     "invariant.no_io_in_orchestrator_decision": {
       "verifier_files": {
         "apps/server/src/orchestration-v2/ProjectionStore.test.ts": {
-          "content_hash": "a85d046ddf9aeb150f12477bc1bf946937155ee64c3beee8334df569cb934408"
+          "content_hash": "e77ad46cdb1f9c55f0dc116099ffd8edaac8dcd08b5ac2e72d11f0b5cc9af556"
         },
         "apps/server/src/orchestration-v2/RunCompletionReads.test.ts": {
           "content_hash": "abcfd44535879e78add417f0593a00eb6851bcc6c6d6dc893186f0144da78187"
@@ -33,10 +46,10 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "67b3f90b554c13b8696fcc3e3963a8af646ce959fe0a399620566e4510c289ee"
+          "content_hash": "2f8e7aa65ac8c14291f0147dc926694177c7ac6312167d987e8c06dd1c40ee24"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
-          "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"
+          "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"
         }
       }
     }

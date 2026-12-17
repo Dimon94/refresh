@@ -1,0 +1,7 @@
+{
+  "id": "home-draft-thread-in-place",
+  "upstreamPath": "apps/web/src/hooks/useHandleNewThread.ts",
+  "summary": "Add navigate:false so Home can prepare a draft thread without leaving the page.",
+  "reason": "Home renders the shared draft composer in place and must not route away when the draft is created.",
+  "exitCondition": "Remove when the upstream new-thread handler can create a draft without navigating."
+}

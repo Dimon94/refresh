@@ -1,3 +1,4 @@
+import { voice } from "../BotVoice.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -528,7 +529,7 @@ it.effect(
         expect(launches[0]).toMatchObject({
           title: "Probe",
           generateTitle: true,
-          text: [template.soul, template.prompt, "Run input"].join("\n\n"),
+          text: [voice.run, template.soul, template.prompt, "Run input"].join("\n\n"),
           env: { REFRESH_BOT_RUN_ID: first.id },
         });
         expect(yield* Effect.flip(runs.trigger(bot.id, manual))).toMatchObject({
@@ -590,6 +591,7 @@ it.effect(
         expect(second.templateVersion).toEqual(updated.version);
         expect(launches[1]?.text).toBe(
           [
+            voice.run,
             template.soul,
             "Updated template prompt.",
             bot.schedules[0]!.prompt,
@@ -1013,7 +1015,7 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
           yield* tick(11);
           yield* Queue.take(opened);
           expect(launches.map((l) => l.text)).toEqual([
-            "Check status\n\nDaily check\n\nReview #17",
+            voice.run + "\n\nCheck status\n\nDaily check\n\nReview #17",
           ]);
           expect((yield* registry.list())[0]!.schedules[0]?.id).toBe(schedule.id);
         }),
@@ -1080,7 +1082,7 @@ it.effect("DD-921 aborts a slow probe, never launches late and keeps manual runs
           });
           expect(launches).toHaveLength(0);
           yield* runs.trigger(bot.id, manual);
-          expect(launches.map((l) => l.text)).toEqual(["Check status"]);
+          expect(launches.map((l) => l.text)).toEqual([voice.run + "\n\nCheck status"]);
           expect(gate.calls).toEqual([]);
         }),
       ),
