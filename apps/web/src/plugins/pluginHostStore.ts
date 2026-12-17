@@ -54,6 +54,7 @@ interface RawPluginDescriptor {
   readonly pluginId: string;
   readonly title: string;
   readonly icon?: string;
+  readonly sidebarPinned?: boolean;
   readonly clientUrl?: string;
   readonly activationId?: string;
   readonly slots: ReadonlyArray<string>;
@@ -72,6 +73,7 @@ const RawPluginDescriptorSchema = Schema.Struct({
   pluginId: Schema.String,
   title: Schema.String,
   icon: Schema.optionalKey(Schema.String),
+  sidebarPinned: Schema.optionalKey(Schema.Boolean),
   clientUrl: Schema.optionalKey(Schema.String),
   activationId: Schema.optionalKey(Schema.String),
   slots: Schema.Array(Schema.String),

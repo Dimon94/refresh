@@ -13,12 +13,12 @@ import {
   ThreadId,
   type PluginStatus,
 } from "@t3tools/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { SidebarProvider } from "../components/ui/sidebar";
+import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { AboutSettingsNotice } from "../components/settings/AboutSettingsNotice";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
@@ -40,21 +40,33 @@ import {
 } from "./pluginHostStore";
 import { PluginsSettingsPanel } from "./PluginsSettingsPanel";
 import { SidebarPluginsSection } from "./SidebarPluginsSection";
+import { SidebarUtilityPlugins } from "./SidebarUtilityPlugins";
 import type { PluginSlotProps } from "./types";
 
 vi.mock(import("../components/settings/useAccessEnvironment"), { spy: true });
 
 function createPluginTestRouter(
   initialPath = "/",
-  { withToast = false, withSettingsNav = false } = {},
+  { withToast = false, withSettingsNav = false, sidebarWidth = 240 } = {},
 ) {
   const rootRoute = createRootRoute({
     component: function RootLayout() {
+      const utilityMenuRef = useRef<HTMLUListElement | null>(null);
       const content = (
         <SidebarProvider>
           <div className="flex h-dvh w-full">
-            <aside className="w-60 shrink-0">
+            <aside
+              className="flex shrink-0 flex-col justify-between"
+              style={{ width: sidebarWidth }}
+            >
               <SidebarPluginsSection />
+              <SidebarMenu ref={utilityMenuRef} className="flex-row items-center">
+                <li className="size-8 shrink-0" />
+                <li className="size-8 shrink-0" />
+                <li className="size-8 shrink-0" />
+                <li className="size-8 shrink-0" />
+                <SidebarUtilityPlugins containerRef={utilityMenuRef} />
+              </SidebarMenu>
             </aside>
             <main className="min-w-0 flex-1">
               <Outlet />
@@ -117,10 +129,12 @@ function createPluginTestRouter(
 }
 
 function pluginTestScope(): Disposable {
+  localStorage.removeItem("t3code.pluginSidebarPinOverrides");
   resetPluginKeepAliveForTests();
   resetPluginHostForTests();
   return {
     [Symbol.dispose]() {
+      localStorage.removeItem("t3code.pluginSidebarPinOverrides");
       resetPluginKeepAliveForTests();
       resetPluginHostForTests();
       vi.restoreAllMocks();
@@ -198,6 +212,7 @@ describe("Refresh web plugin host", () => {
             pluginId: "fixture.valid",
             title: "Valid Fixture Plugin",
             icon: "puzzle",
+            sidebarPinned: true,
             clientUrl: "/api/plugins/fixture.valid/client/client.mjs",
             activationId: "valid-activation",
             slots: ["sidebar", "main", "config"],
@@ -772,6 +787,7 @@ describe("Refresh web plugin host", () => {
             {
               pluginId,
               title: "Sidebar crash fixture",
+              sidebarPinned: true,
               slots: ["sidebar"],
               status,
               ...(status === "enabled"
@@ -1136,6 +1152,93 @@ describe("Refresh web plugin host", () => {
       )?.id,
     ).toBe(`thread:${sideChatThreadId}`);
     useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  });
+
+  it("places unpinned plugins in the Priority+ utility footer and lets users override pinning", async () => {
+    using _scope = pluginTestScope();
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.pinned",
+            title: "Pinned Ops",
+            icon: "chart",
+            sidebarPinned: true,
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.one",
+            title: "Plugin One",
+            icon: "layers",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.two",
+            title: "Plugin Two",
+            icon: "shield",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.three",
+            title: "Plugin Three",
+            icon: "rocket",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.four",
+            title: "Plugin Four",
+            icon: "clock",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+        ],
+      }),
+    });
+
+    const router = createPluginTestRouter("/", { sidebarWidth: 232 });
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    await expect
+      .element(screen.getByRole("button", { name: "Open plugin Pinned Ops" }))
+      .toBeVisible();
+    const topSection = screen.container.querySelector('[data-sidebar-plugins="true"]');
+    expect(topSection).not.toBeNull();
+    expect(topSection?.querySelectorAll("[data-plugin-sidebar-entry]").length).toBe(1);
+
+    const overflowTrigger = screen.container.querySelector('[data-plugin-utility-overflow="true"]');
+    expect(overflowTrigger).not.toBeNull();
+
+    await screen.getByRole("button", { name: "Unpin plugin Pinned Ops" }).click();
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-sidebar-plugins="true"]')).toBeNull(),
+    );
+
+    const updatedOverflow = screen.container.querySelector<HTMLElement>(
+      '[data-plugin-utility-overflow="true"]',
+    );
+    expect(updatedOverflow).not.toBeNull();
+    await act(async () => {
+      updatedOverflow!.click();
+    });
+
+    const pinButton = page.getByRole("button", { name: "Pin plugin Plugin Four" });
+    await expect.element(pinButton).toBeVisible();
+    await pinButton.click();
+
+    await expect
+      .element(screen.getByRole("button", { name: "Open plugin Plugin Four" }))
+      .toBeVisible();
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-plugins="true"]')
+        ?.querySelector('[data-plugin-sidebar-entry="fixture.four"]'),
+    ).not.toBeNull();
   });
 });
 

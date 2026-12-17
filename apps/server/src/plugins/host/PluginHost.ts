@@ -120,6 +120,7 @@ const describePlugins = ({
       slots: manifest.slots,
       status: "enabled",
       ...(manifest.icon === undefined ? {} : { icon: manifest.icon }),
+      ...(manifest.sidebarPinned === undefined ? {} : { sidebarPinned: manifest.sidebarPinned }),
       ...(manifest.configSchema === undefined ? {} : { configSchema: manifest.configSchema }),
       ...(client === undefined
         ? {}

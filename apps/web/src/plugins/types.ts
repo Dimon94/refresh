@@ -132,6 +132,7 @@ export interface LoadedPluginEntry {
   readonly pluginId: string;
   readonly title: string;
   readonly icon?: string;
+  readonly sidebarPinned?: boolean;
   readonly clientUrl?: string;
   readonly activationId?: string;
   readonly slots: ReadonlyArray<PluginSlotKind>;

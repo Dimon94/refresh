@@ -50,8 +50,8 @@ Shared vocabulary across Refresh. Architecture and lifecycle constraints belong 
 
 ## Plugins and navigation
 
-| Term               | Meaning                                                                                                                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contribution Point | A declarative manifest hook through which a plugin registers into a host-owned UI surface while the host retains layout authority.                         |
-| Opt-In Pinning     | Placement policy where plugins collapse into a secondary surface by default and occupy a prominent top slot only when explicitly declared and permitted.   |
-| Utility Navigation | The secondary icon-level navigation strip in the sidebar footer for auxiliary tools and collapsed extensions, separated from primary conversation chrome.  |
+| Term               | Meaning                                                                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contribution Point | A declarative manifest hook through which a plugin registers into a host-owned UI surface while the host retains layout authority.                        |
+| Opt-In Pinning     | Placement policy where plugins collapse into a secondary surface by default and occupy a prominent top slot only when explicitly declared and permitted.  |
+| Utility Navigation | The secondary icon-level navigation strip in the sidebar footer for auxiliary tools and collapsed extensions, separated from primary conversation chrome. |

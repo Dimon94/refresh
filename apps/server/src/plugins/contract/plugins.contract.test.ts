@@ -76,6 +76,7 @@ describe("C0 plugin host contracts", () => {
       id: "fixture.valid",
       title: "Valid Plugin",
       icon: "puzzle",
+      sidebarPinned: true,
       server: "./server.mjs",
       client: "./client.mjs",
       slots: ["sidebar", "main", "config", "homeWidgets"],
