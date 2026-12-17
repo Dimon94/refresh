@@ -6,27 +6,40 @@
           "content_hash": "87c98f0550863b739ec77ae846cf86bffd65337e8961725678c5e60ca88b3117"
         },
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "5cea6675cee1f6e1be3a2d7b842797530fc15a137419d2b07320248ca431652e"
+          "content_hash": "b6afa3293220874c20cfbf31f93d4c16d0ed4e4404e6fb42c92604bbdf48b76c"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "672723c6727c5137a3802018cde67d201995c7bd9e469762452ea376eb81ee0f"
+          "content_hash": "106a80d2335dc546fae93037bd0382492c62a086e7d8cdf7bb43af72b517508e"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "c5a7c3a2cabee5341e7783812061680af1bec79e4f1af392e64861075e91fdc0"
+          "content_hash": "3c0fb644ef83d8c73bbda3d5ebce87973b4fe49aff067adc9943a9097bbd4047"
         }
       }
     },
     "invariant.bot_memory_reversal": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "5cea6675cee1f6e1be3a2d7b842797530fc15a137419d2b07320248ca431652e"
+          "content_hash": "b6afa3293220874c20cfbf31f93d4c16d0ed4e4404e6fb42c92604bbdf48b76c"
+        }
+      }
+    },
+    "invariant.bot_room_voice": {
+      "verifier_files": {
+        "apps/server/src/bots/contract/services.test.ts": {
+          "content_hash": "b6afa3293220874c20cfbf31f93d4c16d0ed4e4404e6fb42c92604bbdf48b76c"
+        },
+        "apps/server/src/bots/groups/BotGroups.test.ts": {
+          "content_hash": "106a80d2335dc546fae93037bd0382492c62a086e7d8cdf7bb43af72b517508e"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "3c0fb644ef83d8c73bbda3d5ebce87973b4fe49aff067adc9943a9097bbd4047"
         }
       }
     },
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "c5a7c3a2cabee5341e7783812061680af1bec79e4f1af392e64861075e91fdc0"
+          "content_hash": "3c0fb644ef83d8c73bbda3d5ebce87973b4fe49aff067adc9943a9097bbd4047"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"
@@ -56,7 +69,7 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "c5a7c3a2cabee5341e7783812061680af1bec79e4f1af392e64861075e91fdc0"
+          "content_hash": "3c0fb644ef83d8c73bbda3d5ebce87973b4fe49aff067adc9943a9097bbd4047"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"

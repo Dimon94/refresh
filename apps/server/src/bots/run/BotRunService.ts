@@ -1,3 +1,4 @@
+import { voice } from "../BotVoice.ts";
 import {
   Bot,
   BotBusyError,
@@ -495,6 +496,7 @@ export const make = Effect.gen(function* () {
 
       const messageId = runMessageId(id);
       const text = [
+        voice.run,
         template?.soul,
         template?.prompt ?? bot.manual_prompt,
         bot.schedule_prompt,

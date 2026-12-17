@@ -531,6 +531,8 @@ it.effect(
       const template = yield* (yield* Contract.TemplateLoader).load("probe");
       const firstPrompt = yield* prompt(id, 1);
       expect(firstPrompt).toContain(template.soul);
+      expect(firstPrompt).toContain("For long work send one short progress sentence");
+      expect(firstPrompt).not.toContain("Default is silence");
       expect(firstPrompt).toContain(template.prompt);
       expect(firstPrompt).toContain(memory);
       expect(yield* prompt(id, 2)).toBeUndefined();

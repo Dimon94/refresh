@@ -1,4 +1,5 @@
 import { promptMemory } from "../memory/BotMemory.ts";
+import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
 import * as DateTime from "effect/DateTime";
@@ -122,6 +123,7 @@ interface MockThreadState {
 function makeTestHarness(
   baseDir: string,
   options?: {
+    readonly reconsider?: (prompt: string) => Effect.Effect<string>;
     readonly opened?: Queue.Queue<ThreadId>;
     readonly replyFor?: (input: {
       readonly threadId: ThreadId;
@@ -311,6 +313,13 @@ function makeTestHarness(
     providerRegistryLayer,
     launchLayer,
     managementLayer,
+    Layer.succeed(PluginTextGeneration, {
+      generate: (_, { prompt }) =>
+        Effect.map(options?.reconsider?.(prompt) ?? Effect.die("Unexpected HELD"), (text) => ({
+          text,
+        })),
+      releasePlugin: () => Effect.void,
+    }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
   const layer = Layer.mergeAll(Contract.layer, ConversationPrompt.layer, BotDatabase.layer).pipe(
@@ -462,6 +471,9 @@ it.effect(
         const archPrompt = yield* prompt(archThread, 1);
         expect(archPrompt).toContain("Release War Room");
         expect(archPrompt).toContain("MEMORY.md");
+        expect(archPrompt).toContain("Default is silence");
+        expect(archPrompt).toContain("Answer identity questions truthfully as an AI");
+        expect(archPrompt).toContain("You are Architect.");
         expect(archPrompt).toContain(arch.id);
 
         // 4. Clear context bumps epoch & settles old threads; archive/unarchive toggles status
@@ -505,6 +517,95 @@ it.effect(
         expect(thirdPrompts).toHaveLength(1);
         expect(thirdPrompts[0]).toContain("fresh epoch check");
         expect(thirdPrompts[0]).not.toContain("Context note before we begin");
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "holds unseen drafts once and leaves changes during reconsideration for the next turn",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-held-" });
+      const drafts = yield* Queue.unbounded<string>();
+      const replies = yield* Queue.unbounded<string>();
+      const holds = yield* Queue.unbounded<string>();
+      const revisions = yield* Queue.unbounded<string>();
+      const harness = makeTestHarness(baseDir, {
+        replyFor: ({ prompt }) =>
+          Effect.gen(function* () {
+            yield* Queue.offer(drafts, prompt);
+            return { status: "completed" as const, text: yield* Queue.take(replies) };
+          }),
+        reconsider: (prompt) => Effect.andThen(Queue.offer(holds, prompt), Queue.take(revisions)),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const groups = yield* Contract.BotGroups;
+        const bot = yield* registry.create(
+          { name: "Lee", from: { kind: "manual", prompt: "Release manager" } },
+          { kind: "user" },
+        );
+        yield* registry.setEnabled(bot.id, true);
+        const room = yield* groups.create({ name: "Release", memberBotIds: [bot.id] });
+        const send = (text: string) => groups.sendMessage({ groupId: room.id, text });
+        const settled = () =>
+          groups.subscribeRoom(room.id).pipe(
+            Stream.filter((s) => s !== null && !s.group.activeTurn && !s.group.pendingQueue.length),
+            Stream.runHead,
+            Effect.map((opt) => Option.getOrThrow(opt)!.messages.map((m) => m.text)),
+          );
+        yield* send("@Lee version?");
+        yield* Queue.take(drafts);
+        yield* send("correction: 3");
+        yield* Queue.offer(replies, "old draft");
+        const firstHold = yield* Queue.take(holds);
+        expect(firstHold).toContain("correction: 3");
+        expect(firstHold).toContain("Release manager");
+        expect(firstHold).toContain("MEMORY.md");
+        const prompt = yield* ConversationPrompt.BotConversationPrompt;
+        const initial = yield* prompt(harness.launchOrder[0]!.threadId, 1);
+        expect(firstHold.startsWith(initial!)).toBe(true);
+        yield* Queue.offer(revisions, "shipped 3");
+        expect(yield* settled()).toEqual(["@Lee version?", "correction: 3", "shipped 3"]);
+        yield* send("@Lee next?");
+        yield* Queue.take(drafts);
+        yield* send("correction: 4");
+        yield* Queue.offer(replies, "old again");
+        const hold = yield* Queue.take(holds);
+        expect(hold).toContain("correction: 4");
+        expect(hold).toContain("correction: 3");
+        expect(hold).toContain("shipped 3");
+        expect(hold).not.toContain("old draft");
+        expect(hold.split('"newer":').at(-1)).not.toContain("correction: 3");
+        yield* send("correction: 5");
+        yield* Queue.offer(revisions, "stale revision");
+        expect((yield* settled()).slice(3)).toEqual([
+          "@Lee next?",
+          "correction: 4",
+          "correction: 5",
+        ]);
+        yield* send("@Lee confirm");
+        expect(yield* Queue.take(drafts)).toContain("correction: 5");
+        yield* Queue.offer(replies, "  @Lee confirm ");
+        expect(yield* settled()).toHaveLength(7);
+        yield* send("@Lee FYI");
+        yield* Queue.take(drafts);
+        yield* Queue.offer(replies, "[SILENT]");
+        expect(yield* settled()).toHaveLength(8);
+        expect(harness.launchOrder).toHaveLength(4);
+
+        const sql = yield* BotDatabase.BotDatabase;
+        for (const age of [599_999, 600_000]) {
+          yield* send("@Lee update");
+          yield* Queue.take(drafts);
+          const at = DateTime.formatIso(yield* DateTime.now);
+          yield* sql`INSERT INTO bot_group_messages(id, group_id, sender_kind, sender_bot_id, text, mentions_json, created_at)
+            VALUES (${"result:" + age}, ${room.id}, 'bot', ${bot.id}, 'assignment result', '[]', ${at})`;
+          yield* TestClock.adjust(age);
+          yield* Queue.offer(replies, "follow-up");
+          expect((yield* settled()).at(-1)).toBe(age < 600_000 ? "assignment result" : "follow-up");
+        }
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -700,13 +801,13 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
               s !== null &&
               s.group.activeTurn === null &&
               s.group.pendingQueue.length === 0 &&
-              s.messages.length >= beforeCount2 + 2,
+              s.messages.length >= beforeCount2 + 1,
           ),
           Stream.take(1),
           Stream.runHead,
         ),
       )!;
-      expect(snap2.messages[snap2.messages.length - 1]?.text).toBe("(no text reply)");
+      expect(snap2.messages[snap2.messages.length - 1]?.text).toBe("@Beta silent turn");
 
       // 3. Timeout on Alpha must call interruptThread before advancing to Beta
       emptyNextReply = false;

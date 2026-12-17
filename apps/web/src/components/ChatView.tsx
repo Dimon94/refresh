@@ -163,6 +163,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type SetStateAction,
   use,
   useEffect,
@@ -526,6 +527,9 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
+      hideHeader?: boolean;
+      /** Shown under the centered draft composer, such as Home's desk. */
+      draftHeroFooter?: ReactNode;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -611,7 +615,8 @@ export default function ChatView(props: ChatViewProps) {
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
   } = props;
-  const hideHeader = props.routeKind === "server" && props.hideHeader === true;
+  const hideHeader = props.hideHeader === true;
+  const draftHeroFooter = props.routeKind === "draft" ? props.draftHeroFooter : undefined;
   const hideComposer = props.routeKind === "server" && props.hideComposer === true;
   const embedded = parentPanel !== undefined;
   const view = useOwnerWindow();
@@ -4688,6 +4693,13 @@ export default function ChatView(props: ChatViewProps) {
                   </div>
                 </div>
               </div>
+              {isDraftHeroState && draftHeroFooter ? (
+                <div className="chat-composer-lane scrollbar-gutter-both pointer-events-auto min-h-0 w-full shrink! overflow-y-auto pb-6">
+                  <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+                    {draftHeroFooter}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
