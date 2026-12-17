@@ -1214,10 +1214,25 @@ describe("Refresh web plugin host", () => {
     const overflowTrigger = screen.container.querySelector('[data-plugin-utility-overflow="true"]');
     expect(overflowTrigger).not.toBeNull();
 
+    const pinnedEntryButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-plugin-sidebar-entry="fixture.pinned"]',
+    );
+    const unpinButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-plugin-unpin="fixture.pinned"]',
+    );
+    expect(pinnedEntryButton).not.toBeNull();
+    expect(unpinButton).not.toBeNull();
+    const pinnedEntryRect = pinnedEntryButton!.getBoundingClientRect();
+    const unpinRect = unpinButton!.getBoundingClientRect();
+    expect(unpinRect.width).toBeGreaterThanOrEqual(24);
+    expect(unpinRect.height).toBeGreaterThanOrEqual(24);
+    expect(pinnedEntryRect.right).toBeLessThanOrEqual(unpinRect.left + 0.5);
+
     await screen.getByRole("button", { name: "Unpin plugin Pinned Ops" }).click();
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[data-sidebar-plugins="true"]')).toBeNull(),
     );
+    expect(router.state.location.pathname).toBe("/");
 
     const updatedOverflow = screen.container.querySelector<HTMLElement>(
       '[data-plugin-utility-overflow="true"]',
@@ -1229,6 +1244,21 @@ describe("Refresh web plugin host", () => {
 
     const pinButton = page.getByRole("button", { name: "Pin plugin Plugin Four" });
     await expect.element(pinButton).toBeVisible();
+    await vi.waitFor(() => {
+      const overflowEntryEl = document.querySelector<HTMLButtonElement>(
+        '[data-plugin-utility-popover="true"] [data-plugin-sidebar-entry="fixture.four"]',
+      );
+      const pinButtonEl = document.querySelector<HTMLButtonElement>(
+        '[data-plugin-utility-popover="true"] [data-plugin-pin="fixture.four"]',
+      );
+      expect(overflowEntryEl).not.toBeNull();
+      expect(pinButtonEl).not.toBeNull();
+      const overflowEntryRect = overflowEntryEl!.getBoundingClientRect();
+      const pinRect = pinButtonEl!.getBoundingClientRect();
+      expect(pinRect.width).toBeGreaterThanOrEqual(24);
+      expect(pinRect.height).toBeGreaterThanOrEqual(24);
+      expect(overflowEntryRect.right).toBeLessThanOrEqual(pinRect.left + 0.5);
+    });
     await pinButton.click();
 
     await expect
