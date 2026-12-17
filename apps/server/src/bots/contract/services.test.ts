@@ -566,7 +566,9 @@ it.effect(
       const firstPrompt = yield* prompt(id, 1);
       expect(firstPrompt).toContain(template.soul);
       expect(firstPrompt).toContain(template.prompt);
-      expect(firstPrompt).toContain(memory);
+      expect(firstPrompt).toContain(
+        `Read and maintain your memory in ${memory} and its sibling memory/ directory.`,
+      );
       expect(yield* prompt(id, 2)).toBeUndefined();
       expect(yield* prompt(ThreadId.make("ordinary-thread"), 1)).toBeUndefined();
       yield* fs.writeFileString(memory, "Remember this.");

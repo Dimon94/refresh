@@ -454,6 +454,18 @@ it.effect(
         expect(archPrompt).toContain("Release War Room");
         expect(archPrompt).toContain("MEMORY.md");
         expect(archPrompt).toContain(arch.id);
+        expect(archPrompt).toContain("[empty]");
+        expect(archPrompt).not.toContain("Read and maintain");
+        expect(archPrompt).toContain("Do not run shell commands");
+        const dir = `${(yield* ServerConfig.ServerConfig).baseDir}/bots/${arch.id}`;
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(dir + "/MEMORY.md", "Release on Friday");
+        expect(yield* prompt(archThread, 1)).toContain("Release on Friday");
+        expect(yield* prompt(archThread, 2)).toBeUndefined();
+        yield* fs.writeFileString(dir + "/MEMORY.md", "中".repeat(3000) + "tail");
+        const longPrompt = yield* prompt(archThread, 1);
+        expect(longPrompt).toContain("中".repeat(2730) + "\n[truncated]");
+        expect(longPrompt).not.toContain("tail");
 
         // 4. Clear context bumps epoch & settles old threads; archive/unarchive toggles status
         const cleared = yield* groups.clearContext(created.id);
