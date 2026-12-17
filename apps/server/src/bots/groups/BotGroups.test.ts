@@ -549,7 +549,13 @@ it.effect(
         yield* Queue.take(drafts);
         yield* send("correction: 3");
         yield* Queue.offer(replies, "old draft");
-        expect(yield* Queue.take(holds)).toContain("correction: 3");
+        const firstHold = yield* Queue.take(holds);
+        expect(firstHold).toContain("correction: 3");
+        expect(firstHold).toContain("Release manager");
+        expect(firstHold).toContain("MEMORY.md");
+        const prompt = yield* ConversationPrompt.BotConversationPrompt;
+        const initial = yield* prompt(harness.launchOrder[0]!.threadId, 1);
+        expect(firstHold.startsWith(initial!)).toBe(true);
         yield* Queue.offer(revisions, "shipped 3");
         expect(yield* settled()).toEqual(["@Lee version?", "correction: 3", "shipped 3"]);
         yield* send("@Lee next?");
@@ -558,7 +564,10 @@ it.effect(
         yield* Queue.offer(replies, "old again");
         const hold = yield* Queue.take(holds);
         expect(hold).toContain("correction: 4");
-        expect(hold).not.toContain("correction: 3");
+        expect(hold).toContain("correction: 3");
+        expect(hold).toContain("shipped 3");
+        expect(hold).not.toContain("old draft");
+        expect(hold.split('"newer":').at(-1)).not.toContain("correction: 3");
         yield* send("correction: 5");
         yield* Queue.offer(revisions, "stale revision");
         expect((yield* settled()).slice(3)).toEqual([

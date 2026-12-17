@@ -6,7 +6,7 @@
           "content_hash": "56f511d55c9c4c555d20365ea84b20b01d216962647fbf5e4f64e7c16ae662da"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "13670bff66855491121aa52629938690bdf5403ee83e223e6a3e0f11d59249a5"
+          "content_hash": "ba16b6cb342ab25f8e98b0d55221b66c9bac119ca135c173e4bd5899ab6e4178"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "71fd02a4071e70e52b28317d51681c41176f893e7c22d81cc069b273d0d932fb"
