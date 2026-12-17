@@ -679,8 +679,9 @@ export const make = Effect.gen(function* () {
     botId: BotId,
     threadId: ThreadId,
     input: string,
+    dispatchGroupId: string,
     claim: (id: BotRunId) => Effect.Effect<boolean>,
-  ) => trigger(botId, { kind: "agent", threadId }, input, undefined, claim);
+  ) => trigger(botId, { kind: "agent", threadId, dispatchGroupId }, input, undefined, claim);
   const revision = (row: RunRow) =>
     JSON.stringify([
       row.id,

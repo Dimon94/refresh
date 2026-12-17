@@ -4,6 +4,7 @@ import {
   type BotRunId,
   BotValidationError,
   type BotControlRequest,
+  type BotDispatchHistory,
   type BotId,
   type ThreadId,
   type CreateBotGroupInput,
@@ -148,7 +149,39 @@ export const makeRelay = (
   ) {
     const { row, members } = yield* authorize(thread, req);
     if (req.action === "list_bots") return members;
-    if (req.action === "list_runs") return yield* runs.diagnose(req.botId);
+    if (req.action === "list_runs") {
+      if (!req.dispatchHistory) return yield* runs.diagnose(req.botId);
+      const { groupId, botId } = req;
+      const rows = yield* sql<{
+        runId: BotRunId;
+        dispatchId: string | null;
+        dispatchedAt: string | null;
+      }>`
+        SELECT r.id AS runId, d.dispatch_id AS dispatchId, r.started_at AS dispatchedAt
+        FROM bot_group_dispatch d FULL JOIN bot_runs r ON r.id=d.run_id AND r.bot_id=d.target
+        WHERE (d.group_id=${groupId} AND d.target=${botId})
+           OR (d.run_id IS NULL AND r.bot_id=${botId}
+               AND json_extract(r.trigger_json,'$.kind')='agent'
+               AND (json_extract(r.trigger_json,'$.dispatchGroupId')=${groupId}
+                 OR (json_extract(r.trigger_json,'$.dispatchGroupId') IS NULL
+                   AND json_extract(r.trigger_json,'$.threadId') IN (
+                     SELECT thread_id FROM bot_group_turns WHERE group_id=${groupId}
+                     UNION ALL SELECT thread_id FROM bot_runs WHERE bot_id=${row.coordinator}
+                   ))))
+        ORDER BY r.started_at DESC, r.rowid DESC LIMIT 21
+      `.pipe(Effect.orDie);
+      const receipts = rows
+        .flatMap(({ runId, dispatchId, dispatchedAt }) =>
+          dispatchId && dispatchedAt ? [{ runId, dispatchId, dispatchedAt }] : [],
+        )
+        .slice(0, 20);
+      return {
+        groupId,
+        botId,
+        complete: receipts.length === rows.length,
+        receipts,
+      } satisfies BotDispatchHistory;
+    }
     if (req.action === "repair_stuck_run")
       return yield* runs.repair(
         req.botId,
@@ -170,7 +203,7 @@ export const makeRelay = (
       if (prior.target !== req.botId || prior.generation !== row.generation) return yield* denied();
       return { runId: prior.run_id };
     }
-    const trigger = yield* runs.triggerControlled(req.botId, thread, req.input, (id) =>
+    const trigger = yield* runs.triggerControlled(req.botId, thread, req.input, group, (id) =>
       Effect.gen(function* () {
         const current = (yield* authorize(thread, req)).row;
         if (

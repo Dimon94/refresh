@@ -210,7 +210,11 @@ export const BotRunTrigger = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("schedule"), scheduleId: ScheduleId, dueAt: IsoDateTime }),
   Schema.Struct({ kind: Schema.Literal("manual"), by: Schema.Literal("user") }),
   Schema.Struct({ kind: Schema.Literal("plugin"), pluginId: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("agent"), threadId: ThreadId }),
+  Schema.Struct({
+    kind: Schema.Literal("agent"),
+    threadId: ThreadId,
+    dispatchGroupId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
 ]);
 export type BotRunTrigger = typeof BotRunTrigger.Type;
 const terminalOutcomes = [
@@ -504,9 +508,28 @@ export const BotScheduleSetEnabledInput = Schema.Struct({
 });
 const OptionalRunId = { runId: Schema.optionalKey(BotRunId) };
 const coordinatorScope = { groupId: TrimmedNonEmptyString };
+export const BotDispatchHistory = Schema.Struct({
+  ...coordinatorScope,
+  botId: BotId,
+  complete: Schema.Boolean,
+  receipts: Schema.Array(
+    Schema.Struct({
+      runId: BotRunId,
+      dispatchId: TrimmedNonEmptyString,
+      dispatchedAt: IsoDateTime,
+    }),
+  ),
+});
+export type BotDispatchHistory = typeof BotDispatchHistory.Type;
+
 export const BotControlRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list_bots"), ...coordinatorScope }),
-  Schema.Struct({ action: Schema.Literal("list_runs"), ...coordinatorScope, botId: BotId }),
+  Schema.Struct({
+    action: Schema.Literal("list_runs"),
+    ...coordinatorScope,
+    botId: BotId,
+    dispatchHistory: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({
     action: Schema.Literal("trigger_bot"),
     ...coordinatorScope,
