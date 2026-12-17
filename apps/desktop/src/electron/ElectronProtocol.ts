@@ -205,9 +205,12 @@ export const makeDesktopProtocolHandler = Effect.fn("desktop.electron.protocol.m
     const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const runPromise = Effect.runPromiseWith(context);
     const contentSecurityPolicy = makeDesktopContentSecurityPolicy(input);
-    const pluginModuleRoute = makePluginModuleRoute();
+    const pluginModuleRoute = makePluginModuleRoute({
+      expectedOrigin: `${input.scheme}://${DESKTOP_HOST}`,
+    });
     return async (request: Request) => {
-      const pluginModule = await pluginModuleRoute(request);
+      const url = new URL(request.url);
+      const pluginModule = url.host === DESKTOP_HOST ? await pluginModuleRoute(request) : undefined;
       if (pluginModule) {
         pluginModule.headers.set("Content-Security-Policy", contentSecurityPolicy);
         return pluginModule;

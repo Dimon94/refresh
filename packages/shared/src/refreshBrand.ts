@@ -10,3 +10,4 @@ export const REFRESH_RELEASES_PAGE_URL = "https://github.com/Dimon94/refresh/rel
 export const cliLauncherNames = (platform: NodeJS.Platform): readonly string[] =>
   platform === "win32" ? [`${REFRESH_CLI_NAME}.cmd`, "t3.cmd"] : [REFRESH_CLI_NAME, "t3"];
 export const REFRESH_DESKTOP_PLUGIN_MODULE_PATH = "/__refresh/plugin-modules";
+export const REFRESH_DESKTOP_PLUGIN_MODULE_HEADER = "x-refresh-plugin-module";
