@@ -2,8 +2,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import {
+  BotDispatchHistory,
   BotId,
   IsoDateTime,
   MessageId,
@@ -720,6 +722,7 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
 
 const manual = { kind: "manual", by: "user" } as const;
 const page = { limit: 10 };
+const decodeHistory = Schema.decodeUnknownEffect(BotDispatchHistory);
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-relay-" });
@@ -787,23 +790,59 @@ it.effect(
           expect((yield* groups.control(thread, { ...ask, botId }).pipe(Effect.flip))._tag).toBe(
             "BotValidationError",
           );
+        const attempts = [ask, { ...ask, dispatchId: "second" }];
         const requests = yield* Effect.forEach(
-          [ask, { ...ask, dispatchId: "second" }],
+          attempts,
           (req) => groups.control(thread, req).pipe(Effect.result),
           { concurrency: 2 },
         );
-        expect(requests.filter((r) => r._tag === "Success")).toHaveLength(1);
+        const winners = attempts.filter((_, index) => requests[index]?._tag === "Success");
+        expect(winners).toHaveLength(1);
+        const winner = winners[0]!;
         const [run] = yield* runs.listForBot(worker.id, { limit: 10 });
         if (!run) return yield* Effect.die("No dispatch");
         expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
+        expect(yield* groups.control(thread, winner)).toEqual({ runId: run.id });
+        expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        const history = (groupId: string) =>
+          groups.control(thread, {
+            action: "list_runs",
+            groupId,
+            botId: worker.id,
+            dispatchHistory: true,
+          });
+        const otherRoom = yield* groups.create({
+          name: "Other team",
+          memberBotIds: [chief.id, worker.id],
+          coordinatorBotId: chief.id,
+          maxAutoRounds: 1,
+        });
+        expect(yield* history(otherRoom.id)).toEqual({
+          groupId: otherRoom.id,
+          botId: worker.id,
+          complete: true,
+          receipts: [],
+        });
+        expect(yield* history(room.id)).toEqual({
+          groupId: room.id,
+          botId: worker.id,
+          complete: true,
+          receipts: [
+            {
+              runId: run.id,
+              dispatchId: winner.dispatchId,
+              dispatchedAt: run.startedAt,
+            },
+          ],
+        });
+        const [observed] = yield* runs.diagnose(worker.id);
         expect(
           yield* groups.control(thread, {
-            ...ask,
-            dispatchId: requests[0]?._tag === "Success" ? "first" : "second",
+            action: "list_runs",
+            groupId: room.id,
+            botId: worker.id,
           }),
-        ).toEqual({ runId: run.id });
-        expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
-        const [observed] = yield* runs.diagnose(worker.id);
+        ).toEqual([observed]);
         expect(
           yield* groups.control(thread, {
             action: "repair_stuck_run",
@@ -879,7 +918,15 @@ it.effect(
         expect(
           (yield* groups.control(thread, { ...ask, dispatchId: "fifth" }).pipe(Effect.flip))._tag,
         ).toBe("BotBusyError");
+        const sql = yield* BotDatabase.BotDatabase;
+        yield* sql`DELETE FROM bot_group_dispatch WHERE run_id=${run.id}`;
+        expect(yield* history(room.id)).toMatchObject({ complete: false });
+        expect(yield* history(otherRoom.id)).toMatchObject({ complete: true, receipts: [] });
+        yield* sql`UPDATE bot_runs SET trigger_json=json_remove(trigger_json,'$.dispatchGroupId')
+          WHERE id=${run.id}`;
+        expect(yield* history(room.id)).toMatchObject({ complete: false });
         yield* registry.update(chief.id, { canManageBots: false });
+        expect((yield* history(room.id).pipe(Effect.flip))._tag).toBe("BotValidationError");
         expect(
           (yield* groups
             .control(thread, { action: "list_runs", botId: worker.id, groupId: room.id })
@@ -923,6 +970,13 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
           dispatchId: String(round),
           input: "Review",
         }) as const;
+      yield* groups.control(thread, assign(0));
+      const [prior] = yield* runs.listForBot(worker.id, page);
+      yield* groups.update({ groupId: room.id, relayAction: "reset" });
+      yield* runs.finish(prior!.id, "Before reset");
+      yield* endThread(yield* Queue.take(opened), "completed");
+      yield* runs.awaitOutcome(prior!.id);
+      yield* TestClock.adjust("1 second");
       yield* groups.control(thread, assign(1));
       yield* groups.update({ groupId: room.id, relayAction: "pause" });
       const [first] = yield* runs.listForBot(worker.id, page);
@@ -940,6 +994,12 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
           usedAutoRounds: 1,
         });
         yield* recovered.update({ groupId: room.id, relayAction: "resume" });
+        const history = {
+          action: "list_runs",
+          groupId: room.id,
+          botId: worker.id,
+          dispatchHistory: true,
+        } as const;
         for (let round = 2; round <= 21; round++) {
           const caller = yield* Queue.take(opened);
           expect(isBotGroupThread(caller)).toBe(true);
@@ -948,7 +1008,23 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
             Stream.runHead,
           );
           expect(active._tag).toBe("Some");
+          if (round === 2) {
+            expect(yield* recovered.control(caller, history)).toEqual({
+              groupId: room.id,
+              botId: worker.id,
+              complete: true,
+              receipts: [
+                { runId: first!.id, dispatchId: "1", dispatchedAt: first!.startedAt },
+                { runId: prior!.id, dispatchId: "0", dispatchedAt: prior!.startedAt },
+              ],
+            });
+          }
           if (round === 21) {
+            const result = yield* decodeHistory(yield* recovered.control(caller, history));
+            expect(result.receipts.map((receipt) => receipt.dispatchId)).toEqual(
+              Array.from({ length: 20 }, (_, i) => String(20 - i)),
+            );
+            expect(result.complete).toBe(false);
             expect((yield* recovered.control(caller, assign(round)).pipe(Effect.flip))._tag).toBe(
               "BotBusyError",
             );
@@ -966,7 +1042,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
           yield* endThread(caller, "completed");
         }
         expect((yield* recovered.getRoom(room.id))?.group.usedAutoRounds).toBe(20);
-        expect(launches).toHaveLength(41);
+        expect(launches).toHaveLength(42);
       }).pipe(Effect.provide(restarted.context));
     }),
   ),
