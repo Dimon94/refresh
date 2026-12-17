@@ -211,8 +211,14 @@ function setup(
         : { kind: "none" as const },
     ),
   );
-  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(
-    Atom.make(options.sourceThread ?? null),
+  const sourceThreadAtom = Atom.make(options.sourceThread ?? null);
+  const nullThreadAtom = Atom.make<EnvironmentThreadShell | null>(null);
+  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockImplementation((ref) =>
+    options.sourceThread &&
+    ref.threadId === options.sourceThread.id &&
+    ref.environmentId === options.sourceThread.environmentId
+      ? sourceThreadAtom
+      : nullThreadAtom,
   );
   vi.spyOn(inboxEnvironment, "source").mockReturnValue(source);
   const count = Atom.make(AsyncResult.success(options.items?.length ?? 0));
