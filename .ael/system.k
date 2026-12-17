@@ -686,3 +686,28 @@ impl.Bind(ref.component("scripts")) {
         impl.glob(".github/scripts/**", "GitHub Actions CI and release scripts"),
     ]
 }
+
+ael.Decision("schedule_wake_ownership") {
+    title = "Decide inside the reserved scheduled Run"
+    statement = "BotRunService owns the decision between a successful due-time claim with single-flight reservation and thread allocation. Only the owning environment evaluates the configured read-only probe and small model."
+    rationale = "A busy Bot spends nothing. Both skips use the existing terminal transition and become observable to history and schedule readers without a second execution ledger."
+    governs = [ref.component("server"), ref.component("contracts"), ref.component("web")]
+    rejected_alternatives = {
+        before_claim = "The scheduler cannot know the reservation winner. Duplicated probes can charge twice and bypass Run history."
+        after_launch = "A thread has already been allocated and the main model may have consumed tokens."
+        domain_fallback = "Only plugins can interpret business signals. The host cannot infer authority to act from an unavailable classifier."
+    }
+}
+
+ael.Invariant("schedule_wake_cost") {
+    title = "Only a positive scheduled wake reaches the Bot thread"
+    category = "budget"
+    scope = [ref.component("server"), ref.component("contracts"), ref.component("web")]
+    statement = "No work at precheck costs zero model calls. Gate rejection costs zero main-model calls. Both outcomes end the reserved Run without a thread, retain a safe reason and advance the Schedule once. A positive gate contributes one focused brief. Neither skip emits refresh.bot.run.ended. Probe faults are errors. Gate faults skip with 1/2/4-period capped backoff reset by a valid classification or configuration change. Omitted checks preserve prior behavior."
+}
+impl.Bind(ref.invariant("schedule_wake_cost")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "S8, S9 and DD-921 due-time, call budget, prompt, terminal readback and recovery cases."),
+        impl.file("apps/web/src/bots/HomeDesk.browser.test.tsx", "Run history, reasons and unavailable thread actions.")
+    ]
+}

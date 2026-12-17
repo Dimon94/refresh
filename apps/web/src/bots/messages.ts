@@ -283,6 +283,8 @@ export const botsMessages = {
 } as const;
 
 export const runStatusMessages = {
+  skipped_precheck: msg("Skipped by precheck"),
+  skipped_gate: msg("Skipped by gate"),
   running: botsMessages.runRunning,
   succeeded: botsMessages.runSucceeded,
   silent_failure: botsMessages.runSilentFailure,

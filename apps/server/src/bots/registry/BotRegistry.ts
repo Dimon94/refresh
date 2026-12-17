@@ -11,6 +11,7 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL,
   ProviderInstanceId,
   ScheduleId,
+  ScheduleChecks,
   type BotAvatar,
   type BotPatch,
   type BotSchedule,
@@ -43,6 +44,8 @@ const avatarCodec = Schema.fromJsonString(Bot.fields.avatar);
 const modelCodec = Schema.fromJsonString(Bot.fields.modelSelection);
 const credentialsCodec = Schema.fromJsonString(Bot.fields.credentialRefs);
 const topicsCodec = Schema.fromJsonString(Bot.fields.allowedTopics);
+const validChecks = Schema.is(Schema.toType(ScheduleChecks));
+const encodeChecks = Schema.encodeSync(Schema.fromJsonString(ScheduleChecks));
 const schedulesCodec = Schema.fromJsonString(Bot.fields.schedules);
 const sourceCodec = Schema.fromJsonString(Bot.fields.source);
 const creatorCodec = Schema.fromJsonString(Bot.fields.createdBy);
@@ -108,17 +111,17 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const readRows = (id?: BotId) =>
     sql<BotRow>`
     SELECT bots.*, (
-      SELECT json_group_array(json_object(
-        'id', id, 'cron', cron, 'prompt', prompt, 'enabled', json(iif(enabled, 'true', 'false')),
+      SELECT json_group_array(json_patch(json_object(
+        'id', s.id, 'cron', s.cron, 'prompt', s.prompt, 'enabled', json(iif(s.enabled, 'true', 'false')),
         'lastResult', json(CASE
-          WHEN json_extract(last_result_json, '$.runId') IS NULL THEN last_result_json
-          ELSE json_set(last_result_json, '$.status', COALESCE(
-            (SELECT status FROM bot_runs WHERE id = json_extract(last_result_json, '$.runId')),
-            'running'
-          ))
+          WHEN json_extract(s.last_result_json, '$.runId') IS NULL THEN s.last_result_json
+          WHEN r.status IN ('skipped_precheck','skipped_gate')
+            THEN json_set(s.last_result_json, '$.status', r.status, '$.reason', r.error_reason)
+          ELSE json_set(s.last_result_json, '$.status', COALESCE(r.status, 'running'))
         END)
-      ) ORDER BY rowid)
-      FROM bot_schedules WHERE bot_id = bots.id
+      ), s.checks_json) ORDER BY s.rowid)
+      FROM bot_schedules s LEFT JOIN bot_runs r ON r.id = json_extract(s.last_result_json, '$.runId')
+      WHERE s.bot_id = bots.id
     ) AS schedules
     FROM bots WHERE status <> 'deleted' ${id === undefined ? sql`` : sql`AND id = ${id}`}
     ORDER BY bots.rowid
@@ -167,7 +170,10 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       return yield* invalid("Enter valid Bot topics.");
     if (
       patch.schedules?.some(
-        ({ cron, prompt }) => Result.isFailure(parseBotCron(cron)) || !prompt.trim(),
+        (definition) =>
+          Result.isFailure(parseBotCron(definition.cron)) ||
+          !definition.prompt.trim() ||
+          !validChecks(definition),
       )
     ) {
       return yield* invalid("Enter a valid cron expression and prompt for every Schedule.");
@@ -184,12 +190,12 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const insertSchedules = (botId: BotId, schedules: readonly BotSchedule[]) =>
     Effect.forEach(schedules, (schedule) =>
       sql`
-        INSERT INTO bot_schedules (id, bot_id, cron, prompt, enabled)
-        VALUES (${schedule.id}, ${botId}, ${schedule.cron}, ${schedule.prompt}, ${schedule.enabled ? 1 : 0})
+        INSERT INTO bot_schedules (id, bot_id, cron, prompt, enabled, checks_json)
+        VALUES (${schedule.id}, ${botId}, ${schedule.cron}, ${schedule.prompt}, ${schedule.enabled ? 1 : 0}, ${encodeChecks(schedule)})
       `.pipe(Effect.orDie),
     );
 
-  const newSchedule = (definition: Pick<BotSchedule, "cron" | "prompt">) =>
+  const newSchedule = (definition: Pick<BotSchedule, "cron" | "prompt"> & ScheduleChecks) =>
     random.uuidV4().pipe(
       Effect.map((id) => ({
         ...definition,
@@ -272,7 +278,10 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           const unmatched = [...bot.schedules];
           for (const definition of patch.schedules) {
             const index = unmatched.findIndex(
-              ({ cron, prompt }) => cron === definition.cron && prompt === definition.prompt,
+              (current) =>
+                current.cron === definition.cron &&
+                current.prompt === definition.prompt &&
+                encodeChecks(current) === encodeChecks(definition),
             );
             if (index >= 0) unmatched.splice(index, 1);
             else yield* insertSchedules(id, [yield* newSchedule(definition)]);

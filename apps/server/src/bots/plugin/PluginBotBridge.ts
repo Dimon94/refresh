@@ -2,7 +2,7 @@ import { TopicPage, type PluginBotBus, type PluginBots } from "@t3tools/contract
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import {
@@ -25,6 +25,7 @@ export const make = Effect.gen(function* () {
   const conversations = yield* BotConversations;
   const topics = yield* TopicBus;
   const context = yield* Effect.context<never>();
+  const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
 
@@ -69,6 +70,11 @@ export const make = Effect.gen(function* () {
           ),
       },
       bots: {
+        registerProbe: (botId, name, probe) => {
+          const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
+          runSync(Scope.addFinalizer(scope, Effect.sync(unregister)));
+          return unregister;
+        },
         list: () => runPromise(registry.list()),
         openConversation: (botId) =>
           runPromise(conversations.open(botId).pipe(Effect.map(({ threadId }) => ({ threadId })))),
@@ -94,6 +100,9 @@ export const offline: Factory = () => ({
     read: unavailable,
   },
   bots: {
+    registerProbe: () => {
+      throw offlineError();
+    },
     list: unavailable,
     openConversation: unavailable,
     importTemplate: unavailable,

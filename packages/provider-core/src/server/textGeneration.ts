@@ -116,6 +116,7 @@ export interface TranscriptionPostProcessingInput {
   prompt: string;
   modelSelection: ModelSelection;
   verbatimPrompt?: boolean;
+  allowFallback?: boolean;
 }
 
 export interface TranscriptionPostProcessingResult {

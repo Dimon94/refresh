@@ -1431,16 +1431,11 @@ const layerMakeServer = Layer.unwrap(
     ).pipe(
       Layer.provideMerge(
         PluginHost.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              RefreshHostVersion.layerDefault,
-              PluginTextGeneration.layer,
-              PluginThreads.layer,
-            ),
-          ),
+          Layer.provide(Layer.mergeAll(RefreshHostVersion.layerDefault, PluginThreads.layer)),
         ),
       ),
       Layer.provideMerge(Layer.mergeAll(BotDatabase.layer, BotServices.layer)),
+      Layer.provideMerge(PluginTextGeneration.layer),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
     );
