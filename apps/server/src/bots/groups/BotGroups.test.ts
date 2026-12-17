@@ -1,4 +1,5 @@
 import { promptMemory } from "../memory/BotMemory.ts";
+import { isClaimToolApproved } from "../run/botRunEnv.ts";
 import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
@@ -461,13 +462,6 @@ it.effect(
 
         const dir = (yield* ServerConfig.ServerConfig).baseDir + "/bots/" + arch.id;
         yield* fs.makeDirectory(dir, { recursive: true });
-        yield* promptMemory(
-          dir,
-          '!memory {"action":"remember","text":"Architect private fact"}',
-          true,
-        );
-        expect(yield* prompt(archThread, 2)).toContain("Architect private fact");
-        expect((yield* prompt(revThread, 2)) ?? "").not.toContain("Architect private fact");
         const archPrompt = yield* prompt(archThread, 1);
         expect(archPrompt).toContain("Release War Room");
         expect(archPrompt).toContain("MEMORY.md");
@@ -475,6 +469,31 @@ it.effect(
         expect(archPrompt).toContain("Answer identity questions truthfully as an AI");
         expect(archPrompt).toContain("You are Architect.");
         expect(archPrompt).toContain(arch.id);
+        expect(archPrompt).toContain("[empty]");
+        expect(archPrompt).not.toContain("Read and maintain");
+        expect(archPrompt).toContain("Do not run shell commands");
+        expect(archPrompt).toContain("Do not execute Run steps");
+        expect(archPrompt).not.toContain("propose_observation");
+        yield* promptMemory(dir, '!memory {"action":"remember","text":"Release on Friday"}', true);
+        const first = yield* prompt(archThread, 1);
+        expect(first?.split("Release on Friday")).toHaveLength(2);
+        expect(yield* prompt(archThread, 2)).toContain("Release on Friday");
+        expect((yield* prompt(revThread, 2)) ?? "").not.toContain("Release on Friday");
+        yield* fs.writeFileString(dir + "/MEMORY.md", "unverified replacement");
+        yield* promptMemory(
+          dir,
+          "!memory " +
+            JSON.stringify({
+              action: "remember",
+              text: "中".repeat(8000) + "tail",
+              constraint: true,
+            }),
+          true,
+        );
+        const longPrompt = yield* prompt(archThread, 1);
+        expect(longPrompt).toContain("Memory truncated");
+        expect(longPrompt).not.toContain("unverified replacement");
+        expect(longPrompt).not.toContain("tail");
 
         // 4. Clear context bumps epoch & settles old threads; archive/unarchive toggles status
         const cleared = yield* groups.clearContext(created.id);
@@ -863,6 +882,130 @@ const withFixture = <A, E, R>(
   }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
 
 it.effect(
+  "executes a coordinator snapshot once and limits automatic receipts to the active claim",
+  () =>
+    withFixture(({ launches }) =>
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const groups = yield* Contract.BotGroups;
+        const runs = yield* Contract.BotRunService;
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "claim-tools-" });
+        const inspect = "plugin_weather_forecast";
+        yield* fs.writeFileString(
+          dir + "/template.json",
+          JSON.stringify({
+            id: "inspection",
+            displayName: "Worker",
+            allowedTopics: ["refresh.inbox"],
+            credentialRefs: [],
+            defaultSchedules: [],
+            autoApprovedTools: [inspect, "refresh_bots"],
+          }),
+        );
+        yield* fs.writeFileString(dir + "/prompt.md", "Inspect");
+        yield* fs.writeFileString(dir + "/soul.md", "Worker");
+        yield* (yield* Contract.TemplateLoader).importDir(dir);
+        const [chief, worker, other] = yield* Effect.forEach(["Chief", "Worker", "Other"], (name) =>
+          registry.create(
+            {
+              name,
+              allowedTopics: ["refresh.inbox"],
+              from:
+                name === "Worker"
+                  ? { kind: "template", templateId: "inspection" }
+                  : { kind: "manual", prompt: name },
+            },
+            { kind: "user" },
+          ),
+        );
+        if (!chief || !worker || !other) return yield* Effect.die("Missing fixture");
+        for (const bot of [chief, worker, other]) yield* registry.setEnabled(bot.id, true);
+        const room = yield* groups.create({
+          name: "Release",
+          memberBotIds: [chief.id, worker.id],
+          coordinatorBotId: chief.id,
+          maxAutoRounds: 1,
+        });
+        const principal = yield* runs.trigger(chief.id, manual);
+        const thread = principal.threadId!;
+        const ask = {
+          action: "trigger_bot",
+          groupId: room.id,
+          botId: worker.id,
+          dispatchId: "first",
+          input: "Review",
+        } as const;
+        expect((yield* groups.executeCoordinatorAction(thread, ask).pipe(Effect.flip))._tag).toBe(
+          "BotValidationError",
+        );
+        yield* registry.update(chief.id, { canManageBots: true });
+        const repeat = (req: Parameters<typeof groups.executeCoordinatorAction>[1]) =>
+          Effect.forEach(
+            [1, 2],
+            () => groups.executeCoordinatorAction(thread, req).pipe(Effect.result),
+            { concurrency: 2 },
+          );
+        const results = yield* repeat(ask);
+        expect(results.some((r) => r._tag === "Success")).toBe(true);
+        const jobs = yield* runs.listForBot(worker.id, { limit: 10 });
+        expect(jobs).toHaveLength(1);
+        const job = jobs[0]!;
+        expect(yield* groups.executeCoordinatorAction(thread, ask)).toEqual({ runId: job.id });
+        expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
+        for (const action of ["runStart", "runFinish"]) {
+          expect(isClaimToolApproved(job.threadId!, "refresh_bots", { action })).toBe(true);
+          expect(
+            isClaimToolApproved(job.threadId!, "refresh_bots", { action, runId: job.id }),
+          ).toBe(true);
+          expect(
+            isClaimToolApproved(job.threadId!, "refresh_bots", { action, runId: principal.id }),
+          ).toBe(false);
+          expect(isClaimToolApproved(thread, "refresh_bots", { action })).toBe(false);
+          expect(isClaimToolApproved(job.threadId!, "other", { action })).toBe(false);
+        }
+        expect(isClaimToolApproved(job.threadId!, "refresh_bots", { action: "emit" })).toBe(false);
+        expect(isClaimToolApproved(job.threadId!, inspect, {})).toBe(true);
+        expect(isClaimToolApproved(thread, inspect, {})).toBe(false);
+        expect(
+          isClaimToolApproved(job.threadId!, "refresh_bots", {
+            action: "emit",
+            topic: "refresh.inbox",
+          }),
+        ).toBe(true);
+        expect(
+          isClaimToolApproved(job.threadId!, "refresh_bots", {
+            action: "emit",
+            topic: "refresh.inbox",
+            threadId: thread,
+          }),
+        ).toBe(false);
+        const escalation = {
+          action: "escalate_inbox",
+          groupId: room.id,
+          dedupeKey: "stall",
+          payload: {
+            title: "Review",
+            detail: "Details",
+            basis: "Three nudges",
+            proposedAction: "Review",
+          },
+        } as const;
+        const emitted = yield* repeat(escalation);
+        const receipts = emitted.flatMap((r) =>
+          r._tag === "Success" && "duplicate" in r.success ? [r.success] : [],
+        );
+        expect(receipts.map((r) => r.duplicate).sort()).toEqual([false, true]);
+        expect(new Set(receipts.map((r) => r.message.id)).size).toBe(1);
+        expect(
+          (yield* groups.executeCoordinatorAction(job.threadId!, escalation).pipe(Effect.flip))
+            ._tag,
+        ).toBe("BotValidationError");
+      }),
+    ),
+);
+it.effect(
   "limits concurrent coordinator assignments, holds one return and rejects stale authority",
   () =>
     withFixture(({ endThread, launches, opened, interrupted }) =>
@@ -901,6 +1044,10 @@ it.effect(
           expect((yield* groups.control(thread, { ...ask, botId }).pipe(Effect.flip))._tag).toBe(
             "BotValidationError",
           );
+        const scope = yield* groups.dispatchReceipts(thread);
+        expect(scope.groups[0]?.targets).toMatchObject([
+          { botId: worker.id, complete: true, receipts: [], running: false },
+        ]);
         const attempts = [ask, { ...ask, dispatchId: "second" }];
         const requests = yield* Effect.forEach(
           attempts,
@@ -915,6 +1062,9 @@ it.effect(
         expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
         expect(yield* groups.control(thread, winner)).toEqual({ runId: run.id });
         expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        expect((yield* groups.dispatchReceipts(thread)).groups[0]?.targets).toMatchObject([
+          { running: true, receipts: [{ runId: run.id, dispatchId: winner.dispatchId }] },
+        ]);
         const history = (groupId: string) =>
           groups.control(thread, {
             action: "list_runs",
@@ -1036,7 +1186,14 @@ it.effect(
         yield* sql`UPDATE bot_runs SET trigger_json=json_remove(trigger_json,'$.dispatchGroupId')
           WHERE id=${run.id}`;
         expect(yield* history(room.id)).toMatchObject({ complete: false });
+        expect(
+          (yield* groups.dispatchReceipts(thread)).groups.find((g) => g.groupId === room.id)
+            ?.targets[0]?.complete,
+        ).toBe(false);
         yield* registry.update(chief.id, { canManageBots: false });
+        expect((yield* groups.dispatchReceipts(thread).pipe(Effect.flip))._tag).toBe(
+          "BotValidationError",
+        );
         expect((yield* history(room.id).pipe(Effect.flip))._tag).toBe("BotValidationError");
         expect(
           (yield* groups

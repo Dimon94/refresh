@@ -19,6 +19,8 @@ export class BotScheduleResults extends Context.Service<BotScheduleResults, PubS
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`PRAGMA busy_timeout = 500`;
+  yield* sql`PRAGMA journal_mode = WAL`;
   yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* sql`
@@ -190,6 +192,13 @@ const make = Effect.gen(function* () {
       )
     `;
       const botColumnsForControl = yield* sql<{ name: string }>`PRAGMA table_info(bots)`;
+      if (!botColumnsForControl.some(({ name }) => name === "auto_approved_tools_json"))
+        yield* sql`ALTER TABLE bots ADD COLUMN auto_approved_tools_json TEXT NOT NULL DEFAULT '[]'`;
+      if (!botColumnsForControl.some(({ name }) => name === "model_pools_json"))
+        yield* sql`ALTER TABLE bots ADD COLUMN model_pools_json TEXT`;
+      const runColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_runs)`;
+      if (!runColumns.some(({ name }) => name === "model_attempts_json"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN model_attempts_json TEXT`;
       if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
         yield* sql`ALTER TABLE bots ADD COLUMN can_manage_bots INTEGER NOT NULL DEFAULT 0`;
       }

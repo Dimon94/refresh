@@ -149,6 +149,7 @@ export const make = Effect.gen(function* () {
     topic: string,
     payload: string,
     dedupeKey: string,
+    scope?: "bot",
   ) {
     const key = sourceKey(source);
     const persist = Effect.gen(function* () {
@@ -166,6 +167,13 @@ export const make = Effect.gen(function* () {
         }
         if (bot === undefined || !decodeAllowedTopics(bot.allowed_topics_json).includes(topic)) {
           return yield* new TopicNotAllowedError({ topic });
+        }
+        if (scope === "bot") {
+          const [prior] = yield* sql<MessageRow>`
+            SELECT * FROM topic_messages WHERE topic=${topic} AND dedupe_key=${dedupeKey}
+              AND json_extract(source_json,'$.kind')='bot_run'
+              AND json_extract(source_json,'$.botId')=${source.botId} ORDER BY seq LIMIT 1`;
+          if (prior) return { message: toMessage(prior), duplicate: true };
         }
       }
       const createdAt = yield* DateTime.nowAsDate.pipe(Effect.map((now) => now.toISOString()));
@@ -210,6 +218,13 @@ export const make = Effect.gen(function* () {
       return yield* new TopicNotAllowedError({ topic });
     }
 
+    if (
+      input.dedupeScope === "bot" &&
+      (source.kind !== "bot_run" || topic !== "refresh.inbox" || !input.dedupeKey?.trim())
+    )
+      return yield* new PayloadInvalidError({
+        message: "Bot scope requires an Inbox item from a Bot Run with a dedupe key.",
+      });
     const payload = yield* Effect.try({
       try: () => encodePayload(topic, input.payload),
       catch: (error) =>
@@ -219,7 +234,7 @@ export const make = Effect.gen(function* () {
     });
     const dedupeKey =
       input.dedupeKey ?? NodeCrypto.createHash("sha256").update(payload).digest("hex");
-    return yield* persistMessage(source, topic, payload, dedupeKey);
+    return yield* persistMessage(source, topic, payload, dedupeKey, input.dedupeScope);
   });
 
   // Desk notifications include the full accepted message and can exceed the emit limit.

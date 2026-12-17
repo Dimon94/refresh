@@ -4,6 +4,8 @@ import {
   AvatarShape,
   Bot,
   BotId,
+  BotModelPools,
+  BotAutoApprovedTools,
   BotNotFoundError,
   BotStillEnabledError,
   BotValidationError,
@@ -15,11 +17,13 @@ import {
   ScheduleChecks,
   type BotAvatar,
   type BotPatch,
+  type ModelSelection,
   type BotSchedule,
   type CreateBotInput,
   type LoadedTemplate,
   type TemplateError,
 } from "@t3tools/contracts";
+import { resolveSelectableModel, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -42,6 +46,10 @@ const defaultModel = {
 };
 const invalid = (message: string) => new BotValidationError({ message });
 const avatarCodec = Schema.fromJsonString(Bot.fields.avatar);
+const toolsCodec = Schema.fromJsonString(BotAutoApprovedTools);
+const encodeTools = Schema.encodeSync(toolsCodec);
+const poolsCodec = Schema.fromJsonString(BotModelPools);
+const encodePools = Schema.encodeSync(poolsCodec);
 const modelCodec = Schema.fromJsonString(Bot.fields.modelSelection);
 const credentialsCodec = Schema.fromJsonString(Bot.fields.credentialRefs);
 const topicsCodec = Schema.fromJsonString(Bot.fields.allowedTopics);
@@ -67,6 +75,8 @@ const decodeRow = Schema.decodeUnknownSync(
     home_project_id: Bot.fields.homeProjectId,
     conversation_thread_id: Bot.fields.conversationThreadId,
     model_selection_json: modelCodec,
+    auto_approved_tools_json: toolsCodec,
+    model_pools_json: Schema.NullOr(poolsCodec),
     credential_refs_json: credentialsCodec,
     allowed_topics_json: topicsCodec,
     schedules: schedulesCodec,
@@ -93,6 +103,8 @@ interface BotRow {
   home_project_id: string;
   conversation_thread_id: string | null;
   model_selection_json: string;
+  auto_approved_tools_json: string;
+  model_pools_json: string | null;
   credential_refs_json: string;
   allowed_topics_json: string;
   subscriptions: string;
@@ -157,6 +169,58 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     return botFromRow(row);
   });
 
+  const projectPool = Effect.fn("BotRegistry.projectPool")(function* (
+    pools: BotModelPools,
+    schedules: readonly ScheduleChecks[],
+  ) {
+    for (const members of [pools.brain, pools.small]) {
+      const ids = new Set<string>();
+      const choices: ModelSelection[] = [];
+      for (const member of members) {
+        if (ids.has(member.id)) return yield* invalid("Duplicate pool member id.");
+        ids.add(member.id);
+        if (!member.enabled) continue;
+        const selection = member.selection;
+        const driver =
+          (yield* providers.getInstance(selection.instanceId))?.driverKind ?? selection.instanceId;
+        if (!isBotProviderDriver(driver)) return yield* invalid("Unsupported Bot provider.");
+        if (["auto", "default"].includes(selection.model.toLowerCase()))
+          return yield* invalid("Choose an explicit model.");
+        if (choices.some((other) => modelSelectionsEqual(other, selection)))
+          return yield* invalid("Duplicate enabled model selection.");
+        choices.push(selection);
+      }
+    }
+    const first = pools[pools.runRole].find((m) => m.enabled);
+    if (!first) return yield* invalid("Enable at least one Run model.");
+    if (schedules.some((s) => s.gate)) {
+      const canonical = Effect.fnUntraced(function* (selection: ModelSelection) {
+        const instance = yield* providers.getInstance(selection.instanceId);
+        const snapshot = instance ? yield* instance.snapshot.getSnapshot : undefined;
+        const resolved = snapshot
+          ? resolveSelectableModel(snapshot.driver, selection.model, snapshot.models)
+          : null;
+        return (resolved ?? selection.model).toLowerCase();
+      });
+      const names = new Set(
+        yield* Effect.forEach(
+          pools[pools.runRole].filter((m) => m.enabled),
+          (m) => canonical(m.selection),
+        ),
+      );
+      const gates =
+        pools.runRole === "brain"
+          ? pools.small.filter((m) => m.enabled).map((m) => m.selection)
+          : schedules.flatMap((s) => (s.gate ? [s.gate.model] : []));
+      const gateNames = yield* Effect.forEach(gates, canonical);
+      if (
+        !gates.length ||
+        gateNames.some((name) => names.has(name) || ["auto", "default"].includes(name))
+      )
+        return yield* invalid("Enable a gate model distinct from Run models.");
+    }
+    return first.selection;
+  });
   const validate = Effect.fn("BotRegistry.validate")(function* (patch: BotPatch) {
     if (patch.name !== undefined && !patch.name.trim()) return yield* invalid("Enter a Bot name.");
     if (patch.modelSelection !== undefined) {
@@ -268,12 +332,16 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     const template =
       from.kind === "template" ? (yield* templates.load(from.templateId)).manifest : undefined;
     const name = (input.name ?? template?.displayName ?? "").trim();
-    const modelSelection = input.modelSelection ?? defaultModel;
+    const pools =
+      input.modelPools ?? (input.modelSelection ? undefined : template?.defaultModelPools);
+    const definitions = input.schedules ?? template?.defaultSchedules ?? [];
+    const modelSelection = pools
+      ? yield* projectPool(pools, definitions)
+      : (input.modelSelection ?? defaultModel);
     const credentialRefs = input.credentialRefs ?? template?.credentialRefs ?? [];
     const allowedTopics = input.allowedTopics ?? [
       ...new Set([...defaultTopics, ...(template?.allowedTopics ?? [])]),
     ];
-    const definitions = input.schedules ?? template?.defaultSchedules ?? [];
     yield* validate({
       name,
       modelSelection,
@@ -303,9 +371,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             ? ({ kind: "template", templateId: from.templateId } as const)
             : ({ kind: "manual" } as const);
         yield* sql`
-        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json,
+        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, auto_approved_tools_json,
           credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json)
-        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)},
+        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${encodeTools(template?.autoApprovedTools ?? [])},
           ${encodeCredentials(credentialRefs)}, ${encodeTopics(allowedTopics)}, ${encodeSource(source)},
           ${from.kind === "manual" ? from.prompt : null}, 'disabled', ${encodeCreator(by)})
       `.pipe(Effect.orDie);
@@ -321,10 +389,22 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     return yield* write(
       Effect.gen(function* () {
         const bot = yield* get(id);
+        const pools = patch.modelPools ?? bot.modelPools;
+        if (
+          bot.modelPools &&
+          !patch.modelPools &&
+          patch.modelSelection &&
+          encodeModel(patch.modelSelection) !== encodeModel(bot.modelSelection)
+        )
+          return yield* invalid("Edit the Bot model pools instead.");
+        const selection =
+          pools && (patch.modelPools || patch.schedules)
+            ? yield* projectPool(pools, patch.schedules ?? bot.schedules)
+            : (patch.modelSelection ?? bot.modelSelection);
         yield* sql`
         UPDATE bots SET can_manage_bots = ${(patch.canManageBots ?? bot.canManageBots) ? 1 : 0}, name = ${patch.name?.trim() ?? bot.name},
           avatar_json = ${encodeAvatar(patch.avatar ?? bot.avatar)},
-          model_selection_json = ${encodeModel(patch.modelSelection ?? bot.modelSelection)},
+          model_selection_json = ${encodeModel(selection)},model_pools_json=${pools ? encodePools(pools) : null},
           credential_refs_json = ${encodeCredentials(patch.credentialRefs ?? bot.credentialRefs)},
           allowed_topics_json = ${encodeTopics(patch.allowedTopics ?? bot.allowedTopics)}
         WHERE id = ${id}
@@ -434,6 +514,10 @@ function botFromRow(row: BotRow): Bot {
     homeProjectId: decoded.home_project_id,
     conversationThreadId: decoded.conversation_thread_id,
     modelSelection: decoded.model_selection_json,
+    ...(decoded.auto_approved_tools_json.length
+      ? { autoApprovedTools: decoded.auto_approved_tools_json }
+      : {}),
+    ...(decoded.model_pools_json ? { modelPools: decoded.model_pools_json } : {}),
     credentialRefs: decoded.credential_refs_json,
     canManageBots: row.can_manage_bots === 1,
     allowedTopics: decoded.allowed_topics_json,

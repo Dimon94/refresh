@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { isBotCredentialReferenceName, type Bot, type EnvironmentId } from "@t3tools/contracts";
-import { useMessages } from "gt-react";
+import {
+  isBotCredentialReferenceName,
+  type Bot,
+  type BotModelPools,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "../components/ui/button";
@@ -10,7 +15,7 @@ import { Label } from "../components/ui/label";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotAvatar } from "./BotAvatar";
 import { BotAvatarCustomizer } from "./BotAvatarCustomizer";
-import { BotModelField } from "./BotModelField";
+import { BotModelField, poolIssue, singleModel } from "./BotModelField";
 import { botsMessages } from "./messages";
 import { botEnvironment } from "./state";
 
@@ -34,7 +39,9 @@ export function BotSettingsForm({
   const update = useAtomCommand(botEnvironment.update, { reportFailure: false });
   const [name, setName] = useState(bot.name);
   const [avatar, setAvatar] = useState(bot.avatar);
-  const [model, setModel] = useState(bot.modelSelection);
+  const [draftPools, setPools] = useState<BotModelPools>();
+  const model = draftPools ?? bot.modelPools ?? singleModel(bot.modelSelection);
+  const issue = draftPools || bot.modelPools ? poolIssue(model, bot.schedules) : null;
   const [refs, setRefs] = useState(bot.credentialRefs.join(", "));
   const [topics, setTopics] = useState(bot.allowedTopics.join(", "));
   const [busy, setBusy] = useState(false);
@@ -45,7 +52,7 @@ export function BotSettingsForm({
       className="grid gap-3"
       onSubmit={async (event) => {
         event.preventDefault();
-        if (!canUpdate || busy) return;
+        if (issue || !canUpdate || busy) return;
         const credentialRefs = commaList(refs);
         if (credentialRefs.some((ref) => !isBotCredentialReferenceName(ref))) {
           setError("credentials");
@@ -60,7 +67,7 @@ export function BotSettingsForm({
             patch: {
               name,
               avatar,
-              modelSelection: model,
+              ...(draftPools ? { modelPools: draftPools } : {}),
               credentialRefs,
               allowedTopics: commaList(topics),
             },
@@ -88,7 +95,28 @@ export function BotSettingsForm({
           <BotAvatarCustomizer value={avatar} onChange={setAvatar} disabled={!canUpdate || busy} />
         </div>
       </div>
-      <BotModelField value={model} onChange={setModel} />
+      <BotModelField
+        value={model}
+        onChange={setPools}
+        reset={() => setPools(undefined)}
+        issue={issue}
+        environmentId={environmentId}
+        disabled={busy || !canUpdate}
+      />
+      <div className="grid gap-1.5">
+        <span className="text-sm font-medium">
+          {m(msg("Auto-approved tools for delegated Runs"))}
+        </span>
+        <div className="text-xs break-all text-muted-foreground">
+          {bot.autoApprovedTools?.length
+            ? bot.autoApprovedTools.map((tool) => (
+                <div key={tool}>
+                  {tool === "refresh_bots" ? [tool, "emit", "refresh.inbox"].join(" → ") : tool}
+                </div>
+              ))
+            : m(botsMessages.none)}
+        </div>
+      </div>
       <div className="grid gap-1.5">
         <Label htmlFor="bot-settings-credentials">{m(botsMessages.credentials)}</Label>
         <Input
@@ -120,7 +148,7 @@ export function BotSettingsForm({
         </p>
       )}
       <div>
-        <Button type="submit" size="sm" disabled={!canUpdate || busy || !name.trim()}>
+        <Button type="submit" size="sm" disabled={!!issue || !canUpdate || busy || !name.trim()}>
           {m(botsMessages.save)}
         </Button>
       </div>

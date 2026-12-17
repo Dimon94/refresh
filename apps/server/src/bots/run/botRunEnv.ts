@@ -1,13 +1,44 @@
 import type { BotRunId, ThreadId } from "@t3tools/contracts";
 
-const runningByThread = new Map<ThreadId, BotRunId>();
+const runningByThread = new Map<
+  ThreadId,
+  { runId: BotRunId; claimed: boolean; tools: readonly string[] }
+>();
 
-export function registerBotRunThread(threadId: ThreadId, runId: BotRunId) {
-  runningByThread.set(threadId, runId);
+export function registerBotRunThread(
+  threadId: ThreadId,
+  runId: BotRunId,
+  claimed = false,
+  tools: readonly string[] = [],
+) {
+  runningByThread.set(threadId, { runId, claimed, tools });
   return () => runningByThread.delete(threadId);
 }
 
 export function botRunEnvForThread(threadId: ThreadId): Record<string, string> {
-  const runId = runningByThread.get(threadId);
+  const runId = runningByThread.get(threadId)?.runId;
   return runId === undefined ? {} : { REFRESH_BOT_RUN_ID: runId };
+}
+
+export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unknown): boolean {
+  const run = runningByThread.get(threadId);
+  if (!run?.claimed || !args || typeof args !== "object" || Array.isArray(args)) return false;
+  if (
+    ("runId" in args && args.runId !== run.runId) ||
+    ("threadId" in args && args.threadId !== threadId)
+  )
+    return false;
+  if (tool !== "refresh_bots") return run.tools.includes(tool);
+  if (!("action" in args)) return false;
+  if (args.action === "runStart" || args.action === "runFinish") return true;
+  return (
+    args.action === "emit" &&
+    run.tools.includes(tool) &&
+    "topic" in args &&
+    args.topic === "refresh.inbox"
+  );
+}
+
+export function isClaimThread(threadId: ThreadId) {
+  return runningByThread.get(threadId)?.claimed === true;
 }

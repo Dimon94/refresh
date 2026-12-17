@@ -967,6 +967,77 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
+    { tool: "refresh_bots", action: "runStart", runId: undefined, auto: true },
+    { tool: "refresh_bots", action: "runFinish", runId: "mine", auto: true },
+    { tool: "refresh_bots", action: "runFinish", runId: "other", auto: false },
+    { tool: "refresh_bots", action: "emit", runId: "mine", auto: false },
+    { tool: "other", action: "runStart", runId: "mine", auto: false },
+    { tool: "plugin_weather_forecast", action: "inspect", runId: "mine", auto: true },
+    { tool: "plugin_weather_forecast", action: "inspect", runId: "other", auto: false },
+    { tool: "plugin_weather_history", action: "read", runId: "mine", auto: false },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", runId: "mine", auto: true },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.activity", runId: "mine", auto: false },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", runId: "other", auto: false },
+    { tool: "Bash", action: "command", runId: "mine", auto: false },
+    { tool: "plugin_weather_forecast", action: "unclaimed", runId: "mine", auto: false },
+  ])("claim receipt approval $tool $action $runId", ({ tool, action, runId, auto, topic }) =>
+    Effect.gen(function* () {
+      let reply: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "claim-receipt",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: {
+                  type: "mcpToolCall",
+                  id: "receipt",
+                  server: "t3-code",
+                  tool,
+                  status: "inProgress",
+                  arguments: {
+                    action,
+                    ...(topic ? { topic } : {}),
+                    ...(runId ? { runId } : {}),
+                    ...(action === "runFinish" ? { summary: "done" } : {}),
+                  },
+                },
+              });
+              reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                threadId,
+                turnId,
+                serverName: "t3-code",
+                mode: "form",
+                message: `Allow the t3-code MCP server to run tool "${tool}"?`,
+                requestedSchema: { type: "object", properties: {} },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const release = registerBotRunThread(
+        harness.defaultThreadId,
+        BotRunId.make("mine"),
+        action !== "unclaimed",
+        ["refresh_bots", "plugin_weather_forecast"],
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      const turn = yield* thread.startTurn("Record receipt.", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      if (!auto) {
+        const request = yield* turn.awaitRequest();
+        yield* turn.respond({ requestId: request.id, decision: "decline" });
+      }
+      yield* turn.awaitTerminal();
+      if (auto) assert.isEmpty(harness.requests());
+      assert.deepEqual(reply, auto ? { action: "accept", content: {} } : { action: "decline" });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+  it.effect.each([
     {
       serverName: "t3-code",
       asked: true,

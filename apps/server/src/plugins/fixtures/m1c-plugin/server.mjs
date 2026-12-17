@@ -46,6 +46,7 @@ export async function activate(ctx) {
         toolCalls.set(definition.name, (toolCalls.get(definition.name) ?? 0) + 1);
         if (behavior === "throw") throw new Error("Fixture tool failed.");
         if (behavior === "hang") return new Promise(() => {});
+        if (behavior === "text") return "plain text";
         return { json: { args, call } };
       },
     });
