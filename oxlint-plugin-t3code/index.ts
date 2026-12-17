@@ -15,6 +15,7 @@ import noManualEffectRuntimeInTests from "./rules/no-manual-effect-runtime-in-te
 import noMockSoupInTests from "./rules/no-mock-soup-in-tests.ts";
 import noMobileUniwindThemeEscapeHatches from "./rules/no-mobile-uniwind-theme-escape-hatches.ts";
 import noAmbiguousDetailNavigation from "./rules/no-ambiguous-detail-navigation.ts";
+import noAriaLabelTextOverride from "./rules/no-aria-label-text-override.ts";
 import noMobilePullRequestGlyphLiterals from "./rules/no-mobile-pull-request-glyph-literals.ts";
 import noNativeTitleTooltip from "./rules/no-native-title-tooltip.ts";
 import noSparklesIcon from "./rules/no-sparkles-icon.ts";
@@ -61,6 +62,7 @@ export default definePlugin({
     "no-mock-soup-in-tests": noMockSoupInTests,
     "no-mobile-uniwind-theme-escape-hatches": noMobileUniwindThemeEscapeHatches,
     "no-ambiguous-detail-navigation": noAmbiguousDetailNavigation,
+    "no-aria-label-text-override": noAriaLabelTextOverride,
     "no-mobile-pull-request-glyph-literals": noMobilePullRequestGlyphLiterals,
     "no-native-title-tooltip": noNativeTitleTooltip,
     "no-sparkles-icon": noSparklesIcon,

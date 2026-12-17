@@ -269,6 +269,7 @@ function BotDetails({
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<"enabled" | "failed" | null>(null);
   const enabled = bot.status === "enabled";
+  const statusLabelId = useId();
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
 
   const toggle = async (next: boolean) => {
@@ -286,7 +287,7 @@ function BotDetails({
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="truncate text-base font-semibold text-foreground">{bot.name}</h3>
-            <Badge variant={enabled ? "success" : "secondary"} size="sm">
+            <Badge id={statusLabelId} variant={enabled ? "success" : "secondary"} size="sm">
               {m(enabled ? botsMessages.enabled : botsMessages.disabled)}
             </Badge>
           </div>
@@ -332,7 +333,7 @@ function BotDetails({
             {m(botsMessages.runNow)}
           </Button>
           <Switch
-            aria-label={m(botsMessages.enabled)}
+            aria-labelledby={statusLabelId}
             checked={enabled}
             disabled={!canToggle || busy}
             onCheckedChange={(next) => void toggle(next)}

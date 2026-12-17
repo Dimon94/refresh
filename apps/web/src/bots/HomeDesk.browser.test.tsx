@@ -40,15 +40,17 @@ import {
 } from "../questionAttachments";
 import { toastManager } from "../components/ui/toast";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
 import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
+import { BotWorkbench } from "./BotWorkbench";
 
 import {
   environmentThreadShells,
   environmentThreadDetails,
   threadEnvironment,
 } from "../state/threads";
-import { botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
+import { botDialog, botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
 import { HomeDesk } from "./InboxPage";
 import { readThreadShell } from "../state/entities";
 import {
@@ -989,6 +991,7 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
     expect(document.querySelector("[data-bot-roster-trigger]")).not.toBeNull();
 
     if (count === 5) {
+      await expect.element(page.getByRole("button", { name: "Open Bot roster" })).toBeVisible();
       await screen.container.querySelector<HTMLButtonElement>("[data-bot-roster-trigger]")!.click();
       await expect.element(page.getByPlaceholder("Search bots…")).toBeVisible();
     }
@@ -1006,8 +1009,14 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
         3,
       );
       expect(document.querySelector("[data-bot-running-overflow]")?.textContent).toBe("+3");
+      await expect
+        .element(page.getByRole("button", { name: "+3 · Open Bot roster" }))
+        .toBeVisible();
       expect(document.querySelectorAll("[data-bot-idle-stack] [data-sidebar-bot]").length).toBe(3);
       expect(document.querySelector("[data-bot-idle-overflow]")?.textContent).toBe("+6");
+      await expect
+        .element(page.getByRole("button", { name: "+6 · Open Bot roster" }))
+        .toBeVisible();
       const triageRows = [...document.querySelectorAll("[data-bot-triage-row]")];
       expect(triageRows.length).toBe(3);
       expect(triageRows.map((el) => el.getAttribute("data-bot-triage-kind"))).toEqual([
@@ -1379,4 +1388,120 @@ it("Bot Roster popover tablist has accessible name, roving tabIndex, keyboard na
   await search.fill("Gamma");
   await expect.element(page.getByText("Gamma")).toBeVisible();
   await expect.element(page.getByText("Alpha")).not.toBeInTheDocument();
+});
+
+it("BotWorkbench header menu trigger accessible name starts with visible bot name", async () => {
+  const envId = EnvironmentId.make("env-workbench-a11y");
+  const botId = BotId.make("bot-research");
+  const bot: Bot = {
+    id: botId,
+    name: "Research Bot",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("project:bot-research"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  using _listSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([bot])));
+  const registry = AtomRegistry.make();
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <SidebarProvider>
+          <BotWorkbench environmentId={envId} botId={botId} selectedThreadId={null} />
+        </SidebarProvider>
+      </RegistryContext.Provider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using _screen = await render(<RouterProvider router={router} />);
+  const trigger = page.getByRole("button", { name: "Research Bot · Bot actions" });
+  await expect.element(trigger).toBeVisible();
+  expect(document.querySelector("[data-bot-header-menu-trigger]")?.textContent).toContain(
+    "Research Bot",
+  );
+});
+
+it("BotManagementDialog status switch announces Enabled or Disabled matching visible label", async () => {
+  const envId = EnvironmentId.make("env-manage-a11y");
+  const enabledBot: Bot = {
+    id: BotId.make("bot-enabled"),
+    name: "Alpha Bot",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("project:bot-enabled"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const disabledBot: Bot = {
+    ...enabledBot,
+    id: BotId.make("bot-disabled"),
+    name: "Beta Bot",
+    homeProjectId: ProjectId.make("project:bot-disabled"),
+    status: "disabled",
+  };
+  using _listSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([enabledBot, disabledBot])));
+  using _runsSpy = vi
+    .spyOn(botEnvironment, "runs")
+    .mockReturnValue(Atom.make(AsyncResult.success([])));
+  const registry = AtomRegistry.make();
+  registry.set(botDialog, {
+    view: "manage",
+    botId: enabledBot.id,
+    templateId: undefined,
+    environmentId: envId,
+  });
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <style>{appCss}</style>
+        <BotManagementDialog />
+      </RegistryContext.Provider>
+    ),
+  });
+  const settingsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings/bots",
+    component: () => null,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, settingsRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using _screen = await render(<RouterProvider router={router} />);
+  const enabledSwitch = page.getByRole("switch", { name: "Enabled" });
+  await expect.element(enabledSwitch).toBeVisible();
+  await expect.element(enabledSwitch).toHaveAttribute("aria-checked", "true");
+
+  await page.getByRole("button", { name: "Beta Bot" }).click();
+  const disabledSwitch = page.getByRole("switch", { name: "Disabled" });
+  await expect.element(disabledSwitch).toBeVisible();
+  await expect.element(disabledSwitch).toHaveAttribute("aria-checked", "false");
 });
