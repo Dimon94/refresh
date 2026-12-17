@@ -23,7 +23,7 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "d57e44738726c11c9643f92ee7fe4df3d264ee0119ec56ddc4a74a7cbd1a1423"
+          "content_hash": "f22f44c75fa95bbb863ad0825d365dc8bee1536dffb2f54e5aac3861eb1480dc"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "448730df34cf2b98f0b0ec1e7956806e5f615e7c98220fec1d81b4d904f7e925"
