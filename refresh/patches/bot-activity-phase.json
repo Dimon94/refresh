@@ -1,0 +1,7 @@
+{
+  "id": "bot-activity-phase",
+  "upstreamPath": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+  "summary": "Derive the current activity phase and label from run and turn data.",
+  "reason": "The Bot dock needs a shared description of work in progress.",
+  "exitCondition": "Remove when upstream exposes equivalent activity phases and labels."
+}
