@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-preview-zoom",
+  "upstreamPath": "apps/web/src/components/preview/ZoomIndicator.tsx",
+  "summary": "Use the shared glass dropdown for the preview zoom indicator.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream preview zoom indicator honors reduced transparency and high contrast."
+}

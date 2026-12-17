@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-device-toolbar",
+  "upstreamPath": "apps/web/src/browser/BrowserDeviceToolbar.tsx",
+  "summary": "Use the shared glass surface for the browser device toolbar.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream browser device toolbar uses a surface that honors reduced transparency and high contrast."
+}

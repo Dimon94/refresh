@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-preview-mini-player",
+  "upstreamPath": "apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx",
+  "summary": "Use the shared glass dropdown for the thread preview mini-player controls.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream thread preview mini-player controls honor reduced transparency and high contrast."
+}

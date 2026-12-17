@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-sheet-backdrop",
+  "upstreamPath": "apps/web/src/components/ui/sheet.tsx",
+  "summary": "Use the shared dialog backdrop for sheets.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream sheet backdrop honors reduced transparency and high contrast."
+}
