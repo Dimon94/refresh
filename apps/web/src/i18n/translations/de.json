@@ -56,13 +56,6 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
-  "67a20e92bc2f64d2": [
-    "Kontext vorbereiten, während der Agent mit ",
-    ["providers"],
-    " arbeitet. Für ",
-    ["openCode"],
-    " werden Änderungen beim nächsten Start des Servers durch Refresh wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
-  ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
   "6df173423afc9e8e": "Bevor der Cache abläuft (Beta)",
@@ -223,12 +216,6 @@
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
   "d507ee6caf81d7fd": "Geschlossen",
-  "5cee86587b8cd0dd": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Refresh zählen.",
-  "43ac6f7d192f0e93": [
-    "Lokale Agenten und ihre Tools nutzen etwa ",
-    ["usage"],
-    ". macOS kann diesen Speicher zu Refresh zählen."
-  ],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
   "1dde5015333c008e": "hat dies wieder geöffnet",
@@ -3155,7 +3142,6 @@
   "805d4132c9755233": "Die Versionen wurden nicht geprüft. Verbinde den Host neu und prüfe die Versionen.",
   "ee8f10f9673d9aa2": "Update ausstehend. Die erforderlichen Tools werden bei der nächsten Verwendung automatisch installiert. Der Host braucht Netzwerkzugriff; eine ältere Installation wird nicht als Ersatz verwendet.",
   "97ecf466ac79272d": "Erforderliche Tools werden bei Bedarf automatisch installiert. Das Prüfen der Versionen installiert oder startet nichts.",
-  "cc362a9a5a436486": "Der Refresh-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
   "eb6ece736b73c30b": "Kein DPoP-Signierer verfügbar, um die Anfrage an die Umgebung zu autorisieren.",
   "1cc3606699b32265": "Der Autorisierungsnachweis für die Anfrage an die Umgebung konnte nicht erstellt werden.",
   "80f2e896f90df81a": "Die Umgebung ist nicht verbunden.",
@@ -3475,6 +3461,8 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "806f44c2bf6a1aa6": "T3 Code-Tools",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -3663,6 +3651,7 @@
     ]
   ],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
@@ -3907,11 +3896,19 @@
   "9993eae2878cea04": "Kontext wird komprimiert",
   "652d49a870f94e28": ["Kontext komprimiert: ", ["before"], " → ", ["after"], " Tokens"],
   "16c02d4e869171fd": "Kontext komprimiert",
+  "5ef0f0c490befdec": ["Abgelehnt · ", ["label"]],
+  "dd7a0e610bf902ea": ["Gestoppt · ", ["label"]],
+  "9853fc48123a72bc": ["Fehlgeschlagen · ", ["label"]],
   "72161971be7a78f6": "Befehl läuft",
   "0ab0a23e9ef2d537": "Befehl fehlgeschlagen",
   "f1a5c9265c6696b0": "Befehl abgelehnt",
   "0e2fac3a29f00795": "Befehl gestoppt",
   "88a050751d858e0e": "Befehl ausgeführt",
+  "07376fb60aafbb40": ["Abgelehnt · ", ["path"]],
+  "fab434b13ad60559": ["Gestoppt · ", ["path"]],
+  "ab679a5ba95bf9b2": [["label"], " konnte nicht erstellt werden"],
+  "ff98175d9ea0ed3b": [["label"], " konnte nicht bearbeitet werden"],
+  "2c35be7a859941f0": [["label"], " wird erstellt"],
   "c86bded629290a45": [
     [
       "count",
@@ -4476,90 +4473,6 @@
       }
     ]
   ],
-  "b0fa4dc32e73ae76": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Threads erstellt",
-        "declined": "Erstellen von Refresh-Threads abgelehnt",
-        "failed": "Refresh-Threads konnten nicht erstellt werden",
-        "inProgress": "Refresh-Threads werden erstellt",
-        "other": "Refresh-Threads werden erstellt",
-        "stopped": "Erstellen von Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "15e5648c56c0cbb8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Thread gestartet",
-        "declined": "Starten eines Refresh-Threads abgelehnt",
-        "failed": "Refresh-Thread konnte nicht gestartet werden",
-        "inProgress": "Refresh-Thread wird gestartet",
-        "other": "Refresh-Thread wird gestartet",
-        "stopped": "Starten eines Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "9c20b3c5f99fc834": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Threads aufgelistet",
-        "declined": "Auflisten von Refresh-Threads abgelehnt",
-        "failed": "Refresh-Threads konnten nicht aufgelistet werden",
-        "inProgress": "Refresh-Threads werden aufgelistet",
-        "other": "Refresh-Threads werden aufgelistet",
-        "stopped": "Auflisten von Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "489b8dc33e098777": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Thread gelesen",
-        "declined": "Lesen eines Refresh-Threads abgelehnt",
-        "failed": "Refresh-Thread konnte nicht gelesen werden",
-        "inProgress": "Refresh-Thread wird gelesen",
-        "other": "Refresh-Thread wird gelesen",
-        "stopped": "Lesen eines Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "af5f6cac91647e39": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "An einen Refresh-Thread gesendet",
-        "declined": "Senden an einen Refresh-Thread abgelehnt",
-        "failed": "Senden an einen Refresh-Thread fehlgeschlagen",
-        "inProgress": "Wird an einen Refresh-Thread gesendet",
-        "other": "Wird an einen Refresh-Thread gesendet",
-        "stopped": "Senden an einen Refresh-Thread abgebrochen"
-      }
-    ]
-  ],
-  "02334f286df27005": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Auf einen Refresh-Thread gewartet",
-        "declined": "Warten auf einen Refresh-Thread abgelehnt",
-        "failed": "Warten auf einen Refresh-Thread fehlgeschlagen",
-        "inProgress": "Wartet auf einen Refresh-Thread",
-        "other": "Wartet auf einen Refresh-Thread",
-        "stopped": "Warten auf einen Refresh-Thread abgebrochen"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -4585,20 +4498,6 @@
         "inProgress": "Hintergrund-Wartevorgänge werden aktualisiert",
         "other": "Hintergrund-Wartevorgänge werden aktualisiert",
         "stopped": "Aktualisieren der Hintergrund-Wartevorgänge abgebrochen"
-      }
-    ]
-  ],
-  "72b80041689e0c24": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Unterbrechung eines Refresh-Threads angefordert",
-        "declined": "Unterbrechen eines Refresh-Threads abgelehnt",
-        "failed": "Refresh-Thread konnte nicht unterbrochen werden",
-        "inProgress": "Refresh-Thread wird unterbrochen",
-        "other": "Refresh-Thread wird unterbrochen",
-        "stopped": "Unterbrechen eines Refresh-Threads abgebrochen"
       }
     ]
   ],
@@ -5246,20 +5145,6 @@
       }
     ]
   ],
-  "6533594e04a836cd": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Metadaten des Refresh-Threads aktualisiert",
-        "declined": "Aktualisieren der Metadaten des Refresh-Threads abgelehnt",
-        "failed": "Metadaten des Refresh-Threads konnten nicht aktualisiert werden",
-        "inProgress": "Metadaten des Refresh-Threads werden aktualisiert",
-        "other": "Metadaten des Refresh-Threads werden aktualisiert",
-        "stopped": "Aktualisieren der Metadaten des Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -5749,15 +5634,7 @@
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
   "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
-  "60161925426182f9": [
-    "Dieser Prompt ist länger als ",
-    ["maxLength"],
-    " Zeichen, daher hat Refresh ihn nicht geöffnet."
-  ],
-  "56be2f140c33d875": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. Refresh hat ihn nicht geöffnet.",
-  "7406dee58799bb92": "Dieser Link verweist auf einen Pull Request, den Refresh nicht lesen kann.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
-  "5ca267792b02b926": "Dieser Link verweist auf ein Repository, das Refresh nicht lesen kann.",
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
@@ -5806,15 +5683,8 @@
   "40c8e225eed10ca7": "Geplante Aufgabe aktualisieren",
   "0e50139ae52e8574": "Geplante Aufgabe löschen",
   "426e688beafeafb5": "Nach einem Geheimnis fragen",
-  "b03fcf0e01ad1ae9": "Refresh-Threads erstellen",
-  "519bd757564d1f5a": "Refresh-Thread starten",
-  "05c21714be04da21": "Refresh-Threads auflisten",
-  "9cd1be7ac0974e4f": "Refresh-Thread lesen",
-  "3d6758b503f084a4": "An einen Refresh-Thread senden",
-  "577e1270e4912500": "Auf einen Refresh-Thread warten",
   "6c0f36e93d8e8707": "Workflow stoppen",
   "ad9eee7524568002": "Hintergrund-Wartevorgänge aktualisieren",
-  "5605012900dda8a8": "Refresh-Thread unterbrechen",
   "c2df5bdda884d8bc": "Thread an einen Git-Worktree übergeben",
   "d27ed5407327d529": "Worktree-Status des Threads abrufen",
   "fc504215ae399b8d": "Status des Vorschaubrowsers abrufen",
@@ -5861,7 +5731,6 @@
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
-  "75dde363bd931945": "Metadaten des Refresh-Threads aktualisieren",
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
@@ -7955,9 +7824,6 @@
   "663f4b255cfd45d7": "Erledigt",
   "3fa8f2db539948b2": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
-  "04a4a9259d578087": "All",
-  "713ea89654d13177": "Threads",
-  "c231871b1d02bcb7": "Bot",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
@@ -8427,6 +8293,8 @@
   "455a49ba1fb24aef": "Neues Terminal",
   "cbbd08753f9cc234": ["Terminal schließen (", ["shortcut"], ")"],
   "c058cbab7f260701": "Terminal schließen",
+  "f438fadd0a448d3c": ["Terminal ausblenden (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Terminal ausblenden",
   "9b1326a11cfe3308": "Noch keine Terminal-Sitzungen für diesen Thread.",
   "f49a87f1d9610d58": "Läuft, wenn ein Worktree-Thread startet und wenn sein Ordner wiederhergestellt wird",
   "98afc858aabb8604": "Läuft, wenn der Worktree eines Threads entfernt wird",
@@ -8682,18 +8550,6 @@
     "Dieser Host erreicht ",
     ["label"],
     ", einen anderen Rechner. Füge ihn stattdessen als eigene Umgebung hinzu."
-  ],
-  "4082eaf4fdfb8806": [
-    ["label"],
-    " verwendet Refresh ",
-    ["serverVersion"],
-    ", dieser Desktop aber ",
-    ["appVersion"],
-    ", und der Server konnte die Kopplung nicht annehmen. Starte den Refresh-Server auf ",
-    ["label"],
-    " neu, damit er ",
-    ["appVersion"],
-    " verwendet, und versuche es dann erneut."
   ],
   "c491de1edb2de01a": "Melde dich bei T3 Connect an, um diese Umgebung zu verbinden.",
   "1ffd2114f5398807": "Die T3-Connect-Sitzung ist nicht verfügbar.",
@@ -10072,7 +9928,6 @@
     },
     " kann nicht geladen werden"
   ],
-  "66eec10f659072c6": [["server"], " für Agenten in Refresh deaktivieren"],
   "247271111f0b1553": ["Bei ", ["server"], " anmelden"],
   "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
   "7833bb766b06f6d4": "Nicht mehr fragen",
@@ -10372,18 +10227,6 @@
   "d636ea8968d17cf4": "Eingereihte Nachricht bearbeiten",
   "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
   "c40dd083ef2241c1": "Weniger anzeigen",
-  "c2cb29128044e0d2": "New group",
-  "ba9987097b38295a": "Create Bot group",
-  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
-  "ae951ab0739a027b": "Manage Bot group",
-  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
-  "01bd63ff4f324cb5": "Room name",
-  "57a5ad503b5bb443": "e.g. Release War Room",
-  "7cbb077c92b90863": "Members",
-  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
-  "765cff869ed51b4e": "Create room",
-  "dd642adcf9122288": "Could not create group room.",
-  "11bdb4e324fa5561": "Could not update group room.",
   "a65ef296dab81f1b": [
     [
       "count",
@@ -11409,6 +11252,8 @@
   "8adb8d5bf0dd8021": "Rechnerauslastung",
   "65ffeb57c792abf4": "Herkunft und Nebenchats",
   "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
+  "0f8f5455c3cd666f": [["label"], " erstellt"],
+  "e33b2780c2056117": [["label"], " bearbeitet"],
   "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
   "d5e49858274cf431": ["Sucht nach ", ["label"]],
   "d68b45e475008816": [["text"], " Mehr im Thread."],
@@ -11766,7 +11611,6 @@
   "5f22769ea6e0ca23": "Mobile Clients",
   "e3fdf96d0915cc82": "Mobilgeräte, die Benachrichtigungen von deinen Umgebungen erhalten.",
   "fe4e834cd36123fe": "Keine mobilen Clients",
-  "d354414e2b0d6dde": "Installiere Refresh auf deinem Smartphone und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
   "de111af2fe5653a6": "Mobile Clients konnten nicht geladen werden",
   "789f6d23627d33da": "T3-Connect-Einstellungen",
   "095fd3460c161958": "Es ist nicht mehr in deinem T3-Connect-Konto.",
@@ -12399,6 +12243,7 @@
   "56d3f4a265db57b9": "Wird aktualisiert…",
   "17b6d4a362afabc4": "Dateien aktualisieren",
   "3e7ac644de5ef747": "Dateien durchsuchen",
+  "fa7de5b27d4622aa": "In neuem Tab öffnen",
   "c505637f45050dc1": "Vorschau öffnen",
   "9b06e8601b5b3727": "Erwähnung kopieren",
   "b0e67819483ba238": "Erwähnung konnte nicht kopiert werden",
@@ -12554,33 +12399,6 @@
   "469b418f19575d8e": "Vorherige Folie",
   "7b5d16b083976c01": "Nächstes Tabellenblatt",
   "134f15fef3d90829": "Nächste Seite",
-  "a959d634705a5dc5": "New chat",
-  "18cbbfcdac8c0c40": "Bot settings",
-  "297f415036fbc412": "History",
-  "fa67b48ad81cbea6": "Background runs",
-  "8a5e0264e3bbabe3": "No history yet",
-  "522bcb1ef01e9818": "Back to current",
-  "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
-  "49556439a551c11e": "Continue this conversation",
-  "fa8b82a342f63f95": "Current",
-  "3c1b66a2c683daa3": "Send",
-  "00f565e7ee8d8cef": "Bot not found.",
-  "c19c2ccb22a6e62a": "Could not start a new chat.",
-  "157e22b08afc2efd": "Started a new chat. Previous conversation saved to history.",
-  "57d5c00de984d548": "Conversation restored as current.",
-  "9d142df08d21db07": "Ready whenever you are. Send a message or pick a starter below.",
-  "61a7a0bac94b08fb": "Summarize what happened recently",
-  "b8e81b60295e1b37": "Check what needs my attention",
-  "d7b53921e8269fdc": "Help me draft a quick plan",
-  "dcea11bb1cc20fc1": "Bot-Statusleiste",
-  "fa30d9501e166245": "Keine Bots aktiv",
-  "43be1057c5d97b7d": "Tool wird ausgeführt",
-  "f908b637f2c5c295": "Bot-Verzeichnis öffnen",
-  "b31026f3a3f0de5f": "Bots suchen…",
-  "e000613916a6a3ec": "Keine passenden Bots",
-  "0527d2482ae9f701": "Bot-Aufgabenwarteschlange",
-  "4ca2baf7556ee2af": "Wartet auf Eingabe",
   "67c16462cae72b42": "Nächste Folie",
   "b4c3fbeba12067e8": "Tabellenblatt",
   "574b6dbc53fdd351": ["Folie ", ["page"], " von ", ["count"]],
@@ -13525,7 +13343,6 @@
   "60abb7032bfcfda5": "In der Desktop-App öffnen",
   "74da45ffb53c3ab1": "Dieser Prompt enthielt versteckte Zeichen und ist möglicherweise bösartig",
   "2053d7c11214c657": "Hier fortfahren",
-  "fd98cfa901331555": "Refresh holen",
   "d2e48075c05360e5": "Meine Auswahl merken",
   "f3498c9e655a4498": [
     "Der Link verlangte ",
@@ -15309,6 +15126,7 @@
   "7b11edc242a29002": "Im Review",
   "5fdab46eb9ca236f": "Verfasst",
   "bfe64d19a9ab2aa8": "Merge-Bereitschaft",
+  "414c9ade40857df8": "Nummer",
   "b6edb2d330721604": "Wartet auf mich",
   "331f9006b4859f9c": "Neueste angezeigt",
   "982b7558f3bba684": "Älteste angezeigt",
@@ -15569,7 +15387,6 @@
   "20f3cb39c1f669d7": "ACP-Anbieter konnte nicht deaktiviert werden",
   "47d6ece51d3ebbb2": "Abmelden vom ACP-Agenten fehlgeschlagen",
   "d625821545e3ae43": "Native Sitzungen",
-  "8520a971f745b097": "Unterhaltungen des Agenten als Refresh-Threads fortsetzen.",
   "e516960215bf709e": "Füge ein Projekt hinzu, bevor du Sitzungen importierst.",
   "8b3cdd5bc557db66": "Wird abgemeldet",
   "5271f62a8c9e39ef": "Abmelden",
@@ -16664,7 +16481,6 @@
   "d489f6ab9a0ef0cd": "Ressourcenverlauf",
   "2f19f17367b3ab23": "Ressourcenverlauf aktualisieren",
   "cb4cf9fd738f6d4d": "CPU-Zeit",
-  "5f531e94482a1d00": "Ungefähre aktive CPU-Zeit des Refresh-Server-Stammprozesses und seiner Unterprozesse im gewählten Zeitraum. Sie wächst nur, solange erfasste Prozesse CPU nutzen, und ältere Messwerte fallen heraus, wenn sich das Zeitfenster verschiebt.",
   "683c45c1912cd9de": "Messwerte",
   "c3b9d0afcb711282": "Vom Server im Speicher gehaltene Prozessmesswerte. Der Server misst nur, solange die Diagnose geöffnet ist, und die Werte werden beim Neustart des Servers zurückgesetzt.",
   "6fc1033f8bf7f4ed": "Intervall",
@@ -17307,6 +17123,9 @@
   "7e162f5e585f704e": "Thread: Stoppen",
   "fc6b079f314157b8": "Thread: Vorheriger",
   "1c49865d3474a6fc": "Thread: Nächster",
+  "b81f5fc9003057ee": "Thread: Vorherige Runde",
+  "173fd40dfa216f55": "Thread: Nächste Runde",
+  "30d79ff11cedf981": "Thread: Zwischen gelesen und ungelesen wechseln",
   "f3d8f81de0f3f663": "Thread: Erledigen",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
@@ -17376,7 +17195,6 @@
   "7649181bd2173f19": "Automatisch",
   "a0027242afc82925": "Agenten senden kein Feedback an das T3-Team.",
   "a5660eb857f3a3e2": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über T3 Code und senden ihn mit deiner Zustimmung an das T3-Team.",
-  "6624ade9cfb66a75": "Agenten melden auch selbstständig Probleme mit Refresh, auf die sie stoßen, etwa ein fehlgeschlagenes Refresh-Tool.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
@@ -17392,7 +17210,6 @@
   "0fe6e693462795bc": "beta thread gruppe tönung farbe hintergrund hervorhebung seitenleiste tint colour background",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "8d64869059ad6f90": "Gastlinks",
-  "6d1c57990bcbac14": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des Refresh-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
@@ -17404,7 +17221,6 @@
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "889c35cc22f62748": "MCP-Gateway",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
-  "c10dfe473fc7f252": "Auf einem Mac neue Worktrees aus einem im Refresh-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
@@ -17532,11 +17348,6 @@
     " endet ebenfalls, wenn es antwortet."
   ],
   "0c2beb684fd0c722": [["label"], " hat nicht geantwortet"],
-  "867a78b914015b5c": [
-    "Widerrufe „Refresh · …“ unter „Freigabe & Zugriff“ auf ",
-    ["label"],
-    ", um die Sitzung auch dort zu beenden."
-  ],
   "135dc50eb50cd920": "Verknüpfung konnte nicht vergessen werden",
   "130e51beb6cf5aad": "Umgebung verknüpfen",
   "122c3e355699e69d": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ dieser Umgebung und kann dort widerrufen werden.",
@@ -17844,6 +17655,10 @@
   "04245d8e963c54af": "Archived groups",
   "3f2a06efe261ab06": "Show more groups",
   "b914289175a5ed48": "Show fewer groups",
+  "a74eb96e6aa6c0f0": "What should we work on?",
+  "d63a0a4bb43b6842": "Connect an environment to start a conversation…",
+  "63c57b7d07576ea9": "Start without a project",
+  "255cee0e782b345c": "New thread in…",
   "d0a2a754a9c7374e": "Nach Vorprüfung übersprungen",
   "f9de86497dc1c655": "Nach Modellprüfung übersprungen",
   "cae1a7e34f4bb4f7": "In der Projektauswahl ausgeblendet. Threads und Dateien bleiben erhalten.",
@@ -18245,7 +18060,6 @@
   "5970e844f127f37f": "Heruntergeladene Laufzeit entfernen",
   "b539d9ac22f1d10e": "Einrichtungsstatus erneut abrufen",
   "47707c446d5d4f6b": "Vorerst überspringen",
-  "661ca216f34efc8d": "Willkommen bei Refresh",
   "b745d481a18e6108": "Aus",
   "66767f7dc1521327": "PRs lesen",
   "37db37a785bc7fb1": "Lesen und handeln",
@@ -18444,7 +18258,6 @@
       }
     ]
   ],
-  "2f8257aa12a01391": ["Server ", ["label"]],
   "7c16da895b8f6c2a": "Aktualisieren",
   "b0c86b3130480d20": [["label"], " ausschalten"],
   "84cc62623bcaa084": [["label"], " einschalten"],
@@ -18935,6 +18748,8 @@
   "b885cead8901c361": "Fenstertitel für Screenreader",
   "6e01051c277edcf0": "Antwort-Streaming",
   "bcc780e6b128c078": "Update-Prüfungen für Anbieter",
+  "43ce31475247915b": "Anbieter-CLIs automatisch aktualisieren",
+  "f1dda22dd1fee9bf": "Neuere Anbieter-CLIs installieren, wenn kein Agent arbeitet. Erfordert Anbieter-Updateprüfungen; fixierte oder manuell installierte CLIs bleiben unverändert.",
   "57f49234792f5ab8": "Threads nach Neustarts fortsetzen",
   "786cf46a0c226dc5": "Hintergrundaktivität",
   "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",
@@ -19967,7 +19782,6 @@
   "4d6851557ad60082": "Nicht committete Änderungen",
   "768b9a26068535b1": "Bearbeitete versionierte Dateien",
   "80efb3b748eec039": [["counts"], " auf jedem Rechner"],
-  "113a1060436a4c16": "Ordner, in dem neue Worktrees erstellt werden, auf einem beliebigen Laufwerk, etwa D:\\worktrees oder ~/worktrees. Bestehende Worktrees bleiben, wo sie sind. Leer lassen, um den Refresh-Home-Ordner zu verwenden.",
   "d8db23c37e3b4683": "Worktree-Speicherort auf Standard zurücksetzen",
   "06488e13efb35ebc": "Worktree-Speicherort",
   "95e2dbc011342486": [["label"], " verringern"],
@@ -20502,15 +20316,17 @@
   "c8d5543577ecec87": "Anweisungen für Thread-Titel auf Standard zurücksetzen",
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
   "66029954dc3532cb": "MCP-Server",
-  "c5f83d20a9dc96d6": "MCP-Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "1ed037385c0ab77b": "Server dieses Projekts",
+  "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
+  "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],
   "7f29049c25857579": ["Abgemeldet von ", ["server"]],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
   "e63d54d19bfab6c5": [["server"], " entfernt"],
-  "0a68c373fd018843": [["server"], " aus Refresh entfernen"],
   "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
   "ca1bdac0c5379462": [["server"], " erneut prüfen"],
-  "560b9e00c6447ea9": [["server"], " für Agenten in Refresh wieder aktivieren"],
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
   "68175de4e6df4d1d": [["server"], " entfernen?"],
   "88159ef0732ea254": [
     [
@@ -20533,8 +20349,10 @@
   "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "6e26e63dc5feafca": "Nutzt Header",
   "f32721eb9465ffc3": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
+  "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
   "599789f783e8fee1": "Keine Anmeldung",
   "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
+  "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
   "87f474254f5564fe": "In den Einstellungen deaktiviert.",
   "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
@@ -20551,9 +20369,6 @@
   "1513719fec2eab1c": "Angemeldet",
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
-  "ad92fe265fd7a34f": "Agenten in Refresh laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
-  "db8ebc1e9abe17a1": "Refresh meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
-  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
   "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
   "14f96c8b70800339": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
@@ -20662,6 +20477,7 @@
     " nicht mehr verwenden; die Datei bleibt auf der Festplatte"
   ],
   "d810ec7c6078968a": [["name"], " löschen"],
+  "929573e3cfc82ae9": "Es kann immer nur ein Modell gleichzeitig heruntergeladen oder geändert werden. Warten Sie, bis der aktuelle Vorgang abgeschlossen ist, und versuchen Sie es dann erneut.",
   "07eef13e9bd59a25": "Wörter hinzufügen, durch Kommas getrennt",
   "79bd76f73cb78738": ["Ein Wort oder eine Phrase zu ", ["label"], " hinzufügen"],
   "77c7740b0f77268b": ["Alias für ", ["term"]],
@@ -20877,6 +20693,9 @@
   "08edaeb8f59af541": ["Nicht authentifiziert · ", ["method"]],
   "95ed222ecd6d69b3": "Installiert · Anmeldung nicht geprüft",
   "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
+  "ac29b0467dc525e8": "Recent",
+  "0df2dc8ef947757c": "No recent conversations yet.",
+  "402b751375fc342d": "Status & plugins",
   "847d799e8022d258": "Der Anbieter ist installiert, aber der Server konnte ihn nicht vollständig verifizieren.",
   "93195db6f63012c0": "Nicht verfügbar",
   "0beaafddbbdc15ea": "Der Anbieter hat seine Startprüfungen nicht bestanden.",
@@ -20909,7 +20728,6 @@
   "29b296900c01419b": "Ungültige Webhook-Einstellungen",
   "8e946af2ec660847": "Das Zusammenfassungsfenster muss in ganzen Sekunden von 10 bis 3600 angegeben werden.",
   "72dba8a6224b38cf": "Ausführung fehlgeschlagen",
-  "984721768c494778": "Neue Ausgabe bereit",
   "a24cfa941c8517d5": "Duplikat",
   "e41c3578557b5093": "Zusammengefasst",
   "f8eddc4f38cb578f": "Gefiltert",
@@ -20925,7 +20743,6 @@
   "12036a935185b94f": "Verbinde eine Umgebung, um diese Einstellung zu speichern.",
   "a13bf104e9658b64": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um diese Überschreibung zurückzusetzen.",
   "ccbf9b85953438d9": "Verbinde die Umgebungen, um diese Überschreibungen zurückzusetzen.",
-  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
   "bb07d11abf370eed": "Details zur Hintergrundrichtlinie",
   "0a8e9faa011e7f80": [["title"], " auf Standard zurücksetzen"],
   "c0b6755ebd063022": "Überschreibung auf Standard zurücksetzen",
@@ -20964,32 +20781,6 @@
   "b5833e5aa46f8faa": "Freigabe & Zugriff",
   "aba29d437ae25c42": "Präferenzen",
   "6eefc4a4a2fea182": "Code",
-  "c70356b2723c37f0": "Gruppenkoordination",
-  "d10d6a72bd72d745": "Keine Koordination",
-  "478e6a042b87217d": "Automatisches Rundenlimit",
-  "7ae6fc2abbdecf44": "Wähle 1–20 Runden. Jeder angenommene Auftrag zählt als eine Runde, einschließlich der abschließenden Antwort.",
-  "e8740969c6a67fad": "Berechtigungen verwalten",
-  "1dda972c142bfa0a": "Bot-Berechtigungen",
-  "691cad515561d63c": "Bots in koordinierten Gruppen verwalten",
-  "e132dcd3938e8557": "Gilt für alle von diesem Bot koordinierten Gruppen. Er kann Mitglieder und Läufe prüfen, Aufgaben vergeben und bestätigte Zeitüberschreitungen beheben. Menschliche Freigaben bleiben erforderlich. Nur Benutzer können dies ändern.",
-  "58d7fc72258b9450": "Autorisiert",
-  "6d8506d2e4992e6b": "Autorisierung erforderlich",
-  "e33e95882d647fe8": "Automatische Übergabe aus",
-  "83fac92c3b5c267f": "Automatische Übergabe",
-  "3387b938eb8cfc63": "Übergabe pausiert",
-  "2e5d4b649eda0e00": "Übergabe nach Zeitüberschreitung gestoppt",
-  "f8d0f389b26640cd": "Ein Ergebnis wartet",
-  "543a2a60c2ff948e": "Rundenlimit erreicht",
-  "794e61560e298173": "Übergabe pausieren",
-  "c8924c34d29aebf2": "Übergabe fortsetzen",
-  "0775a57486293bb2": "Runden zurücksetzen",
-  "171ffa06ce53f9d7": "Zähler und Zeitsperre zurücksetzen. Nachrichten und Verlauf bleiben erhalten. Alte Ergebnisse lösen keine Übergabe aus. Pausierte Gruppen bleiben pausiert.",
-  "69f00c2f17cf819d": "Limit erhöhen",
-  "10b219b73ba67cf8": "Verbrauchte Runden bleiben angerechnet. Maximum 20.",
-  "e41e8b583f821ea6": "Übergabe konfigurieren",
-  "4adb0aee4c7d95c6": "Runden",
-  "3a601e93742e9ceb": "Von diesem Bot koordinierte Gruppen",
-  "9de6b1983ee2670d": "Nur manuelle Erwähnungen",
   "b35682794f0edef1": "Verbindungen",
   "b9ffed6cd6a28aed": [["label"], "-Konten und -Token"],
   "867dca6444e71536": [["label"], "-Anmeldedaten"],
@@ -21479,7 +21270,6 @@
   "f2b9f0ec0a0cdd88": "Download des Updates konnte nicht gestartet werden",
   "090e7070ddac5217": "Suche nach Updates…",
   "8c7ca771b5379228": "Nicht alles konnte aktualisiert werden",
-  "f533879b60932c1c": ["Aktualisiere Refresh auf diesem Computer manuell auf ", ["version"], "."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Versionshinweise zum Update",
   "9dd53d8800e2c835": "Intel-Build auf Apple Silicon",
@@ -21975,7 +21765,6 @@
       "v": "v"
     }
   ],
-  "31569acd194b7798": "Refresh kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "d57eef71f53204b9": "Kosten",
   "794c799ae95f95cd": "Ohne Preis",
@@ -22855,13 +22644,7 @@
   "b71568956ab7ff02": [["label"], " anheften"],
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
   "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
-  "60ef8fcd409cb272": ["Refresh auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
   "96b19540d3b0d48b": "T3 Connect hat den Anmeldenachweis dieses Geräts abgelehnt",
-  "ae65d3c1c994b216": [
-    "Refresh auf ",
-    ["host"],
-    " hat den Anmeldenachweis dieses Geräts abgelehnt"
-  ],
   "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "f121312ffb55e385": [
     "Die Sitzung dieses Geräts auf ",
@@ -22913,11 +22696,6 @@
     " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
     ["host"],
     ", der die benötigten Berechtigungen enthält."
-  ],
-  "c209d6b07190ed5e": [
-    "Refresh auf ",
-    ["host"],
-    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
   ],
   "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
   "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
@@ -23108,7 +22886,6 @@
   "1ed563e1ec14a8ef": "Kopple diese Adresse, damit sie ohne T3 Connect weiter funktioniert. Der Host listet dieses Gerät unter „Freigabe & Zugriff“.",
   "621b9cb6cfa5b290": "Direkt koppeln",
   "4d46008614db6682": "Verbinde dich über T3 Connect mit dieser Umgebung, bevor du direkt koppelst.",
-  "ce1cf14fc9941e79": "Aktualisiere Refresh in dieser Umgebung, um direkt zu koppeln.",
   "392aee0f679754d8": "Du hast dich während der Kopplung von T3 Connect abgemeldet.",
   "7277ba8fdbec9bf4": "direkt gekoppelt",
   "cae9a2562d292fb2": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
@@ -23235,8 +23012,6 @@
   "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
-  "1315c0cecbeb223e": [["target"], " ist in Refresh nicht online."],
-  "d9fb87f9588c8451": "Starte Refresh dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "fa895ba7c209a3e5": [
     "Deine Sitzung auf ",
     {
@@ -23343,6 +23118,372 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Feedback verfasst",
+        "declined": "Verfassen von T3-Feedback abgelehnt",
+        "failed": "T3-Feedback konnte nicht verfasst werden",
+        "inProgress": "T3-Feedback wird verfasst",
+        "other": "T3-Feedback wird verfasst",
+        "stopped": "Verfassen von T3-Feedback abgebrochen"
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal festgelegt"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal festgelegt"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal festzulegen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal festzulegen"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal gelöscht"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
+  "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
+  "a0a40e4f3b7652dd": [["label"], ": Einträge"],
+  "6bfbb7478e35f0f6": "Wörterbuch",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+  "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "67a20e92bc2f64d2": [
+    "Kontext vorbereiten, während der Agent mit ",
+    ["providers"],
+    " arbeitet. Für ",
+    ["openCode"],
+    " werden Änderungen beim nächsten Start des Servers durch Refresh wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
+  ],
+  "5cee86587b8cd0dd": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Refresh zählen.",
+  "43ac6f7d192f0e93": [
+    "Lokale Agenten und ihre Tools nutzen etwa ",
+    ["usage"],
+    ". macOS kann diesen Speicher zu Refresh zählen."
+  ],
+  "cc362a9a5a436486": "Der Refresh-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
+  "b0fa4dc32e73ae76": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Threads erstellt",
+        "declined": "Erstellen von Refresh-Threads abgelehnt",
+        "failed": "Refresh-Threads konnten nicht erstellt werden",
+        "inProgress": "Refresh-Threads werden erstellt",
+        "other": "Refresh-Threads werden erstellt",
+        "stopped": "Erstellen von Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "15e5648c56c0cbb8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Thread gestartet",
+        "declined": "Starten eines Refresh-Threads abgelehnt",
+        "failed": "Refresh-Thread konnte nicht gestartet werden",
+        "inProgress": "Refresh-Thread wird gestartet",
+        "other": "Refresh-Thread wird gestartet",
+        "stopped": "Starten eines Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "9c20b3c5f99fc834": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Threads aufgelistet",
+        "declined": "Auflisten von Refresh-Threads abgelehnt",
+        "failed": "Refresh-Threads konnten nicht aufgelistet werden",
+        "inProgress": "Refresh-Threads werden aufgelistet",
+        "other": "Refresh-Threads werden aufgelistet",
+        "stopped": "Auflisten von Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "489b8dc33e098777": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Thread gelesen",
+        "declined": "Lesen eines Refresh-Threads abgelehnt",
+        "failed": "Refresh-Thread konnte nicht gelesen werden",
+        "inProgress": "Refresh-Thread wird gelesen",
+        "other": "Refresh-Thread wird gelesen",
+        "stopped": "Lesen eines Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "af5f6cac91647e39": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "An einen Refresh-Thread gesendet",
+        "declined": "Senden an einen Refresh-Thread abgelehnt",
+        "failed": "Senden an einen Refresh-Thread fehlgeschlagen",
+        "inProgress": "Wird an einen Refresh-Thread gesendet",
+        "other": "Wird an einen Refresh-Thread gesendet",
+        "stopped": "Senden an einen Refresh-Thread abgebrochen"
+      }
+    ]
+  ],
+  "02334f286df27005": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Auf einen Refresh-Thread gewartet",
+        "declined": "Warten auf einen Refresh-Thread abgelehnt",
+        "failed": "Warten auf einen Refresh-Thread fehlgeschlagen",
+        "inProgress": "Wartet auf einen Refresh-Thread",
+        "other": "Wartet auf einen Refresh-Thread",
+        "stopped": "Warten auf einen Refresh-Thread abgebrochen"
+      }
+    ]
+  ],
+  "72b80041689e0c24": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Unterbrechung eines Refresh-Threads angefordert",
+        "declined": "Unterbrechen eines Refresh-Threads abgelehnt",
+        "failed": "Refresh-Thread konnte nicht unterbrochen werden",
+        "inProgress": "Refresh-Thread wird unterbrochen",
+        "other": "Refresh-Thread wird unterbrochen",
+        "stopped": "Unterbrechen eines Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "6533594e04a836cd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Metadaten des Refresh-Threads aktualisiert",
+        "declined": "Aktualisieren der Metadaten des Refresh-Threads abgelehnt",
+        "failed": "Metadaten des Refresh-Threads konnten nicht aktualisiert werden",
+        "inProgress": "Metadaten des Refresh-Threads werden aktualisiert",
+        "other": "Metadaten des Refresh-Threads werden aktualisiert",
+        "stopped": "Aktualisieren der Metadaten des Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "60161925426182f9": [
+    "Dieser Prompt ist länger als ",
+    ["maxLength"],
+    " Zeichen, daher hat Refresh ihn nicht geöffnet."
+  ],
+  "56be2f140c33d875": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. Refresh hat ihn nicht geöffnet.",
+  "7406dee58799bb92": "Dieser Link verweist auf einen Pull Request, den Refresh nicht lesen kann.",
+  "5ca267792b02b926": "Dieser Link verweist auf ein Repository, das Refresh nicht lesen kann.",
+  "b03fcf0e01ad1ae9": "Refresh-Threads erstellen",
+  "519bd757564d1f5a": "Refresh-Thread starten",
+  "05c21714be04da21": "Refresh-Threads auflisten",
+  "9cd1be7ac0974e4f": "Refresh-Thread lesen",
+  "3d6758b503f084a4": "An einen Refresh-Thread senden",
+  "577e1270e4912500": "Auf einen Refresh-Thread warten",
+  "5605012900dda8a8": "Refresh-Thread unterbrechen",
+  "75dde363bd931945": "Metadaten des Refresh-Threads aktualisieren",
+  "1d4b76afcda8935a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " weitere ausstehend"
+  ],
+  "04a4a9259d578087": "All",
+  "713ea89654d13177": "Threads",
+  "c231871b1d02bcb7": "Bot",
+  "4082eaf4fdfb8806": [
+    ["label"],
+    " verwendet Refresh ",
+    ["serverVersion"],
+    ", dieser Desktop aber ",
+    ["appVersion"],
+    ", und der Server konnte die Kopplung nicht annehmen. Starte den Refresh-Server auf ",
+    ["label"],
+    " neu, damit er ",
+    ["appVersion"],
+    " verwendet, und versuche es dann erneut."
+  ],
+  "66eec10f659072c6": [["server"], " für Agenten in Refresh deaktivieren"],
+  "c2cb29128044e0d2": "New group",
+  "ba9987097b38295a": "Create Bot group",
+  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
+  "ae951ab0739a027b": "Manage Bot group",
+  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
+  "01bd63ff4f324cb5": "Room name",
+  "57a5ad503b5bb443": "e.g. Release War Room",
+  "7cbb077c92b90863": "Members",
+  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
+  "765cff869ed51b4e": "Create room",
+  "dd642adcf9122288": "Could not create group room.",
+  "11bdb4e324fa5561": "Could not update group room.",
+  "d354414e2b0d6dde": "Installiere Refresh auf deinem Smartphone und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
+  "a959d634705a5dc5": "New chat",
+  "18cbbfcdac8c0c40": "Bot settings",
+  "297f415036fbc412": "History",
+  "fa67b48ad81cbea6": "Background runs",
+  "8a5e0264e3bbabe3": "No history yet",
+  "522bcb1ef01e9818": "Back to current",
+  "82e3816ee5a25fc5": "Viewing a past conversation",
+  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
+  "49556439a551c11e": "Continue this conversation",
+  "fa8b82a342f63f95": "Current",
+  "3c1b66a2c683daa3": "Send",
+  "00f565e7ee8d8cef": "Bot not found.",
+  "c19c2ccb22a6e62a": "Could not start a new chat.",
+  "157e22b08afc2efd": "Started a new chat. Previous conversation saved to history.",
+  "57d5c00de984d548": "Conversation restored as current.",
+  "9d142df08d21db07": "Ready whenever you are. Send a message or pick a starter below.",
+  "61a7a0bac94b08fb": "Summarize what happened recently",
+  "b8e81b60295e1b37": "Check what needs my attention",
+  "d7b53921e8269fdc": "Help me draft a quick plan",
+  "dcea11bb1cc20fc1": "Bot-Statusleiste",
+  "fa30d9501e166245": "Keine Bots aktiv",
+  "43be1057c5d97b7d": "Tool wird ausgeführt",
+  "f908b637f2c5c295": "Bot-Verzeichnis öffnen",
+  "b31026f3a3f0de5f": "Bots suchen…",
+  "e000613916a6a3ec": "Keine passenden Bots",
+  "0527d2482ae9f701": "Bot-Aufgabenwarteschlange",
+  "4ca2baf7556ee2af": "Wartet auf Eingabe",
+  "fd98cfa901331555": "Refresh holen",
+  "8520a971f745b097": "Unterhaltungen des Agenten als Refresh-Threads fortsetzen.",
+  "5f531e94482a1d00": "Ungefähre aktive CPU-Zeit des Refresh-Server-Stammprozesses und seiner Unterprozesse im gewählten Zeitraum. Sie wächst nur, solange erfasste Prozesse CPU nutzen, und ältere Messwerte fallen heraus, wenn sich das Zeitfenster verschiebt.",
+  "6624ade9cfb66a75": "Agenten melden auch selbstständig Probleme mit Refresh, auf die sie stoßen, etwa ein fehlgeschlagenes Refresh-Tool.",
+  "6d1c57990bcbac14": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des Refresh-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
+  "c10dfe473fc7f252": "Auf einem Mac neue Worktrees aus einem im Refresh-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "867a78b914015b5c": [
+    "Widerrufe „Refresh · …“ unter „Freigabe & Zugriff“ auf ",
+    ["label"],
+    ", um die Sitzung auch dort zu beenden."
+  ],
+  "661ca216f34efc8d": "Willkommen bei Refresh",
+  "2f8257aa12a01391": ["Server ", ["label"]],
+  "113a1060436a4c16": "Ordner, in dem neue Worktrees erstellt werden, auf einem beliebigen Laufwerk, etwa D:\\worktrees oder ~/worktrees. Bestehende Worktrees bleiben, wo sie sind. Leer lassen, um den Refresh-Home-Ordner zu verwenden.",
+  "0a68c373fd018843": [["server"], " aus Refresh entfernen"],
+  "560b9e00c6447ea9": [["server"], " für Agenten in Refresh wieder aktivieren"],
+  "ad92fe265fd7a34f": "Agenten in Refresh laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
+  "db8ebc1e9abe17a1": "Refresh meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
+  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
+  "984721768c494778": "Neue Ausgabe bereit",
+  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
+  "c70356b2723c37f0": "Gruppenkoordination",
+  "d10d6a72bd72d745": "Keine Koordination",
+  "478e6a042b87217d": "Automatisches Rundenlimit",
+  "7ae6fc2abbdecf44": "Wähle 1–20 Runden. Jeder angenommene Auftrag zählt als eine Runde, einschließlich der abschließenden Antwort.",
+  "e8740969c6a67fad": "Berechtigungen verwalten",
+  "1dda972c142bfa0a": "Bot-Berechtigungen",
+  "691cad515561d63c": "Bots in koordinierten Gruppen verwalten",
+  "e132dcd3938e8557": "Gilt für alle von diesem Bot koordinierten Gruppen. Er kann Mitglieder und Läufe prüfen, Aufgaben vergeben und bestätigte Zeitüberschreitungen beheben. Menschliche Freigaben bleiben erforderlich. Nur Benutzer können dies ändern.",
+  "58d7fc72258b9450": "Autorisiert",
+  "6d8506d2e4992e6b": "Autorisierung erforderlich",
+  "e33e95882d647fe8": "Automatische Übergabe aus",
+  "83fac92c3b5c267f": "Automatische Übergabe",
+  "3387b938eb8cfc63": "Übergabe pausiert",
+  "2e5d4b649eda0e00": "Übergabe nach Zeitüberschreitung gestoppt",
+  "f8d0f389b26640cd": "Ein Ergebnis wartet",
+  "543a2a60c2ff948e": "Rundenlimit erreicht",
+  "794e61560e298173": "Übergabe pausieren",
+  "c8924c34d29aebf2": "Übergabe fortsetzen",
+  "0775a57486293bb2": "Runden zurücksetzen",
+  "171ffa06ce53f9d7": "Zähler und Zeitsperre zurücksetzen. Nachrichten und Verlauf bleiben erhalten. Alte Ergebnisse lösen keine Übergabe aus. Pausierte Gruppen bleiben pausiert.",
+  "69f00c2f17cf819d": "Limit erhöhen",
+  "10b219b73ba67cf8": "Verbrauchte Runden bleiben angerechnet. Maximum 20.",
+  "e41e8b583f821ea6": "Übergabe konfigurieren",
+  "4adb0aee4c7d95c6": "Runden",
+  "3a601e93742e9ceb": "Von diesem Bot koordinierte Gruppen",
+  "9de6b1983ee2670d": "Nur manuelle Erwähnungen",
+  "f533879b60932c1c": ["Aktualisiere Refresh auf diesem Computer manuell auf ", ["version"], "."],
+  "31569acd194b7798": "Refresh kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
+  "60ef8fcd409cb272": ["Refresh auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
+  "ae65d3c1c994b216": [
+    "Refresh auf ",
+    ["host"],
+    " hat den Anmeldenachweis dieses Geräts abgelehnt"
+  ],
+  "c209d6b07190ed5e": [
+    "Refresh auf ",
+    ["host"],
+    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "ce1cf14fc9941e79": "Aktualisiere Refresh in dieser Umgebung, um direkt zu koppeln.",
+  "1315c0cecbeb223e": [["target"], " ist in Refresh nicht online."],
+  "d9fb87f9588c8451": "Starte Refresh dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "cc92e956f4278915": [
     [
       "count",
@@ -23360,20 +23501,6 @@
       {
         "one": ["Versucht, Refresh-Tools ", ["count"], "-mal zu durchsuchen"],
         "other": ["Versucht, Refresh-Tools ", ["count"], "-mal zu durchsuchen"]
-      }
-    ]
-  ],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "T3-Feedback verfasst",
-        "declined": "Verfassen von T3-Feedback abgelehnt",
-        "failed": "T3-Feedback konnte nicht verfasst werden",
-        "inProgress": "T3-Feedback wird verfasst",
-        "other": "T3-Feedback wird verfasst",
-        "stopped": "Verfassen von T3-Feedback abgebrochen"
       }
     ]
   ],
@@ -24041,7 +24168,8 @@
   "d53c97cf01e3411f": "Guten Morgen",
   "853eebe708a9d6f5": "Guten Tag",
   "6dea28e4ed139a6b": "Guten Abend",
-  "c5eda1e8d4567270": ["Ausstehend: ", ["pending"], " · Hinweise: ", ["alerts"]],
+  "bd6e5a69f80ee2d7": ["Running: ", ["runningCount"]],
+  "c8e2a4796423dea8": ["Plugins: ", ["pluginCount"]],
   "66122553f92435b5": "Diese Karte konnte nicht geladen werden. Andere Funktionen sind weiterhin verfügbar.",
   "f8dac7a62f057093": "Diese Karte konnte nicht geladen werden. Andere Funktionen sind weiterhin verfügbar.",
   "483e2d6b9687b5af": "Plugin-Einstellungen",

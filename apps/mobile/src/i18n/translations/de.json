@@ -92,6 +92,7 @@
   "35325225704f953e": "Fehlgeschlagenen Anhang erneut versuchen oder entfernen",
   "3b7e9f240a52a34f": "Dieser Server unterstützt keine Bild-Uploads.",
   "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
+  "f18e7c514079a1a3": "Für ein Foto tippen oder für ein Video mit Ton gedrückt halten",
   "a8f24103897e078c": ["Du kannst bis zu ", ["max"], " Anhänge pro Nachricht anhängen."],
   "646d46d0975c2a7b": "Bilder konnten nicht eingefügt werden",
   "988da29897defaed": "Versuche es erneut.",
@@ -287,14 +288,8 @@
     ["reason"],
     " Für diesen Tab kannst du weiterhin den gestreamten Browser verwenden."
   ],
-  "72eeb9992a087f38": ["Refresh auf ", ["environment"], " aktualisieren"],
   "75468727bc97f171": ["Keine Verbindung zu ", ["environment"]],
   "ef0966762e0bc8a2": [["host"], " nicht erreichbar"],
-  "e0f3f606a9ec7b02": [
-    "Auf ",
-    ["environment"],
-    " läuft eine Refresh-Code-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut."
-  ],
   "e0024a2eaf9b5531": [
     "Seiten auf dem localhost von ",
     ["environment"],
@@ -350,44 +345,6 @@
       }
     ],
     " angemeldet"
-  ],
-  "6c7783b1a68522f1": [
-    ["device"],
-    " hat sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne es in Refresh auf diesem Computer unter Einstellungen → Zugriff."
-  ],
-  "0f1606a1c2bd8af6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Gerät hat"],
-        "other": [["count"], " Geräte haben"]
-      }
-    ],
-    " sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne sie in Refresh auf diesem Computer unter Einstellungen → Zugriff."
-  ],
-  "f090a879d9f5b669": [
-    ["device"],
-    " hat sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne es in Refresh auf jedem Computer unter Einstellungen → Zugriff."
-  ],
-  "46ccac6d1248e553": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Gerät hat"],
-        "other": [["count"], " Geräte haben"]
-      }
-    ],
-    " sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne sie in Refresh auf jedem Computer unter Einstellungen → Zugriff."
   ],
   "1b724aa461039271": "Ablehnen",
   "24cb27df6ff1c9fc": "Genehmigen",
@@ -464,7 +421,6 @@
   "803b8be95bc84f86": ["In ", ["folder"], " gespeichert"],
   "adf5b34fa8c2558e": "Video konnte nicht gespeichert werden",
   "5d9ec13a4496fad2": "Bild konnte nicht gespeichert werden",
-  "9e57f233fe4a4f29": "Erlaube Refresh in den Einstellungen, Fotos hinzuzufügen.",
   "02a856cd05be1a3a": "Teilen",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Dateien",
@@ -649,11 +605,6 @@
   "20de429f218cecde": [["name"], " ist überlastet"],
   "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
   "86bfd4007360f1b2": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
-  "407a47f08e21fbc6": [
-    "Noch ",
-    ["free"],
-    " frei, wo Refresh seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
-  ],
   "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
   "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
   "8331636ba4228be0": [["agent"], " (geteilt)"],
@@ -910,7 +861,6 @@
   "06f372b474ad4cc7": "Umgebung offline",
   "d499607681259951": "Verbinde dich erneut, um Issues zu laden.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
-  "12f1192428c364ad": "Aktualisiere den Refresh-Code-Server der Umgebung, um Issues zu durchsuchen.",
   "a20baba0c6f9c47f": "Umgebung verbinden",
   "6302509a41c43566": "Füge in den Einstellungen eine Umgebung hinzu, um ihre Issues zu durchsuchen.",
   "ee07a37a7d4fa36f": "Die nächste Seite konnte nicht geladen werden.",
@@ -2193,6 +2143,7 @@
   "3ec5fb24a1d31358": "Löschen",
   "2175b734b4bd7172": "Bericht",
   "8250168b4848d840": "Kamerazugriff erforderlich",
+  "48a6fa34da982072": "Erlaube in den Einstellungen den Mikrofonzugriff, um Videos mit Ton aufzunehmen.",
   "9d66c6d090b00f0d": "Der Kamerazugriff wurde für diese App verweigert. Öffne die Einstellungen, um ihn zu aktivieren.",
   "82d9625338708d43": "Einstellungen öffnen",
   "01b45ad6a6f25940": "Ungültiger QR-Code",
@@ -2400,10 +2351,8 @@
   "67b629d0f2dcabdb": "Wenn ich darum bitte",
   "0c642bfe7530bfda": "Wenn du darum bittest, siehst du einen kurzen Bericht und sendest ihn, wenn du zustimmst.",
   "7649181bd2173f19": "Automatisch",
-  "a3d3db9287e5659a": "Agenten melden auch selbstständig Probleme mit Refresh, auf die sie stoßen.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
-  "c10dfe473fc7f252": "Auf einem Mac neue Worktrees aus einem im Refresh-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "6bcab932555ed08c": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "e16a9dad2a2b646f": "Verbinde eine Umgebung, um ihre Betas auszuprobieren.",
@@ -2822,6 +2771,9 @@
   "330452831840724c": "Umgebungsübergreifend",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Standards für automatisches Erledigen anwenden",
+  "c3634a39f8c033a6": "Widerrufen",
+  "fffe0c4762768026": "Alle zurücksetzen",
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "e2c145d54ad3df58": "Agenten-Credits beim Mergen entfernen",
   "a3fb8ed4e97fd182": "Erkannte Agenten-Credits aus Merge- und Squash-Nachrichten entfernen, sofern der Host das unterstützt; menschliche Co-Autoren bleiben erhalten. Gilt auch für Auto-Merge. Ausgenommen sind Merge-Queues, Stack-Merges und bestehende Commits.",
   "35aeafc51ae40ad1": "Standard-Branch",
@@ -3497,6 +3449,7 @@
   "9291d0f6e8eeb956": "Fotomediathek",
   "bff221736dc3a885": "Dateien auswählen",
   "cfa7bb72203c70a8": "Anhang hinzufügen",
+  "d6515e16e908a762": "Foto oder Video aufnehmen",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "fe3bfcfb45f5b2b3": "Wähle, wie diese Nachricht gesendet wird",
   "58340a699c9ec941": "Nebenchat",
@@ -3507,7 +3460,6 @@
   "63fb55da2b0d1aa9": "Eingereihte Nachricht wird bearbeitet",
   "13f7bdd4cffdd47c": "Modell nicht verfügbar. Modelleinstellungen öffnen.",
   "d718fdf33b5ef28a": "Deine nächste Nachricht startet eine neue Sitzung. Der Agent sieht frühere Nachrichten in diesem Thread nicht.",
-  "4fd2650e76e97386": "Wird transkribiert",
   "771962ef67527f6f": "Leertaste zum Übernehmen",
   "59d08d0655f9c685": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",
   "0fd616f271df36e3": "offen",
@@ -3657,7 +3609,6 @@
   "6d49600afc9dede2": "Keine wartenden Nachrichten in dieser Warteschlange.",
   "509a461bc24d0107": "Anhänge",
   "7ac271fd763812bc": "Eingereihte Nachricht",
-  "faa75873fcbb9468": "Von Refresh gesendet",
   "79dc8f0e03d92a29": "Wird bearbeitet",
   "a4a5a4c55a65e00d": ["Aktionen für eingereihte Nachricht ", ["number"]],
   "30acc752519ca54c": "Jetzt senden",
@@ -4523,13 +4474,6 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
-  "67a20e92bc2f64d2": [
-    "Kontext vorbereiten, während der Agent mit ",
-    ["providers"],
-    " arbeitet. Für ",
-    ["openCode"],
-    " werden Änderungen beim nächsten Start des Servers durch Refresh wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
-  ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
   "6df173423afc9e8e": "Bevor der Cache abläuft (Beta)",
@@ -4688,12 +4632,6 @@
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
   "d507ee6caf81d7fd": "Geschlossen",
-  "5cee86587b8cd0dd": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Refresh zählen.",
-  "43ac6f7d192f0e93": [
-    "Lokale Agenten und ihre Tools nutzen etwa ",
-    ["usage"],
-    ". macOS kann diesen Speicher zu Refresh zählen."
-  ],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
   "1dde5015333c008e": "hat dies wieder geöffnet",
@@ -7599,7 +7537,6 @@
   "805d4132c9755233": "Die Versionen wurden nicht geprüft. Verbinde den Host neu und prüfe die Versionen.",
   "ee8f10f9673d9aa2": "Update ausstehend. Die erforderlichen Tools werden bei der nächsten Verwendung automatisch installiert. Der Host braucht Netzwerkzugriff; eine ältere Installation wird nicht als Ersatz verwendet.",
   "97ecf466ac79272d": "Erforderliche Tools werden bei Bedarf automatisch installiert. Das Prüfen der Versionen installiert oder startet nichts.",
-  "cc362a9a5a436486": "Der Refresh-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
   "eb6ece736b73c30b": "Kein DPoP-Signierer verfügbar, um die Anfrage an die Umgebung zu autorisieren.",
   "1cc3606699b32265": "Der Autorisierungsnachweis für die Anfrage an die Umgebung konnte nicht erstellt werden.",
   "b99d23b1147d1483": "Kein Relay-Autorisierungsdienst für die Anfrage an die Umgebung verfügbar.",
@@ -7917,6 +7854,8 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "806f44c2bf6a1aa6": "T3 Code-Tools",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -8091,6 +8030,7 @@
     ]
   ],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
@@ -8327,11 +8267,22 @@
   "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
   "652d49a870f94e28": ["Kontext komprimiert: ", ["before"], " → ", ["after"], " Tokens"],
   "16c02d4e869171fd": "Kontext komprimiert",
+  "5ef0f0c490befdec": ["Abgelehnt · ", ["label"]],
+  "dd7a0e610bf902ea": ["Gestoppt · ", ["label"]],
+  "9853fc48123a72bc": ["Fehlgeschlagen · ", ["label"]],
   "72161971be7a78f6": "Befehl läuft",
   "0ab0a23e9ef2d537": "Befehl fehlgeschlagen",
   "f1a5c9265c6696b0": "Befehl abgelehnt",
   "0e2fac3a29f00795": "Befehl gestoppt",
   "88a050751d858e0e": "Befehl ausgeführt",
+  "07376fb60aafbb40": ["Abgelehnt · ", ["path"]],
+  "fab434b13ad60559": ["Gestoppt · ", ["path"]],
+  "ab679a5ba95bf9b2": [["label"], " konnte nicht erstellt werden"],
+  "ff98175d9ea0ed3b": [["label"], " konnte nicht bearbeitet werden"],
+  "2c35be7a859941f0": [["label"], " wird erstellt"],
+  "be81ceabbb653b72": [["label"], " wird bearbeitet"],
+  "0f8f5455c3cd666f": [["label"], " erstellt"],
+  "e33b2780c2056117": [["label"], " bearbeitet"],
   "c86bded629290a45": [
     [
       "count",
@@ -8896,90 +8847,6 @@
       }
     ]
   ],
-  "b0fa4dc32e73ae76": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Threads erstellt",
-        "declined": "Erstellen von Refresh-Threads abgelehnt",
-        "failed": "Refresh-Threads konnten nicht erstellt werden",
-        "inProgress": "Refresh-Threads werden erstellt",
-        "other": "Refresh-Threads werden erstellt",
-        "stopped": "Erstellen von Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "15e5648c56c0cbb8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Thread gestartet",
-        "declined": "Starten eines Refresh-Threads abgelehnt",
-        "failed": "Refresh-Thread konnte nicht gestartet werden",
-        "inProgress": "Refresh-Thread wird gestartet",
-        "other": "Refresh-Thread wird gestartet",
-        "stopped": "Starten eines Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "9c20b3c5f99fc834": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Threads aufgelistet",
-        "declined": "Auflisten von Refresh-Threads abgelehnt",
-        "failed": "Refresh-Threads konnten nicht aufgelistet werden",
-        "inProgress": "Refresh-Threads werden aufgelistet",
-        "other": "Refresh-Threads werden aufgelistet",
-        "stopped": "Auflisten von Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "489b8dc33e098777": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Refresh-Thread gelesen",
-        "declined": "Lesen eines Refresh-Threads abgelehnt",
-        "failed": "Refresh-Thread konnte nicht gelesen werden",
-        "inProgress": "Refresh-Thread wird gelesen",
-        "other": "Refresh-Thread wird gelesen",
-        "stopped": "Lesen eines Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
-  "af5f6cac91647e39": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "An einen Refresh-Thread gesendet",
-        "declined": "Senden an einen Refresh-Thread abgelehnt",
-        "failed": "Senden an einen Refresh-Thread fehlgeschlagen",
-        "inProgress": "Wird an einen Refresh-Thread gesendet",
-        "other": "Wird an einen Refresh-Thread gesendet",
-        "stopped": "Senden an einen Refresh-Thread abgebrochen"
-      }
-    ]
-  ],
-  "02334f286df27005": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Auf einen Refresh-Thread gewartet",
-        "declined": "Warten auf einen Refresh-Thread abgelehnt",
-        "failed": "Warten auf einen Refresh-Thread fehlgeschlagen",
-        "inProgress": "Wartet auf einen Refresh-Thread",
-        "other": "Wartet auf einen Refresh-Thread",
-        "stopped": "Warten auf einen Refresh-Thread abgebrochen"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -9005,20 +8872,6 @@
         "inProgress": "Hintergrund-Wartevorgänge werden aktualisiert",
         "other": "Hintergrund-Wartevorgänge werden aktualisiert",
         "stopped": "Aktualisieren der Hintergrund-Wartevorgänge abgebrochen"
-      }
-    ]
-  ],
-  "72b80041689e0c24": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Unterbrechung eines Refresh-Threads angefordert",
-        "declined": "Unterbrechen eines Refresh-Threads abgelehnt",
-        "failed": "Refresh-Thread konnte nicht unterbrochen werden",
-        "inProgress": "Refresh-Thread wird unterbrochen",
-        "other": "Refresh-Thread wird unterbrochen",
-        "stopped": "Unterbrechen eines Refresh-Threads abgebrochen"
       }
     ]
   ],
@@ -9666,20 +9519,6 @@
       }
     ]
   ],
-  "6533594e04a836cd": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Metadaten des Refresh-Threads aktualisiert",
-        "declined": "Aktualisieren der Metadaten des Refresh-Threads abgelehnt",
-        "failed": "Metadaten des Refresh-Threads konnten nicht aktualisiert werden",
-        "inProgress": "Metadaten des Refresh-Threads werden aktualisiert",
-        "other": "Metadaten des Refresh-Threads werden aktualisiert",
-        "stopped": "Aktualisieren der Metadaten des Refresh-Threads abgebrochen"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -10150,15 +9989,7 @@
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
   "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
-  "60161925426182f9": [
-    "Dieser Prompt ist länger als ",
-    ["maxLength"],
-    " Zeichen, daher hat Refresh ihn nicht geöffnet."
-  ],
-  "56be2f140c33d875": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. Refresh hat ihn nicht geöffnet.",
-  "7406dee58799bb92": "Dieser Link verweist auf einen Pull Request, den Refresh nicht lesen kann.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
-  "5ca267792b02b926": "Dieser Link verweist auf ein Repository, das Refresh nicht lesen kann.",
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
@@ -10207,15 +10038,8 @@
   "40c8e225eed10ca7": "Geplante Aufgabe aktualisieren",
   "0e50139ae52e8574": "Geplante Aufgabe löschen",
   "426e688beafeafb5": "Nach einem Geheimnis fragen",
-  "b03fcf0e01ad1ae9": "Refresh-Threads erstellen",
-  "519bd757564d1f5a": "Refresh-Thread starten",
-  "05c21714be04da21": "Refresh-Threads auflisten",
-  "9cd1be7ac0974e4f": "Refresh-Thread lesen",
-  "3d6758b503f084a4": "An einen Refresh-Thread senden",
-  "577e1270e4912500": "Auf einen Refresh-Thread warten",
   "6c0f36e93d8e8707": "Workflow stoppen",
   "ad9eee7524568002": "Hintergrund-Wartevorgänge aktualisieren",
-  "5605012900dda8a8": "Refresh-Thread unterbrechen",
   "c2df5bdda884d8bc": "Thread an einen Git-Worktree übergeben",
   "d27ed5407327d529": "Worktree-Status des Threads abrufen",
   "fc504215ae399b8d": "Status des Vorschaubrowsers abrufen",
@@ -10262,7 +10086,6 @@
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
-  "75dde363bd931945": "Metadaten des Refresh-Threads aktualisieren",
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
@@ -10413,7 +10236,6 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Vorschau",
   "72204cfcf2944f48": "Mobile Steuerung für deine laufenden Coding-Umgebungen",
-  "5b7b29ba91f468b6": "Refresh, Threads",
   "fef8fba3d31d6e90": ["Hochladen von ", ["name"], " wiederholen"],
   "c487d01b5d9e8bf4": [["name"], " wird hochgeladen, ", ["percent"], " %"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
@@ -11104,7 +10926,6 @@
       "t": "s"
     }
   },
-  "531075e9fe5776f5": "Hilft dem Refresh-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über Refresh > Diagnose ändern.",
   "303f9e0e53a6ce33": ["Aktionen für ", ["environment"]],
   "380ac33a4ff9f22e": "Umgebungen werden geladen",
   "5db99c0d6e154509": "Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
@@ -11267,14 +11088,8 @@
   "7464b878a45eda77": "Aufzeichnungen über Abstürze beim Start werden nur in Store- und TestFlight-Builds gespeichert.",
   "b769ecfb64585798": "Absturzberichte",
   "dc7bb245682702c3": "Absturzberichte senden",
-  "6a2fea8e10793546": [
-    "Wenn die App über ",
-    ["product"],
-    " eine Verbindung zu einem Computer herstellt, sendet sie dem Refresh-Team, wie lange jeder Schritt gedauert hat, den Fehlertyp, eine ID für diese App-Sitzung und die App-Version. Traces enthalten nie deine Threads, Prompts oder deinen Code."
-  ],
   "93eb8ae0bf209025": "Absturzprotokoll wird gelesen…",
   "4429ccae147b2b2f": "Füge den Bericht in ein GitHub-Issue ein. Er enthält die App-Version, die JavaScript-Fehlermeldung und den Komponenten-Stack. Fehlermeldungen können Werte aus der App zitieren, also lies ihn vor dem Teilen durch.",
-  "31c1bc2ad151eb16": "Wenn die App abstürzt oder auf einen Fehler stößt, sendet sie die Fehlermeldung, den Stacktrace, die App-Version sowie Gerätemodell und Betriebssystemversion an das Refresh-Code-Team. Jeder Start sendet außerdem Startzeiten. Berichte tragen eine zufällige ID für diese Installation.",
   "1dd993097b000338": "Diff konnte nicht angezeigt werden",
   "9f5803fbf9c4c9f2": "Versuch, die Diff-Ansicht erneut zu laden.",
   "6303d25312581389": "Diff erneut laden",
@@ -12535,7 +12350,6 @@
     " kann nicht geladen werden"
   ],
   "22061afc7cad5f74": "Adresse der Seite, die dein Browser geöffnet hat",
-  "66eec10f659072c6": [["server"], " für Agenten in Refresh deaktivieren"],
   "8aecbd38f1facf71": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "4740c38b2edd194d": "Nur lesen. Diese Subagenten können keine Nachrichten annehmen.",
   "5a0125dd9241cdec": "Wird geladen…",
@@ -13143,7 +12957,6 @@
   ],
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "411d9136c9e0dae3": "Agenten-Nutzung anzeigen?",
-  "48c2137761ad8caa": "Refresh liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
   "16d1331d666983ae": "Du kannst das für jeden Agenten in den Web- oder Desktop-Einstellungen unter Anbieter ändern.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Erlauben",
@@ -13295,7 +13108,6 @@
   "7b24d6356be51736": "Diktieren starten",
   "6cd19936ba9f9f89": "Diktieren wiederholen",
   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
-  "996842f7615d7633": "Aktualisiere Refresh, um in einer Umgebung zu transkribieren.",
   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
   "5609160185fd6322": [
     "gefragt",
@@ -13647,13 +13459,7 @@
   "d026e4c5624bd14c": [["title"], " anheften"],
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
   "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
-  "60ef8fcd409cb272": ["Refresh auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
   "96b19540d3b0d48b": "T3 Connect hat den Anmeldenachweis dieses Geräts abgelehnt",
-  "ae65d3c1c994b216": [
-    "Refresh auf ",
-    ["host"],
-    " hat den Anmeldenachweis dieses Geräts abgelehnt"
-  ],
   "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "f121312ffb55e385": [
     "Die Sitzung dieses Geräts auf ",
@@ -13706,11 +13512,6 @@
     ["host"],
     ", der die benötigten Berechtigungen enthält."
   ],
-  "c209d6b07190ed5e": [
-    "Refresh auf ",
-    ["host"],
-    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
-  ],
   "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
   "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
   "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
@@ -13745,6 +13546,7 @@
   "afbadb4e8f9cf280": "Schließe die Anmeldung bei OpenRouter ab und komm dann hierher zurück.",
   "394673f8222519ae": "oder füge einen API-Schlüssel ein",
   "e26f668651d90a25": "Sprachmodelle konnten nicht geladen werden. Prüfen Sie die Verbindung zur Umgebung und die Einrichtung des Sprachservers.",
+  "929573e3cfc82ae9": "Es kann immer nur ein Modell gleichzeitig heruntergeladen oder geändert werden. Warten Sie, bis der aktuelle Vorgang abgeschlossen ist, und versuchen Sie es dann erneut.",
   "d36051f565e7adbe": "Das Modell konnte nicht heruntergeladen werden. Prüfen Sie die Verbindung und den Speicherplatz der Umgebung.",
   "0a75e07822f0a9dc": "Das Modell konnte nicht geändert werden. Versuchen Sie es erneut.",
   "60558c23fb38674e": [
@@ -13784,7 +13586,6 @@
   "06159fe223ae0433": "Codeblöcke überspringen",
   "95be9183d2878d55": "Vorschau beenden",
   "92d17671e6a4dff8": "Vorschau abspielen",
-  "2a6b203f5981af3a": "Das ist Refresh. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
   "8ed56457c94b3078": "Läuft in der ausgewählten Umgebung, sodass Antworten vorgelesen werden, ohne sie zu verlassen.",
   "635dac88b4f0e978": ["Download von ", ["name"], " abbrechen"],
   "f3df412f1662e110": [["percent"], " % heruntergeladen"],
@@ -14017,6 +13818,9 @@
   "aee6ee218f9a6d73": "Hebt die Auswahl dieses Threads auf.",
   "7e2ae05570ad9a39": "Wählt diesen Thread aus.",
   "56ef974c72b05473": "Foto aufnehmen",
+  "140118abcfb24271": "Videoaufnahme läuft",
+  "551ac50634a4b00e": "Video aufnehmen",
+  "3191668c53a48a74": "Videoaufnahme beenden",
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
@@ -14030,7 +13834,6 @@
   "ef47854ab3206640": "Wird gekoppelt…",
   "38d7dab5d4d934bd": "Direkt koppeln",
   "4d46008614db6682": "Verbinde dich über T3 Connect mit dieser Umgebung, bevor du direkt koppelst.",
-  "ce1cf14fc9941e79": "Aktualisiere Refresh in dieser Umgebung, um direkt zu koppeln.",
   "392aee0f679754d8": "Du hast dich während der Kopplung von T3 Connect abgemeldet.",
   "7277ba8fdbec9bf4": "direkt gekoppelt",
   "e5b172ccc7d67441": "Direkt gekoppelt",
@@ -14160,8 +13963,6 @@
   "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
-  "1315c0cecbeb223e": [["target"], " ist in Refresh nicht online."],
-  "d9fb87f9588c8451": "Starte Refresh dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "652e3e4292197762": "Nur wenn ein Thread dich braucht",
   "c484a6192b725afd": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
   "733b1f24386eec96": "Benachrichtigungen konnten nicht aktualisiert werden",
@@ -14235,6 +14036,347 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Feedback verfasst",
+        "declined": "Verfassen von T3-Feedback abgelehnt",
+        "failed": "T3-Feedback konnte nicht verfasst werden",
+        "inProgress": "T3-Feedback wird verfasst",
+        "other": "T3-Feedback wird verfasst",
+        "stopped": "Verfassen von T3-Feedback abgebrochen"
+      }
+    ]
+  ],
+  "5743338afcf5b9ca": "Bitte einen Agenten in T3 Code, ein Widget zu erstellen",
+  "16c8e9fab922a117": "Dieses Widget wurde gelöscht",
+  "78ec8705c8d14b46": "Aktualisiert {time}",
+  "90edb9eecfedfd91": "Home-Bildschirm-Widgets",
+  "ae51556a21bc11d2": "Bitte einen Agenten um ein Widget, etwa „ein Widget mit meinen offenen PRs“. Füge dann das T3 Code-Widget zu deinem Home-Bildschirm hinzu und wähle es aus.",
+  "c543325e531ea56f": "Die Verbindung wurde getrennt, bevor die Widgets geladen wurden.",
+  "4d7489f5c0d58939": "Der Server dieser Umgebung unterstützt noch keine Home-Bildschirm-Widgets.",
+  "1a6d5148c6afc7b2": "Widgets werden geladen…",
+  "ddec2a75ea2105f3": "Noch keine Widgets.",
+  "872dfeaefa15511e": "Widget löschen?",
+  "d0851f9b44862d3e": "Widget konnte nicht gelöscht werden",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal festgelegt"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal festgelegt"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal festzulegen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal festzulegen"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal gelöscht"],
+        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"],
+        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Widget auswählen",
+  "25bccb6a4e3571f5": "Dieser Thread wurde nicht geladen. Prüfe, ob seine Umgebung verbunden ist.",
+  "159da61a487ae4d0": ["An ", ["title"], " gesendet."],
+  "200b4b8a0e780bff": "Dieses Projekt wurde nicht geladen. Prüfe, ob seine Umgebung verbunden ist.",
+  "bde35a67a94a3e42": [
+    "Chat in ",
+    ["project"],
+    " gespeichert. Er startet, sobald die Umgebung verbunden ist."
+  ],
+  "6310de4b0aa9e385": ["Chat in ", ["project"], " gestartet."],
+  "af14d98ea14638ce": [["title"], " gestartet."],
+  "96443cf98fb8d972": "T3 Code konnte das nicht ausführen.",
+  "d1ff4e050cceab22": "Das hat zu lange gedauert, daher hat T3 Code es nicht ausgeführt. Versuch es noch einmal.",
+  "62fbb03140bb2a52": "T3 Code konnte die Branches des Projekts nicht lesen. Versuch es noch einmal.",
+  "f4b11cba3f95acdb": "Home-Bildschirm-Widget",
+  "3de27c47288a73e8": "Widget wird geladen…",
+  "79660b93d914e497": "Dieses Widget wurde gelöscht.",
+  "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
+  "2c8c9a369371dbc7": "Home-Bildschirm-Widgets werden in dieser App nicht unterstützt.",
+  "6759f4c70136add9": "Zum Home-Bildschirm",
+  "24efeff49e81ac53": [
+    "Halte eine freie Stelle auf deinem Home-Bildschirm gedrückt, tippe auf „Bearbeiten“ und dann auf „Widget hinzufügen“. Suche nach T3 Code und füge „Custom Widget“ hinzu. Halte es dann gedrückt, tippe auf „Widget bearbeiten“ und wähle „",
+    ["title"],
+    "“."
+  ],
+  "4db0f99622091c2c": "Dieses Widget konnte nicht geladen werden. Prüfe, ob seine Umgebung verbunden ist.",
+  "443675ffe9650859": [
+    "Halte eine freie Stelle auf deinem Startbildschirm gedrückt, tippe auf „Widgets“ und füge „Custom Widget“ von T3 Code hinzu. Wähle dann „",
+    ["title"],
+    "“."
+  ],
+  "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill.",
+  "72eeb9992a087f38": ["Refresh auf ", ["environment"], " aktualisieren"],
+  "e0f3f606a9ec7b02": [
+    "Auf ",
+    ["environment"],
+    " läuft eine Refresh-Code-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut."
+  ],
+  "6c7783b1a68522f1": [
+    ["device"],
+    " hat sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne es in Refresh auf diesem Computer unter Einstellungen → Zugriff."
+  ],
+  "0f1606a1c2bd8af6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Gerät hat"],
+        "other": [["count"], " Geräte haben"]
+      }
+    ],
+    " sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne sie in Refresh auf diesem Computer unter Einstellungen → Zugriff."
+  ],
+  "f090a879d9f5b669": [
+    ["device"],
+    " hat sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne es in Refresh auf jedem Computer unter Einstellungen → Zugriff."
+  ],
+  "46ccac6d1248e553": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Gerät hat"],
+        "other": [["count"], " Geräte haben"]
+      }
+    ],
+    " sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne sie in Refresh auf jedem Computer unter Einstellungen → Zugriff."
+  ],
+  "9e57f233fe4a4f29": "Erlaube Refresh in den Einstellungen, Fotos hinzuzufügen.",
+  "407a47f08e21fbc6": [
+    "Noch ",
+    ["free"],
+    " frei, wo Refresh seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
+  ],
+  "12f1192428c364ad": "Aktualisiere den Refresh-Code-Server der Umgebung, um Issues zu durchsuchen.",
+  "a3d3db9287e5659a": "Agenten melden auch selbstständig Probleme mit Refresh, auf die sie stoßen.",
+  "c10dfe473fc7f252": "Auf einem Mac neue Worktrees aus einem im Refresh-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "faa75873fcbb9468": "Von Refresh gesendet",
+  "67a20e92bc2f64d2": [
+    "Kontext vorbereiten, während der Agent mit ",
+    ["providers"],
+    " arbeitet. Für ",
+    ["openCode"],
+    " werden Änderungen beim nächsten Start des Servers durch Refresh wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
+  ],
+  "5cee86587b8cd0dd": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Refresh zählen.",
+  "43ac6f7d192f0e93": [
+    "Lokale Agenten und ihre Tools nutzen etwa ",
+    ["usage"],
+    ". macOS kann diesen Speicher zu Refresh zählen."
+  ],
+  "cc362a9a5a436486": "Der Refresh-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
+  "b0fa4dc32e73ae76": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Threads erstellt",
+        "declined": "Erstellen von Refresh-Threads abgelehnt",
+        "failed": "Refresh-Threads konnten nicht erstellt werden",
+        "inProgress": "Refresh-Threads werden erstellt",
+        "other": "Refresh-Threads werden erstellt",
+        "stopped": "Erstellen von Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "15e5648c56c0cbb8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Thread gestartet",
+        "declined": "Starten eines Refresh-Threads abgelehnt",
+        "failed": "Refresh-Thread konnte nicht gestartet werden",
+        "inProgress": "Refresh-Thread wird gestartet",
+        "other": "Refresh-Thread wird gestartet",
+        "stopped": "Starten eines Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "9c20b3c5f99fc834": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Threads aufgelistet",
+        "declined": "Auflisten von Refresh-Threads abgelehnt",
+        "failed": "Refresh-Threads konnten nicht aufgelistet werden",
+        "inProgress": "Refresh-Threads werden aufgelistet",
+        "other": "Refresh-Threads werden aufgelistet",
+        "stopped": "Auflisten von Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "489b8dc33e098777": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Refresh-Thread gelesen",
+        "declined": "Lesen eines Refresh-Threads abgelehnt",
+        "failed": "Refresh-Thread konnte nicht gelesen werden",
+        "inProgress": "Refresh-Thread wird gelesen",
+        "other": "Refresh-Thread wird gelesen",
+        "stopped": "Lesen eines Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "af5f6cac91647e39": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "An einen Refresh-Thread gesendet",
+        "declined": "Senden an einen Refresh-Thread abgelehnt",
+        "failed": "Senden an einen Refresh-Thread fehlgeschlagen",
+        "inProgress": "Wird an einen Refresh-Thread gesendet",
+        "other": "Wird an einen Refresh-Thread gesendet",
+        "stopped": "Senden an einen Refresh-Thread abgebrochen"
+      }
+    ]
+  ],
+  "02334f286df27005": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Auf einen Refresh-Thread gewartet",
+        "declined": "Warten auf einen Refresh-Thread abgelehnt",
+        "failed": "Warten auf einen Refresh-Thread fehlgeschlagen",
+        "inProgress": "Wartet auf einen Refresh-Thread",
+        "other": "Wartet auf einen Refresh-Thread",
+        "stopped": "Warten auf einen Refresh-Thread abgebrochen"
+      }
+    ]
+  ],
+  "72b80041689e0c24": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Unterbrechung eines Refresh-Threads angefordert",
+        "declined": "Unterbrechen eines Refresh-Threads abgelehnt",
+        "failed": "Refresh-Thread konnte nicht unterbrochen werden",
+        "inProgress": "Refresh-Thread wird unterbrochen",
+        "other": "Refresh-Thread wird unterbrochen",
+        "stopped": "Unterbrechen eines Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "6533594e04a836cd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Metadaten des Refresh-Threads aktualisiert",
+        "declined": "Aktualisieren der Metadaten des Refresh-Threads abgelehnt",
+        "failed": "Metadaten des Refresh-Threads konnten nicht aktualisiert werden",
+        "inProgress": "Metadaten des Refresh-Threads werden aktualisiert",
+        "other": "Metadaten des Refresh-Threads werden aktualisiert",
+        "stopped": "Aktualisieren der Metadaten des Refresh-Threads abgebrochen"
+      }
+    ]
+  ],
+  "60161925426182f9": [
+    "Dieser Prompt ist länger als ",
+    ["maxLength"],
+    " Zeichen, daher hat Refresh ihn nicht geöffnet."
+  ],
+  "56be2f140c33d875": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. Refresh hat ihn nicht geöffnet.",
+  "7406dee58799bb92": "Dieser Link verweist auf einen Pull Request, den Refresh nicht lesen kann.",
+  "5ca267792b02b926": "Dieser Link verweist auf ein Repository, das Refresh nicht lesen kann.",
+  "b03fcf0e01ad1ae9": "Refresh-Threads erstellen",
+  "519bd757564d1f5a": "Refresh-Thread starten",
+  "05c21714be04da21": "Refresh-Threads auflisten",
+  "9cd1be7ac0974e4f": "Refresh-Thread lesen",
+  "3d6758b503f084a4": "An einen Refresh-Thread senden",
+  "577e1270e4912500": "Auf einen Refresh-Thread warten",
+  "5605012900dda8a8": "Refresh-Thread unterbrechen",
+  "75dde363bd931945": "Metadaten des Refresh-Threads aktualisieren",
+  "5b7b29ba91f468b6": "Refresh, Threads",
+  "531075e9fe5776f5": "Hilft dem Refresh-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über Refresh > Diagnose ändern.",
+  "6a2fea8e10793546": [
+    "Wenn die App über ",
+    ["product"],
+    " eine Verbindung zu einem Computer herstellt, sendet sie dem Refresh-Team, wie lange jeder Schritt gedauert hat, den Fehlertyp, eine ID für diese App-Sitzung und die App-Version. Traces enthalten nie deine Threads, Prompts oder deinen Code."
+  ],
+  "31c1bc2ad151eb16": "Wenn die App abstürzt oder auf einen Fehler stößt, sendet sie die Fehlermeldung, den Stacktrace, die App-Version sowie Gerätemodell und Betriebssystemversion an das Refresh-Code-Team. Jeder Start sendet außerdem Startzeiten. Berichte tragen eine zufällige ID für diese Installation.",
+  "66eec10f659072c6": [["server"], " für Agenten in Refresh deaktivieren"],
+  "48c2137761ad8caa": "Refresh liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+  "996842f7615d7633": "Aktualisiere Refresh, um in einer Umgebung zu transkribieren.",
+  "60ef8fcd409cb272": ["Refresh auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
+  "ae65d3c1c994b216": [
+    "Refresh auf ",
+    ["host"],
+    " hat den Anmeldenachweis dieses Geräts abgelehnt"
+  ],
+  "c209d6b07190ed5e": [
+    "Refresh auf ",
+    ["host"],
+    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "2a6b203f5981af3a": "Das ist Refresh. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "ce1cf14fc9941e79": "Aktualisiere Refresh in dieser Umgebung, um direkt zu koppeln.",
+  "1315c0cecbeb223e": [["target"], " ist in Refresh nicht online."],
+  "d9fb87f9588c8451": "Starte Refresh dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "cc92e956f4278915": [
     [
       "count",
@@ -14252,20 +14394,6 @@
       {
         "one": ["Versucht, Refresh-Tools ", ["count"], "-mal zu durchsuchen"],
         "other": ["Versucht, Refresh-Tools ", ["count"], "-mal zu durchsuchen"]
-      }
-    ]
-  ],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "T3-Feedback verfasst",
-        "declined": "Verfassen von T3-Feedback abgelehnt",
-        "failed": "T3-Feedback konnte nicht verfasst werden",
-        "inProgress": "T3-Feedback wird verfasst",
-        "other": "T3-Feedback wird verfasst",
-        "stopped": "Verfassen von T3-Feedback abgebrochen"
       }
     ]
   ],

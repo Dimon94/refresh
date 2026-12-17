@@ -85,6 +85,7 @@
   "35325225704f953e": "Retry or remove the failed attachment",
   "3b7e9f240a52a34f": "This server does not support image uploads.",
   "e2255e49d1938b75": "This server does not support file attachments.",
+  "f18e7c514079a1a3": "Tap for a photo or hold to record video with sound",
   "a8f24103897e078c": ["You can attach up to ", ["max"], " attachments per message."],
   "646d46d0975c2a7b": "Could not paste images",
   "988da29897defaed": "Try again.",
@@ -273,13 +274,8 @@
   "82bcca755b3375da": "The preview tunnel is off there, so its local servers only open in the streamed browser.",
   "02149a5e94cf92b9": "This device can't open localhost pages",
   "01e9eeba94f16e47": [["reason"], " You can still use the streamed browser for this tab."],
-  "72eeb9992a087f38": ["Update Refresh on ", ["environment"]],
   "75468727bc97f171": ["Not connected to ", ["environment"]],
   "ef0966762e0bc8a2": ["Can't reach ", ["host"]],
-  "e0f3f606a9ec7b02": [
-    ["environment"],
-    " runs a version of Refresh that can't open its localhost pages on this device. Update it there, then try again."
-  ],
   "e0024a2eaf9b5531": [
     "Pages on ",
     ["environment"],
@@ -334,44 +330,6 @@
         "other": [["count"], " environments"]
       }
     ]
-  ],
-  "6c7783b1a68522f1": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Refresh on that computer."
-  ],
-  "0f1606a1c2bd8af6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Refresh on that computer."
-  ],
-  "f090a879d9f5b669": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Refresh on each computer."
-  ],
-  "46ccac6d1248e553": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Refresh on each computer."
   ],
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
@@ -448,7 +406,6 @@
   "803b8be95bc84f86": ["Saved to ", ["folder"]],
   "adf5b34fa8c2558e": "Could not save video",
   "5d9ec13a4496fad2": "Could not save image",
-  "9e57f233fe4a4f29": "Allow Refresh to add photos in Settings.",
   "02a856cd05be1a3a": "Share",
   "a2abf7c762846f68": "Image",
   "0b303b3ba7026e1f": "Files",
@@ -626,10 +583,6 @@
   "20de429f218cecde": [["name"], " is overloaded"],
   "cc68f10e6c5a1150": "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
   "86bfd4007360f1b2": "Agents fail once the disk is full. Remove worktrees you no longer need.",
-  "407a47f08e21fbc6": [
-    ["free"],
-    " left where Refresh keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
-  ],
   "79c1175191d93fb9": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
   "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
   "8331636ba4228be0": [["agent"], " (shared)"],
@@ -886,7 +839,6 @@
   "06f372b474ad4cc7": "Environment offline",
   "d499607681259951": "Reconnect to load issues.",
   "9d4dd7d1d3c2c1bf": "Issues unavailable",
-  "12f1192428c364ad": "Update the environment's Refresh server to browse issues.",
   "a20baba0c6f9c47f": "Connect an environment",
   "6302509a41c43566": "Add an environment in Settings to browse its issues.",
   "ee07a37a7d4fa36f": "The next page failed.",
@@ -2207,6 +2159,7 @@
   "3ec5fb24a1d31358": "Clear",
   "2175b734b4bd7172": "Report",
   "8250168b4848d840": "Camera access needed",
+  "48a6fa34da982072": "Allow microphone access in Settings to record video with sound.",
   "9d66c6d090b00f0d": "Camera access was denied for this app. Open Settings to enable it.",
   "82d9625338708d43": "Open Settings",
   "01b45ad6a6f25940": "Invalid QR code",
@@ -2404,10 +2357,8 @@
   "67b629d0f2dcabdb": "When I ask",
   "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
   "7649181bd2173f19": "Automatic",
-  "a3d3db9287e5659a": "Agents also report Refresh problems they hit on their own.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Fast worktree checkout",
-  "c10dfe473fc7f252": "On a Mac, clone new worktrees from a checkout cached in the Refresh home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Background compaction",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
@@ -2806,6 +2757,9 @@
   "330452831840724c": "Across environments",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Apply auto-settle defaults",
+  "c3634a39f8c033a6": "Revoke",
+  "fffe0c4762768026": "Reset all",
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "e2c145d54ad3df58": "Remove agent credits when merging",
   "a3fb8ed4e97fd182": "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
   "35aeafc51ae40ad1": "Default branch",
@@ -3461,6 +3415,7 @@
   "9291d0f6e8eeb956": "Photo Library",
   "bff221736dc3a885": "Choose Files",
   "cfa7bb72203c70a8": "Add attachment",
+  "d6515e16e908a762": "Take Photo or Video",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
   "fe3bfcfb45f5b2b3": "Choose how to send this message",
   "58340a699c9ec941": "Side chat",
@@ -3471,7 +3426,6 @@
   "63fb55da2b0d1aa9": "Editing queued message",
   "13f7bdd4cffdd47c": "Model unavailable. Open model settings.",
   "d718fdf33b5ef28a": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
-  "4fd2650e76e97386": "Transcribing",
   "771962ef67527f6f": "Space to use",
   "59d08d0655f9c685": "This connection cannot control this task. You can still edit your draft.",
   "0fd616f271df36e3": "open",
@@ -3618,7 +3572,6 @@
   "6d49600afc9dede2": "No messages waiting in this queue.",
   "509a461bc24d0107": "Attachments",
   "7ac271fd763812bc": "Queued message",
-  "faa75873fcbb9468": "Sent by Refresh",
   "79dc8f0e03d92a29": "Editing",
   "a4a5a4c55a65e00d": ["Actions for queued message ", ["number"]],
   "30acc752519ca54c": "Send now",
@@ -4463,13 +4416,6 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
-  "67a20e92bc2f64d2": [
-    "Prepare context while the agent works with ",
-    ["providers"],
-    ". For ",
-    ["openCode"],
-    ", changes apply the next time Refresh starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
-  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -4622,12 +4568,6 @@
   "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",
   "d507ee6caf81d7fd": "Closed",
-  "5cee86587b8cd0dd": "macOS can include local agents and their tools in Refresh’s memory total.",
-  "43ac6f7d192f0e93": [
-    "Local agents and their tools use about ",
-    ["usage"],
-    ". macOS can include this in Refresh’s memory total."
-  ],
   "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
   "1dde5015333c008e": "reopened this",
@@ -7453,7 +7393,6 @@
   "805d4132c9755233": "Versions have not been checked. Reconnect the host and check versions.",
   "ee8f10f9673d9aa2": "Update pending. Required tools will install automatically when next used. The host needs network access; an older install is not used as a fallback.",
   "97ecf466ac79272d": "Required tools are installed automatically when needed. Checking versions does not install or start anything.",
-  "cc362a9a5a436486": "This environment's Refresh server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "No DPoP signer is available to authorize the environment request.",
   "1cc3606699b32265": "Could not create the environment request authorization proof.",
   "b99d23b1147d1483": "No relay authorization service is available for the environment request.",
@@ -7759,6 +7698,8 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "806f44c2bf6a1aa6": "T3 Code tools",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
     [
@@ -7933,6 +7874,7 @@
     ]
   ],
   "a413c99814db28ad": "Push hooks approval",
+  "c28f422543af48ca": "Always allow in this project",
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
@@ -8155,11 +8097,22 @@
   "e6f8df86f9a695b1": "Context compaction stopped",
   "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Context compacted",
+  "5ef0f0c490befdec": ["Declined · ", ["label"]],
+  "dd7a0e610bf902ea": ["Stopped · ", ["label"]],
+  "9853fc48123a72bc": ["Failed · ", ["label"]],
   "72161971be7a78f6": "Running command",
   "0ab0a23e9ef2d537": "Failed command",
   "f1a5c9265c6696b0": "Declined command",
   "0e2fac3a29f00795": "Stopped command",
   "88a050751d858e0e": "Ran command",
+  "07376fb60aafbb40": ["Declined · ", ["path"]],
+  "fab434b13ad60559": ["Stopped · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Failed to create ", ["label"]],
+  "ff98175d9ea0ed3b": ["Failed to edit ", ["label"]],
+  "2c35be7a859941f0": ["Creating ", ["label"]],
+  "be81ceabbb653b72": ["Editing ", ["label"]],
+  "0f8f5455c3cd666f": ["Created ", ["label"]],
+  "e33b2780c2056117": ["Edited ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -8700,90 +8653,6 @@
       }
     ]
   ],
-  "b0fa4dc32e73ae76": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Created Refresh threads",
-        "declined": "Declined to create Refresh threads",
-        "failed": "Failed to create Refresh threads",
-        "inProgress": "Creating Refresh threads",
-        "other": "Creating Refresh threads",
-        "stopped": "Stopped creating Refresh threads"
-      }
-    ]
-  ],
-  "15e5648c56c0cbb8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a Refresh thread",
-        "declined": "Declined to start a Refresh thread",
-        "failed": "Failed to start a Refresh thread",
-        "inProgress": "Starting a Refresh thread",
-        "other": "Starting a Refresh thread",
-        "stopped": "Stopped starting a Refresh thread"
-      }
-    ]
-  ],
-  "9c20b3c5f99fc834": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed Refresh threads",
-        "declined": "Declined to list Refresh threads",
-        "failed": "Failed to list Refresh threads",
-        "inProgress": "Listing Refresh threads",
-        "other": "Listing Refresh threads",
-        "stopped": "Stopped listing Refresh threads"
-      }
-    ]
-  ],
-  "489b8dc33e098777": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Read a Refresh thread",
-        "declined": "Declined to read a Refresh thread",
-        "failed": "Failed to read a Refresh thread",
-        "inProgress": "Reading a Refresh thread",
-        "other": "Reading a Refresh thread",
-        "stopped": "Stopped reading a Refresh thread"
-      }
-    ]
-  ],
-  "af5f6cac91647e39": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Sent to a Refresh thread",
-        "declined": "Declined to send to a Refresh thread",
-        "failed": "Failed to send to a Refresh thread",
-        "inProgress": "Sending to a Refresh thread",
-        "other": "Sending to a Refresh thread",
-        "stopped": "Stopped sending to a Refresh thread"
-      }
-    ]
-  ],
-  "02334f286df27005": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Waited for a Refresh thread",
-        "declined": "Declined to wait for a Refresh thread",
-        "failed": "Failed to wait for a Refresh thread",
-        "inProgress": "Waiting for a Refresh thread",
-        "other": "Waiting for a Refresh thread",
-        "stopped": "Stopped waiting for a Refresh thread"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -8809,20 +8678,6 @@
         "inProgress": "Updating background waits",
         "other": "Updating background waits",
         "stopped": "Stopped updating background waits"
-      }
-    ]
-  ],
-  "72b80041689e0c24": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Requested an interrupt of a Refresh thread",
-        "declined": "Declined to interrupt a Refresh thread",
-        "failed": "Failed to interrupt a Refresh thread",
-        "inProgress": "Interrupting a Refresh thread",
-        "other": "Interrupting a Refresh thread",
-        "stopped": "Stopped interrupting a Refresh thread"
       }
     ]
   ],
@@ -9470,20 +9325,6 @@
       }
     ]
   ],
-  "6533594e04a836cd": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Updated Refresh thread metadata",
-        "declined": "Declined to update Refresh thread metadata",
-        "failed": "Failed to update Refresh thread metadata",
-        "inProgress": "Updating Refresh thread metadata",
-        "other": "Updating Refresh thread metadata",
-        "stopped": "Stopped updating Refresh thread metadata"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -9954,15 +9795,7 @@
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "60161925426182f9": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so Refresh did not open it."
-  ],
-  "56be2f140c33d875": "This prompt had only hidden characters, so it may be malicious. Refresh did not open it.",
-  "7406dee58799bb92": "This link names a pull request Refresh cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "5ca267792b02b926": "This link names a repository Refresh cannot read.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -10011,15 +9844,8 @@
   "40c8e225eed10ca7": "Update a scheduled task",
   "0e50139ae52e8574": "Delete a scheduled task",
   "426e688beafeafb5": "Ask for a secret",
-  "b03fcf0e01ad1ae9": "Create Refresh threads",
-  "519bd757564d1f5a": "Start a Refresh thread",
-  "05c21714be04da21": "List Refresh threads",
-  "9cd1be7ac0974e4f": "Read a Refresh thread",
-  "3d6758b503f084a4": "Send to a Refresh thread",
-  "577e1270e4912500": "Wait for a Refresh thread",
   "6c0f36e93d8e8707": "Stop a workflow",
   "ad9eee7524568002": "Update background waits",
-  "5605012900dda8a8": "Interrupt a Refresh thread",
   "c2df5bdda884d8bc": "Hand off thread to a git worktree",
   "d27ed5407327d529": "Get thread worktree status",
   "fc504215ae399b8d": "Get preview browser status",
@@ -10066,7 +9892,6 @@
   "b8f026420851a65e": "Search thread content",
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
-  "75dde363bd931945": "Update Refresh thread metadata",
   "bfe15d7f26aa7012": "List workspace branches",
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",
@@ -10209,7 +10034,6 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
-  "5b7b29ba91f468b6": "Refresh, Threads",
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
@@ -10887,7 +10711,6 @@
       "t": "s"
     }
   },
-  "531075e9fe5776f5": "Helps the Refresh team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Refresh > Diagnostics.",
   "303f9e0e53a6ce33": ["Actions for ", ["environment"]],
   "380ac33a4ff9f22e": "Loading environments",
   "5db99c0d6e154509": "Connections on this device are managed in Settings.",
@@ -11046,14 +10869,8 @@
   "7464b878a45eda77": "Startup crash records are only kept in store and TestFlight builds.",
   "b769ecfb64585798": "Crash reports",
   "dc7bb245682702c3": "Send crash reports",
-  "6a2fea8e10793546": [
-    "When the app connects to a computer through ",
-    ["product"],
-    ", it sends the Refresh team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
-  ],
   "93eb8ae0bf209025": "Reading crash log…",
   "4429ccae147b2b2f": "Paste the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
-  "31c1bc2ad151eb16": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Refresh team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Could not display diff",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
@@ -12315,7 +12132,6 @@
     " app"
   ],
   "22061afc7cad5f74": "Address of the page your browser opened",
-  "66eec10f659072c6": ["Turn off ", ["server"], " for agents in Refresh"],
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
   "5a0125dd9241cdec": "Loading…",
@@ -12895,7 +12711,6 @@
   ],
   "1f8486f9b5a75976": "Could not save usage access",
   "411d9136c9e0dae3": "Show agent usage?",
-  "48c2137761ad8caa": "Refresh reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "You can change this for each agent in web or desktop Settings → Providers.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
@@ -13047,7 +12862,6 @@
   "7b24d6356be51736": "Start dictation",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
-  "996842f7615d7633": "Update Refresh to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "5609160185fd6322": [
     "asked",
@@ -13396,9 +13210,7 @@
   "d026e4c5624bd14c": ["Pin ", ["title"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
-  "60ef8fcd409cb272": ["Refresh on ", ["host"], " did not receive this device's sign-in"],
   "96b19540d3b0d48b": "T3 Connect rejected this device's sign-in proof",
-  "ae65d3c1c994b216": ["Refresh on ", ["host"], " rejected this device's sign-in proof"],
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "f121312ffb55e385": [
     "This device's session on ",
@@ -13451,11 +13263,6 @@
     ["host"],
     " that grants the needed permissions."
   ],
-  "c209d6b07190ed5e": [
-    "Refresh on ",
-    ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
-  ],
   "57b997ea239b01eb": "The environment did not receive credentials for this request.",
   "4e35f20768655e8d": "The environment session has expired.",
   "3db2fe8775c0c11c": "The environment session was revoked.",
@@ -13490,6 +13297,7 @@
   "afbadb4e8f9cf280": "Finish signing in on OpenRouter, then come back here.",
   "394673f8222519ae": "or paste an API key",
   "e26f668651d90a25": "Could not load speech models. Check the environment connection and speech server setup.",
+  "929573e3cfc82ae9": "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
   "d36051f565e7adbe": "Could not download the model. Check the environment’s connection and disk space.",
   "0a75e07822f0a9dc": "Could not change the model. Try again.",
   "60558c23fb38674e": [
@@ -13529,7 +13337,6 @@
   "06159fe223ae0433": "Skip code blocks",
   "95be9183d2878d55": "Stop preview",
   "92d17671e6a4dff8": "Play preview",
-  "2a6b203f5981af3a": "This is Refresh. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "Runs on the selected environment, so replies are read without leaving it.",
   "635dac88b4f0e978": ["Cancel ", ["name"], " download"],
   "f3df412f1662e110": [["percent"], "% downloaded"],
@@ -13762,6 +13569,9 @@
   "aee6ee218f9a6d73": "Deselects this thread.",
   "7e2ae05570ad9a39": "Selects this thread.",
   "56ef974c72b05473": "Take Photo",
+  "140118abcfb24271": "Recording video",
+  "551ac50634a4b00e": "Record video",
+  "3191668c53a48a74": "Stop recording video",
   "b3e9819921187846": "Could not open the camera.",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
@@ -13775,7 +13585,6 @@
   "ef47854ab3206640": "Pairing…",
   "38d7dab5d4d934bd": "Pair directly",
   "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
-  "ce1cf14fc9941e79": "Update Refresh on this environment to pair directly.",
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "7277ba8fdbec9bf4": "paired directly",
   "e5b172ccc7d67441": "Paired directly",
@@ -13901,8 +13710,6 @@
   "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
-  "1315c0cecbeb223e": [["target"], " is not online in Refresh."],
-  "d9fb87f9588c8451": "Start Refresh there, then reconnect to link without a pairing code.",
   "652e3e4292197762": "Only when a thread needs you",
   "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
   "733b1f24386eec96": "Couldn't update notifications",
@@ -13976,6 +13783,341 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wrote T3 feedback",
+        "declined": "Declined to write T3 feedback",
+        "failed": "Failed to write T3 feedback",
+        "inProgress": "Writing T3 feedback",
+        "other": "Writing T3 feedback",
+        "stopped": "Stopped writing T3 feedback"
+      }
+    ]
+  ],
+  "5743338afcf5b9ca": "Ask an agent in T3 Code to make a widget",
+  "16c8e9fab922a117": "This widget was deleted",
+  "78ec8705c8d14b46": "Updated {time}",
+  "90edb9eecfedfd91": "Home Screen widgets",
+  "ae51556a21bc11d2": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the T3 Code widget to your Home Screen and pick it.",
+  "c543325e531ea56f": "The connection dropped before the widgets loaded.",
+  "4d7489f5c0d58939": "This environment's server does not support Home Screen widgets yet.",
+  "1a6d5148c6afc7b2": "Loading widgets…",
+  "ddec2a75ea2105f3": "No widgets yet.",
+  "872dfeaefa15511e": "Delete widget?",
+  "d0851f9b44862d3e": "Could not delete widget",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Choose a widget",
+  "25bccb6a4e3571f5": "That thread didn't load. Check that its environment is connected.",
+  "159da61a487ae4d0": ["Sent to ", ["title"], "."],
+  "200b4b8a0e780bff": "That project didn't load. Check that its environment is connected.",
+  "bde35a67a94a3e42": [
+    "Saved a chat in ",
+    ["project"],
+    ". It starts when the environment connects."
+  ],
+  "6310de4b0aa9e385": ["Started a chat in ", ["project"], "."],
+  "af14d98ea14638ce": ["Started ", ["title"], "."],
+  "96443cf98fb8d972": "T3 Code couldn't do that.",
+  "d1ff4e050cceab22": "That took too long, so T3 Code didn't do it. Try again.",
+  "62fbb03140bb2a52": "T3 Code couldn't read the project's branches. Try again.",
+  "f4b11cba3f95acdb": "Home Screen widget",
+  "3de27c47288a73e8": "Loading widget…",
+  "79660b93d914e497": "This widget was deleted.",
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
+  "6759f4c70136add9": "Add to Home Screen",
+  "24efeff49e81ac53": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T3 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    ["title"],
+    "”."
+  ],
+  "4db0f99622091c2c": "This widget couldn't load. Check that its environment is connected.",
+  "443675ffe9650859": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T3 Code. Then choose “",
+    ["title"],
+    "”."
+  ],
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+  "72eeb9992a087f38": ["Update Refresh on ", ["environment"]],
+  "e0f3f606a9ec7b02": [
+    ["environment"],
+    " runs a version of Refresh that can't open its localhost pages on this device. Update it there, then try again."
+  ],
+  "6c7783b1a68522f1": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Refresh on that computer."
+  ],
+  "0f1606a1c2bd8af6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Refresh on that computer."
+  ],
+  "f090a879d9f5b669": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Refresh on each computer."
+  ],
+  "46ccac6d1248e553": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Refresh on each computer."
+  ],
+  "9e57f233fe4a4f29": "Allow Refresh to add photos in Settings.",
+  "407a47f08e21fbc6": [
+    ["free"],
+    " left where Refresh keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+  ],
+  "12f1192428c364ad": "Update the environment's Refresh server to browse issues.",
+  "a3d3db9287e5659a": "Agents also report Refresh problems they hit on their own.",
+  "c10dfe473fc7f252": "On a Mac, clone new worktrees from a checkout cached in the Refresh home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "faa75873fcbb9468": "Sent by Refresh",
+  "67a20e92bc2f64d2": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Refresh starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
+  "5cee86587b8cd0dd": "macOS can include local agents and their tools in Refresh’s memory total.",
+  "43ac6f7d192f0e93": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Refresh’s memory total."
+  ],
+  "cc362a9a5a436486": "This environment's Refresh server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "b0fa4dc32e73ae76": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Created Refresh threads",
+        "declined": "Declined to create Refresh threads",
+        "failed": "Failed to create Refresh threads",
+        "inProgress": "Creating Refresh threads",
+        "other": "Creating Refresh threads",
+        "stopped": "Stopped creating Refresh threads"
+      }
+    ]
+  ],
+  "15e5648c56c0cbb8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a Refresh thread",
+        "declined": "Declined to start a Refresh thread",
+        "failed": "Failed to start a Refresh thread",
+        "inProgress": "Starting a Refresh thread",
+        "other": "Starting a Refresh thread",
+        "stopped": "Stopped starting a Refresh thread"
+      }
+    ]
+  ],
+  "9c20b3c5f99fc834": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed Refresh threads",
+        "declined": "Declined to list Refresh threads",
+        "failed": "Failed to list Refresh threads",
+        "inProgress": "Listing Refresh threads",
+        "other": "Listing Refresh threads",
+        "stopped": "Stopped listing Refresh threads"
+      }
+    ]
+  ],
+  "489b8dc33e098777": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a Refresh thread",
+        "declined": "Declined to read a Refresh thread",
+        "failed": "Failed to read a Refresh thread",
+        "inProgress": "Reading a Refresh thread",
+        "other": "Reading a Refresh thread",
+        "stopped": "Stopped reading a Refresh thread"
+      }
+    ]
+  ],
+  "af5f6cac91647e39": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent to a Refresh thread",
+        "declined": "Declined to send to a Refresh thread",
+        "failed": "Failed to send to a Refresh thread",
+        "inProgress": "Sending to a Refresh thread",
+        "other": "Sending to a Refresh thread",
+        "stopped": "Stopped sending to a Refresh thread"
+      }
+    ]
+  ],
+  "02334f286df27005": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for a Refresh thread",
+        "declined": "Declined to wait for a Refresh thread",
+        "failed": "Failed to wait for a Refresh thread",
+        "inProgress": "Waiting for a Refresh thread",
+        "other": "Waiting for a Refresh thread",
+        "stopped": "Stopped waiting for a Refresh thread"
+      }
+    ]
+  ],
+  "72b80041689e0c24": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Requested an interrupt of a Refresh thread",
+        "declined": "Declined to interrupt a Refresh thread",
+        "failed": "Failed to interrupt a Refresh thread",
+        "inProgress": "Interrupting a Refresh thread",
+        "other": "Interrupting a Refresh thread",
+        "stopped": "Stopped interrupting a Refresh thread"
+      }
+    ]
+  ],
+  "6533594e04a836cd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated Refresh thread metadata",
+        "declined": "Declined to update Refresh thread metadata",
+        "failed": "Failed to update Refresh thread metadata",
+        "inProgress": "Updating Refresh thread metadata",
+        "other": "Updating Refresh thread metadata",
+        "stopped": "Stopped updating Refresh thread metadata"
+      }
+    ]
+  ],
+  "60161925426182f9": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Refresh did not open it."
+  ],
+  "56be2f140c33d875": "This prompt had only hidden characters, so it may be malicious. Refresh did not open it.",
+  "7406dee58799bb92": "This link names a pull request Refresh cannot read.",
+  "5ca267792b02b926": "This link names a repository Refresh cannot read.",
+  "b03fcf0e01ad1ae9": "Create Refresh threads",
+  "519bd757564d1f5a": "Start a Refresh thread",
+  "05c21714be04da21": "List Refresh threads",
+  "9cd1be7ac0974e4f": "Read a Refresh thread",
+  "3d6758b503f084a4": "Send to a Refresh thread",
+  "577e1270e4912500": "Wait for a Refresh thread",
+  "5605012900dda8a8": "Interrupt a Refresh thread",
+  "75dde363bd931945": "Update Refresh thread metadata",
+  "5b7b29ba91f468b6": "Refresh, Threads",
+  "531075e9fe5776f5": "Helps the Refresh team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Refresh > Diagnostics.",
+  "6a2fea8e10793546": [
+    "When the app connects to a computer through ",
+    ["product"],
+    ", it sends the Refresh team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+  ],
+  "31c1bc2ad151eb16": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Refresh team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "66eec10f659072c6": ["Turn off ", ["server"], " for agents in Refresh"],
+  "48c2137761ad8caa": "Refresh reads these from each agent, system-wide. Pick which agents to allow.",
+  "996842f7615d7633": "Update Refresh to transcribe on an environment.",
+  "60ef8fcd409cb272": ["Refresh on ", ["host"], " did not receive this device's sign-in"],
+  "ae65d3c1c994b216": ["Refresh on ", ["host"], " rejected this device's sign-in proof"],
+  "c209d6b07190ed5e": [
+    "Refresh on ",
+    ["host"],
+    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+  ],
+  "2a6b203f5981af3a": "This is Refresh. Your agent’s response is ready to read aloud.",
+  "ce1cf14fc9941e79": "Update Refresh on this environment to pair directly.",
+  "1315c0cecbeb223e": [["target"], " is not online in Refresh."],
+  "d9fb87f9588c8451": "Start Refresh there, then reconnect to link without a pairing code.",
   "cc92e956f4278915": [
     [
       "count",
@@ -13993,20 +14135,6 @@
       {
         "one": ["Tried to search Refresh tools ", ["count"], " time"],
         "other": ["Tried to search Refresh tools ", ["count"], " times"]
-      }
-    ]
-  ],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wrote T3 feedback",
-        "declined": "Declined to write T3 feedback",
-        "failed": "Failed to write T3 feedback",
-        "inProgress": "Writing T3 feedback",
-        "other": "Writing T3 feedback",
-        "stopped": "Stopped writing T3 feedback"
       }
     ]
   ],

@@ -322,6 +322,16 @@ export const botsMessages = {
   groupCommandCreate: msg("Create Bot group"),
   groupSenderYou: msg("You"),
   groupSenderBot: msg("Bot"),
+  homeColdTitle: msg("What should we work on?"),
+  homeComposerDisconnected: msg("Connect an environment to start a conversation…"),
+  homeStartWithoutProject: msg("Start without a project"),
+  homeNewThreadIn: msg("New thread in…"),
+  homeTabTriage: msg("Needs attention"),
+  homeTabRecent: msg("Recent"),
+  homeHistory: msg("History"),
+  homeRecentEmpty: msg("No recent conversations yet."),
+  homeStatusToggle: msg("Status & plugins"),
+  homeDetails: msg("Details"),
 } as const;
 
 export const runStatusMessages = {

@@ -434,6 +434,7 @@ const serviceProtectCommand = Command.make("protect", {
             return yield* Console.log(unsupported);
           }
           const userUnitDir = (yield* Path.Path).dirname(unitPath);
+          const restart = yield* resolveHostCliHint("service restart", flags.baseDir);
 
           if (flags.undo) {
             const installed = yield* ServiceProtection.installedProtection(
@@ -458,7 +459,7 @@ const serviceProtectCommand = Command.make("protect", {
             if (!(yield* confirm(flags.yes, "Remove Refresh service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              "Removed Refresh service protection. The server's OOM score returns to normal after `refresh service restart`.",
+              `Removed Refresh service protection. The server's OOM score returns to normal after \`${restart}\`.`,
             );
           }
 
@@ -498,8 +499,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? "Protected Refresh. Memory protection applies now; the server takes its OOM score after `refresh service restart`. Undo with `refresh service protect --undo`."
-              : "Protected Refresh's OOM score; the server takes it after `refresh service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `refresh service protect --undo`.",
+              ? `Protected Refresh. Memory protection applies now; the server takes its OOM score after \`${restart}\`. Undo with \`refresh service protect --undo\`.`
+              : `Protected Refresh's OOM score; the server takes it after \`${restart}\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`refresh service protect --undo\`.`,
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );

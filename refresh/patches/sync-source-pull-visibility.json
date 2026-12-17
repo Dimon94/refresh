@@ -1,0 +1,7 @@
+{
+  "id": "sync-source-pull-visibility",
+  "upstreamPath": "packages/source-control-tanstack-source/src/server/tanStackSourceJson.ts",
+  "summary": "Keep private and public visibility as literals.",
+  "reason": "The provider contract accepts only the known visibility variants.",
+  "exitCondition": "Remove when the equivalent change lands upstream."
+}

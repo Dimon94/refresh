@@ -1,0 +1,7 @@
+{
+  "id": "sync-source-auto-merge-method",
+  "upstreamPath": "packages/source-control-tanstack-source/src/server/TanStackSourcePullRequestProvider.ts",
+  "summary": "Keep the inferred auto-merge method literal.",
+  "reason": "The provider contract accepts only supported method literals.",
+  "exitCondition": "Remove when the equivalent change lands upstream."
+}
