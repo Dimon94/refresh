@@ -1925,11 +1925,96 @@ it.effect("DD-932 fails closed on forged, gapped and cancelled follow-up evidenc
           status: "fulfilled",
         });
 
+        // Forging run ownership on the accepted receipt breaks its identity binding:
+        // the run no longer belongs to the dispatched target, so evidence is Unknown
+        // rather than fulfillment or non-adoption read off a partial chain.
+        const chiefless = yield* enabledBot("Chiefless");
+        yield* sql`UPDATE bot_group_dispatch SET target = ${chiefless.id}
+          WHERE dispatch_id = ${JSON.stringify(["finding", openedAt, 0])}`;
+        expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toBeUndefined();
+        yield* sql`UPDATE bot_group_dispatch SET target = ${worker.id}
+          WHERE dispatch_id = ${JSON.stringify(["finding", openedAt, 0])}`;
+        expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
+          status: "fulfilled",
+        });
+
         // A skipped slot is a receipt-chain gap: even terminal-looking evidence stays Unknown.
         yield* TestClock.adjust("45 minutes");
         yield* relay.executeCoordinatorAction(thread, legacy(2));
         yield* Queue.take(opened);
         yield* finishWorker;
+        expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toBeUndefined();
+      }),
+    true,
+  ),
+);
+
+it.effect("DD-932 rejects a forged trailing receipt after a valid prefix", () =>
+  withFixture(
+    ({ opened, endThread }) =>
+      Effect.gen(function* () {
+        const { makeCeoEvidence } = yield* Effect.promise(() => import("../groups/ceoEvidence.ts"));
+        const registry = yield* BotRegistry;
+        const sql = yield* BotDatabase;
+        const runs = yield* BotRunService;
+        const bus = yield* TopicBus;
+        const projections = makeProjectionStub();
+        const evidence = makeCeoEvidence(sql, projections.service);
+        const chief = yield* enabledBot("Chief");
+        const worker = yield* enabledBot("Worker");
+        const other = yield* enabledBot("Other");
+        yield* registry.update(chief.id, { canManageBots: true });
+        const groupId = BotGroupId.make("forged-trailing-room");
+        const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+        yield* sql`INSERT INTO bot_groups(id,name,status,created_at,updated_at)
+        VALUES(${groupId},'ForgedTrailing','active',${openedAt},${openedAt})`;
+        yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds)
+        VALUES(${groupId},${chief.id},10)`;
+        for (const bot of [chief, worker, other]) {
+          yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at) VALUES(${groupId},${bot.id},${openedAt})`;
+        }
+        const relay = makeRelay(
+          sql,
+          runs,
+          bus,
+          () => Effect.void,
+          () => Effect.void,
+        );
+        const principal = yield* runs.trigger(chief.id, manual);
+        yield* Queue.take(opened);
+        const thread = principal.threadId!;
+        const legacy = (n: number) =>
+          ({
+            action: "trigger_bot",
+            groupId,
+            botId: worker.id,
+            dispatchId: JSON.stringify(["finding", openedAt, n]),
+            input: "Inspect",
+          }) as const;
+        const silenceWorker = Effect.gen(function* () {
+          const [dispatched] = yield* runs.listForBot(worker.id, page);
+          yield* endThread(dispatched!.threadId!, "completed");
+          yield* TestClock.adjust("61 seconds");
+          yield* relay.onRunEnded(dispatched!.id);
+          expect(yield* relay.claimReturn(`relay:${dispatched!.id}`)).toBe(true);
+        });
+        // Slots 0 and 1 are consecutive and valid: the read opens with slot 1's deadline.
+        yield* relay.executeCoordinatorAction(thread, legacy(0));
+        yield* Queue.take(opened);
+        yield* silenceWorker;
+        yield* finishCommitmentFixtureRun(endThread, principal);
+        yield* TestClock.adjust("45 minutes");
+        const second = yield* runs.trigger(chief.id, manual);
+        yield* Queue.take(opened);
+        yield* relay.executeCoordinatorAction(second.threadId!, legacy(1));
+        yield* Queue.take(opened);
+        yield* silenceWorker;
+        const intact = yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt);
+        expect(intact).toMatchObject({ status: "open" });
+        // Forging slot 1's run ownership must not silently drop the receipt and expose a
+        // deadline derived from slot 0 alone: partial evidence is Unknown end to end.
+        yield* sql`UPDATE bot_group_dispatch SET target = ${other.id}
+          WHERE dispatch_id = ${JSON.stringify(["finding", openedAt, 1])}`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toBeUndefined();
       }),
     true,

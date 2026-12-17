@@ -29,9 +29,17 @@ const iso = (time: number) => DateTime.formatIso(DateTime.makeUnsafe(time));
 
 const latestMs = (dates: ReadonlyArray<number | null>): number | null => {
   let max: number | null = null;
-  for (const date of dates) if (date !== null && (max === null || date > max)) max = date;
+  for (const date of dates)
+    if (date !== null && Number.isFinite(date) && (max === null || date > max)) max = date;
   return max;
 };
+
+// Corrupt rows and storage errors are missing evidence: no failure or defect escapes
+// the consumer's promise, everything unprovable collapses to the same undefined.
+const closed = <A>(effect: Effect.Effect<A>) =>
+  Effect.flatMap(Effect.exit(effect), (exit) =>
+    exit._tag === "Success" ? Effect.succeed(exit.value) : Effect.undefined,
+  );
 
 export const makeCeoEvidence = (
   sql: BotDatabase["Service"],
@@ -77,7 +85,7 @@ export const makeCeoEvidence = (
       readonly receipts: ReadonlyArray<{
         readonly target: string;
         readonly coordinator: string;
-        readonly started_at: string;
+        readonly started_at: string | null;
         readonly dispatch_id: string;
       }>;
       readonly identityGap: boolean;
@@ -100,19 +108,22 @@ export const makeCeoEvidence = (
           SELECT target, adopted_by, inbox_id FROM bot_commitment_coordinator_work
           WHERE group_id = ${groupId} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
         `.pipe(Effect.orDie);
+      // Mirrors adoptFollowThrough exactly: the run is joined under both id and bot
+      // ownership, so a receipt whose run is missing or owned by another bot keeps its
+      // row but exposes a null start time, and slot verification rejects it as a gap.
       const receipts = yield* sql<{
         target: string;
         coordinator: string;
-        started_at: string;
+        started_at: string | null;
         dispatch_id: string;
       }>`
           SELECT d.target, d.coordinator, d.dispatch_id, r.started_at
           FROM bot_group_dispatch d
-          JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
+          LEFT JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
           WHERE d.group_id = ${groupId} AND d.dispatch_id IN ${sql.in(keys)}
         `.pipe(Effect.orDie);
       const [identityGap] = yield* sql`
-          SELECT 1 FROM bot_group_dispatch d LEFT JOIN bot_runs r ON r.id = d.run_id
+          SELECT 1 FROM bot_group_dispatch d LEFT JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
           WHERE d.group_id = ${groupId} AND d.dispatch_id IN ${sql.in(keys)}
             AND (d.run_id IS NULL OR r.id IS NULL OR r.started_at IS NULL)
           LIMIT 1
@@ -208,7 +219,7 @@ export const makeCeoEvidence = (
     for (const key of keys) {
       const prior = trace.receipts.find((receipt) => receipt.dispatch_id === key);
       if (!prior) break;
-      const at = Date.parse(prior.started_at);
+      const at = prior.started_at == null ? NaN : Date.parse(prior.started_at);
       if (!Number.isFinite(at) || at < due || at > now) return undefined;
       if (verified.length > 0 && prior.target !== verified[0]!.target) return undefined;
       verified.push({ target: prior.target, at });
@@ -299,13 +310,17 @@ export const makeCeoEvidence = (
       published?.latest ? Date.parse(published.latest) : null,
       ...speech,
     ]);
-    return { lastActiveAt: latest === null ? null : iso(latest) };
+    if (latest !== null) return { lastActiveAt: iso(latest) };
+    // Never-active (null) is asserted only when no surface has any row. Rows that exist
+    // but carry unparsable or missing times are evidence the host cannot interpret.
+    const sawRows =
+      groupSpeech?.latest != null || published?.latest != null || speech.some((at) => at !== null);
+    return sawRows ? undefined : { lastActiveAt: null };
   });
 
   return {
     readCeoFollowUp: (botId: string, subjectId: string, openedAt: string) =>
-      followUp(BotId.make(botId), subjectId, openedAt).pipe(Effect.orElseSucceed(() => undefined)),
-    readCeoActivity: (botId: string) =>
-      activity(BotId.make(botId)).pipe(Effect.orElseSucceed(() => undefined)),
+      closed(followUp(BotId.make(botId), subjectId, openedAt)),
+    readCeoActivity: (botId: string) => closed(activity(BotId.make(botId))),
   };
 };
