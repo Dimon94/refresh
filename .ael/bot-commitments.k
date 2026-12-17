@@ -33,7 +33,7 @@ ael.Invariant("bot_commitment_legacy_cadence") {
     title = "DD-923 compatibility and exclusive follow-through ownership"
     category = "consistency"
     scope = [ref.component("server"), ref.component("contracts")]
-    statement = "R6 compatibility preserves first dispatch, at least 45 elapsed minutes from each accepted receipt to its next slot, at most three nudges, one Inbox escalation after the last interval, and both existing skips. Busy, replayed and unreserved wakes spend no nudge slot. A reply or update does not refill the budget. A wake that has no evidence or is repeatedly stalled stops automatic continuation and keeps its deadline. Inbox decisions leave the escalated commitment terminal. Preserve scoped authorization, claim Run start and finish, and structured tool results. The guarded adoption Interface takes over a work identity exclusively, preserving the original dispatch and Inbox deduplication keys and counting existing durable receipts. DD-929 moves the CEO plugin to the shared policy."
+    statement = "R6 compatibility preserves first dispatch, at least 45 elapsed minutes from each accepted receipt to its next slot, at most three nudges, one Inbox escalation after the last interval, and both existing skips. Busy, replayed and unreserved wakes spend no nudge slot. A reply or update does not refill the budget. A wake that has no evidence or is repeatedly stalled stops automatic continuation and keeps its deadline. Inbox decisions leave the escalated commitment terminal. Preserve scoped authorization, claim Run start and finish, and structured tool results. The guarded adoption Interface takes over a work identity exclusively, preserving the original dispatch and Inbox deduplication keys and counting existing durable receipts. Relay resets and coordinator changes revoke stale authorization and preserve work ownership and escalation receipts. DD-929 moves the CEO plugin to the shared policy."
 }
 
 impl.Bind(ref.invariant("bot_commitment_admission")) {
@@ -53,6 +53,6 @@ impl.Bind(ref.invariant("bot_commitment_follow_through")) {
 impl.Bind(ref.invariant("bot_commitment_legacy_cadence")) {
     verified_by = [
         impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "S7 existing coordinator authorization, claim receipts and Inbox deduplication"),
-        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "S7 exclusive host adoption, first dispatch, three nudges and one escalation; skipped_precheck and skipped_gate budgets"),
+        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "S7 exclusive host adoption across relay resets and coordinator changes, first dispatch, three nudges and one escalation; skipped_precheck and skipped_gate budgets"),
     ]
 }

@@ -22,6 +22,7 @@ import {
   adoptFollowThrough,
   followThroughKey,
   ownsFollowThrough,
+  recordFollowThroughEscalation,
 } from "../commitments/followThrough.ts";
 import type { BotRunService, TopicBus } from "../contract/services.ts";
 
@@ -257,8 +258,13 @@ export const makeRelay = (
         authorize(thread, req).pipe(Effect.asVoid),
       );
     const group = BotGroupId.make(req.groupId);
-    if (hostScope && hostScope.generation !== row.generation) return yield* denied();
-    if (!(yield* ownsFollowThrough(sql, group, req.dispatchId, "dispatch", hostScope)))
+    if (
+      hostScope &&
+      (hostScope.coordinator !== row.coordinator || hostScope.generation !== row.generation)
+    )
+      return yield* denied();
+    const hostTarget = hostScope && req.botId;
+    if (!(yield* ownsFollowThrough(sql, group, req.dispatchId, "dispatch", hostTarget)))
       return yield* denied();
     const previous = () =>
       sql<{
@@ -281,7 +287,7 @@ export const makeRelay = (
           current.paused ||
           current.tripped ||
           current.used >= current.max_rounds ||
-          !(yield* ownsFollowThrough(sql, group, req.dispatchId, "dispatch", hostScope))
+          !(yield* ownsFollowThrough(sql, group, req.dispatchId, "dispatch", hostTarget))
         )
           return false;
         const [active] =
@@ -403,7 +409,7 @@ export const makeRelay = (
     hostScope?: {
       readonly coordinator: BotId;
       readonly generation: number;
-      readonly target: BotId;
+      readonly work: CoordinatorFollowUp;
     },
   ) {
     return yield* sql
@@ -417,14 +423,20 @@ export const makeRelay = (
             hostScope &&
             (row.coordinator !== hostScope.coordinator ||
               row.generation !== hostScope.generation ||
-              !members.some((member) => member.id === hostScope.target && !member.running))
+              !members.some((member) => member.id === hostScope.work.botId && !member.running))
           )
             return yield* denied();
           if (
-            !(yield* ownsFollowThrough(sql, request.groupId, request.dedupeKey, "inbox", hostScope))
+            !(yield* ownsFollowThrough(
+              sql,
+              request.groupId,
+              request.dedupeKey,
+              "inbox",
+              hostScope?.work.botId,
+            ))
           )
             return yield* denied();
-          return yield* bus.emit(
+          const receipt = yield* bus.emit(
             { kind: "bot_run", botId: row.coordinator, botRunId: runId },
             {
               topic: "refresh.inbox",
@@ -433,6 +445,9 @@ export const makeRelay = (
               payload: request.payload,
             },
           );
+          if (hostScope)
+            yield* recordFollowThroughEscalation(sql, hostScope.work, receipt.message.id);
+          return receipt;
         }),
       )
       .pipe(Effect.catchTags({ SqlError: Effect.die }));
@@ -451,7 +466,7 @@ export const makeRelay = (
             ...dispatch,
             dispatchId: followThroughKey(request.subjectId, request.openedAt, 0),
           });
-          const plan = yield* adoptFollowThrough(sql, request, scope.row);
+          const plan = yield* adoptFollowThrough(sql, request, scope.row.coordinator);
           return { ...scope, plan };
         }),
       )
@@ -467,7 +482,7 @@ export const makeRelay = (
           dedupeKey: plan.dedupeKey,
           payload: request.escalation,
         },
-        { ...row, target: botId },
+        { ...row, work: request },
       );
       return { action: "escalate_inbox", result };
     }

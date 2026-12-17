@@ -45,23 +45,32 @@ export const ownsFollowThrough = Effect.fn("BotCommitments.ownsFollowThrough")(f
   groupId: string,
   key: string,
   kind: "dispatch" | "inbox",
-  hostScope?: { readonly coordinator: BotId; readonly generation: number },
+  hostTarget?: BotId,
 ) {
   const identity = readFollowThroughKey(key, groupId, kind);
-  if (!identity) return hostScope === undefined;
-  const [work] = yield* sql<{ coordinator: BotId; generation: number }>`
-    SELECT coordinator,generation FROM bot_commitment_coordinator_work WHERE group_id=${groupId}
+  if (!identity) return hostTarget === undefined;
+  const [work] = yield* sql<{ target: BotId }>`
+    SELECT target FROM bot_commitment_coordinator_work WHERE group_id=${groupId}
       AND subject_id=${identity.subjectId} AND opened_at=${identity.openedAt}
   `.pipe(Effect.orDie);
-  return hostScope
-    ? work?.coordinator === hostScope.coordinator && work.generation === hostScope.generation
-    : work === undefined;
+  return hostTarget === undefined ? work === undefined : work?.target === hostTarget;
 });
+
+export const recordFollowThroughEscalation = (
+  sql: BotDatabase["Service"],
+  work: Pick<CoordinatorFollowUp, "groupId" | "subjectId" | "openedAt">,
+  inboxId: string,
+) =>
+  sql`
+    UPDATE bot_commitment_coordinator_work SET inbox_id=${inboxId}
+    WHERE group_id=${work.groupId} AND subject_id=${work.subjectId} AND opened_at=${work.openedAt}
+      AND inbox_id IS NULL
+  `.pipe(Effect.asVoid);
 
 export const adoptFollowThrough = Effect.fn("BotCommitments.adoptFollowThrough")(function* (
   sql: BotDatabase["Service"],
   request: CoordinatorFollowUp,
-  scope: { readonly coordinator: BotId; readonly generation: number },
+  coordinator: BotId,
 ) {
   const { groupId, botId, subjectId, openedAt } = request;
   const now = yield* Clock.currentTimeMillis;
@@ -86,36 +95,39 @@ export const adoptFollowThrough = Effect.fn("BotCommitments.adoptFollowThrough")
   for (const key of slots.slice(0, receipts.length)) {
     const prior = byKey.get(key);
     const at = prior?.started_at == null ? NaN : Date.parse(prior.started_at);
-    if (
-      !prior ||
-      prior.target !== botId ||
-      prior.coordinator !== scope.coordinator ||
-      !Number.isFinite(at) ||
-      at < due ||
-      at > now
-    )
+    if (!prior || prior.target !== botId || !Number.isFinite(at) || at < due || at > now)
       return yield* new BotValidationError({
         message: "The existing follow-through receipts could not be verified.",
       });
     due = at + followThroughDelay;
   }
   yield* sql`
-    INSERT INTO bot_commitment_coordinator_work(group_id,subject_id,opened_at,target,coordinator,generation)
-    VALUES(${groupId},${subjectId},${openedAt},${botId},${scope.coordinator},${scope.generation})
+    INSERT INTO bot_commitment_coordinator_work(group_id,subject_id,opened_at,target,adopted_by)
+    VALUES(${groupId},${subjectId},${openedAt},${botId},${coordinator})
     ON CONFLICT DO NOTHING
   `;
-  const [owned] = yield* sql`
-    SELECT 1 FROM bot_commitment_coordinator_work WHERE group_id=${groupId}
-      AND subject_id=${subjectId} AND opened_at=${openedAt}
-      AND target=${botId} AND coordinator=${scope.coordinator} AND generation=${scope.generation}
+  // Relay generations invalidate queued turns. Accepted work and its receipts survive the reset.
+  const [work] = yield* sql<{ target: BotId; adopted_by: BotId; inbox_id: string | null }>`
+    SELECT target,adopted_by,inbox_id FROM bot_commitment_coordinator_work
+    WHERE group_id=${groupId} AND subject_id=${subjectId} AND opened_at=${openedAt}
   `;
-  if (!owned) return yield* new BotValidationError({ message: "Coordinator access denied." });
-  const [escalated] = yield* sql`
-    SELECT 1 FROM topic_messages WHERE topic='refresh.inbox' AND dedupe_key=${dedupeKey}
+  if (work?.target !== botId)
+    return yield* new BotValidationError({ message: "Coordinator access denied." });
+  if (work.inbox_id || now < due) return { kind: "wait" } as const;
+  const [escalated] = yield* sql<{ id: string }>`
+    SELECT id FROM topic_messages WHERE topic='refresh.inbox' AND dedupe_key=${dedupeKey}
       AND json_extract(source_json,'$.kind')='bot_run'
-      AND json_extract(source_json,'$.botId')=${scope.coordinator}
+      AND json_extract(source_json,'$.botId') IN ${sql.in([
+        coordinator,
+        work.adopted_by,
+        ...receipts.map((receipt) => receipt.coordinator),
+      ])}
+    ORDER BY seq LIMIT 1
   `;
-  if (escalated || now < due) return { kind: "wait" } as const;
+  if (escalated) {
+    yield* recordFollowThroughEscalation(sql, request, escalated.id);
+    return { kind: "wait" } as const;
+  }
   const next = slots[receipts.length];
   return next === undefined
     ? ({ kind: "escalate", dedupeKey } as const)

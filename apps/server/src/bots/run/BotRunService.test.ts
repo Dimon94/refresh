@@ -4,6 +4,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  botConversationThreadId,
+  botGroupThreadId,
+  BotGroupId,
   EventId,
   IsoDateTime,
   MessageId,
@@ -47,6 +50,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { BotDatabase } from "../BotDatabase.ts";
+import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import { makeRelay } from "../groups/ControlledRelay.ts";
 import { isClaimToolApproved } from "./botRunEnv.ts";
 import {
@@ -202,6 +206,7 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
     botRunLayer,
     builtInDeskLayer,
     topicBusLayer,
+    ConversationPrompt.layer,
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -1398,6 +1403,20 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           const origin = yield* runs.trigger(owner.id, manual);
           yield* Queue.take(opened);
           const thread = origin.threadId!;
+          const home = launches.at(-1)!.cwd!;
+          const fact = "Read invoices on the UTC clock";
+          const privateFact = "Only Owner can see the ledger reconciliation memo";
+          yield* promptMemory(
+            home,
+            `!memory ${JSON.stringify({ action: "remember", text: fact })}`,
+            true,
+          );
+          yield* promptMemory(home, '!memory {"action":"scope","ventures":["owner-only"]}', true);
+          yield* promptMemory(
+            home,
+            `!memory ${JSON.stringify({ action: "remember", text: privateFact })}`,
+            true,
+          );
           expect(
             yield* Effect.flip(
               runs.promise(thread, "Read peer result", { kind: "topic", topic: "demo.peer" }),
@@ -1412,6 +1431,25 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
             { concurrency: 2 },
           );
           expect(duplicate).toEqual(promise);
+          const sql = yield* BotDatabase;
+          const assembleConversation = yield* ConversationPrompt.BotConversationPrompt;
+          const direct = botConversationThreadId(owner.id, 1);
+          const room = BotGroupId.make("commitment-privacy");
+          const group = botGroupThreadId(room, owner.id, 1);
+          const at = DateTime.formatIso(yield* DateTime.now);
+          yield* sql`INSERT INTO bot_thread_links(bot_id,thread_id,relation,at)
+            VALUES(${owner.id},${direct},'conversation',${at})`;
+          yield* sql`INSERT INTO bot_groups(id,name,status,created_at,updated_at)
+            VALUES(${room},'Shared room','active',${at},${at})`;
+          yield* sql`INSERT INTO bot_group_members(group_id,bot_id,thread_id,joined_at)
+            VALUES(${room},${owner.id},${group},${at})`;
+          const directContext = yield* assembleConversation(direct, 1);
+          expect(directContext).toContain(promise.criteria);
+          expect(directContext).toContain(privateFact);
+          const sharedContext = yield* assembleConversation(group, 1);
+          expect(sharedContext).toContain(fact);
+          expect(sharedContext).not.toContain(privateFact);
+          expect(sharedContext).not.toContain(promise.criteria);
           const fulfilled = yield* runs.promise(
             thread,
             "Read the acknowledgement",
@@ -1435,6 +1473,8 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           const foreign = yield* runs.trigger(peer.id, manual);
           yield* Queue.take(opened);
           expect(launches.at(-1)?.text).not.toContain(promise.criteria);
+          expect(launches.at(-1)?.text).not.toContain(fact);
+          expect(launches.at(-1)?.text).not.toContain(privateFact);
           expect(yield* runs.listCommitments(foreign.threadId!, promise.id)).toEqual([]);
           expect(
             yield* Effect.flip(
@@ -1463,6 +1503,10 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
             }),
           ).toBe(false);
           expect(launches.at(-1)?.text).toContain(promise.criteria);
+          const prompt = launches.at(-1)!.text!;
+          expect(prompt).toContain(fact);
+          expect(prompt).not.toContain(privateFact);
+          expect(prompt.indexOf(promise.criteria)).toBeLessThan(prompt.indexOf(fact));
           expect(launches.at(-1)?.text).not.toContain(fulfilled.criteria);
           expect(launches.at(-1)?.text).not.toContain(cancelled.criteria);
           const [run] = yield* runs.listRunning();
@@ -1578,15 +1622,17 @@ it.effect("DD-928 adopts legacy follow-through receipts without giving both path
         const runs = yield* BotRunService;
         const bus = yield* TopicBus;
         const chief = yield* enabledBot("Chief");
+        const deputy = yield* enabledBot("Deputy");
         const worker = yield* enabledBot("Worker");
         yield* registry.update(chief.id, { canManageBots: true });
-        const groupId = "existing-room";
+        yield* registry.update(deputy.id, { canManageBots: true });
+        const groupId = BotGroupId.make("existing-room");
         const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
         yield* sql`INSERT INTO bot_groups(id,name,status,created_at,updated_at)
         VALUES(${groupId},'Review','active',${openedAt},${openedAt})`;
         yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds)
         VALUES(${groupId},${chief.id},10)`;
-        for (const bot of [chief, worker]) {
+        for (const bot of [chief, deputy, worker]) {
           yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at) VALUES(${groupId},${bot.id},${openedAt})`;
         }
         const relay = makeRelay(
@@ -1596,7 +1642,8 @@ it.effect("DD-928 adopts legacy follow-through receipts without giving both path
           () => Effect.void,
           () => Effect.void,
         );
-        let principal = yield* runs.trigger(chief.id, manual);
+        let coordinator = chief.id;
+        let principal = yield* runs.trigger(coordinator, manual);
         yield* Queue.take(opened);
         let thread = principal.threadId!;
         const advanceCoordinator = Effect.fn("test.advanceCoordinator")(function* (
@@ -1604,7 +1651,7 @@ it.effect("DD-928 adopts legacy follow-through receipts without giving both path
         ) {
           yield* finishCommitmentFixtureRun(endThread, principal);
           yield* TestClock.adjust(by);
-          principal = yield* runs.trigger(chief.id, manual);
+          principal = yield* runs.trigger(coordinator, manual);
           thread = principal.threadId!;
           yield* Queue.take(opened);
         });
@@ -1653,7 +1700,25 @@ it.effect("DD-928 adopts legacy follow-through receipts without giving both path
         expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
           action: "wait",
         });
+        yield* relay.configure(groupId, { groupId, relayAction: "reset" });
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* relay.invalidate(groupId);
+            yield* sql`UPDATE bot_groups SET status='archived' WHERE id=${groupId}`;
+          }),
+        );
+        expect(yield* Effect.flip(relay.executeCoordinatorAction(thread, request))).toMatchObject({
+          _tag: "BotValidationError",
+        });
+        yield* sql`UPDATE bot_groups SET status='active' WHERE id=${groupId}`;
         for (const index of [2, 3]) {
+          if (index === 3) {
+            coordinator = deputy.id;
+            yield* relay.configure(groupId, { groupId, coordinatorBotId: coordinator });
+            expect(
+              yield* Effect.flip(relay.executeCoordinatorAction(thread, request)),
+            ).toMatchObject({ _tag: "BotValidationError" });
+          }
           yield* advanceCoordinator("44 minutes");
           expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
             action: "wait",
@@ -1674,13 +1739,26 @@ it.effect("DD-928 adopts legacy follow-through receipts without giving both path
         expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
           action: "wait",
         });
-        const receipts = (yield* relay.dispatchReceipts(thread)).groups[0]!.targets[0]!.receipts;
+        coordinator = chief.id;
+        yield* relay.configure(groupId, {
+          groupId,
+          coordinatorBotId: coordinator,
+          relayAction: "reset",
+        });
+        yield* advanceCoordinator("45 minutes");
+        expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
+          action: "wait",
+        });
+        const receipts = (yield* relay.dispatchReceipts(thread)).groups[0]!.targets.find(
+          (target) => target.botId === worker.id,
+        )!.receipts;
         expect(receipts.map(({ dispatchId }) => dispatchId)).toEqual(
           [3, 2, 1, 0].map((n) => legacy(n).dispatchId),
         );
         expect(yield* bus.read("refresh.inbox", page)).toMatchObject([
           {
             dedupeKey: JSON.stringify(["ceo-stall", groupId, "finding", openedAt]),
+            source: { kind: "bot_run", botId: deputy.id },
           },
         ]);
       }),

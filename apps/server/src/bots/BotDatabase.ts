@@ -251,8 +251,8 @@ const make = Effect.gen(function* () {
           subject_id TEXT NOT NULL,
           opened_at TEXT NOT NULL,
           target TEXT NOT NULL,
-          coordinator TEXT NOT NULL,
-          generation INTEGER NOT NULL,
+          adopted_by TEXT NOT NULL,
+          inbox_id TEXT,
           PRIMARY KEY (group_id, subject_id, opened_at)
         )
       `;
