@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import {
   InboxPayload,
   InboxRejectionCode,
@@ -13,9 +13,17 @@ import {
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  BotIcon,
+  ChevronRightIcon,
+  MessageSquareDashedIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useId, useState } from "react";
 
+import { openCommandPalette } from "../commandPaletteBus";
+import ChatView from "../components/ChatView";
 import { RelativeTime } from "../components/RelativeTime";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { Button } from "../components/ui/button";
@@ -24,6 +32,7 @@ import { Label } from "../components/ui/label";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Textarea } from "../components/ui/textarea";
 import { isElectron } from "../env";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -33,13 +42,20 @@ import { usePluginPulseCards } from "../plugins/PulseWidgetHost";
 import { useProjects, useQuietThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
-import { HomeComposer } from "./HomeComposer";
 import { ArchiveThreadAction, HomeInterrupts, useDeskInterruptCards } from "./HomeInterrupts";
 import { type HomePulseCardItem, sortHomePulseCards } from "./HomePulseCardShell";
 import { HomePulseSection, useRunningPulseCard } from "./HomeRunning";
 import { botsMessages } from "./messages";
 import { isDeskItemHidden, type OptimisticItemKey } from "./OptimisticDeskLedger";
-import { activeDeskThreads, deskLedgerAtom, inboxEnvironment, useDeskCommand } from "./state";
+import {
+  activeDeskThreads,
+  deskLedgerAtom,
+  inboxEnvironment,
+  openBotDialog,
+  useDeskCommand,
+} from "./state";
+import { useHomeDraft } from "./useHomeDraft";
+import { buildThreadRouteParams } from "../threadRoutes";
 
 const pageSize = 20;
 const recentThreadLimit = 6;
@@ -538,7 +554,9 @@ function DisconnectedHome() {
       {isElectron && <WorkspacePageHeader electron />}
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <Greeting isColdStart={false} />
-        <HomeComposer environmentId={null} />
+        <p className="text-center text-sm text-muted-foreground">
+          {m(botsMessages.homeComposerDisconnected)}
+        </p>
       </div>
     </SidebarInset>
   );
@@ -549,6 +567,7 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
   const m = useMessages();
   const navigate = useNavigate();
   const projects = useProjects();
+  const homeDraft = useHomeDraft(environmentId);
   const threads = useAtomValue(activeDeskThreads(environmentId));
   const ledger = useAtomValue(deskLedgerAtom);
   const { visibleCount: interruptCount } = useDeskInterruptCards(environmentId);
@@ -605,6 +624,143 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
     openPluginMain: openPluginMainView,
   };
 
+  const desk = (
+    <>
+      {showPanel && (
+        <section
+          aria-label={m(botsMessages.homeDesk)}
+          className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xs"
+        >
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
+            <div
+              role="tablist"
+              aria-label={m(botsMessages.homeDesk)}
+              className="flex items-center gap-1"
+            >
+              {triageCount > 0 && (
+                <Button
+                  role="tab"
+                  size="xs"
+                  variant={activeTab === "triage" ? "secondary" : "ghost-muted"}
+                  aria-selected={activeTab === "triage"}
+                  onClick={() => setSelectedTab("triage")}
+                >
+                  {m(botsMessages.homeTabTriage)}
+                  <span className="tabular-nums text-muted-foreground">{triageCount}</span>
+                </Button>
+              )}
+              <Button
+                role="tab"
+                size="xs"
+                variant={activeTab === "recent" ? "secondary" : "ghost-muted"}
+                aria-selected={activeTab === "recent"}
+                onClick={() => setSelectedTab("recent")}
+              >
+                {m(botsMessages.homeTabRecent)}
+              </Button>
+            </div>
+            <Button
+              size="xs"
+              variant={activeTab === "history" ? "secondary" : "ghost-muted"}
+              aria-pressed={activeTab === "history"}
+              onClick={() =>
+                setSelectedTab(
+                  activeTab === "history" ? (triageCount > 0 ? "triage" : "recent") : "history",
+                )
+              }
+            >
+              {m(botsMessages.homeHistory)}
+            </Button>
+          </header>
+
+          {triageMounted && (
+            <div data-home-zone="triage" hidden={activeTab !== "triage"}>
+              <HomeInterrupts environmentId={environmentId} />
+              <InboxList environmentId={environmentId} state="pending" />
+              {alertCards.map((card) => (
+                <AlertPulseRow key={card.id} card={card} actions={actions} />
+              ))}
+            </div>
+          )}
+
+          {activeTab === "recent" && <RecentThreadsList environmentId={environmentId} />}
+
+          {activeTab === "history" && <InboxList environmentId={environmentId} state="decided" />}
+        </section>
+      )}
+
+      <footer className="mt-auto grid gap-3 pt-2">
+        <Collapsible open={statusOpen} onOpenChange={setStatusOpen}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-2 tabular-nums">
+              <span
+                aria-hidden
+                className={cn(
+                  "size-1.5 rounded-full",
+                  hasCritical
+                    ? "bg-destructive"
+                    : alertCards.length > 0
+                      ? "bg-warning"
+                      : "bg-success",
+                )}
+              />
+              {gt`Running: ${{ runningCount }}`}
+              {pluginCount > 0 && ` · ${gt`Plugins: ${{ pluginCount }}`}`}
+            </span>
+            <CollapsibleTrigger
+              render={
+                <Button size="xs" variant="ghost-muted">
+                  {m(botsMessages.homeStatusToggle)}
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn("size-3.5 transition-transform", statusOpen && "rotate-90")}
+                  />
+                </Button>
+              }
+            />
+          </div>
+          <CollapsiblePanel animate={false}>
+            <div className="pt-3">
+              <HomePulseSection environmentId={environmentId} running={running} plugins={plugins} />
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
+      </footer>
+    </>
+  );
+
+  if (homeDraft.promotedTo) {
+    return (
+      <Navigate
+        to="/$environmentId/$threadId"
+        params={buildThreadRouteParams(homeDraft.promotedTo)}
+      />
+    );
+  }
+
+  if (homeDraft.draftId && homeDraft.draftSession) {
+    return (
+      <SidebarInset
+        {...workspaceAreaProps("home", 1, m(botsMessages.homeDesk))}
+        role="main"
+        className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+      >
+        {isElectron && <WorkspacePageHeader electron />}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <ChatView
+            key={homeDraft.draftId}
+            draftId={homeDraft.draftId}
+            environmentId={homeDraft.draftSession.environmentId}
+            threadId={homeDraft.draftSession.threadId}
+            routeKind="draft"
+            hideHeader
+            draftHeroFooter={<div className="grid gap-6">{desk}</div>}
+          />
+        </div>
+      </SidebarInset>
+    );
+  }
+
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, m(botsMessages.homeDesk))}
@@ -615,114 +771,46 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <div className={cn("grid gap-5", isColdStart && "my-auto")}>
           <Greeting isColdStart={isColdStart} />
-          <HomeComposer environmentId={environmentId} />
+          {!homeDraft.hasProject && <HomeStartActions environmentId={environmentId} />}
         </div>
-
-        {showPanel && (
-          <section
-            aria-label={m(botsMessages.homeDesk)}
-            className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xs"
-          >
-            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
-              <div
-                role="tablist"
-                aria-label={m(botsMessages.homeDesk)}
-                className="flex items-center gap-1"
-              >
-                {triageCount > 0 && (
-                  <Button
-                    role="tab"
-                    size="xs"
-                    variant={activeTab === "triage" ? "secondary" : "ghost-muted"}
-                    aria-selected={activeTab === "triage"}
-                    onClick={() => setSelectedTab("triage")}
-                  >
-                    {m(botsMessages.homeTabTriage)}
-                    <span className="tabular-nums text-muted-foreground">{triageCount}</span>
-                  </Button>
-                )}
-                <Button
-                  role="tab"
-                  size="xs"
-                  variant={activeTab === "recent" ? "secondary" : "ghost-muted"}
-                  aria-selected={activeTab === "recent"}
-                  onClick={() => setSelectedTab("recent")}
-                >
-                  {m(botsMessages.homeTabRecent)}
-                </Button>
-              </div>
-              <Button
-                size="xs"
-                variant={activeTab === "history" ? "secondary" : "ghost-muted"}
-                aria-pressed={activeTab === "history"}
-                onClick={() =>
-                  setSelectedTab(
-                    activeTab === "history" ? (triageCount > 0 ? "triage" : "recent") : "history",
-                  )
-                }
-              >
-                {m(botsMessages.homeHistory)}
-              </Button>
-            </header>
-
-            {triageMounted && (
-              <div data-home-zone="triage" hidden={activeTab !== "triage"}>
-                <HomeInterrupts environmentId={environmentId} />
-                <InboxList environmentId={environmentId} state="pending" />
-                {alertCards.map((card) => (
-                  <AlertPulseRow key={card.id} card={card} actions={actions} />
-                ))}
-              </div>
-            )}
-
-            {activeTab === "recent" && <RecentThreadsList environmentId={environmentId} />}
-
-            {activeTab === "history" && <InboxList environmentId={environmentId} state="decided" />}
-          </section>
-        )}
-
-        <footer className="mt-auto grid gap-3 pt-2">
-          <Collapsible open={statusOpen} onOpenChange={setStatusOpen}>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-2 tabular-nums">
-                <span
-                  aria-hidden
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    hasCritical
-                      ? "bg-destructive"
-                      : alertCards.length > 0
-                        ? "bg-warning"
-                        : "bg-success",
-                  )}
-                />
-                {gt`Running: ${{ runningCount }}`}
-                {pluginCount > 0 && ` · ${gt`Plugins: ${{ pluginCount }}`}`}
-              </span>
-              <CollapsibleTrigger
-                render={
-                  <Button size="xs" variant="ghost-muted">
-                    {m(botsMessages.homeStatusToggle)}
-                    <ChevronRightIcon
-                      aria-hidden
-                      className={cn("size-3.5 transition-transform", statusOpen && "rotate-90")}
-                    />
-                  </Button>
-                }
-              />
-            </div>
-            <CollapsiblePanel animate={false}>
-              <div className="pt-3">
-                <HomePulseSection
-                  environmentId={environmentId}
-                  running={running}
-                  plugins={plugins}
-                />
-              </div>
-            </CollapsiblePanel>
-          </Collapsible>
-        </footer>
+        {desk}
       </div>
     </SidebarInset>
+  );
+}
+
+function HomeStartActions({ environmentId }: { environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
+  const scratchTarget = scratchEnvironmentId(environmentId);
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      <Button
+        size="sm-pill"
+        variant="outline"
+        onClick={() => openCommandPalette({ open: "add-project" })}
+      >
+        <PlusIcon className="size-3.5" aria-hidden />
+        {m(botsMessages.addProject)}
+      </Button>
+      {scratchTarget && (
+        <Button
+          size="sm-pill"
+          variant="outline"
+          onClick={() => void startScratchThread(scratchTarget)}
+        >
+          <MessageSquareDashedIcon className="size-3.5" aria-hidden />
+          {m(botsMessages.homeStartWithoutProject)}
+        </Button>
+      )}
+      <Button
+        size="sm-pill"
+        variant="outline"
+        onClick={() => openBotDialog("new", { environmentId })}
+      >
+        <BotIcon className="size-3.5" aria-hidden />
+        {m(botsMessages.newBot)}
+      </Button>
+    </div>
   );
 }
