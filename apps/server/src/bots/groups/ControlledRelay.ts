@@ -185,10 +185,18 @@ export const makeRelay = (
         dispatchId && dispatchedAt ? [{ runId, dispatchId, dispatchedAt }] : [],
       )
       .slice(0, 20);
+    // Readers need to know why evidence is incomplete, not just that it is: a history with
+    // more rows than fit in one window is truncated, while a row that lost its stable dispatch
+    // identity or accepted time can no longer verify the cadence it belongs to.
+    const incompletenessCauses: Array<"truncated" | "missing_identity"> = [];
+    if (rows.length > 20) incompletenessCauses.push("truncated");
+    if (rows.some((row) => !row.dispatchId || !row.dispatchedAt))
+      incompletenessCauses.push("missing_identity");
     return {
       groupId,
       botId,
-      complete: receipts.length === rows.length,
+      complete: incompletenessCauses.length === 0,
+      incompletenessCauses,
       receipts,
     } satisfies BotDispatchHistory;
   });
@@ -210,12 +218,21 @@ export const makeRelay = (
           SELECT 1 FROM bot_group_members m JOIN bots b ON b.id=m.bot_id
           WHERE m.group_id=d.group_id AND m.bot_id=d.target AND b.status!='deleted'
         ) LIMIT 1`.pipe(Effect.orDie);
+          const [deleted] = yield* sql`
+        SELECT 1 FROM bot_group_dispatch d JOIN bots b ON b.id=d.target
+        WHERE d.group_id=${groupId} AND b.status='deleted' LIMIT 1`.pipe(Effect.orDie);
           const targets = yield* Effect.forEach(members, (member) =>
             Effect.gen(function* () {
               const record = yield* history(groupId, member.id, row.coordinator);
+              const causes: Array<
+                "truncated" | "missing_identity" | "target_removed" | "target_deleted"
+              > = [...record.incompletenessCauses];
+              if (removed) causes.push("target_removed");
+              if (deleted) causes.push("target_deleted");
               return {
                 ...record,
-                complete: !removed && record.complete,
+                complete: causes.length === 0,
+                incompletenessCauses: causes,
                 templateId: member.template,
                 enabled: member.status === "enabled",
                 running: !!member.running,

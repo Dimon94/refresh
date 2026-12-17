@@ -1,0 +1,326 @@
+import { BotId, ThreadId, type CeoFollowUpEvidence } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import type { BotDatabase } from "../BotDatabase.ts";
+import {
+  followThroughDelay,
+  followThroughInboxKey,
+  followThroughKey,
+  followThroughLimit,
+} from "../commitments/followThrough.ts";
+import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+
+// DD-932: read-only evidence for DD-923-compatible follow-up ownership and CEO activity.
+// Every function fails closed to `undefined` on ambiguous, unauthorized, or partial evidence
+// and performs no writes, dispatches, or model calls.
+
+interface RelayRow {
+  readonly coordinator: BotId | null;
+  readonly status: string;
+  readonly paused: number;
+  readonly tripped: number;
+  readonly used: number;
+  readonly max_rounds: number;
+}
+
+const iso = (time: number) => DateTime.formatIso(DateTime.makeUnsafe(time));
+
+const latestMs = (dates: ReadonlyArray<number | null>): number | null => {
+  let max: number | null = null;
+  for (const date of dates)
+    if (date !== null && Number.isFinite(date) && (max === null || date > max)) max = date;
+  return max;
+};
+
+// Corrupt rows and storage errors are missing evidence: no failure or defect escapes
+// the consumer's promise, everything unprovable collapses to the same undefined.
+const closed = <A>(effect: Effect.Effect<A>) =>
+  Effect.flatMap(Effect.exit(effect), (exit) =>
+    exit._tag === "Success" ? Effect.succeed(exit.value) : Effect.undefined,
+  );
+
+export const makeCeoEvidence = (
+  sql: BotDatabase["Service"],
+  projections: ProjectionStoreV2["Service"],
+) => {
+  // Coordinator legitimacy follows the live authorization criteria minus the thread scope:
+  // a scheduled-run probe has no thread yet. Archived groups stay in scope because accepted
+  // work and its receipts survive resets, archival, and rotation; their readback is evidence.
+  const coordinatedGroups = Effect.fn("BotEvidence.coordinatedGroups")(function* (botId: BotId) {
+    const rows = yield* sql<{ group_id: string }>`
+      SELECT r.group_id FROM bot_group_relay r
+      JOIN bots b ON b.id = r.coordinator
+      JOIN bot_group_members m ON m.group_id = r.group_id AND m.bot_id = b.id
+      WHERE r.coordinator = ${botId} AND b.status = 'enabled' AND b.can_manage_bots = 1
+    `.pipe(Effect.orDie);
+    return rows.map((row) => row.group_id);
+  });
+
+  const followUp = Effect.fn("BotEvidence.followUp")(function* (
+    botId: BotId,
+    subjectId: string,
+    openedAt: string,
+  ) {
+    const groups = yield* coordinatedGroups(botId);
+    if (groups.length === 0) return undefined;
+    const now = yield* Clock.currentTimeMillis;
+    // Canonical slots are the initial dispatch plus the nudges. Receipts for slots beyond
+    // the cadence cannot exist, so scanning exactly these keys covers all valid evidence.
+    const keys = Array.from({ length: followThroughLimit + 1 }, (_, slot) =>
+      followThroughKey(subjectId, openedAt, slot),
+    );
+
+    interface Trace {
+      readonly groupId: string;
+      readonly relay: RelayRow;
+      readonly work:
+        | {
+            readonly target: string;
+            readonly adopted_by: string;
+            readonly inbox_id: string | null;
+          }
+        | undefined;
+      readonly receipts: ReadonlyArray<{
+        readonly target: string;
+        readonly coordinator: string;
+        readonly started_at: string | null;
+        readonly dispatch_id: string;
+      }>;
+      readonly identityGap: boolean;
+      readonly legacyEscalationId: string | undefined;
+    }
+
+    const traces: Trace[] = [];
+    for (const groupId of groups) {
+      const [relay] = yield* sql<RelayRow>`
+          SELECT r.coordinator, r.paused, r.tripped, r.used, r.max_rounds, g.status
+          FROM bot_group_relay r JOIN bot_groups g ON g.id = r.group_id
+          WHERE r.group_id = ${groupId}
+        `.pipe(Effect.orDie);
+      if (!relay) continue;
+      const [work] = yield* sql<{
+        target: string;
+        adopted_by: string;
+        inbox_id: string | null;
+      }>`
+          SELECT target, adopted_by, inbox_id FROM bot_commitment_coordinator_work
+          WHERE group_id = ${groupId} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+        `.pipe(Effect.orDie);
+      // Mirrors adoptFollowThrough exactly: the run is joined under both id and bot
+      // ownership, so a receipt whose run is missing or owned by another bot keeps its
+      // row but exposes a null start time, and slot verification rejects it as a gap.
+      const receipts = yield* sql<{
+        target: string;
+        coordinator: string;
+        started_at: string | null;
+        dispatch_id: string;
+      }>`
+          SELECT d.target, d.coordinator, d.dispatch_id, r.started_at
+          FROM bot_group_dispatch d
+          LEFT JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
+          WHERE d.group_id = ${groupId} AND d.dispatch_id IN ${sql.in(keys)}
+        `.pipe(Effect.orDie);
+      const [identityGap] = yield* sql`
+          SELECT 1 FROM bot_group_dispatch d LEFT JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
+          WHERE d.group_id = ${groupId} AND d.dispatch_id IN ${sql.in(keys)}
+            AND (d.run_id IS NULL OR r.id IS NULL OR r.started_at IS NULL)
+          LIMIT 1
+        `.pipe(Effect.orDie);
+      const coordinatorKeys = Array.from(
+        new Set([
+          ...(relay.coordinator === null ? [] : [relay.coordinator]),
+          ...(work === undefined ? [] : [work.adopted_by]),
+          ...receipts.map((receipt) => receipt.coordinator),
+        ]),
+      );
+      const [legacyEscalation] =
+        coordinatorKeys.length === 0
+          ? [undefined]
+          : yield* sql<{ id: string }>`
+          SELECT id FROM topic_messages
+          WHERE topic = 'refresh.inbox' AND dedupe_key = ${followThroughInboxKey(groupId, subjectId, openedAt)}
+            AND json_extract(source_json, '$.kind') = 'bot_run'
+            AND json_extract(source_json, '$.botId') IN ${sql.in(coordinatorKeys)}
+          ORDER BY seq LIMIT 1
+        `.pipe(Effect.orDie);
+      traces.push({
+        groupId,
+        relay,
+        work,
+        receipts,
+        identityGap: !!identityGap,
+        legacyEscalationId: legacyEscalation?.id,
+      });
+    }
+
+    const traced = traces.filter((trace) => trace.work !== undefined || trace.receipts.length > 0);
+    // More than one independent adoption of the same work identity is conflicting evidence.
+    if (traced.length > 1) return undefined;
+
+    if (traced.length === 0) {
+      // Adopted work always leaves a durable row or an accepted receipt; a legacy escalation
+      // without either contradicts the cadence and stays ambiguous.
+      if (traces.some((trace) => trace.legacyEscalationId !== undefined)) return undefined;
+      const openedMs = Date.parse(openedAt);
+      if (!Number.isFinite(openedMs)) return undefined;
+      const blocked = traces.every(
+        (trace) =>
+          trace.relay.status !== "active" ||
+          !!trace.relay.paused ||
+          !!trace.relay.tripped ||
+          trace.relay.used >= trace.relay.max_rounds,
+      );
+      return {
+        status: "not_adopted",
+        // No accepted receipt anchors the cadence, so adoption is eligible from the moment
+        // the work was opened; deadlines derive from accepted receipts, not from identity.
+        nextEligibleAt: iso(openedMs),
+        blocked,
+      } satisfies CeoFollowUpEvidence;
+    }
+
+    const trace = traced[0]!;
+    const { relay, work } = trace;
+
+    // A durable Inbox escalation receipt closes follow-up regardless of cadence arithmetic.
+    // Its dedupe key is canonical and its emission was verified when written, so the stored
+    // id is terminal evidence on its own.
+    const inboxId = work?.inbox_id ?? trace.legacyEscalationId;
+    if (inboxId !== null && inboxId !== undefined)
+      return { status: "escalated", inboxItemId: inboxId } satisfies CeoFollowUpEvidence;
+
+    if (work !== undefined) {
+      // Cancellation evidence is about continuation authority, never business completion (F2):
+      // the group can no longer host the cadence, or the adopting coordinator has lost the
+      // legitimacy the adoption was verified under. Rotation and relay resets are absent here
+      // on purpose: accepted work survives both, so neither proves discontinuation.
+      const [legitimateAdopter] = yield* sql`
+          SELECT 1 FROM bots b
+          JOIN bot_group_members m ON m.bot_id = b.id AND m.group_id = ${trace.groupId}
+          WHERE b.id = ${work.adopted_by} AND b.status = 'enabled' AND b.can_manage_bots = 1
+        `.pipe(Effect.orDie);
+      if (relay.status !== "active" || legitimateAdopter === undefined)
+        return { status: "cancelled" } satisfies CeoFollowUpEvidence;
+    }
+
+    if (trace.identityGap) return undefined;
+
+    // Slot-by-slot continuity: every slot from 0 must be present in order, target one member,
+    // and land inside its elapsed-minutes window. Any gap, invalid time, or forged identity is
+    // ambiguous evidence, which the consumer reads as Unknown.
+    const openedMs = Date.parse(openedAt);
+    if (!Number.isFinite(openedMs) || openedMs > now) return undefined;
+    // Mirrors adoptFollowThrough: the cadence binds between receipts, so the initial dispatch
+    // is valid any time after the work opened and each next slot owes 45 minutes to the last.
+    let due = openedMs;
+    const verified: Array<{ target: string; at: number }> = [];
+    for (const key of keys) {
+      const prior = trace.receipts.find((receipt) => receipt.dispatch_id === key);
+      if (!prior) break;
+      const at = prior.started_at == null ? NaN : Date.parse(prior.started_at);
+      if (!Number.isFinite(at) || at < due || at > now) return undefined;
+      if (verified.length > 0 && prior.target !== verified[0]!.target) return undefined;
+      verified.push({ target: prior.target, at });
+      due = at + followThroughDelay;
+    }
+    if (verified.length < trace.receipts.length) return undefined;
+
+    if (work !== undefined && verified.length > 0 && work.target !== verified[0]!.target)
+      return undefined;
+
+    const target = work?.target ?? verified[0]?.target;
+    if (target !== undefined) {
+      // Completion evidence: the subordinate's durable result message for a run that succeeded,
+      // matched to one of this work's accepted dispatches (F1). Run end alone never counts.
+      const fulfilled = yield* sql`
+          SELECT 1 FROM bot_group_dispatch d
+          JOIN bot_runs r ON r.id = d.run_id
+          JOIN bot_group_messages m ON m.id = 'result:' || r.id AND m.group_id = d.group_id
+          WHERE d.group_id = ${trace.groupId} AND d.target = ${target}
+            AND d.dispatch_id IN ${sql.in(keys)}
+            AND r.status = 'succeeded'
+          LIMIT 1
+        `.pipe(Effect.orDie);
+      if (fulfilled.length > 0) return { status: "fulfilled" } satisfies CeoFollowUpEvidence;
+    }
+
+    const blocked =
+      relay.status !== "active" ||
+      !!relay.paused ||
+      !!relay.tripped ||
+      relay.used >= relay.max_rounds;
+    return {
+      status: "open",
+      nextEligibleAt: iso(due),
+      blocked,
+    } satisfies CeoFollowUpEvidence;
+  });
+
+  const activity = Effect.fn("BotEvidence.activity")(function* (botId: BotId) {
+    const [bot] = yield* sql<{
+      status: string;
+      template: string | null;
+      can_manage_bots: number;
+    }>`
+        SELECT b.status, json_extract(b.source_json, '$.templateId') AS template, b.can_manage_bots
+        FROM bots b WHERE b.id = ${botId}
+      `.pipe(Effect.orDie);
+    if (!bot || bot.status !== "enabled" || !bot.can_manage_bots) return undefined;
+    const groups = yield* coordinatedGroups(botId);
+    if (groups.length === 0) return undefined;
+    // A second live bot from the same template makes "the CEO" ambiguous; the host fails closed
+    // instead of letting the consumer pick one (F5).
+    if (bot.template !== null) {
+      const [twin] = yield* sql`
+          SELECT 1 FROM bots WHERE id != ${botId} AND status != 'deleted'
+            AND json_extract(source_json, '$.templateId') = ${bot.template}
+          LIMIT 1
+        `.pipe(Effect.orDie);
+      if (twin) return undefined;
+    }
+
+    const [groupSpeech] = yield* sql<{ latest: string | null }>`
+        SELECT MAX(created_at) AS latest FROM bot_group_messages
+        WHERE sender_kind = 'bot' AND sender_bot_id = ${botId}
+      `.pipe(Effect.orDie);
+    const [published] = yield* sql<{ latest: string | null }>`
+        SELECT MAX(created_at) AS latest FROM topic_messages
+        WHERE json_extract(source_json, '$.kind') = 'bot_run'
+          AND json_extract(source_json, '$.botId') = ${botId}
+      `.pipe(Effect.orDie);
+
+    const threadIds = yield* sql<{ thread_id: string }>`
+        SELECT DISTINCT thread_id FROM (
+          SELECT thread_id FROM bot_thread_links WHERE bot_id = ${botId} AND relation = 'conversation'
+          UNION
+          SELECT thread_id FROM bot_runs WHERE bot_id = ${botId} AND thread_id IS NOT NULL
+        )
+      `.pipe(Effect.orDie);
+    const speech = yield* Effect.forEach(threadIds, ({ thread_id }) =>
+      projections.latestAssistantMessageAt(ThreadId.make(thread_id)).pipe(
+        Effect.map((at) => (at === null ? null : Date.parse(at))),
+        Effect.orDie,
+      ),
+    );
+
+    const latest = latestMs([
+      groupSpeech?.latest ? Date.parse(groupSpeech.latest) : null,
+      published?.latest ? Date.parse(published.latest) : null,
+      ...speech,
+    ]);
+    if (latest !== null) return { lastActiveAt: iso(latest) };
+    // Never-active (null) is asserted only when no surface has any row. Rows that exist
+    // but carry unparsable or missing times are evidence the host cannot interpret.
+    const sawRows =
+      groupSpeech?.latest != null || published?.latest != null || speech.some((at) => at !== null);
+    return sawRows ? undefined : { lastActiveAt: null };
+  });
+
+  return {
+    readCeoFollowUp: (botId: string, subjectId: string, openedAt: string) =>
+      closed(followUp(BotId.make(botId), subjectId, openedAt)),
+    readCeoActivity: (botId: string) => closed(activity(BotId.make(botId))),
+  };
+};
