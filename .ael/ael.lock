@@ -6,7 +6,7 @@
           "content_hash": "87c98f0550863b739ec77ae846cf86bffd65337e8961725678c5e60ca88b3117"
         },
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "b6afa3293220874c20cfbf31f93d4c16d0ed4e4404e6fb42c92604bbdf48b76c"
+          "content_hash": "a0acf2457b3461dff0dc6b6009ff30c6300a235a402859dc587be9b1124ee0e5"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "106a80d2335dc546fae93037bd0382492c62a086e7d8cdf7bb43af72b517508e"
@@ -19,14 +19,14 @@
     "invariant.bot_memory_reversal": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "b6afa3293220874c20cfbf31f93d4c16d0ed4e4404e6fb42c92604bbdf48b76c"
+          "content_hash": "a0acf2457b3461dff0dc6b6009ff30c6300a235a402859dc587be9b1124ee0e5"
         }
       }
     },
     "invariant.bot_room_voice": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "b6afa3293220874c20cfbf31f93d4c16d0ed4e4404e6fb42c92604bbdf48b76c"
+          "content_hash": "a0acf2457b3461dff0dc6b6009ff30c6300a235a402859dc587be9b1124ee0e5"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "106a80d2335dc546fae93037bd0382492c62a086e7d8cdf7bb43af72b517508e"

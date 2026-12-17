@@ -127,8 +127,22 @@ export async function storage(home: string) {
     commit: async (changes: Change[], next: string) => {
       if (!(await folder(dir))) await NodeFSP.mkdir(dir, { mode: 0o700 });
       const batch = [...changes, { file: ".state.json", before: initial, after: next }];
-      for (const c of batch)
-        if ((await read(pathOf(c.file))) !== c.before) throw Error("Memory conflict");
+      // Reject aliases before publishing the journal, including two not-yet-created topics.
+      const targets = new Set<string>();
+      const inodes = new Set<string>();
+      for (const c of batch) {
+        const path = pathOf(c.file);
+        const key = path.normalize("NFD").toUpperCase().toLowerCase();
+        if (targets.has(key)) throw Error("Duplicate memory target");
+        targets.add(key);
+        const file = await stat(path);
+        if (file) {
+          const inode = file.dev + ":" + file.ino;
+          if (inodes.has(inode)) throw Error("Duplicate memory file");
+          inodes.add(inode);
+        }
+        if ((await read(path)) !== c.before) throw Error("Memory conflict");
+      }
       const data = JSON.stringify(batch);
       await write(pending, data);
       await write(anchor, "pending:" + hash(data));

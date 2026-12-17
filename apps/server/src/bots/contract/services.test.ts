@@ -1317,6 +1317,22 @@ it.effect(
           "Memory batch",
         );
         const current = yield* snapshot;
+        const beforeAlias = yield* fs.readFileString(home + "/MEMORY.md");
+        for (const ops of [
+          [
+            retire(current("MoveTopic")),
+            { op: "demote", lines: [current("FirstResident")], topic: "Work" },
+          ],
+          [
+            { op: "demote", lines: [current("FirstResident")], topic: "Notes" },
+            { op: "demote", lines: [current("SecondResident")], topic: "notes" },
+          ],
+        ]) {
+          expect(yield* apply(...ops)).toContain("rejected");
+          expect(yield* fs.exists(home + "/memory/.pending.json")).toBe(false);
+          expect(yield* fs.readFileString(home + "/MEMORY.md")).toBe(beforeAlias);
+          expect(yield* recall("MoveTopic")).toContain("MoveTopic");
+        }
         const resident = retire(current("FirstResident"));
         const old = retire(current("LegacyACME"));
         expect(yield* apply(resident, old, retire(current(long)))).toContain("rejected");
