@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Read both real databases without taking a writer connection.
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
@@ -39,6 +40,8 @@ import * as ServerConfig from "../../config.ts";
 import { BotId } from "@t3tools/contracts";
 
 const botTables = [
+  "bot_commitment_coordinator_work",
+  "bot_commitments",
   "bot_group_dispatch",
   "bot_group_members",
   "bot_group_messages",
@@ -316,7 +319,7 @@ const decodeToolReply = Schema.decodeUnknownSync(
   ]),
 );
 
-effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and user RPCs", () =>
+effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
   Effect.gen(function* () {
     const gates = {
       group: Promise.withResolvers<ReplayGate>(),
@@ -470,10 +473,29 @@ effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and us
       const botMcp = yield* Effect.promise(() => connect(gates.bot.promise));
       const call = (name: string, args: Record<string, unknown>) =>
         Effect.promise(() => botMcp(name, args));
+      const botHome = NodePath.join(stateDir, "..", "bots", botId);
+      yield* Effect.promise(() => NodeFSP.mkdir(botHome, { recursive: true }));
+      const suggested = yield* call(REFRESH_BOTS_MCP_TOOL, {
+        action: "propose_observation",
+        text: "A hidden proposal",
+      });
+      expect(suggested.isError, JSON.stringify(suggested)).not.toBe(true);
+      const lookup = yield* call(REFRESH_BOTS_MCP_TOOL, {
+        action: "bot_recall",
+        text: "hidden",
+      });
+      expect(lookup.isError).not.toBe(true);
+      expect(JSON.stringify(lookup)).not.toContain("A hidden proposal");
       for (const args of [
         { action: "list_bots", groupId: "unknown" },
         { action: "list_runs", groupId: "unknown", botId },
-        { action: "trigger_bot", groupId: "unknown", botId, dispatchId: "denied", input: "Review" },
+        {
+          action: "trigger_bot",
+          groupId: "unknown",
+          botId,
+          dispatchId: "denied",
+          input: "Review",
+        },
         {
           action: "repair_stuck_run",
           groupId: "unknown",
@@ -484,6 +506,27 @@ effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and us
         { action: "list" },
       ])
         expect((yield* call(REFRESH_BOTS_MCP_TOOL, args)).isError).toBe(true);
+      const criteria = "Read the rebuild receipt";
+      const promise = { action: "promise", text: criteria, topic: "deadline" };
+      expect((yield* call(REFRESH_BOTS_MCP_TOOL, promise)).isError).toBe(true);
+      const fixtureRunId = "dd928-active-run";
+      bots
+        .prepare(`
+        INSERT INTO bot_runs (id,bot_id,trigger_json,thread_id,started_at,status)
+        VALUES (?,?,'{"kind":"manual","by":"user"}',?,'2026-12-09T00:00:00.000Z','running')
+      `)
+        .run(fixtureRunId, botId, botThread);
+      yield* Effect.promise(() =>
+        expect(
+          botMcp(REFRESH_BOTS_MCP_TOOL, { action: "promise", text: criteria }),
+        ).rejects.toThrow("Missing key"),
+      );
+      expect((yield* call(REFRESH_BOTS_MCP_TOOL, promise)).isError).toBe(false);
+      expect(
+        JSON.stringify((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "commitments" })).content),
+      ).toContain(criteria);
+      bots.prepare("UPDATE bot_runs SET status='silent_failure' WHERE id=?").run(fixtureRunId);
+      expect((yield* call(REFRESH_BOTS_MCP_TOOL, { action: "commitments" })).isError).toBe(true);
       const group = yield* user[WS_METHODS.botGroupsCreate]({
         name: "Review",
         memberBotIds: [botId, target],
@@ -507,7 +550,12 @@ effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and us
       expect((yield* manage({ action: "list_bots" })).isError).toBe(true);
       yield* user[WS_METHODS.botsUpdate]({ botId, patch: { canManageBots: true } });
       expect((yield* manage({ action: "list_bots" })).isError).toBe(false);
-      const assign = { action: "trigger_bot", botId: target, dispatchId: "review", input: "Check" };
+      const assign = {
+        action: "trigger_bot",
+        botId: target,
+        dispatchId: "review",
+        input: "Check",
+      };
       const accepted = yield* manage(assign);
       expect(accepted.isError, JSON.stringify(accepted.content)).toBe(false);
       expect(binding.get(groupId, botId)?.thread_id).toBeNull();

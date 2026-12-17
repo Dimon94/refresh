@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-table-header",
+  "upstreamPath": "apps/web/src/components/files/VirtualTablePreview.tsx",
+  "summary": "Use the shared glass surface for the virtual table's sticky header.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream virtual table header honors reduced transparency and high contrast."
+}

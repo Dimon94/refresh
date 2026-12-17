@@ -1,0 +1,7 @@
+{
+  "id": "sidebar-brand-toggle-layout",
+  "upstreamPath": "apps/web/src/components/AppSidebarLayout.tsx",
+  "summary": "Render the Refresh brand mark in the main sidebar toggle.",
+  "reason": "Refresh uses its brand mark as the sidebar control (389f164471). The collapsed layout reserves room for that control in Bot and plugin headers (6c88c2f90e).",
+  "exitCondition": "Remove when the upstream app sidebar layout supports a branded toggle with an accessible label and keeps adjacent headers clear when the sidebar is collapsed."
+}

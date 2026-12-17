@@ -42,6 +42,7 @@ import {
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
+import { RefreshBrandMark } from "./RefreshBrandMark";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -406,7 +407,9 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt`Toggle main sidebar`}
-            />
+            >
+              <RefreshBrandMark className="h-3.5 w-auto shrink-0" />
+            </SidebarTrigger>
           }
           label={
             shortcutLabel

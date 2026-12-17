@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-toast-dismiss",
+  "upstreamPath": "apps/web/src/components/ui/toast.tsx",
+  "summary": "Use the shared glass dropdown for the toast dismiss control.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when the upstream toast dismiss control honors reduced transparency and high contrast."
+}

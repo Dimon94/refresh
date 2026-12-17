@@ -147,6 +147,9 @@ export class BotRunService extends Context.Service<
       name: string,
       probe: BotScheduleProbe,
     ) => Effect.Effect<() => void>;
+    readonly promise: Effect.Success<typeof Runs.make>["promise"];
+    readonly settleCommitment: Effect.Success<typeof Runs.make>["settleCommitment"];
+    readonly listCommitments: Effect.Success<typeof Runs.make>["listCommitments"];
     readonly triggerControlled: Effect.Success<typeof Runs.make>["triggerControlled"];
     readonly diagnose: Effect.Success<typeof Runs.make>["diagnose"];
     readonly repair: Effect.Success<typeof Runs.make>["repair"];

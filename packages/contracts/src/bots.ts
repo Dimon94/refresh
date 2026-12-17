@@ -249,6 +249,7 @@ export const BotRunTrigger = Schema.Union([
     kind: Schema.Literal("agent"),
     threadId: ThreadId,
     dispatchGroupId: Schema.optionalKey(TrimmedNonEmptyString),
+    commitmentId: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 ]);
 export type BotRunTrigger = typeof BotRunTrigger.Type;
@@ -597,11 +598,40 @@ export const BotControlRequest = Schema.Union([
   }),
 ]);
 export type BotControlRequest = typeof BotControlRequest.Type;
+export const BotCommitmentWake = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("deadline") }),
+  Schema.Struct({
+    kind: Schema.Literal("topic"),
+    topic: TrimmedNonEmptyString,
+    sourceBotId: Schema.optionalKey(BotId),
+  }),
+]);
+export type BotCommitmentWake = typeof BotCommitmentWake.Type;
+
+export type BotCommitmentOutcome =
+  | { readonly kind: "fulfilled"; readonly evidence: string }
+  | { readonly kind: "cancelled"; readonly reason: string };
+
+export const CoordinatorFollowUp = Schema.Struct({
+  action: Schema.Literal("follow_up"),
+  groupId: TrimmedNonEmptyString,
+  botId: BotId,
+  subjectId: TrimmedNonEmptyString,
+  openedAt: IsoDateTime,
+  input: TrimmedNonEmptyString,
+  escalation: InboxPayload,
+});
+export type CoordinatorFollowUp = typeof CoordinatorFollowUp.Type;
+
 export type BotCoordinatorAction =
   | Extract<BotControlRequest, { action: "trigger_bot" }>
+  | CoordinatorFollowUp
   | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
+  Schema.Struct({ action: Schema.Literal("bot_recall"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_inference"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_observation"), text: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("create"), input: CreateBotInput }),
   Schema.Struct({ action: Schema.Literal("setEnabled"), botId: BotId, enabled: Schema.Boolean }),
@@ -611,6 +641,26 @@ export const RefreshBotsRequest = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("runStart"), ...OptionalRunId }),
   Schema.Struct({ action: Schema.Literal("runFinish"), ...OptionalRunId, summary: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("promise"),
+    text: TrimmedNonEmptyString,
+    topic: TrimmedNonEmptyString,
+    botId: Schema.optionalKey(BotId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("fulfill"),
+    input: TrimmedNonEmptyString,
+    text: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("cancel"),
+    input: TrimmedNonEmptyString,
+    text: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("commitments"),
+    input: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
   Schema.Struct({
     action: Schema.Literal("emit"),
     ...EmitInput.fields,

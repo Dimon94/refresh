@@ -47,6 +47,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { cooldownMs, runTopicTriggers } from "./topicTriggers.ts";
+import * as BotCommitments from "../commitments/BotCommitments.ts";
 import {
   TopicBus,
   BotRegistry,
@@ -55,6 +56,7 @@ import {
 } from "../contract/services.ts";
 import { runBotSchedules } from "../registry/schedules.ts";
 import { makeScheduleWake } from "./scheduleWake.ts";
+import { promptMemory, wakeScope } from "../memory/BotMemory.ts";
 import { registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
@@ -137,6 +139,7 @@ const isoTime = (millis: number) =>
 const runMessageId = (id: BotRunId) => MessageId.make(`bot-run:${id}:prompt`);
 
 export const make = Effect.gen(function* () {
+  const commitments = yield* BotCommitments.make;
   const sql = yield* BotDatabase;
   const { registerProbe, decide } = yield* makeScheduleWake(sql);
   const scheduleResults = yield* BotScheduleResults;
@@ -404,8 +407,10 @@ export const make = Effect.gen(function* () {
               AND started_at>${isoTime(startedAt - cooldownMs)} AND json_extract(trigger_json,'$.kind')='topic')`;
                   if (!pending) return [];
                   const rows = yield* reserve;
-                  if (rows.length)
+                  if (rows.length) {
+                    yield* commitments.claimEvent(botId, by.seq, startedAt);
                     yield* sql`DELETE FROM bot_topic_pending WHERE bot_id=${botId} AND seq=${by.seq}`;
+                  }
                   return rows;
                 }),
               )
@@ -508,16 +513,33 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       registrations.set(
         allocated,
-        registerBotRunThread(allocated, id, claim !== undefined, bot.auto_approved_tools_json),
+        registerBotRunThread(
+          allocated,
+          id,
+          claim !== undefined,
+          bot.auto_approved_tools_json,
+          by.kind === "agent" ? by.commitmentId : undefined,
+        ),
       );
 
       const messageId = runMessageId(id);
+      const followThrough = yield* BotCommitments.recall(botId).pipe(
+        Effect.provideService(BotDatabase, sql),
+      );
       const text = [
         voice.run,
         template?.soul,
         template?.prompt ?? bot.manual_prompt,
+        followThrough,
         bot.schedule_prompt,
         focusedBrief,
+        yield* promptMemory(
+          home.homeDir,
+          input ?? focusedBrief ?? bot.schedule_prompt ?? "",
+          false,
+          undefined,
+          wakeScope(by),
+        ),
         input,
       ]
         .filter((part) => part?.trim())
@@ -646,12 +668,15 @@ export const make = Effect.gen(function* () {
         }>`SELECT auto_approved_tools_json FROM bots WHERE id=${row.bot_id}`.pipe(Effect.orDie);
         const tools = decodeTools(config?.auto_approved_tools_json ?? "[]");
         const triggerInfo = decodeTrigger(row.trigger_json);
-        const claimed = triggerInfo.kind === "agent" && triggerInfo.dispatchGroupId !== undefined;
+        const commitmentId = triggerInfo.kind === "agent" ? triggerInfo.commitmentId : undefined;
+        const claimed =
+          triggerInfo.kind === "agent" &&
+          (triggerInfo.dispatchGroupId !== undefined || triggerInfo.commitmentId !== undefined);
         if (row.finish_deadline_ms !== null) {
           if (row.thread_id !== null) {
             registrations.set(
               row.thread_id,
-              registerBotRunThread(row.thread_id, row.id, claimed, tools),
+              registerBotRunThread(row.thread_id, row.id, claimed, tools, commitmentId),
             );
           }
           yield* awaitFinish(row.id, row.finish_deadline_ms).pipe(Effect.forkIn(scope));
@@ -669,7 +694,10 @@ export const make = Effect.gen(function* () {
             ({ userMessageId }) => userMessageId === runMessageId(row.id),
           );
           if (projection !== null && run !== undefined) {
-            registrations.set(threadId, registerBotRunThread(threadId, row.id, claimed, tools));
+            registrations.set(
+              threadId,
+              registerBotRunThread(threadId, row.id, claimed, tools, commitmentId),
+            );
             yield* watch(row, projection.thread.projectId, threadId, run.id).pipe(
               Effect.forkIn(scope),
             );
@@ -688,8 +716,27 @@ export const make = Effect.gen(function* () {
   yield* ServerActivation.forkParked(
     restoreRuns.pipe(
       Effect.andThen(
-        runBotSchedules(sql, registry.subscribe(), (botId, by, advance) =>
-          trigger(botId, by, undefined, advance),
+        Effect.all(
+          [
+            runBotSchedules(sql, registry.subscribe(), (botId, by, advance) =>
+              trigger(botId, by, undefined, advance),
+            ),
+            commitments.runDue(
+              Stream.merge(registry.subscribe(), Stream.fromPubSub(changes)),
+              (row) =>
+                trigger(
+                  row.bot_id,
+                  { kind: "agent", threadId: row.origin_thread_id, commitmentId: row.id },
+                  `Review commitment ${row.id}. Check the current evidence before continuing.`,
+                  undefined,
+                  () =>
+                    Clock.currentTimeMillis.pipe(
+                      Effect.flatMap((now) => commitments.claimNudge(row.id, now)),
+                    ),
+                ).pipe(Effect.ignore),
+            ),
+          ],
+          { concurrency: "unbounded", discard: true },
         ),
       ),
     ),
@@ -785,6 +832,9 @@ export const make = Effect.gen(function* () {
     };
   });
   return {
+    promise: commitments.promise,
+    settleCommitment: commitments.settle,
+    listCommitments: commitments.list,
     registerProbe,
     triggerControlled,
     diagnose,

@@ -1,0 +1,7 @@
+{
+  "id": "sidebar-trigger-custom-content",
+  "upstreamPath": "apps/web/src/components/ui/sidebar.tsx",
+  "summary": "Let callers supply sidebar toggle content while retaining the default state icons.",
+  "reason": "The shared trigger needs to display the Refresh logo for the main sidebar (389f164471) and retain its standard toggle behavior in other layouts.",
+  "exitCondition": "Remove when the upstream sidebar trigger accepts caller-supplied content while preserving its default icons, accessible toggle label, and keyboard behavior."
+}

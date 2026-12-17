@@ -51,6 +51,7 @@ import { toastManager } from "../components/ui/toast";
 import { useQuietThreadShells } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { GroupRelay } from "./GroupRelay";
 import { BotAvatar } from "./BotAvatar";
 import { botsMessages } from "./messages";
@@ -345,7 +346,12 @@ function BotGroupWorkbenchView({
     );
     return (
       <SidebarInset className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <header className="flex items-center gap-3 border-b px-4 py-2">
+        <header
+          className={cn(
+            "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-3 border-b px-4 [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+            COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          )}
+        >
           <Button size="sm" variant="ghost" onClick={() => setSource(null)}>
             <ArrowLeftIcon />
             {m(botsMessages.backToGroup)}
@@ -378,7 +384,12 @@ function BotGroupWorkbenchView({
       data-bot-group-workbench={group.id}
     >
       {/* Room Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-2.5">
+      <header
+        className={cn(
+          "flex min-h-[var(--workspace-topbar-height)] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-2.5 [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+          COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+        )}
+      >
         <Menu>
           <MenuTrigger
             render={

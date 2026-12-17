@@ -612,7 +612,7 @@ export function ImageAnnotationOverlay({
         </div>
       ) : null}
       {/* Floats above the image and takes no layout space, so entering edit mode moves nothing. */}
-      <div className="absolute bottom-full left-1/2 z-10 mb-2 flex w-max max-w-[calc(100vw-7rem)] -translate-x-1/2 flex-col items-center gap-1 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl">
+      <div className="dropdown-glass absolute bottom-full left-1/2 z-10 mb-2 flex w-max max-w-[calc(100vw-7rem)] -translate-x-1/2 flex-col items-center gap-1 rounded-lg p-1 text-popover-foreground shadow-lg">
         <div className="flex flex-wrap items-center justify-center gap-1">
           <ToggleGroup
             variant="default"

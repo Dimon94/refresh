@@ -36,6 +36,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
+import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 import { nextBotDueAt, parseBotCron } from "./schedules.ts";
 
@@ -483,6 +484,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const bot = yield* get(id);
         if (bot.status === "enabled") return yield* new BotStillEnabledError({ botId: id });
         yield* sql`UPDATE bots SET status = 'deleted' WHERE id = ${id}`.pipe(Effect.orDie);
+        yield* cancelOnBotDeletion(id).pipe(Effect.provideService(BotDatabase, sql));
       }),
     );
   });
