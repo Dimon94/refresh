@@ -1798,6 +1798,12 @@ const layerPluginTools = Layer.effectDiscard(
           .call(name, args, {
             threadId: thread.threadId,
             dispatchReceipts: () => run(groups.dispatchReceipts(thread.threadId)),
+            ...(name === "plugin_venture_os_execute_next_action"
+              ? {
+                  executeCoordinatorAction: (request) =>
+                    run(groups.executeCoordinatorAction(thread.threadId, request)),
+                }
+              : {}),
           })
           .pipe(
             Effect.match({

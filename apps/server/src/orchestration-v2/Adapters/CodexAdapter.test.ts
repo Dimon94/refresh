@@ -838,7 +838,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       assert.instanceOf(failure.cause, ProviderSetupError);
       assert.equal(
         failure.cause.message,
-        "Codex 0.144.3 does not work with this T3 Code release. Update Codex to >=0.159.0, then retry.",
+        "Codex 0.144.3 does not work with this Refresh release. Update Codex to >=0.159.0, then retry.",
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -961,6 +961,63 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { tool: "refresh_bots", action: "runStart", runId: undefined, auto: true },
+    { tool: "refresh_bots", action: "runFinish", runId: "mine", auto: true },
+    { tool: "refresh_bots", action: "runFinish", runId: "other", auto: false },
+    { tool: "refresh_bots", action: "emit", runId: "mine", auto: false },
+    { tool: "other", action: "runStart", runId: "mine", auto: false },
+  ])("claim receipt approval $tool $action $runId", ({ tool, action, runId, auto }) =>
+    Effect.gen(function* () {
+      let reply: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "claim-receipt",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: {
+                  type: "mcpToolCall",
+                  id: "receipt",
+                  server: "t3-code",
+                  tool,
+                  status: "inProgress",
+                  arguments: {
+                    action,
+                    ...(runId ? { runId } : {}),
+                    ...(action === "runFinish" ? { summary: "done" } : {}),
+                  },
+                },
+              });
+              reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                threadId,
+                turnId,
+                serverName: "t3-code",
+                mode: "form",
+                message: `Allow the t3-code MCP server to run tool "${tool}"?`,
+                requestedSchema: { type: "object", properties: {} },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const release = registerBotRunThread(harness.defaultThreadId, BotRunId.make("mine"), true);
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      const turn = yield* thread.startTurn("Record receipt.", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      if (!auto) {
+        const request = yield* turn.awaitRequest();
+        yield* turn.respond({ requestId: request.id, decision: "decline" });
+      }
+      yield* turn.awaitTerminal();
+      if (auto) assert.isEmpty(harness.requests());
+      assert.deepEqual(reply, auto ? { action: "accept", content: {} } : { action: "decline" });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
   it.effect.each([
     {
       serverName: "t3-code",

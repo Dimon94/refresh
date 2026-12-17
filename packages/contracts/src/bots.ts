@@ -128,7 +128,30 @@ export const TopicSubscriptions = Schema.Array(
   }),
 );
 const subscriptions = Schema.optionalKey(TopicSubscriptions);
+export const BotModelMember = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  selection: ModelSelection,
+});
+export type BotModelMember = typeof BotModelMember.Type;
+export const BotModelPools = Schema.Struct({
+  brain: Schema.Array(BotModelMember),
+  small: Schema.Array(BotModelMember),
+  runRole: Schema.Literals(["brain", "small"]),
+});
+export type BotModelPools = typeof BotModelPools.Type;
+export const BotModelAttempt = Schema.Struct({
+  phase: Schema.Literals(["gate", "run"]),
+  role: Schema.Literals(["brain", "small"]),
+  memberId: Schema.String,
+  selection: ModelSelection,
+  at: IsoDateTime,
+  status: Schema.Literals(["skipped", "starting", "started", "failed"]),
+  reason: Schema.optionalKey(Schema.String),
+});
+export type BotModelAttempt = typeof BotModelAttempt.Type;
 export const Bot = Schema.Struct({
+  modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   canManageBots: Schema.optionalKey(Schema.Boolean),
   id: BotId,
@@ -147,6 +170,7 @@ export const Bot = Schema.Struct({
 export type Bot = typeof Bot.Type;
 
 const BotSettings = Schema.Struct({
+  modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   name: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(BotAvatar),
@@ -170,6 +194,7 @@ export const CreateBotInput = Schema.Struct({
 export type CreateBotInput = typeof CreateBotInput.Type;
 
 export const TemplateManifest = Schema.Struct({
+  defaultModelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   id: Schema.String,
   displayName: Schema.String,
@@ -237,6 +262,7 @@ export const BotRunEndedNotification = Schema.Struct({
 });
 export type BotRunEndedNotification = typeof BotRunEndedNotification.Type;
 export const BotRun = Schema.Struct({
+  modelAttempts: Schema.optionalKey(Schema.Array(BotModelAttempt)),
   id: BotRunId,
   botId: BotId,
   trigger: BotRunTrigger,
@@ -561,6 +587,9 @@ export const BotControlRequest = Schema.Union([
   }),
 ]);
 export type BotControlRequest = typeof BotControlRequest.Type;
+export type BotCoordinatorAction =
+  | Extract<BotControlRequest, { action: "trigger_bot" }>
+  | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
   Schema.Struct({ action: Schema.Literal("list") }),

@@ -1,3 +1,4 @@
+import { isClaimReceipt } from "../run/botRunEnv.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
 import * as DateTime from "effect/DateTime";
@@ -751,6 +752,91 @@ const withFixture = <A, E, R>(
     return yield* test(harness).pipe(Effect.provide(harness.context));
   }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
 
+it.effect(
+  "executes a coordinator snapshot once and limits automatic receipts to the active claim",
+  () =>
+    withFixture(({ launches }) =>
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const groups = yield* Contract.BotGroups;
+        const runs = yield* Contract.BotRunService;
+        const [chief, worker, other] = yield* Effect.forEach(["Chief", "Worker", "Other"], (name) =>
+          registry.create(
+            { name, allowedTopics: ["refresh.inbox"], from: { kind: "manual", prompt: name } },
+            { kind: "user" },
+          ),
+        );
+        if (!chief || !worker || !other) return yield* Effect.die("Missing fixture");
+        for (const bot of [chief, worker, other]) yield* registry.setEnabled(bot.id, true);
+        const room = yield* groups.create({
+          name: "Release",
+          memberBotIds: [chief.id, worker.id],
+          coordinatorBotId: chief.id,
+          maxAutoRounds: 1,
+        });
+        const principal = yield* runs.trigger(chief.id, manual);
+        const thread = principal.threadId!;
+        const ask = {
+          action: "trigger_bot",
+          groupId: room.id,
+          botId: worker.id,
+          dispatchId: "first",
+          input: "Review",
+        } as const;
+        expect((yield* groups.executeCoordinatorAction(thread, ask).pipe(Effect.flip))._tag).toBe(
+          "BotValidationError",
+        );
+        yield* registry.update(chief.id, { canManageBots: true });
+        const repeat = (req: Parameters<typeof groups.executeCoordinatorAction>[1]) =>
+          Effect.forEach(
+            [1, 2],
+            () => groups.executeCoordinatorAction(thread, req).pipe(Effect.result),
+            { concurrency: 2 },
+          );
+        const results = yield* repeat(ask);
+        expect(results.some((r) => r._tag === "Success")).toBe(true);
+        const jobs = yield* runs.listForBot(worker.id, { limit: 10 });
+        expect(jobs).toHaveLength(1);
+        const job = jobs[0]!;
+        expect(yield* groups.executeCoordinatorAction(thread, ask)).toEqual({ runId: job.id });
+        expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
+        for (const action of ["runStart", "runFinish"]) {
+          expect(isClaimReceipt(job.threadId!, "refresh_bots", { action })).toBe(true);
+          expect(isClaimReceipt(job.threadId!, "refresh_bots", { action, runId: job.id })).toBe(
+            true,
+          );
+          expect(
+            isClaimReceipt(job.threadId!, "refresh_bots", { action, runId: principal.id }),
+          ).toBe(false);
+          expect(isClaimReceipt(thread, "refresh_bots", { action })).toBe(false);
+          expect(isClaimReceipt(job.threadId!, "other", { action })).toBe(false);
+        }
+        expect(isClaimReceipt(job.threadId!, "refresh_bots", { action: "emit" })).toBe(false);
+        const escalation = {
+          action: "escalate_inbox",
+          groupId: room.id,
+          dedupeKey: "stall",
+          payload: {
+            title: "Review",
+            detail: "Details",
+            basis: "Three nudges",
+            proposedAction: "Review",
+          },
+        } as const;
+        const emitted = yield* repeat(escalation);
+        const receipts = emitted.flatMap((r) =>
+          r._tag === "Success" && "duplicate" in r.success ? [r.success] : [],
+        );
+        expect(receipts.map((r) => r.duplicate).sort()).toEqual([false, true]);
+        expect(new Set(receipts.map((r) => r.message.id)).size).toBe(1);
+        expect(
+          (yield* groups.executeCoordinatorAction(job.threadId!, escalation).pipe(Effect.flip))
+            ._tag,
+        ).toBe("BotValidationError");
+      }),
+    ),
+);
 it.effect(
   "limits concurrent coordinator assignments, holds one return and rejects stale authority",
   () =>

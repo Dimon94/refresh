@@ -484,6 +484,22 @@ function BotWorkbenchMenuHistory({
               >
                 <span className="min-w-0 flex-1">
                   {m(runStatusMessages[run.outcome.status])}
+                  {run.modelAttempts?.map((a) => (
+                    <span
+                      key={a.phase + ":" + a.memberId}
+                      className="block text-xs whitespace-normal wrap-anywhere text-muted-foreground"
+                    >
+                      {[
+                        a.phase,
+                        a.selection.instanceId,
+                        a.selection.model,
+                        ...(a.selection.options ?? [])
+                          .filter((o) => o.id === "effort" || o.id === "reasoningEffort")
+                          .map((o) => o.value),
+                        a.reason ?? a.status,
+                      ].join(" · ")}
+                    </span>
+                  ))}
                   {(run.outcome.status === "skipped_gate" ||
                     run.outcome.status === "skipped_precheck") && (
                     <span className="block text-xs whitespace-normal wrap-anywhere text-muted-foreground">

@@ -4,7 +4,7 @@ import {
   type Bot,
   type BotAvatar as BotAvatarContract,
   type EnvironmentId,
-  type ModelSelection,
+  type BotModelPools,
   type TemplateManifest,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -26,7 +26,7 @@ import { Textarea } from "../components/ui/textarea";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotAvatar } from "./BotAvatar";
 import { BotAvatarCustomizer } from "./BotAvatarCustomizer";
-import { BotModelField, defaultBotModel } from "./BotModelField";
+import { BotModelField, poolIssue, singleModel } from "./BotModelField";
 import { botsMessages } from "./messages";
 import { botEnvironment } from "./state";
 
@@ -57,7 +57,7 @@ export function NewBotForm({
   const [templateId, setTemplateId] = useState(initialTemplateId ?? "");
   const [name, setName] = useState<string>();
   const [customAvatar, setCustomAvatar] = useState<BotAvatarContract | undefined>(undefined);
-  const [model, setModel] = useState<ModelSelection>(defaultBotModel);
+  const [draftPools, setPools] = useState<BotModelPools>();
   const [soul, setSoul] = useState("");
   const [prompt, setPrompt] = useState("");
   const [refs, setRefs] = useState<string>();
@@ -69,8 +69,12 @@ export function NewBotForm({
   const displayAvatar =
     customAvatar ??
     (blank ? defaultNewBotAvatar : (template?.defaultAvatar ?? defaultNewBotAvatar));
+  const model = draftPools ?? (!blank ? template?.defaultModelPools : undefined) ?? singleModel();
+  const issue = poolIssue(model, blank ? [] : (template?.defaultSchedules ?? []));
   const ready =
-    displayName.trim() !== "" && (blank ? soul.trim() !== "" && prompt.trim() !== "" : !!template);
+    !issue &&
+    displayName.trim() !== "" &&
+    (blank ? soul.trim() !== "" && prompt.trim() !== "" : !!template);
   const choices = templates.map((item) => ({ value: item.id, label: item.displayName }));
 
   return (
@@ -94,7 +98,7 @@ export function NewBotForm({
           input: {
             name: displayName,
             ...(customAvatar ? { avatar: customAvatar } : {}),
-            modelSelection: model,
+            ...(draftPools ? { modelPools: draftPools } : {}),
             credentialRefs,
             from: blank
               ? { kind: "manual", prompt: [soul.trim(), prompt.trim()].join("\n\n") }
@@ -113,6 +117,7 @@ export function NewBotForm({
             variant={blank ? "outline" : "secondary"}
             aria-pressed={!blank}
             onClick={() => {
+              setPools(undefined);
               setBlank(false);
               setName(undefined);
               setRefs(undefined);
@@ -125,6 +130,7 @@ export function NewBotForm({
             variant={blank ? "secondary" : "outline"}
             aria-pressed={blank}
             onClick={() => {
+              setPools(undefined);
               setBlank(true);
               setName(undefined);
               setRefs(undefined);
@@ -140,6 +146,7 @@ export function NewBotForm({
               items={choices}
               value={templateId || null}
               onValueChange={(id) => {
+                setPools(undefined);
                 setTemplateId(id ?? "");
                 setName(undefined);
                 setRefs(undefined);
@@ -218,7 +225,14 @@ export function NewBotForm({
             </div>
           </>
         )}
-        <BotModelField value={model} onChange={setModel} />
+        <BotModelField
+          value={model}
+          onChange={setPools}
+          reset={() => setPools(undefined)}
+          issue={issue}
+          environmentId={environmentId}
+          disabled={busy || !canCreate}
+        />
         <div className="grid gap-1.5">
           <Label htmlFor="new-bot-credentials">{m(botsMessages.credentials)}</Label>
           <Input

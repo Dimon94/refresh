@@ -4,6 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
+import { registerBotRunThread } from "../../bots/run/botRunEnv.ts";
+import { BotRunId } from "@t3tools/contracts";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import type {
   ElicitationRequest,
@@ -733,6 +735,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
 
   it("pre-approves only read-only t3-code tools in a read-only sandbox and matches toolkit annotations", () => {
     const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-read-only"));
+    assert.deepEqual(
+      ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false, claim: true })
+        .allowedTools,
+      [],
+    );
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: true,
@@ -2324,6 +2331,37 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         notices,
         reported === "auto" ? [] : [ClaudeAdapter.claudeAutoModeUnavailableNotice(undefined)],
       );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { action: "runStart", tool: "refresh_bots", id: "mine", auto: true },
+    { action: "runFinish", tool: "refresh_bots", id: "mine", auto: true },
+    { action: "runFinish", tool: "refresh_bots", id: "other", auto: false },
+    { action: "emit", tool: "refresh_bots", id: "mine", auto: false },
+    { action: "runStart", tool: "another", id: "mine", auto: false },
+  ])("Claude claim receipt $tool $action $id", ({ action, tool, id, auto }) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("claim-test");
+      const release = registerBotRunThread(threadId, BotRunId.make("mine"), true);
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      const h = yield* makeClaudeHarness({
+        threadId,
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      yield* h.startTurn("Record a receipt.");
+      const pending = yield* h.claude
+        .requestToolPermission({
+          toolName: "mcp__t3-code__" + tool,
+          toolInput: { action, runId: id },
+          toolUseID: "toolu_receipt",
+        })
+        .pipe(Effect.forkScoped);
+      if (!auto) {
+        const req = yield* h.harness.awaitRequest();
+        yield* h.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "decline" });
+      }
+      assert.equal((yield* Fiber.join(pending))?.behavior, auto ? "allow" : "deny");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

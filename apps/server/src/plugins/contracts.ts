@@ -5,6 +5,7 @@ import {
   type ModelSelection,
   type PluginBotBus,
   type BotDispatchScope,
+  type BotCoordinatorAction,
   type PluginBots,
   type PluginConfigValues,
   type PluginInstallRecord,
@@ -91,7 +92,11 @@ export type PluginToolDefinition = {
   timeoutMs?: number;
   handler: (
     args: unknown,
-    call: { threadId?: string; dispatchReceipts?: () => Promise<BotDispatchScope> },
+    call: {
+      threadId?: string;
+      dispatchReceipts?: () => Promise<BotDispatchScope>;
+      executeCoordinatorAction?: (request: BotCoordinatorAction) => Promise<unknown>;
+    },
   ) => Promise<string | { json: unknown }>;
 };
 

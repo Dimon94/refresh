@@ -3,7 +3,8 @@ import {
   BotRunEndedNotification,
   type BotRunId,
   BotValidationError,
-  type BotControlRequest,
+  BotControlRequest,
+  type BotCoordinatorAction,
   type BotDispatchHistory,
   type BotDispatchScope,
   type BotId,
@@ -20,6 +21,7 @@ import type { BotRunService, TopicBus } from "../contract/services.ts";
 
 const invalid = (message: string) => new BotValidationError({ message });
 const denied = () => invalid("Coordinator access denied.");
+const decodeControl = Schema.decodeOption(BotControlRequest);
 const decodeEnd = Schema.decodeUnknownOption(BotRunEndedNotification);
 export const makeRelay = (
   sql: BotDatabase["Service"],
@@ -370,7 +372,35 @@ export const makeRelay = (
           : Effect.void;
       }),
     );
+  const executeCoordinatorAction = Effect.fn("BotGroups.executeCoordinatorAction")(function* (
+    thread: ThreadId,
+    request: BotCoordinatorAction,
+  ) {
+    const { row } = yield* authorize(thread, { action: "list_bots", groupId: request.groupId });
+    const [caller] = yield* sql<{
+      id: BotRunId;
+    }>`SELECT id FROM bot_runs WHERE thread_id=${thread} AND bot_id=${row.coordinator} AND status='running'`.pipe(
+      Effect.orDie,
+    );
+    if (!caller) return yield* denied();
+    if (request.action === "trigger_bot") {
+      const decoded = decodeControl(request);
+      if (decoded._tag === "None" || decoded.value.action !== "trigger_bot") return yield* denied();
+      return yield* control(thread, decoded.value);
+    }
+    if (request.action !== "escalate_inbox") return yield* denied();
+    return yield* bus.emit(
+      { kind: "bot_run", botId: row.coordinator, botRunId: caller.id },
+      {
+        topic: "refresh.inbox",
+        dedupeScope: "bot",
+        dedupeKey: request.dedupeKey,
+        payload: request.payload,
+      },
+    );
+  });
   return {
+    executeCoordinatorAction,
     claimReturn,
     read,
     configure,

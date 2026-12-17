@@ -1089,6 +1089,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
   return {
     control: relay.control,
     dispatchReceipts: relay.dispatchReceipts,
+    executeCoordinatorAction: relay.executeCoordinatorAction,
     onRunEnded: relay.onRunEnded,
     list,
     getRoom,
