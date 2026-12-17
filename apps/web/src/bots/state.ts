@@ -55,6 +55,7 @@ export type BotGroupDialogState =
   | { readonly mode: "create"; readonly environmentId?: EnvironmentId }
   | {
       readonly mode: "manage";
+      readonly ownerOnly?: boolean;
       readonly groupId: BotGroupId;
       readonly environmentId?: EnvironmentId;
     }

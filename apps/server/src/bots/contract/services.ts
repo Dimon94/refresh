@@ -119,7 +119,10 @@ export class TopicBus extends Context.Service<
       TopicNotAllowedError | BotRunEndedError | PayloadInvalidError
     >;
     readonly read: (topic: string, page: TopicPage) => Effect.Effect<readonly TopicMessage[]>;
-    readonly subscribe: (topic: string) => Stream.Stream<TopicMessage>;
+    readonly subscribe: (
+      topic: string,
+      onReady?: Effect.Effect<void>,
+    ) => Stream.Stream<TopicMessage>;
     readonly activityRevision: () => Stream.Stream<number>;
     readonly notifyActivityUndone: (item: ActivityUndoneNotification) => Effect.Effect<void>;
     readonly commits: Stream.Stream<void>;
@@ -143,6 +146,9 @@ export class BotRunService extends Context.Service<
       name: string,
       probe: BotScheduleProbe,
     ) => Effect.Effect<() => void>;
+    readonly triggerControlled: Effect.Success<typeof Runs.make>["triggerControlled"];
+    readonly diagnose: Effect.Success<typeof Runs.make>["diagnose"];
+    readonly repair: Effect.Success<typeof Runs.make>["repair"];
     readonly trigger: (
       botId: BotId,
       trigger: BotRunTrigger,
@@ -208,13 +214,10 @@ export const botConversationsLayer = Layer.effect(BotConversations, Conversation
   Layer.provide(BotDatabase.layer),
 );
 
-export class BotGroups extends Context.Service<BotGroups, Effect.Success<typeof Groups.make>>()(
-  "t3/bots/contract/services/BotGroups",
-) {}
-
-export const botGroupsLayer = Layer.effect(BotGroups, Groups.make).pipe(
-  Layer.provide(BotDatabase.layer),
-);
+export class BotGroups extends Context.Service<
+  BotGroups,
+  Effect.Success<ReturnType<typeof Groups.make>>
+>()("t3/bots/contract/services/BotGroups") {}
 
 // DD-785
 export class BotThreadGuard extends Context.Service<
@@ -287,6 +290,12 @@ export const botRunLayer = Layer.effect(BotRunService, Runs.make).pipe(
   Layer.provide(Layer.merge(botManagementLayer, topicBusLayer)),
 );
 
+export const botGroupsLayer = Layer.effect(
+  BotGroups,
+  Effect.gen(function* () {
+    return yield* Groups.make(yield* BotRunService, yield* TopicBus);
+  }),
+).pipe(Layer.provide(Layer.merge(botRunLayer, topicBusLayer)));
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
 
 export const layer = Layer.mergeAll(

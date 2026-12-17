@@ -189,6 +189,23 @@ const make = Effect.gen(function* () {
         updated_at TEXT NOT NULL
       )
     `;
+      const botColumnsForControl = yield* sql<{ name: string }>`PRAGMA table_info(bots)`;
+      if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
+        yield* sql`ALTER TABLE bots ADD COLUMN can_manage_bots INTEGER NOT NULL DEFAULT 0`;
+      }
+      yield* sql`CREATE TABLE IF NOT EXISTS bot_group_relay (
+       group_id TEXT PRIMARY KEY REFERENCES bot_groups(id) ON DELETE CASCADE,
+       coordinator TEXT, max_rounds INTEGER NOT NULL DEFAULT 0 CHECK(max_rounds BETWEEN 0 AND 20),
+       used INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0,
+       tripped INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0
+      )`;
+      yield* sql`CREATE TABLE IF NOT EXISTS bot_group_dispatch (
+       group_id TEXT NOT NULL REFERENCES bot_groups(id) ON DELETE CASCADE,
+       generation INTEGER NOT NULL, dispatch_id TEXT NOT NULL, run_id TEXT UNIQUE NOT NULL,
+       coordinator TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running','pending','queued','closed')),
+       PRIMARY KEY(group_id,dispatch_id)
+      )`;
+      yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS bot_group_single_dispatch ON bot_group_dispatch(group_id) WHERE state IN ('running','pending','queued')`;
       const groupColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_groups)`;
       if (!groupColumns.some(({ name }) => name === "context_floor_seq")) {
         yield* sql`ALTER TABLE bot_groups ADD COLUMN context_floor_seq INTEGER NOT NULL DEFAULT 0`;

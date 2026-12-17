@@ -1,6 +1,7 @@
 import {
   Bot,
   BotBusyError,
+  type BotValidationError,
   BotNotFoundError,
   BotRunEndedError,
   BotRunId,
@@ -326,6 +327,7 @@ export const make = Effect.gen(function* () {
     by: BotRunTrigger,
     input?: string,
     advance?: { readonly cron: string; readonly nextDueAt: string | null },
+    claim?: (id: BotRunId) => Effect.Effect<boolean>,
   ) {
     const [source] = yield* sql`
       SELECT name, source_json, model_selection_json, credential_refs_json, allowed_topics_json,
@@ -398,7 +400,18 @@ export const make = Effect.gen(function* () {
                 }),
               )
               .pipe(Effect.orDie)
-          : yield* reserve.pipe(Effect.orDie);
+          : claim
+            ? yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    const rows = yield* reserve;
+                    if (rows.length && !(yield* claim(id)))
+                      return yield* new BotBusyError({ botId });
+                    return rows;
+                  }),
+                )
+                .pipe(Effect.catchTags({ SqlError: Effect.die }))
+            : yield* reserve.pipe(Effect.orDie);
     if (reserved === undefined) {
       const [bot] =
         yield* sql`SELECT id FROM bots WHERE id = ${botId} AND status <> 'deleted'`.pipe(
@@ -496,7 +509,7 @@ export const make = Effect.gen(function* () {
         title: bot.name,
         generateTitle: true,
         modelSelection: selection,
-        runtimeMode: "auto",
+        runtimeMode: claim ? "approval-required" : "auto",
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
         initialMessage: { messageId, text, attachments: [] },
@@ -662,8 +675,86 @@ export const make = Effect.gen(function* () {
     return yield* get(id);
   }, Effect.scoped);
 
+  const triggerControlled = (
+    botId: BotId,
+    threadId: ThreadId,
+    input: string,
+    claim: (id: BotRunId) => Effect.Effect<boolean>,
+  ) => trigger(botId, { kind: "agent", threadId }, input, undefined, claim);
+  const revision = (row: RunRow) =>
+    JSON.stringify([
+      row.id,
+      row.status,
+      row.started_at,
+      row.start_received_at,
+      row.finish_received_at,
+      row.finish_deadline_ms,
+      row.output_count,
+    ]);
+  const stale = (row: RunRow, now: number) =>
+    row.status === "running" &&
+    row.finish_received_at === null &&
+    row.finish_deadline_ms === null &&
+    now >= Date.parse(row.started_at) + RUN_TIMEOUT_MS;
+  const diagnose = Effect.fn("BotRunService.diagnose")(function* (botId: BotId) {
+    const now = yield* Clock.currentTimeMillis;
+    const rows =
+      yield* sql<RunRow>`SELECT * FROM bot_runs WHERE bot_id=${botId} ORDER BY started_at DESC LIMIT 20`.pipe(
+        Effect.orDie,
+      );
+    return rows.map((row) => ({
+      runId: row.id,
+      status: row.status,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      stuck: stale(row, now),
+      observedRevision: revision(row),
+    }));
+  });
+  const repair = Effect.fn("BotRunService.repair")(function* (
+    botId: BotId,
+    id: BotRunId,
+    observed: string,
+    authorize: Effect.Effect<void, BotValidationError>,
+  ) {
+    const row = yield* readRow(id);
+    if (
+      row.bot_id !== botId ||
+      !row.thread_id ||
+      revision(row) !== observed ||
+      !stale(row, yield* Clock.currentTimeMillis)
+    )
+      return { repaired: false };
+    const threadId = row.thread_id;
+    const projection = yield* threads
+      .getThreadRecords(threadId, ["runs"])
+      .pipe(Effect.orElseSucceed(() => null));
+    const active = projection?.runs.find((r) => r.userMessageId === runMessageId(id));
+    if (!projection || !active || isTerminalRunStatus(active.status)) return { repaired: false };
+    yield* authorize;
+    const current = yield* readRow(id);
+    if (revision(current) !== observed || !stale(current, yield* Clock.currentTimeMillis))
+      return { repaired: false };
+    const result = yield* threads
+      .interruptThread({
+        projectId: projection.thread.projectId,
+        threadId,
+        runId: active.id,
+        commandId: CommandId.make(`bot-run:${id}:timeout`),
+        followRestart: true,
+        reason: "Bot Run reached its 60-minute limit.",
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (!result || result.type === "already_terminal") return { repaired: false };
+    return {
+      repaired: !!(yield* end({ id, status: "timed_out", now: yield* Clock.currentTimeMillis })),
+    };
+  });
   return {
     registerProbe,
+    triggerControlled,
+    diagnose,
+    repair,
     trigger,
     start,
     finish,

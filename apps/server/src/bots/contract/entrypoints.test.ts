@@ -38,9 +38,17 @@ import * as ServerConfig from "../../config.ts";
 import { BotId } from "@t3tools/contracts";
 
 const botTables = [
+  "bot_group_dispatch",
+  "bot_group_members",
+  "bot_group_messages",
+  "bot_group_relay",
+  "bot_group_turns",
+  "bot_groups",
   "bot_runs",
   "bot_schedules",
   "bot_thread_links",
+  "bot_topic_pending",
+  "bot_topic_rules",
   "bots",
   "desk_decisions",
   "topic_messages",
@@ -310,17 +318,20 @@ const decodeToolReply = Schema.decodeUnknownSync(
 effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and user RPCs", () =>
   Effect.gen(function* () {
     const gates = {
+      group: Promise.withResolvers<ReplayGate>(),
       bot: Promise.withResolvers<ReplayGate>(),
       worker: Promise.withResolvers<ReplayGate>(),
       ordinary: Promise.withResolvers<ReplayGate>(),
     };
     const gateServer = NodeHttp.createServer(async (request, response) => {
       const gate =
-        request.url === "/bot"
-          ? gates.bot
-          : request.url === "/worker"
-            ? gates.worker
-            : gates.ordinary;
+        request.url === "/group"
+          ? gates.group
+          : request.url === "/bot"
+            ? gates.bot
+            : request.url === "/worker"
+              ? gates.worker
+              : gates.ordinary;
       let body = "";
       for await (const chunk of request.setEncoding("utf8")) body += chunk;
       gate.resolve({ ...(JSON.parse(body) as ReplayConnection), release: () => response.end() });
@@ -436,15 +447,16 @@ effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and us
       );
       const { threadId: personal } = yield* launchUser("dd785-personal", "Personal notes");
       using bots = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "..", "bots.sqlite"));
-      bots
-        .prepare(`
+      const seedBot = bots.prepare(`
             INSERT INTO bots (id, name, avatar_json, home_project_id, conversation_thread_id,
               model_selection_json, credential_refs_json, allowed_topics_json, source_json, status,
               created_by_json)
-            VALUES (?, 'Fixture Bot', '{"shape":"blob","color":"blue","eyes":"dot"}', ?, ?, ?,
+            VALUES (?, ?, '{"shape":"blob","color":"blue","eyes":"dot"}', ?, ?, ?,
               '[]', '[]', '{"kind":"manual"}', 'enabled', '{"kind":"user"}')
-          `)
-        .run(botId, projectId, botThread, JSON.stringify(selection));
+          `);
+      seedBot.run(botId, "Fixture Bot", projectId, botThread, JSON.stringify(selection));
+      const target = BotId.make("group-reviewer");
+      seedBot.run(target, "Reviewer", projectId, null, JSON.stringify(selection));
       bots
         .prepare(`
             INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
@@ -457,6 +469,49 @@ effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and us
       const botMcp = yield* Effect.promise(() => connect(gates.bot.promise));
       const call = (name: string, args: Record<string, unknown>) =>
         Effect.promise(() => botMcp(name, args));
+      for (const args of [
+        { action: "list_bots", groupId: "unknown" },
+        { action: "list_runs", groupId: "unknown", botId },
+        { action: "trigger_bot", groupId: "unknown", botId, dispatchId: "denied", input: "Review" },
+        {
+          action: "repair_stuck_run",
+          groupId: "unknown",
+          botId,
+          runId: "denied",
+          observedRevision: "unknown",
+        },
+        { action: "list" },
+      ])
+        expect((yield* call(REFRESH_BOTS_MCP_TOOL, args)).isError).toBe(true);
+      const group = yield* user[WS_METHODS.botGroupsCreate]({
+        name: "Review",
+        memberBotIds: [botId, target],
+        coordinatorBotId: botId,
+        maxAutoRounds: 1,
+      });
+      const groupId = group.id;
+      yield* user[WS_METHODS.botGroupsSendMessage]({
+        groupId,
+        text: "Review the change.\n" + gatePrompt("group"),
+        mentionBotIds: [botId],
+      });
+      const coordinator = yield* Effect.promise(() => connect(gates.group.promise));
+      const manage = (args: Record<string, unknown>) =>
+        Effect.promise(() => coordinator(REFRESH_BOTS_MCP_TOOL, { ...args, groupId }));
+      expect((yield* manage({ action: "list_bots" })).isError).toBe(true);
+      yield* user[WS_METHODS.botsUpdate]({ botId, patch: { canManageBots: true } });
+      expect((yield* manage({ action: "list_bots" })).isError).toBe(false);
+      const assign = { action: "trigger_bot", botId: target, dispatchId: "review", input: "Check" };
+      const accepted = yield* manage(assign);
+      expect(accepted.isError, JSON.stringify(accepted.content)).toBe(false);
+      expect((yield* manage(assign)).content).toEqual(accepted.content);
+      expect((yield* manage({ ...assign, dispatchId: "second" })).isError).toBe(true);
+      expect((yield* manage({ action: "list_runs", botId: target })).isError).toBe(false);
+      yield* user[WS_METHODS.botsUpdate]({ botId, patch: { canManageBots: false } });
+      expect((yield* manage({ action: "list_bots" })).isError).toBe(true);
+      yield* Effect.promise(async () => {
+        (await gates.group.promise).release();
+      });
       const launchParams = {
         projectId,
         title: "Bot's worker",

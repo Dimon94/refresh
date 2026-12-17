@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import {
   Bot,
   BotDeletedError,
@@ -39,6 +40,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { makeRelay } from "./ControlledRelay.ts";
+import type { BotRunService, TopicBus } from "../contract/services.ts";
 import { BotDatabase } from "../BotDatabase.ts";
 
 const TURN_TIMEOUT_MS = 30 * 60_000;
@@ -93,6 +96,7 @@ interface BotInfoRow {
   readonly name: string;
   readonly status: "disabled" | "enabled" | "deleted";
   readonly model_selection_json: string;
+  readonly can_manage_bots: number;
 }
 
 const decodeMentions = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(BotId)));
@@ -203,13 +207,17 @@ export function parseGroupMentions(input: {
 
 export function formatGroupTurnInput(input: {
   readonly groupName: string;
+  readonly coordinator?: { groupId: BotGroupId; remaining: number };
   readonly messages: ReadonlyArray<{
     readonly senderLabel: string;
     readonly text: string;
   }>;
 }): string {
   const lines = input.messages.map((message) => `[${message.senderLabel}]: ${message.text}`);
-  return [`[Group Room: ${input.groupName}]`, ...lines].join("\n\n");
+  const scope = input.coordinator
+    ? ` [Coordinator groupId: ${input.coordinator.groupId}. ${input.coordinator.remaining > 0 ? `Use refresh_bots trigger_bot for one assignment at a time (${input.coordinator.remaining} remaining). You will receive the result here.` : "No assignments available. Summarize the results."}]`
+    : "";
+  return [`[Group Room: ${input.groupName}]${scope}`, ...lines].join("\n\n");
 }
 
 function toTurn(row: TurnRow): BotGroupTurn {
@@ -257,7 +265,10 @@ function toMember(row: MemberRow): BotGroupMember {
   };
 }
 
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("BotGroups.make")(function* (
+  runs: BotRunService["Service"],
+  bus: TopicBus["Service"],
+) {
   const sql = yield* BotDatabase;
   const folders = yield* ManagedProjectFolders;
   const launch = yield* ThreadLaunchService;
@@ -275,7 +286,7 @@ export const make = Effect.gen(function* () {
     SET status = 'cancelled',
         error_reason = COALESCE(error_reason, 'Server restarted before turn completed'),
         ended_at = COALESCE(ended_at, ${startupNow})
-    WHERE status IN ('running', 'queued')
+    WHERE status = 'running' OR (status = 'queued' AND id NOT LIKE 'relay:%')
   `.pipe(Effect.orDie);
 
   const notify = (groupId: BotGroupId | null) =>
@@ -311,6 +322,7 @@ export const make = Effect.gen(function* () {
     const group: BotGroup = {
       id: BotGroupId.make(row.id),
       name: row.name,
+      ...(yield* relay.read(groupId)),
       epoch: row.epoch,
       status: row.status,
       memberBotIds: members.map((member) => member.botId),
@@ -474,12 +486,19 @@ export const make = Effect.gen(function* () {
     const turnId = BotGroupTurnId.make(turn.id);
     const startedAt = DateTime.formatIso(yield* DateTime.now);
 
-    const [claimed] = yield* sql<TurnRow>`
+    const [claimed] = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (turn.id.startsWith("relay:") && !(yield* relay.claimReturn(turn.id))) return [];
+          return yield* sql<TurnRow>`
       UPDATE bot_group_turns
       SET status = 'running', started_at = ${startedAt}
       WHERE id = ${turn.id} AND status = 'queued'
       RETURNING *
-    `.pipe(Effect.orDie);
+    `;
+        }),
+      )
+      .pipe(Effect.orDie);
     if (claimed === undefined) return;
     yield* notify(groupId);
 
@@ -516,7 +535,7 @@ export const make = Effect.gen(function* () {
     }
 
     const [botRow] = yield* sql<BotInfoRow>`
-      SELECT id, name, status, model_selection_json
+      SELECT id, name, status, model_selection_json, can_manage_bots
       FROM bots WHERE id = ${botId}
     `.pipe(Effect.orDie);
     if (botRow === undefined || botRow.status !== "enabled") {
@@ -541,8 +560,20 @@ export const make = Effect.gen(function* () {
     `.pipe(Effect.orDie);
     const botNameById = new Map(botNameRows.map((entry) => [entry.id, entry.name]));
 
+    const info = yield* relay.read(groupId);
     const promptText = formatGroupTurnInput({
       groupName: groupRow.name,
+      ...(info.coordinatorBotId === botId && info.maxAutoRounds && botRow.can_manage_bots
+        ? {
+            coordinator: {
+              groupId,
+              remaining:
+                info.relayPaused || info.relayTripped
+                  ? 0
+                  : Math.max(0, info.maxAutoRounds - info.usedAutoRounds),
+            },
+          }
+        : {}),
       messages: deltaMessages.map((msg) => ({
         senderLabel:
           msg.sender_kind === "bot" && msg.sender_bot_id !== null
@@ -624,6 +655,9 @@ export const make = Effect.gen(function* () {
           reason: "Group chat Bot turn timed out.",
         })
         .pipe(Effect.ignore);
+      yield* sql`UPDATE bot_group_relay SET tripped=1 WHERE group_id=${groupId} AND coordinator=${botId} AND max_rounds>0`.pipe(
+        Effect.orDie,
+      );
       yield* finishFailed("Turn timed out");
       return;
     }
@@ -663,7 +697,7 @@ export const make = Effect.gen(function* () {
     const endedAt = DateTime.formatIso(yield* DateTime.now);
     const replyMessageId = BotGroupMessageId.make(`bgm-${SecureRandom.uuidV4Unsafe()}`);
 
-    // Persist Bot reply into shared context without re-parsing for @mention auto-dispatch (maxBotAutoHops = 0).
+    // Only explicit assignments consume rounds. Mentions in Bot output are inert.
     // Guard on group epoch & turn still running so a late reply after clearContext/cancelQueue never leaks into the new epoch.
     yield* sql
       .withTransaction(
@@ -730,6 +764,14 @@ export const make = Effect.gen(function* () {
     activeRunners.set(groupId, fiber);
   });
 
+  const relay = makeRelay(sql, runs, bus, notify, ensureDrainRunning);
+  const ready = yield* Deferred.make<void>();
+  yield* Effect.forkIn(
+    Effect.interruptible(relay.listen(Deferred.succeed(ready, undefined).pipe(Effect.asVoid))),
+    scope,
+  );
+  yield* Deferred.await(ready);
+  yield* relay.reconcile();
   const create = Effect.fn("BotGroups.create")(function* (input: CreateBotGroupInput) {
     const memberBotIds = yield* validateMemberBots(input.memberBotIds);
     const id = BotGroupId.make(`group-${SecureRandom.uuidV4Unsafe()}`);
@@ -747,9 +789,10 @@ export const make = Effect.gen(function* () {
               VALUES (${id}, ${botId}, NULL, 0, ${now})
             `;
           }
+          yield* relay.configure(id, input);
         }),
       )
-      .pipe(Effect.orDie);
+      .pipe(Effect.catchTags({ SqlError: Effect.die }));
     yield* notify(id);
     return (yield* readGroupById(id))!;
   });
@@ -806,10 +849,11 @@ export const make = Effect.gen(function* () {
               }
             }
           }
+          yield* relay.configure(input.groupId, input);
         }),
       )
-      .pipe(Effect.orDie);
-
+      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+    if (input.relayAction === "resume") yield* relay.reconcile(input.groupId);
     yield* notify(input.groupId);
     return (yield* readGroupById(input.groupId))!;
   });
@@ -833,6 +877,7 @@ export const make = Effect.gen(function* () {
             SET status = 'cancelled', error_reason = 'Cancelled by user', ended_at = ${now}
             WHERE group_id = ${groupId} AND status IN ('queued', 'running')
           `;
+          yield* sql`UPDATE bot_group_dispatch SET state='closed' WHERE group_id=${groupId} AND state='queued'`;
           yield* sql`UPDATE bot_groups SET updated_at = ${now} WHERE id = ${groupId}`;
         }),
       )
@@ -864,9 +909,14 @@ export const make = Effect.gen(function* () {
     if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
     yield* cancelQueue(groupId);
     const now = DateTime.formatIso(yield* DateTime.now);
-    yield* sql`
-      UPDATE bot_groups SET status = 'archived', updated_at = ${now} WHERE id = ${groupId}
-    `.pipe(Effect.orDie);
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* relay.invalidate(groupId);
+          yield* sql`UPDATE bot_groups SET status = 'archived', updated_at = ${now} WHERE id = ${groupId}`;
+        }),
+      )
+      .pipe(Effect.orDie);
     yield* notify(groupId);
     return (yield* readGroupById(groupId))!;
   });
@@ -908,6 +958,7 @@ export const make = Effect.gen(function* () {
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          yield* relay.invalidate(groupId);
           const [maxRow] = yield* sql<{ maxSeq: number }>`
             SELECT COALESCE(MAX(seq), 0) AS "maxSeq" FROM bot_group_messages WHERE group_id = ${groupId}
           `;
@@ -1036,6 +1087,8 @@ export const make = Effect.gen(function* () {
     );
 
   return {
+    control: relay.control,
+    onRunEnded: relay.onRunEnded,
     list,
     getRoom,
     create,
