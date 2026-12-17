@@ -797,6 +797,16 @@ it.effect(
         yield* registry.setEnabled(bot.id, true);
         yield* TestClock.adjust("2 seconds");
         expect(launches).toHaveLength(0);
+        const exact = { topic: "vos.signal" };
+        const wildcard = { topic: "vos.*" };
+        yield* registry.update(bot.id, { topicSubscriptions: [exact] });
+        yield* emit(-1);
+        yield* TestClock.adjust("500 millis");
+        yield* registry.update(bot.id, { topicSubscriptions: [exact, wildcard] });
+        yield* registry.update(bot.id, { topicSubscriptions: [wildcard] });
+        yield* TestClock.adjust("1 second");
+        expect(yield* (yield* BotRunService).listForBot(bot.id, page)).toHaveLength(0);
+        yield* registry.update(bot.id, { topicSubscriptions: [exact, wildcard] });
         yield* emit(1);
         yield* TestClock.adjust("900 millis");
         const latest = yield* emit(2);

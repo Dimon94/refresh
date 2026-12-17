@@ -126,6 +126,7 @@ const make = Effect.gen(function* () {
         bot_id TEXT NOT NULL REFERENCES bots(id),
         topic TEXT NOT NULL,
         source TEXT NOT NULL,
+        active_after INTEGER NOT NULL,
         cursor INTEGER NOT NULL,
         PRIMARY KEY (bot_id, topic, source)
       )

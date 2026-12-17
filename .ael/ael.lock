@@ -3,7 +3,7 @@
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "c66d7fb668a47390cf27a281ee0a825ed3c701d29139a3e10e5f8ff25b5cb060"
+          "content_hash": "179f656596848829bbe9a90f2de098c938a2f78f7613a6be75fa878f986fae7f"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "be8181a51b670c85d717321e1c826a1015f1f67c51aa4a82d2ea75b5f768da19"

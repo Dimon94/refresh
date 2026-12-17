@@ -9,6 +9,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Queue from "effect/Queue";
+import { isSqlError } from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import type { BotDatabase } from "../BotDatabase.ts";
 
@@ -109,7 +110,12 @@ export const runTopicTriggers = Effect.fn("BotRunService.runTopicTriggers")(func
             r.bot_id,
             { kind: "topic", topic: r.topic, messageId: r.id, seq: r.seq },
             r.payload_json,
-          ).pipe(Effect.ignore),
+          ).pipe(
+            Effect.ignore,
+            Effect.catchDefect((cause) =>
+              isSqlError(cause) ? Effect.fail(cause) : Effect.die(cause),
+            ),
+          ),
         { discard: true, concurrency: 8 },
       );
       return;

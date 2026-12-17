@@ -204,7 +204,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     }
     yield* sql`DELETE FROM bot_topic_pending AS p WHERE bot_id=${id} AND NOT EXISTS (
       SELECT 1 FROM bot_topic_rules r JOIN topic_messages m ON m.seq=p.seq
-      WHERE r.bot_id=p.bot_id AND m.topic GLOB r.topic
+      WHERE r.bot_id=p.bot_id AND m.seq>r.active_after AND m.topic GLOB r.topic
       AND (r.source='' OR r.source=json_extract(m.payload_json,'$.botId'))
     )`.pipe(Effect.orDie);
     for (const { topic, sourceBotId } of rules) {
@@ -228,8 +228,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         if (!valid)
           return yield* invalid("Choose an existing source Bot without a subscription cycle.");
       }
-      yield* sql`INSERT INTO bot_topic_rules(bot_id,topic,source,cursor)
-        VALUES(${id},${topic},${sourceBotId ?? ""},(SELECT COALESCE(MAX(seq),0) FROM topic_messages))
+      yield* sql`INSERT INTO bot_topic_rules(bot_id,topic,source,active_after,cursor)
+        SELECT ${id},${topic},${sourceBotId ?? ""},watermark,watermark
+        FROM (SELECT COALESCE(MAX(seq),0) AS watermark FROM topic_messages) WHERE true
         ON CONFLICT DO NOTHING`.pipe(Effect.orDie);
     }
   });
