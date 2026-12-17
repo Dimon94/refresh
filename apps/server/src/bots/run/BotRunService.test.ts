@@ -755,6 +755,18 @@ it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their
           topic: "refresh.inbox",
           payload: { title, detail: "Details", basis: "Reviewed", proposedAction: "Proceed" },
         });
+      const escalation = {
+        topic: "refresh.inbox",
+        dedupeScope: "bot",
+        dedupeKey: "stall",
+        payload: {
+          title: "Stalled",
+          detail: "Details",
+          basis: "Reviewed",
+          proposedAction: "Review",
+        },
+      } as const;
+      const original = yield* bus.emit(source, escalation);
       const a = yield* desk.decide((yield* propose("One")).message.id, { kind: "adopted" });
       const b = yield* desk.decide((yield* propose("Two")).message.id, {
         kind: "rejected",
@@ -774,6 +786,18 @@ it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their
       const [second] = yield* runs.listForBot(author.id, page);
       expect(second?.trigger).toMatchObject({ kind: "topic", topic: "refresh.inbox.decided" });
       expect(JSON.parse((yield* runs.start(second!.id)).input!)).toEqual(a);
+      const retry = { ...source, botRunId: second!.id };
+      expect(yield* bus.emit(retry, escalation)).toEqual({
+        message: original.message,
+        duplicate: true,
+      });
+      expect(
+        (yield* bus.emit(retry, {
+          topic: escalation.topic,
+          payload: escalation.payload,
+          dedupeKey: "stall",
+        })).duplicate,
+      ).toBe(false);
       yield* finish(second!);
       yield* TestClock.adjust("29 seconds");
       expect(launches).toHaveLength(2);

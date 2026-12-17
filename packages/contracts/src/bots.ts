@@ -291,6 +291,7 @@ export const EmitInput = Schema.Struct({
   topic: Schema.String,
   payload: Schema.Unknown,
   dedupeKey: Schema.optionalKey(Schema.String),
+  dedupeScope: Schema.optionalKey(Schema.Literal("bot")),
 });
 export type EmitInput = typeof EmitInput.Type;
 export const TopicEmitResult = Schema.Struct({ message: TopicMessage, duplicate: Schema.Boolean });
@@ -521,6 +522,20 @@ export const BotDispatchHistory = Schema.Struct({
   ),
 });
 export type BotDispatchHistory = typeof BotDispatchHistory.Type;
+
+export interface BotDispatchScope {
+  readonly coordinatorBotId: BotId;
+  readonly coordinatorTemplateId: string | null;
+  readonly groups: readonly {
+    readonly groupId: string;
+    readonly blocked: boolean;
+    readonly targets: readonly (BotDispatchHistory & {
+      readonly templateId: string | null;
+      readonly enabled: boolean;
+      readonly running: boolean;
+    })[];
+  }[];
+}
 
 export const BotControlRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list_bots"), ...coordinatorScope }),

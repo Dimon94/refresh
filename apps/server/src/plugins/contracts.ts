@@ -4,6 +4,7 @@ import {
   type HomeResolution,
   type ModelSelection,
   type PluginBotBus,
+  type BotDispatchScope,
   type PluginBots,
   type PluginConfigValues,
   type PluginInstallRecord,
@@ -88,7 +89,10 @@ export type PluginToolDefinition = {
   description: string;
   inputSchema: JsonSchema;
   timeoutMs?: number;
-  handler: (args: unknown, call: { threadId?: string }) => Promise<string | { json: unknown }>;
+  handler: (
+    args: unknown,
+    call: { threadId?: string; dispatchReceipts?: () => Promise<BotDispatchScope> },
+  ) => Promise<string | { json: unknown }>;
 };
 
 export interface PluginTools {

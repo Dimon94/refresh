@@ -3,7 +3,7 @@
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "7b47487ed37283a9fe2090fdcd758e33e6572babbaac109bafd3336e8c14baf1"
+          "content_hash": "11ca680eab58e199ab7adac07c3fca64e21a3b139b5056a31a8cbdbbc21d516c"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"
@@ -33,7 +33,7 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "7b47487ed37283a9fe2090fdcd758e33e6572babbaac109bafd3336e8c14baf1"
+          "content_hash": "11ca680eab58e199ab7adac07c3fca64e21a3b139b5056a31a8cbdbbc21d516c"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"

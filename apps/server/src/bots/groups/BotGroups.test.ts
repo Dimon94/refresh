@@ -790,6 +790,10 @@ it.effect(
           expect((yield* groups.control(thread, { ...ask, botId }).pipe(Effect.flip))._tag).toBe(
             "BotValidationError",
           );
+        const scope = yield* groups.dispatchReceipts(thread);
+        expect(scope.groups[0]?.targets).toMatchObject([
+          { botId: worker.id, complete: true, receipts: [], running: false },
+        ]);
         const attempts = [ask, { ...ask, dispatchId: "second" }];
         const requests = yield* Effect.forEach(
           attempts,
@@ -804,6 +808,9 @@ it.effect(
         expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
         expect(yield* groups.control(thread, winner)).toEqual({ runId: run.id });
         expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        expect((yield* groups.dispatchReceipts(thread)).groups[0]?.targets).toMatchObject([
+          { running: true, receipts: [{ runId: run.id, dispatchId: winner.dispatchId }] },
+        ]);
         const history = (groupId: string) =>
           groups.control(thread, {
             action: "list_runs",
@@ -925,7 +932,14 @@ it.effect(
         yield* sql`UPDATE bot_runs SET trigger_json=json_remove(trigger_json,'$.dispatchGroupId')
           WHERE id=${run.id}`;
         expect(yield* history(room.id)).toMatchObject({ complete: false });
+        expect(
+          (yield* groups.dispatchReceipts(thread)).groups.find((g) => g.groupId === room.id)
+            ?.targets[0]?.complete,
+        ).toBe(false);
         yield* registry.update(chief.id, { canManageBots: false });
+        expect((yield* groups.dispatchReceipts(thread).pipe(Effect.flip))._tag).toBe(
+          "BotValidationError",
+        );
         expect((yield* history(room.id).pipe(Effect.flip))._tag).toBe("BotValidationError");
         expect(
           (yield* groups

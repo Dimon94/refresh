@@ -87,7 +87,7 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as BotsHandlers from "./toolkits/bots/handlers.ts";
-import { BotThreadGuard } from "../bots/contract/services.ts";
+import { BotGroups, BotThreadGuard } from "../bots/contract/services.ts";
 import { botThreadCaller } from "./toolkits/thread/botGuard.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -1778,6 +1778,8 @@ const layerPluginTools = Layer.effectDiscard(
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const plugins = yield* PluginTools.PluginTools;
+    const groups = yield* BotGroups;
+    const run = Effect.runPromiseWith(yield* Effect.context<never>());
     yield* plugins.connectMcp({
       isBuiltIn: (name) => server.tools.some(({ tool }) => tool.name === name),
       listChanged: server.notifications["notifications/tools/list_changed"]({}),
@@ -1792,24 +1794,29 @@ const layerPluginTools = Layer.effectDiscard(
       call: Effect.fn("McpHttpServer.callPluginTool")(function* (name, args) {
         const thread = yield* pluginToolCaller;
         if (thread === undefined) return yield* new Cause.NoSuchElementError();
-        return yield* plugins.call(name, args, { threadId: thread.threadId }).pipe(
-          Effect.match({
-            onFailure: (error) =>
-              new McpSchema.CallToolResult({
-                isError: true,
-                content: [{ type: "text", text: error.message }],
-              }),
-            onSuccess: (result) =>
-              new McpSchema.CallToolResult({
-                content: [
-                  {
-                    type: "text",
-                    text: typeof result === "string" ? result : encodeJsonText(result.json),
-                  },
-                ],
-              }),
-          }),
-        );
+        return yield* plugins
+          .call(name, args, {
+            threadId: thread.threadId,
+            dispatchReceipts: () => run(groups.dispatchReceipts(thread.threadId)),
+          })
+          .pipe(
+            Effect.match({
+              onFailure: (error) =>
+                new McpSchema.CallToolResult({
+                  isError: true,
+                  content: [{ type: "text", text: error.message }],
+                }),
+              onSuccess: (result) =>
+                new McpSchema.CallToolResult({
+                  content: [
+                    {
+                      type: "text",
+                      text: typeof result === "string" ? result : encodeJsonText(result.json),
+                    },
+                  ],
+                }),
+            }),
+          );
       }),
     });
   }),
