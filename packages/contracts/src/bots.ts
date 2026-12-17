@@ -548,12 +548,9 @@ export const BotControlRequest = Schema.Union([
 export type BotControlRequest = typeof BotControlRequest.Type;
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
-  Schema.Struct({ action: Schema.Literal("bot_recall"), query: TrimmedNonEmptyString }),
-  Schema.Struct({
-    action: Schema.Literal("bot_propose"),
-    origin: Schema.Literals(["inferred", "execution"]),
-    text: TrimmedNonEmptyString,
-  }),
+  Schema.Struct({ action: Schema.Literal("bot_recall"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_inference"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_observation"), text: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("create"), input: CreateBotInput }),
   Schema.Struct({ action: Schema.Literal("setEnabled"), botId: BotId, enabled: Schema.Boolean }),

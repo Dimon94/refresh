@@ -12,7 +12,7 @@ Bot 可以把办完的会话收进 Settled。侧栏的 Settled 保留会话及�
 
 ## Bot 记忆
 
-在 Bot 私聊中单独发送 `!memory {"action":"remember","text":"日报用北京时间"}`。每条事实带日期与出处。超出常驻预算时，Bot 会收到省略提示。可以让它用 `bot_recall` 查找较早的事实。直接编辑文件不会将新文字认定为你确认过的事实。
+在 Bot 私聊中单独发送 `!memory {"action":"remember","text":"日报用北京时间"}`。每条事实带日期与出处。超出常驻预算时，Bot 会收到省略提示。可以让它用 `bot_recall` 查找较早的事实。首次读取时，Bot 会把旧笔记标记为旧版来源，保留原文件。此后直接编辑文件不会改变已确认事实。若误删文件中的一条记录，重新发送同一条记忆命令可补回原文。
 
 发送 `!memory {"action":"scope","ventures":["P"]}` 将当前私聊切到 P。用空列表回到全局。选择多个 Venture 时可读这些范围，新事实归全局。写入时加 `"pinned":true` 可让同一 Bot 在所有范围看到该事实。要给其他唤醒来源指定范围，在 scope 命令中加入 `"target":"schedule:计划ID"`，其他可用目标为 `manual`、`topic:主题`、`plugin:插件ID`、`group:群组ID` 和 `agent:会话ID`。
 

@@ -45,7 +45,8 @@ type Proposal = {
   source: string;
 };
 type Fact = Omit<Proposal, "origin"> & {
-  origin: Origin | "explicit";
+  origin: Origin | "explicit" | "legacy";
+  original?: string;
   at: number;
   pinned: boolean;
   file: string;
@@ -158,11 +159,47 @@ export function resident(
     ...(omitted ? ["Memory truncated (" + omitted + " omitted). Use bot_recall."] : []),
   ].join("\n");
 }
+function legacyFacts(file: string, raw: string, now: number) {
+  const facts: Fact[] = [];
+  for (const original of raw.split(/\r?\n/)) {
+    const line = original.trim();
+    if (!line || /^(?:#|>|\||<!--|~~~|```|\{|\[)/.test(line)) continue;
+    const match = /^(?:[-*]\s+)?(?:(\d{4}-\d{2}-\d{2})\s+)?(.+)$/.exec(line);
+    if (!match) continue;
+    try {
+      const text = clean(match[2]!);
+      facts.push({
+        id: newId(),
+        text,
+        original,
+        origin: "legacy",
+        source: clean(file),
+        file,
+        at: match[1] ? DateTime.toEpochMillis(DateTime.makeUnsafe(match[1])) : now,
+        pinned: false,
+        venture: null,
+      });
+    } catch {
+      continue;
+    }
+  }
+  return facts;
+}
+const onDisk = (f: Fact) => f.original ?? format(f);
 async function execute(home: string, r: Request, now: number) {
   const disk = await storage(home);
   const state: State = disk.initial
     ? JSON.parse(disk.initial)
     : { facts: [], history: [], pending: [], scopes: {}, seen: [] };
+  // Import pre-upgrade notes only once. Later file edits have no trusted provenance.
+  if (disk.initial === null) {
+    for (const doc of await disk.legacy()) state.facts.push(...legacyFacts(doc.file, doc.raw, now));
+    if (state.facts.length) {
+      await disk.commit([], JSON.stringify(state));
+      return execute(home, r, now);
+    }
+    await disk.markEmpty();
+  }
   const files = new Map<string, string | null>();
   const read = async (file: string) => {
     if (!files.has(file)) files.set(file, await disk.read(file));
@@ -179,18 +216,36 @@ async function execute(home: string, r: Request, now: number) {
   let ventures = state.scopes[key] ?? [];
   const venture = ventures.length === 1 ? ventures[0]! : null;
   const visible = (f: Fact) => f.pinned || !f.venture || ventures.includes(f.venture);
-  const eligible = () => state.pending.filter((p) => !p.venture || ventures.includes(p.venture));
+  const eligible = () => {
+    const items: Proposal[] = [];
+    let remaining = 8000;
+    for (const p of state.pending) {
+      if (p.venture && !ventures.includes(p.venture)) continue;
+      const cost = size(JSON.stringify(p)) + 1;
+      if (cost > remaining) break;
+      items.push(p);
+      remaining -= cost;
+    }
+    return items;
+  };
   const batch = () => hash(JSON.stringify(eligible())).slice(0, 16);
   const history = state.history.filter((b) => now - b.at <= 90 * day);
+  const protectedLine = (text: string) =>
+    history.some(
+      (b) =>
+        b.undoable && now - b.at <= 14 * day && b.removed.some((old) => matches(text, old.text)),
+    );
   const add = async (p: Omit<Fact, "at" | "file">, constraint = false, words = "") => {
-    if (
-      history.some(
-        (b) => now - b.at <= 14 * day && b.removed.some((old) => matches(p.text, old.text)),
-      ) &&
-      lineCoverage(p.text, words) < 0.5
-    )
-      throw Error("Recently removed");
-    if (state.facts.some((f) => f.text === p.text && f.venture === p.venture)) return;
+    if (protectedLine(p.text) && lineCoverage(p.text, words) < 0.5) throw Error("Recently removed");
+    const existing = state.facts.find((f) => f.text === p.text && f.venture === p.venture);
+    if (existing) {
+      if (
+        p.origin === "explicit" &&
+        !(await read(existing.file))?.split(/\r?\n/).includes(onDisk(existing))
+      )
+        await append(existing.file, onDisk(existing));
+      return;
+    }
     const f = { ...p, at: now, file: size(p.text) > 200 && !constraint ? "reference.md" : index };
     await append(f.file, format(f));
     state.facts.unshift(f);
@@ -201,6 +256,8 @@ async function execute(home: string, r: Request, now: number) {
   };
   if (r.action === "bot_propose") {
     const text = clean(r.text);
+    if (size(JSON.stringify({ text, source: r.source, venture })) > 7800)
+      throw Error("Proposal exceeds review budget");
     if (
       !state.pending.some((p) => p.text === text && p.venture === venture) &&
       !state.facts.some((p) => p.text === text && p.venture === venture)
@@ -253,9 +310,17 @@ async function execute(home: string, r: Request, now: number) {
       case "review":
         if (c.batch !== batch() || c.accept.some((id) => !eligible().some((p) => p.id === id)))
           throw Error("Stale batch");
-        for (const p of state.pending)
-          if (c.accept.includes(p.id)) await add({ ...p, pinned: false });
-        const reviewed = new Set(eligible().map((p) => p.id));
+        const reviewed = new Set<string>();
+        for (const p of eligible()) {
+          if (c.accept.includes(p.id)) {
+            if (protectedLine(p.text)) {
+              result = "Recently removed proposal rejected.";
+              continue;
+            }
+            await add({ ...p, pinned: false });
+          }
+          reviewed.add(p.id);
+        }
         state.pending = state.pending.filter((p) => !reviewed.has(p.id));
         break;
       case "snapshot":
@@ -266,7 +331,7 @@ async function execute(home: string, r: Request, now: number) {
       case "consolidate": {
         const snapshot = current();
         const raw = (await read(index)) ?? "";
-        const lines = raw.split("\n");
+        const lines = raw.split(/\r?\n/);
         const targets = new Map(snapshot.map((f, i) => [ref(f, i), f]));
         const touched = new Set<string>();
         const removed: Fact[] = [];
@@ -284,18 +349,18 @@ async function execute(home: string, r: Request, now: number) {
             if (
               !fact ||
               touched.has(id) ||
-              lines.filter((line) => line === format(fact)).length !== 1
+              lines.filter((line) => line === onDisk(fact)).length !== 1
             )
               throw Error("Snapshot changed");
             touched.add(id);
             if (op.op === "merge" && id === op.keep) continue;
             removed.push(fact);
             if (op.op === "demote") {
-              if (!/^[\p{L}\p{N}_-]+$/u.test(op.topic) || op.topic.toLowerCase() === "archive")
+              if (!/^[\p{L}\p{N}_-]+$/u.test(op.topic) || /^(archive|memory)$/i.test(op.topic))
                 throw Error("Invalid topic");
               const moved = { ...fact, pinned: false, file: op.topic + ".md" };
               added.push(moved);
-              await append(moved.file, format(moved));
+              await append(moved.file, onDisk(moved));
             } else {
               loss++;
               await append("archive.md", format(fact));
@@ -304,13 +369,11 @@ async function execute(home: string, r: Request, now: number) {
         }
         if (!removed.length || loss > Math.max(1, Math.floor(snapshot.length * 0.25)))
           throw Error("Loss limit");
-        let body = raw;
-        for (const f of removed) {
-          const line = format(f) + "\n";
-          if (!body.includes(line) || body.indexOf(line) !== body.lastIndexOf(line))
-            throw Error("Snapshot changed");
-          body = body.replace(line, "");
-        }
+        const moving = new Set(removed.map(onDisk));
+        const body = raw
+          .split(/(?<=\n)/)
+          .filter((line) => !moving.has(line.replace(/\r?\n$/, "")))
+          .join("");
         edits.set(index, body);
         const id = newId();
         history.push({
@@ -348,15 +411,9 @@ async function execute(home: string, r: Request, now: number) {
     if (r.messageId) state.seen.push(r.messageId);
     await save();
   }
-  const valid: Fact[] = [];
-  const content = new Map<string, Set<string>>();
-  for (const f of state.facts.filter(visible)) {
-    if (!content.has(f.file)) {
-      const body = edits.has(f.file) ? edits.get(f.file) : await read(f.file);
-      content.set(f.file, new Set(body?.split("\n")));
-    }
-    if (content.get(f.file)?.has(format(f))) valid.push(f);
-  }
+  // The authenticated snapshot owns accepted facts. A drifted Markdown projection
+  // must neither grant new facts nor make previously accepted ones disappear.
+  const valid = state.facts.filter(visible);
   if (r.action === "bot_recall") {
     const hits = valid.map((f) => ({ f, n: score(f.text, r.query) }));
     const best = Math.max(1, ...hits.map((h) => h.n));
@@ -365,7 +422,10 @@ async function execute(home: string, r: Request, now: number) {
       .map(({ f }) => f.file + " " + format(f))
       .join("\n");
   }
-  let review = "";
+  let review =
+    r.owner && !eligible().length && state.pending.length
+      ? "Memory review pending in another Venture. Switch to its scope to review."
+      : "";
   if (
     r.owner &&
     eligible().length &&
@@ -399,5 +459,14 @@ export const promptMemory = (
   scope = "private",
 ) =>
   memory(home, { action: "turn", text, owner, scope, ...(messageId ? { messageId } : {}) }).pipe(
-    Effect.orElseSucceed(() => "Memory unavailable or change rejected."),
+    Effect.catch(() =>
+      owner && text.startsWith("!memory ")
+        ? memory(home, { action: "turn", text: "", owner: false, scope }).pipe(
+            Effect.map((context) =>
+              ["Memory unavailable or change rejected.", context].filter(Boolean).join("\n"),
+            ),
+            Effect.orElseSucceed(() => "Memory unavailable or change rejected."),
+          )
+        : Effect.succeed("Memory unavailable or change rejected."),
+    ),
   );

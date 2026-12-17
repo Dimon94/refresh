@@ -3,10 +3,10 @@
     "invariant.bot_memory_isolation": {
       "verifier_files": {
         "apps/server/src/bots/contract/entrypoints.test.ts": {
-          "content_hash": "fd0815807bf12cee3c9e90b77c1a7701843e505160118e7e7a689f7e601b9943"
+          "content_hash": "87c98f0550863b739ec77ae846cf86bffd65337e8961725678c5e60ca88b3117"
         },
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "9b434e9cb65af864ad78c39e88e364a72c5acb3f113295b98b38839dedbb3d34"
+          "content_hash": "490a7cc4a1d9c4013743efcf7b5f72e3626b517155816687db15ff7e643cc5a5"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "672723c6727c5137a3802018cde67d201995c7bd9e469762452ea376eb81ee0f"
@@ -19,7 +19,7 @@
     "invariant.bot_memory_reversal": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "9b434e9cb65af864ad78c39e88e364a72c5acb3f113295b98b38839dedbb3d34"
+          "content_hash": "490a7cc4a1d9c4013743efcf7b5f72e3626b517155816687db15ff7e643cc5a5"
         }
       }
     },

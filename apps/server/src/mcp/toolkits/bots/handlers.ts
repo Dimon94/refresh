@@ -173,7 +173,8 @@ export const layer = McpToolAccess.toLayer(
       });
       switch (request.action) {
         case "bot_recall":
-        case "bot_propose": {
+        case "propose_inference":
+        case "propose_observation": {
           if (!thread || config._tag === "None") return yield* denied;
           const group = parseBotGroupThreadId(thread.threadId);
           const id = group?.botId ?? (yield* guard.actingBot(thread.threadId));
@@ -205,8 +206,14 @@ export const layer = McpToolAccess.toLayer(
           return yield* memory(
             botHomeDirectory(config.value.baseDir, id, path),
             request.action === "bot_recall"
-              ? { action: request.action, query: request.query, scope }
-              : { ...request, source: thread.threadId, scope },
+              ? { action: request.action, query: request.text, scope }
+              : {
+                  action: "bot_propose",
+                  origin: request.action === "propose_inference" ? "inferred" : "execution",
+                  text: request.text,
+                  source: thread.threadId,
+                  scope,
+                },
           ).pipe(
             Effect.mapError(() => denied),
             Effect.flatMap(result),
@@ -327,12 +334,13 @@ export const layer = McpToolAccess.toLayer(
         McpToolAccess.reads(restricted),
         McpToolAccess.either(
           ({ action }) =>
-            action === "bot_propose" ||
+            action === "propose_inference" ||
+            action === "propose_observation" ||
             action === "emit" ||
             action === "runStart" ||
             action === "runFinish",
           McpToolAccess.writes((request: RefreshBotsRequest) =>
-            request.action === "bot_propose"
+            request.action === "propose_inference" || request.action === "propose_observation"
               ? restricted(request)
               : request.action === "emit"
                 ? dispatchWrite(request).pipe(Effect.provide(services))

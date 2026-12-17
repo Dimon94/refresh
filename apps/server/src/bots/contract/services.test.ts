@@ -1229,3 +1229,49 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "DD-927 preserves legacy notes and verified facts across projection edits and reserved topics",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const home = root + "/bot";
+        yield* fs.makeDirectory(home + "/memory", { recursive: true });
+        const path = home + "/MEMORY.md";
+        const original = "# Memory\r\n- 2026-11-01 Owner prefers Beijing time\r\n";
+        yield* fs.writeFileString(path, original);
+        yield* fs.writeFileString(home + "/memory/clients.md", "- ACME contract renews in March\n");
+        const recall = (query: string) => requestMemory(home, { action: "bot_recall", query });
+        const owner = (command: unknown) =>
+          promptMemory(home, "!memory " + JSON.stringify(command), true);
+        expect(yield* promptMemory(home, "reports")).toContain(
+          "Owner prefers Beijing time · from: legacy",
+        );
+        expect(yield* recall("ACME")).toContain("legacy clients.md");
+        expect(yield* fs.readFileString(path)).toBe(original);
+        const remember = { action: "remember", text: "Use UTC for reports" };
+        yield* owner(remember);
+        const body = yield* fs.readFileString(path);
+        const snap = JSON.parse(yield* owner({ action: "snapshot" }));
+        for (const topic of ["MEMORY", "memory", "Archive", "../escape"]) {
+          expect(
+            yield* owner({
+              action: "consolidate",
+              ops: [{ op: "demote", lines: [snap.lines[0].ref], topic }],
+            }),
+          ).toContain("rejected");
+          expect(yield* fs.readFileString(path)).toBe(body);
+        }
+        for (const text of [body.replace(/\r?\n/g, "\r\n"), "", "- untrusted replacement\n"]) {
+          yield* fs.writeFileString(path, text);
+          expect(yield* promptMemory(home, "")).toContain("Use UTC for reports");
+          expect(yield* recall("UTC")).toContain("Use UTC for reports");
+          expect(yield* recall("untrusted")).toBe("");
+        }
+        yield* owner(remember);
+        expect(yield* fs.readFileString(path)).toContain("Use UTC for reports");
+      }),
+    ),
+);

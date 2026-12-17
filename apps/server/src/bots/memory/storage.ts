@@ -38,7 +38,7 @@ export async function storage(home: string) {
   if (!(await folder(NodePath.dirname(home))) || !(await folder(home)))
     throw Error("Missing Bot home");
   const dir = NodePath.join(home, "memory");
-  await folder(dir);
+  const exists = await folder(dir);
   const anchor = NodePath.join(
     NodePath.dirname(home),
     "." + NodePath.basename(home) + ".memory-hash",
@@ -90,10 +90,30 @@ export async function storage(home: string) {
   if (journal !== null && (await read(anchor)) === "pending:" + hash(journal))
     await apply(JSON.parse(journal));
   const initial = await read(state);
-  if (((await read(anchor)) ?? hash("")) !== hash(initial ?? ""))
-    throw Error("Memory integrity failure");
+  const digest = await read(anchor);
+  if ((digest ?? hash("")) !== hash(initial ?? "")) throw Error("Memory integrity failure");
   return {
     initial,
+    legacy: async () => {
+      if (digest !== null) return [];
+      const names = exists
+        ? (await NodeFSP.readdir(dir, { withFileTypes: true }))
+            .filter(
+              (e) =>
+                e.isFile() &&
+                /^[\p{L}\p{N}_ .-]+\.md$/iu.test(e.name) &&
+                !/^archive\.md$/i.test(e.name),
+            )
+            .map((e) => e.name)
+        : [];
+      const docs = [];
+      for (const name of [null, ...names]) {
+        const raw = await read(name ? NodePath.join(dir, name) : pathOf("MEMORY.md"));
+        if (raw) docs.push({ file: name ?? "MEMORY.md", raw });
+      }
+      return docs;
+    },
+    markEmpty: () => (digest === null ? write(anchor, hash("")) : Promise.resolve()),
     read: (name: string) => read(pathOf(name)),
     commit: async (changes: Change[], next: string) => {
       if (!(await folder(dir))) await NodeFSP.mkdir(dir, { mode: 0o700 });

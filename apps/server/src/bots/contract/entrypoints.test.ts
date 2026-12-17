@@ -473,14 +473,13 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       const botHome = NodePath.join(stateDir, "..", "bots", botId);
       yield* Effect.promise(() => NodeFSP.mkdir(botHome, { recursive: true }));
       const suggested = yield* call(REFRESH_BOTS_MCP_TOOL, {
-        action: "bot_propose",
-        origin: "execution",
+        action: "propose_observation",
         text: "A hidden proposal",
       });
       expect(suggested.isError, JSON.stringify(suggested)).not.toBe(true);
       const lookup = yield* call(REFRESH_BOTS_MCP_TOOL, {
         action: "bot_recall",
-        query: "hidden",
+        text: "hidden",
       });
       expect(lookup.isError).not.toBe(true);
       expect(JSON.stringify(lookup)).not.toContain("A hidden proposal");
