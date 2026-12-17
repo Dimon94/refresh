@@ -72,8 +72,27 @@ export const BotAvatar = Schema.Struct({
 });
 export type BotAvatar = typeof BotAvatar.Type;
 
-const ScheduleDefinition = Schema.Struct({ cron: Schema.String, prompt: Schema.String });
+export const ScheduleChecks = Schema.Struct({
+  precheck: Schema.optionalKey(
+    Schema.Struct({
+      probeId: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$/)),
+      timeoutSeconds: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(600))),
+    }),
+  ),
+  gate: Schema.optionalKey(Schema.Struct({ model: ModelSelection, prompt: TrimmedNonEmptyString })),
+});
+export type ScheduleChecks = typeof ScheduleChecks.Type;
+const ScheduleDefinition = Schema.Struct({
+  cron: Schema.String,
+  prompt: Schema.String,
+  ...ScheduleChecks.fields,
+});
+const ScheduleSkip = Schema.Struct({
+  status: Schema.Literals(["skipped_precheck", "skipped_gate"]),
+  reason: Schema.String,
+});
 export const BotScheduleResult = Schema.Union([
+  Schema.Struct({ ...ScheduleSkip.fields, dueAt: IsoDateTime, runId: BotRunId }),
   Schema.Struct({
     status: Schema.Literals(["running", "succeeded", "silent_failure", "errored", "timed_out"]),
     dueAt: IsoDateTime,
@@ -190,6 +209,7 @@ export const BotRunTrigger = Schema.Union([
 ]);
 export type BotRunTrigger = typeof BotRunTrigger.Type;
 const terminalOutcomes = [
+  ScheduleSkip,
   Schema.Struct({ status: Schema.Literal("succeeded"), summary: Schema.String }),
   Schema.Struct({ status: Schema.Literal("silent_failure") }),
   Schema.Struct({ status: Schema.Literal("errored"), reason: Schema.String }),
@@ -448,7 +468,20 @@ export interface PluginBotBus {
     page?: { afterSeq?: number; limit?: number },
   ): Promise<readonly TopicMessage[]>;
 }
+export type BotScheduleProbe = (
+  input: {
+    readonly botId: BotId;
+    readonly scheduleId: ScheduleId;
+    readonly dueAt: IsoDateTime;
+  },
+  signal: AbortSignal,
+) => Promise<
+  | { hasWork: false; reason: string }
+  | { hasWork: true; signal: string }
+  | { exitCode: number; stdout: string }
+>;
 export interface PluginBots {
+  registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
   list(): Promise<readonly Bot[]>;
   openConversation(botId: BotId): Promise<{ threadId: ThreadId }>;
   importTemplate(dir: string): Promise<TemplateManifest>;

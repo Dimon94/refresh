@@ -13,7 +13,7 @@ export class PluginTextGeneration extends Context.Service<
   {
     readonly generate: (
       pluginId: string,
-      input: Parameters<TextGeneration["generate"]>[0],
+      input: Parameters<TextGeneration["generate"]>[0] & { allowFallback?: boolean },
     ) => Effect.Effect<{ text: string }, Error>;
     readonly releasePlugin: (pluginId: string) => Effect.Effect<void>;
   }
@@ -28,7 +28,12 @@ const make = Effect.gen(function* () {
 
   const generate = Effect.fn("PluginTextGeneration.generate")(function* (
     _pluginId: string,
-    { prompt, projectId, model }: Parameters<TextGeneration["generate"]>[0],
+    {
+      prompt,
+      projectId,
+      model,
+      allowFallback = true,
+    }: Parameters<TextGeneration["generate"]>[0] & { allowFallback?: boolean },
   ) {
     const modelSelection =
       model ??
@@ -42,6 +47,7 @@ const make = Effect.gen(function* () {
       prompt,
       modelSelection,
       verbatimPrompt: true,
+      allowFallback,
     });
     if (text.trim().length === 0) {
       return yield* new TextGenerationError({

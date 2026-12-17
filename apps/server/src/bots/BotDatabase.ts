@@ -50,6 +50,11 @@ const make = Effect.gen(function* () {
       )
     `;
       const scheduleColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_schedules)`;
+      if (!scheduleColumns.some(({ name }) => name === "checks_json")) {
+        yield* sql`ALTER TABLE bot_schedules ADD COLUMN checks_json TEXT NOT NULL DEFAULT '{}'`;
+        yield* sql`ALTER TABLE bot_schedules ADD COLUMN gate_delay INTEGER NOT NULL DEFAULT 0`;
+        yield* sql`ALTER TABLE bot_schedules ADD COLUMN gate_remaining INTEGER NOT NULL DEFAULT 0`;
+      }
       if (!scheduleColumns.some(({ name }) => name === "next_due_at")) {
         yield* sql`ALTER TABLE bot_schedules ADD COLUMN next_due_at TEXT`;
       }
@@ -69,6 +74,11 @@ const make = Effect.gen(function* () {
         UPDATE bot_schedules SET next_due_at = NULL WHERE bot_id = NEW.id;
       END
     `;
+      const [legacy] = yield* sql`
+        SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_runs'
+          AND instr(sql, 'skipped_precheck') = 0
+      `;
+      if (legacy) yield* sql`ALTER TABLE bot_runs RENAME TO bot_runs_legacy`;
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_runs (
         id TEXT PRIMARY KEY NOT NULL,
@@ -82,22 +92,23 @@ const make = Effect.gen(function* () {
         finish_received_at TEXT,
         finish_summary TEXT,
         ended_at TEXT,
-        status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'silent_failure', 'errored', 'timed_out')),
+        status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'silent_failure', 'errored', 'timed_out', 'skipped_precheck', 'skipped_gate')),
         error_reason TEXT,
-        output_count INTEGER NOT NULL DEFAULT 0 CHECK (output_count >= 0)
+        output_count INTEGER NOT NULL DEFAULT 0 CHECK (output_count >= 0),
+        start_receipt_json TEXT,
+        finish_deadline_ms INTEGER
       )
     `;
+      if (legacy) {
+        const columns = yield* sql<{ name: string }>`PRAGMA table_info(bot_runs_legacy)`;
+        const names = sql.csv(columns.map(({ name }) => sql`${sql(name)}`));
+        yield* sql`INSERT INTO bot_runs (${names}) SELECT ${names} FROM bot_runs_legacy`;
+        yield* sql`DROP TABLE bot_runs_legacy`;
+      }
       yield* sql`
       CREATE UNIQUE INDEX IF NOT EXISTS bot_runs_one_running
         ON bot_runs (bot_id) WHERE status = 'running'
     `;
-      const runColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_runs)`;
-      if (!runColumns.some(({ name }) => name === "start_receipt_json")) {
-        yield* sql`ALTER TABLE bot_runs ADD COLUMN start_receipt_json TEXT`;
-      }
-      if (!runColumns.some(({ name }) => name === "finish_deadline_ms")) {
-        yield* sql`ALTER TABLE bot_runs ADD COLUMN finish_deadline_ms INTEGER`;
-      }
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_runs_by_bot
         ON bot_runs (bot_id, started_at DESC, id)

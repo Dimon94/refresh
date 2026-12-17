@@ -9,7 +9,13 @@ import { useQuietThreadShell } from "../state/entities";
 import { botEnvironment, closeBotDialog } from "./state";
 import { botsMessages, runStatusMessages } from "./messages";
 
-export function BotRunList({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+export function BotRunList({
+  bot,
+  environmentId,
+}: {
+  bot: Pick<Bot, "id">;
+  environmentId: EnvironmentId;
+}) {
   const m = useMessages();
   const locale = useLocale();
   const runs = useAtomValue(
@@ -73,11 +79,7 @@ function RunRow({
   const shell = useQuietThreadShell(thread);
   const { outcome } = run;
   const details =
-    outcome.status === "errored"
-      ? outcome.reason
-      : outcome.status === "succeeded"
-        ? outcome.summary
-        : null;
+    "reason" in outcome ? outcome.reason : outcome.status === "succeeded" ? outcome.summary : null;
   return (
     <tr data-bot-run={run.id}>
       <td className="p-2">

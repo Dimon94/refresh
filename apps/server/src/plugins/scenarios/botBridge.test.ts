@@ -360,3 +360,33 @@ it.effect("S16 releases subscriptions through the M1a lifecycle and preserves Bo
     }),
   ),
 );
+
+it.effect("DD-921 scopes a script probe to its plugin activation and Bot", () =>
+  withFixture(({ baseDir }) =>
+    Effect.gen(function* () {
+      yield* install(baseDir);
+      const registry = yield* Bots.BotRegistry;
+      const runs = yield* Bots.BotRunService;
+      const bot = yield* call<Bot>("create", {
+        name: "Monitor",
+        from: { kind: "manual", prompt: "Review" },
+        schedules: [
+          { cron: "* * * * *", prompt: "Check", precheck: { probeId: pluginId + ":pending" } },
+        ],
+      });
+      yield* call("register", bot.id);
+      yield* registry.setEnabled(bot.id, true);
+      yield* registry.setScheduleEnabled(bot.id, bot.schedules[0]!.id, true);
+      yield* TestClock.adjust(0);
+      yield* TestClock.adjust(60_000);
+      expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+        status: "skipped_precheck",
+        reason: "No work found.",
+      });
+      const host = yield* PluginHost.PluginHost;
+      yield* host.setEnabled(pluginId, false);
+      yield* TestClock.adjust(60_000);
+      expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("errored");
+    }),
+  ),
+);

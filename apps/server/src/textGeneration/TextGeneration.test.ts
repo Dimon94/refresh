@@ -215,6 +215,18 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
+    if (primaryState === "exhausted" || primaryState === "disabled") {
+      const strict = yield* service
+        .generateTranscriptionPostProcessing({
+          cwd: "/tmp",
+          prompt: "Classify",
+          modelSelection: selection,
+          allowFallback: false,
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(strict)).toBe(true);
+      expect(calls).toEqual([]);
+    }
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",

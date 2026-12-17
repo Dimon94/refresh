@@ -482,8 +482,14 @@ function BotWorkbenchMenuHistory({
                   if (runThreadId) onSelectThread(runThreadId);
                 }}
               >
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 flex-1">
                   {m(runStatusMessages[run.outcome.status])}
+                  {(run.outcome.status === "skipped_gate" ||
+                    run.outcome.status === "skipped_precheck") && (
+                    <span className="block text-xs whitespace-normal wrap-anywhere text-muted-foreground">
+                      {run.outcome.reason}
+                    </span>
+                  )}
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {timeFormatter.format(new Date(run.startedAt))}

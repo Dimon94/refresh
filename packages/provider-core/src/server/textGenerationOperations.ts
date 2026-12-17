@@ -35,6 +35,8 @@ export interface Request<S extends Schema.Top> {
   readonly prompt: string;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
+  readonly allowFallback?: boolean;
+  readonly verbatimReply?: boolean;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
@@ -88,12 +90,16 @@ export const timeoutResponse =
   };
 
 export const decodeJsonReply = <S extends Schema.Top>(
-  request: Pick<Request<S>, "operation" | "outputSchema">,
+  request: Pick<Request<S>, "operation" | "outputSchema" | "verbatimReply">,
   provider: string,
   text: string,
 ) => {
   const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(request.outputSchema));
-  return decodeOutput(extractJsonObject(text)).pipe(
+  const decodeVerbatim = Schema.decodeEffect(request.outputSchema);
+  const output = request.verbatimReply
+    ? decodeVerbatim({ transcription: text })
+    : decodeOutput(extractJsonObject(text));
+  return output.pipe(
     Effect.mapError(
       (cause) =>
         new TextGenerationError({
@@ -229,6 +235,10 @@ export function fromRunner(
             ? input.prompt
             : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: TranscriptionPostProcessingOutput,
+        ...(input.allowFallback === false && { allowFallback: false }),
+        ...(input.allowFallback === false &&
+          input.verbatimPrompt &&
+          !options?.enforcesOutputSchema && { verbatimReply: true }),
         modelSelection: input.modelSelection,
       });
     });

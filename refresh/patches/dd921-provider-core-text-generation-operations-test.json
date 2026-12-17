@@ -1,0 +1,7 @@
+{
+  "id": "dd921-provider-core-text-generation-operations-test",
+  "upstreamPath": "packages/provider-core/src/server/textGenerationOperations.test.ts",
+  "summary": "Verify that prompt-only runners return gate JSON verbatim and receive the no-fallback flag.",
+  "reason": "The Bot gate decodes its own decision object without a transcription envelope.",
+  "exitCondition": "Remove when upstream tests cover strict verbatim JSON generation for prompt-only runners."
+}
