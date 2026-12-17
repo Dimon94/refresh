@@ -46,6 +46,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { BotDatabase } from "../BotDatabase.ts";
 import {
   BotRegistry,
+  BuiltInDesk,
   BotRunService,
   TemplateLoader,
   TopicBus,
@@ -688,6 +689,10 @@ it.effect.each([false, true])(
           yield* TestClock.adjust("1 second");
         }
         yield* Fiber.join(ended);
+        expect((yield* (yield* TopicBus).readRunEnded(run.id))?.payload).toMatchObject({
+          runId: run.id,
+          outcome: { status: finish ? "succeeded" : "silent_failure" },
+        });
         expect((yield* runs.get(run.id)).outcome).toEqual(
           finish ? { status: "succeeded", summary: "In time" } : { status: "silent_failure" },
         );
@@ -710,12 +715,196 @@ it.effect.each(["failed", "interrupted", "cancelled", "rolled_back"] as const)(
         const reason = status === "failed" ? "Provider rejected the prompt" : undefined;
         yield* endThread(run.threadId!, status, reason);
         yield* Fiber.join(ended);
+        expect((yield* (yield* TopicBus).readRunEnded(run.id))?.payload).toMatchObject({
+          runId: run.id,
+          outcome: { status: "errored" },
+        });
         expect((yield* runs.get(run.id)).outcome).toEqual({
           status: "errored",
           reason: reason ?? `Thread: ${status}`,
         });
       }),
     ),
+);
+
+it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their author", () =>
+  withFixture(({ endThread, launches, opened }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const runs = yield* BotRunService;
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const create = (name: string) =>
+        registry.create(
+          {
+            name,
+            from: { kind: "manual", prompt: "Check" },
+            topicSubscriptions: [{ topic: "refresh.inbox.decided" }],
+          },
+          { kind: "user" },
+        );
+      const author = yield* create("Owner");
+      const observer = yield* create("Observer");
+      yield* registry.setEnabled(author.id, true);
+      yield* registry.setEnabled(observer.id, true);
+      const first = yield* runs.trigger(author.id, manual);
+      yield* Queue.take(opened);
+      const source = { kind: "bot_run", botId: author.id, botRunId: first.id } as const;
+      const propose = (title: string) =>
+        bus.emit(source, {
+          topic: "refresh.inbox",
+          payload: { title, detail: "Details", basis: "Reviewed", proposedAction: "Proceed" },
+        });
+      const a = yield* desk.decide((yield* propose("One")).message.id, { kind: "adopted" });
+      const b = yield* desk.decide((yield* propose("Two")).message.id, {
+        kind: "rejected",
+        reason: "Wait",
+        reasonCode: "wrong_timing",
+      });
+      const finish = (run: BotRun) =>
+        Effect.gen(function* () {
+          yield* runs.finish(run.id, "done");
+          yield* endThread(run.threadId!, "completed");
+          yield* runs.awaitOutcome(run.id);
+        });
+      yield* TestClock.adjust("2 seconds");
+      expect(launches).toHaveLength(1);
+      yield* finish(first);
+      yield* Queue.take(opened);
+      const [second] = yield* runs.listForBot(author.id, page);
+      expect(second?.trigger).toMatchObject({ kind: "topic", topic: "refresh.inbox.decided" });
+      expect(JSON.parse((yield* runs.start(second!.id)).input!)).toEqual(a);
+      yield* finish(second!);
+      yield* TestClock.adjust("29 seconds");
+      expect(launches).toHaveLength(2);
+      yield* TestClock.adjust("1 second");
+      yield* Queue.take(opened);
+      const [third] = yield* runs.listForBot(author.id, page);
+      expect(JSON.parse(third!.input!)).toEqual(b);
+      expect(launches).toHaveLength(3);
+      expect(yield* runs.listForBot(observer.id, page)).toHaveLength(0);
+    }),
+  ),
+);
+
+it.effect(
+  "DD-920 S2 S3 coalesces overlapping rules, restores pending work and honors unsubscribe",
+  () =>
+    withFixture(({ stop, open, launches, opened }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const bus = yield* TopicBus;
+        const bot = yield* registry.create(
+          {
+            name: "Listener",
+            from: { kind: "manual", prompt: "Check" },
+            topicSubscriptions: [{ topic: "vos.*" }, { topic: "vos.signal" }],
+          },
+          { kind: "user" },
+        );
+        const emit = (n: number) =>
+          bus.emit({ kind: "user" }, { topic: "vos.signal", payload: { n } });
+        yield* emit(0);
+        yield* registry.setEnabled(bot.id, true);
+        yield* TestClock.adjust("2 seconds");
+        expect(launches).toHaveLength(0);
+        const exact = { topic: "vos.signal" };
+        const wildcard = { topic: "vos.*" };
+        yield* registry.update(bot.id, { topicSubscriptions: [exact] });
+        yield* emit(-1);
+        yield* TestClock.adjust("500 millis");
+        yield* registry.update(bot.id, { topicSubscriptions: [exact, wildcard] });
+        yield* registry.update(bot.id, { topicSubscriptions: [wildcard] });
+        yield* TestClock.adjust("1 second");
+        expect(yield* (yield* BotRunService).listForBot(bot.id, page)).toHaveLength(0);
+        yield* registry.update(bot.id, { topicSubscriptions: [exact, wildcard] });
+        yield* emit(1);
+        yield* TestClock.adjust("900 millis");
+        const latest = yield* emit(2);
+        expect((yield* emit(2)).duplicate).toBe(true);
+        yield* TestClock.adjust("99 millis");
+        expect(launches).toHaveLength(0);
+        yield* stop;
+        const restarted = yield* open();
+        yield* Effect.gen(function* () {
+          const runs = yield* BotRunService;
+          const reg = yield* BotRegistry;
+          const events = yield* TopicBus;
+          yield* TestClock.adjust("1 millis");
+          yield* Queue.take(opened);
+          const [run] = yield* runs.listForBot(bot.id, page);
+          expect(run?.trigger).toEqual({
+            kind: "topic",
+            topic: "vos.signal",
+            messageId: latest.message.id,
+            seq: latest.message.seq,
+          });
+          expect(run?.input).toEqual('{"n":2}');
+          expect((yield* reg.update(bot.id, { name: "Renamed" })).topicSubscriptions).toHaveLength(
+            2,
+          );
+          yield* events.emit({ kind: "user" }, { topic: "vos.signal", payload: { n: 3 } });
+          yield* TestClock.adjust("1 second");
+          expect(
+            (yield* reg.update(bot.id, { topicSubscriptions: [] })).topicSubscriptions,
+          ).toEqual([]);
+          yield* TestClock.adjust("61 minutes");
+          expect(yield* Effect.flip(runs.trigger(bot.id, run!.trigger, run!.input!))).toMatchObject(
+            { _tag: "BotBusyError" },
+          );
+          expect(launches).toHaveLength(1);
+          expect((yield* events.readRunEnded(run!.id))?.payload).toMatchObject({
+            runId: run!.id,
+            outcome: { status: "timed_out" },
+          });
+        }).pipe(Effect.provide(restarted.context));
+      }),
+    ),
+);
+
+it.effect("DD-920 S4 publishes one terminal event and rejects cyclic subscriptions", () =>
+  withFixture(({ endThread, opened }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const runs = yield* BotRunService;
+      const bus = yield* TopicBus;
+      const create = (name: string) =>
+        registry.create({ name, from: { kind: "manual", prompt: "Check" } }, { kind: "user" });
+      const worker = yield* create("Worker");
+      const lead = yield* create("Lead");
+      const topic = "refresh.bot.run.ended";
+      yield* registry.update(lead.id, { topicSubscriptions: [{ topic, sourceBotId: worker.id }] });
+      for (const rule of [
+        { topic },
+        { topic, sourceBotId: worker.id },
+        { topic, sourceBotId: lead.id },
+        { topic: "refresh.*" },
+      ]) {
+        expect(
+          yield* Effect.flip(registry.update(worker.id, { topicSubscriptions: [rule] })),
+        ).toMatchObject({ _tag: "BotValidationError" });
+      }
+      yield* registry.setEnabled(lead.id, true);
+      const run = yield* runs.trigger(worker.id, manual);
+      expect(yield* Queue.take(opened)).toBe(run.threadId);
+      yield* runs.finish(run.id, "done");
+      yield* runs.finish(run.id, "duplicate");
+      yield* endThread(run.threadId!, "completed");
+      const done = yield* runs.awaitOutcome(run.id);
+      const event = yield* bus.readRunEnded(run.id);
+      expect(event).toMatchObject({
+        source: { kind: "host" },
+        dedupeKey: run.id,
+        payload: { botId: worker.id, runId: run.id, outcome: done.outcome, endedAt: done.endedAt },
+      });
+      expect(yield* bus.read(topic, page)).toEqual([event]);
+      yield* TestClock.adjust("1 second");
+      const threadId = yield* Queue.take(opened);
+      expect(yield* runs.listForBot(lead.id, page)).toMatchObject([
+        { threadId, trigger: { kind: "topic", messageId: event!.id } },
+      ]);
+    }),
+  ),
 );
 
 const smallGate = {
@@ -748,6 +937,12 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
             outputCount: 0,
             endedAt: scheduleDay(9, 3),
             outcome: { status: "skipped_precheck", reason: "empty" },
+          });
+          expect((yield* (yield* TopicBus).readRunEnded(first!.id))?.payload).toEqual({
+            botId: bot.id,
+            runId: first!.id,
+            outcome: first!.outcome,
+            endedAt: first!.endedAt,
           });
           expect(gate.calls).toHaveLength(0);
           expect(yield* runs.listRunning()).toEqual([]);

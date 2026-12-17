@@ -133,6 +133,24 @@ const make = Effect.gen(function* () {
       CREATE INDEX IF NOT EXISTS topic_messages_by_topic ON topic_messages (topic, seq)
     `;
       yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_topic_rules (
+        bot_id TEXT NOT NULL REFERENCES bots(id),
+        topic TEXT NOT NULL,
+        source TEXT NOT NULL,
+        active_after INTEGER NOT NULL,
+        cursor INTEGER NOT NULL,
+        PRIMARY KEY (bot_id, topic, source)
+      )
+    `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_topic_pending (
+        bot_id TEXT NOT NULL REFERENCES bots(id),
+        seq INTEGER NOT NULL REFERENCES topic_messages(seq),
+        due INTEGER NOT NULL,
+        PRIMARY KEY (bot_id, seq)
+      )
+    `;
+      yield* sql`
       CREATE TABLE IF NOT EXISTS desk_decisions (
         message_id TEXT PRIMARY KEY NOT NULL REFERENCES topic_messages(id),
         kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected')),

@@ -41,7 +41,13 @@ import {
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
-import { BotRegistry, TemplateLoader, ensureBotHomeProject } from "../contract/services.ts";
+import { cooldownMs, runTopicTriggers } from "./topicTriggers.ts";
+import {
+  TopicBus,
+  BotRegistry,
+  TemplateLoader,
+  ensureBotHomeProject,
+} from "../contract/services.ts";
 import { runBotSchedules } from "../registry/schedules.ts";
 import { makeScheduleWake } from "./scheduleWake.ts";
 import { registerBotRunThread } from "./botRunEnv.ts";
@@ -124,6 +130,7 @@ export const make = Effect.gen(function* () {
   const { registerProbe, decide } = yield* makeScheduleWake(sql);
   const scheduleResults = yield* BotScheduleResults;
   const registry = yield* BotRegistry;
+  const bus = yield* TopicBus;
   const launch = yield* ThreadLaunchService;
   const threads = yield* ThreadManagementService;
   const templates = yield* TemplateLoader;
@@ -174,27 +181,39 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const end = Effect.fn("BotRunService.end")(function* (input: {
-    readonly id: BotRunId;
-    readonly status: Exclude<BotRunOutcome["status"], "running">;
-    readonly now: number;
-    readonly reason?: string;
-    readonly clearThread?: boolean;
-  }) {
-    const [row] = yield* sql<RunRow>`
+  const end = Effect.fn("BotRunService.end")(
+    function* (input: {
+      readonly id: BotRunId;
+      readonly status: Exclude<BotRunOutcome["status"], "running">;
+      readonly now: number;
+      readonly reason?: string;
+      readonly clearThread?: boolean;
+    }) {
+      const [row] = yield* sql<RunRow>`
       UPDATE bot_runs SET status = ${input.status}, ended_at = ${isoTime(input.now)},
         error_reason = ${input.reason ?? null},
         thread_id = CASE WHEN ${input.clearThread ? 1 : 0} = 1 THEN NULL ELSE thread_id END
       WHERE id = ${input.id} AND status = 'running' RETURNING *
     `.pipe(Effect.orDie);
-    if (row !== undefined) {
-      yield* publish(row);
-      if (decodeTrigger(row.trigger_json).kind === "schedule") {
-        yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+      if (row !== undefined) {
+        const { outcome } = toRun(row);
+        if (outcome.status === "running")
+          return yield* Effect.die(new Error("Bot Run did not reach a terminal state."));
+        yield* bus.notifyRunEnded({
+          botId: row.bot_id,
+          runId: row.id,
+          outcome,
+          endedAt: isoTime(input.now),
+        });
+        yield* publish(row);
+        if (decodeTrigger(row.trigger_json).kind === "schedule") {
+          yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+        }
       }
-    }
-    return row;
-  });
+      return row;
+    },
+    (effect) => sql.withTransaction(effect).pipe(Effect.orDie),
+  );
 
   const judgeCompleted = Effect.fn("BotRunService.judgeCompleted")(function* (
     row: RunRow,
@@ -359,7 +378,25 @@ export const make = Effect.gen(function* () {
               }),
             )
             .pipe(Effect.catchTags({ SqlError: Effect.die }))
-        : yield* reserve.pipe(Effect.orDie);
+        : by.kind === "topic"
+          ? yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  const [pending] =
+                    yield* sql`SELECT p.seq FROM bot_topic_pending p JOIN topic_messages m ON m.seq=p.seq
+            JOIN bots b ON b.id=p.bot_id WHERE p.bot_id=${botId} AND b.status='enabled'
+            AND p.seq=${by.seq} AND m.id=${by.messageId} AND m.topic=${by.topic} AND m.payload_json=${input ?? null}
+            AND p.due<=${startedAt} AND NOT EXISTS (SELECT 1 FROM bot_runs WHERE bot_id=${botId}
+              AND started_at>${isoTime(startedAt - cooldownMs)} AND json_extract(trigger_json,'$.kind')='topic')`;
+                  if (!pending) return [];
+                  const rows = yield* reserve;
+                  if (rows.length)
+                    yield* sql`DELETE FROM bot_topic_pending WHERE bot_id=${botId} AND seq=${by.seq}`;
+                  return rows;
+                }),
+              )
+              .pipe(Effect.orDie)
+          : yield* reserve.pipe(Effect.orDie);
     if (reserved === undefined) {
       const [bot] =
         yield* sql`SELECT id FROM bots WHERE id = ${botId} AND status <> 'deleted'`.pipe(
@@ -609,6 +646,8 @@ export const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  yield* ServerActivation.forkParked(runTopicTriggers(sql, bus.commits, trigger));
 
   const awaitOutcome = Effect.fn("BotRunService.awaitOutcome")(function* (id: BotRunId) {
     const subscription = yield* PubSub.subscribe(changes);

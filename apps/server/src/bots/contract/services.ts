@@ -16,6 +16,7 @@ import {
   type BotPatch,
   type BotRun,
   type BotRunEndedError,
+  type BotRunEndedNotification,
   type BotRunId,
   type BotRunNotFoundError,
   type BotRunPage,
@@ -121,6 +122,9 @@ export class TopicBus extends Context.Service<
     readonly subscribe: (topic: string) => Stream.Stream<TopicMessage>;
     readonly activityRevision: () => Stream.Stream<number>;
     readonly notifyActivityUndone: (item: ActivityUndoneNotification) => Effect.Effect<void>;
+    readonly commits: Stream.Stream<void>;
+    readonly notifyRunEnded: (item: BotRunEndedNotification) => Effect.Effect<void>;
+    readonly readRunEnded: (id: BotRunId) => Effect.Effect<TopicMessage | undefined>;
     readonly notifyInboxDecided: (item: InboxDecidedNotification) => Effect.Effect<void>;
   }
 >()("t3/bots/contract/services/TopicBus") {}
@@ -280,7 +284,7 @@ export const botManagementLayer = botRegistryLayer.pipe(
 );
 
 export const botRunLayer = Layer.effect(BotRunService, Runs.make).pipe(
-  Layer.provide(Layer.merge(botManagementLayer, BotDatabase.layer)),
+  Layer.provide(Layer.merge(botManagementLayer, topicBusLayer)),
 );
 
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);

@@ -267,7 +267,7 @@ ael.Component("server") {
             reason = "Production server code must not depend on model eval harnesses."
         },
     ]
-    preserves = [ref.invariant("no_io_in_orchestrator_decision"), ref.invariant("schedule_wake_cost")]
+    preserves = [ref.invariant("no_io_in_orchestrator_decision"), ref.invariant("bot_topic_delivery"), ref.invariant("schedule_wake_cost")]
 }
 
 impl.Bind(ref.component("server")) {
@@ -684,6 +684,31 @@ impl.Bind(ref.component("scripts")) {
     owns = [
         impl.glob("scripts/**", "Repo scripts and scenarios"),
         impl.glob(".github/scripts/**", "GitHub Actions CI and release scripts"),
+    ]
+}
+
+ael.Decision("bot_topic_delivery") {
+    title = "Durable Bot topic delivery"
+    statement = "The host consumes committed TopicBus rows through explicit subscriptions. The Run service owns wake reservations and emits terminal events in the same transaction as the terminal transition."
+    rationale = "Distinct approvals must survive downtime, contention and cooldown. The Inbox and business plugins do not own Run scheduling."
+    governs = [ref.component("server"), ref.component("contracts")]
+    rejected_alternatives = {
+        live_only = "A live-only debounce loses decisions while offline and can collapse unrelated approvals."
+        desk_trigger = "Triggering from the Desk bypasses the common single-flight and cooldown checks."
+    }
+}
+
+ael.Invariant("bot_topic_delivery") {
+    title = "Topic wake and terminal event uniqueness"
+    statement = "Only the enabled subscribing author resumes a decided Inbox item. A consumed message cannot reserve another Run. Each terminal transition emits one host event."
+    category = "consistency"
+    scope = [ref.component("server"), ref.component("contracts"), ref.component("web")]
+}
+
+impl.Bind(ref.invariant("bot_topic_delivery")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "S1-S4 decision routing, coalescing, recovery and terminal delivery"),
+        impl.file("apps/web/src/bots/HomeDesk.browser.test.tsx", "S5 Running identifies a topic wake and opens its thread"),
     ]
 }
 

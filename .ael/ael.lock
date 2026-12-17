@@ -1,5 +1,15 @@
 {
   "entities": {
+    "invariant.bot_topic_delivery": {
+      "verifier_files": {
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "7b47487ed37283a9fe2090fdcd758e33e6572babbaac109bafd3336e8c14baf1"
+        },
+        "apps/web/src/bots/HomeDesk.browser.test.tsx": {
+          "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"
+        }
+      }
+    },
     "invariant.desktop_native_isolation": {
       "verifier_files": {
         "apps/desktop/src/app/DesktopEarlyElectronStartup.test.ts": {
@@ -23,10 +33,10 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "895ee05bd70bcbd112a55469e5b41aa09a7885877670251156a2685a2804c794"
+          "content_hash": "7b47487ed37283a9fe2090fdcd758e33e6572babbaac109bafd3336e8c14baf1"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
-          "content_hash": "448730df34cf2b98f0b0ec1e7956806e5f615e7c98220fec1d81b4d904f7e925"
+          "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"
         }
       }
     }

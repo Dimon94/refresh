@@ -121,7 +121,15 @@ export const BotCreator = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("plugin"), pluginId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("agent"), threadId: ThreadId }),
 ]);
+export const TopicSubscriptions = Schema.Array(
+  Schema.Struct({
+    topic: Schema.String,
+    sourceBotId: Schema.optionalKey(BotId),
+  }),
+);
+const subscriptions = Schema.optionalKey(TopicSubscriptions);
 export const Bot = Schema.Struct({
+  topicSubscriptions: subscriptions,
   id: BotId,
   name: Schema.String,
   avatar: BotAvatar,
@@ -138,6 +146,7 @@ export const Bot = Schema.Struct({
 export type Bot = typeof Bot.Type;
 
 export const BotPatch = Schema.Struct({
+  topicSubscriptions: subscriptions,
   name: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(BotAvatar),
   modelSelection: Schema.optionalKey(ModelSelection),
@@ -156,6 +165,7 @@ export const CreateBotInput = Schema.Struct({
 export type CreateBotInput = typeof CreateBotInput.Type;
 
 export const TemplateManifest = Schema.Struct({
+  topicSubscriptions: subscriptions,
   id: Schema.String,
   displayName: Schema.String,
   defaultAvatar: Schema.optionalKey(BotAvatar),
@@ -186,21 +196,37 @@ export const LoadedTemplate = Schema.Struct({
 export type LoadedTemplate = typeof LoadedTemplate.Type;
 
 export const BotRunTrigger = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("topic"),
+    topic: Schema.String,
+    messageId: Schema.String,
+    seq: PositiveInt,
+  }),
   Schema.Struct({ kind: Schema.Literal("schedule"), scheduleId: ScheduleId, dueAt: IsoDateTime }),
   Schema.Struct({ kind: Schema.Literal("manual"), by: Schema.Literal("user") }),
   Schema.Struct({ kind: Schema.Literal("plugin"), pluginId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("agent"), threadId: ThreadId }),
 ]);
 export type BotRunTrigger = typeof BotRunTrigger.Type;
-export const BotRunOutcome = Schema.Union([
+const terminalOutcomes = [
   ScheduleSkip,
-  Schema.Struct({ status: Schema.Literal("running") }),
   Schema.Struct({ status: Schema.Literal("succeeded"), summary: Schema.String }),
   Schema.Struct({ status: Schema.Literal("silent_failure") }),
   Schema.Struct({ status: Schema.Literal("errored"), reason: Schema.String }),
   Schema.Struct({ status: Schema.Literal("timed_out") }),
+] as const;
+export const BotRunOutcome = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("running") }),
+  ...terminalOutcomes,
 ]);
 export type BotRunOutcome = typeof BotRunOutcome.Type;
+export const BotRunEndedNotification = Schema.Struct({
+  botId: BotId,
+  runId: BotRunId,
+  outcome: Schema.Union(terminalOutcomes),
+  endedAt: IsoDateTime,
+});
+export type BotRunEndedNotification = typeof BotRunEndedNotification.Type;
 export const BotRun = Schema.Struct({
   id: BotRunId,
   botId: BotId,
