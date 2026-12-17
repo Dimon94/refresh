@@ -967,7 +967,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { tool: "refresh_bots", action: "runFinish", runId: "other", auto: false },
     { tool: "refresh_bots", action: "emit", runId: "mine", auto: false },
     { tool: "other", action: "runStart", runId: "mine", auto: false },
-  ])("claim receipt approval $tool $action $runId", ({ tool, action, runId, auto }) =>
+    { tool: "plugin_venture_os_inspect_sites", action: "inspect", runId: "mine", auto: true },
+    { tool: "plugin_venture_os_inspect_sites", action: "inspect", runId: "other", auto: false },
+    { tool: "plugin_venture_os_dd_get_context", action: "read", runId: "mine", auto: false },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", runId: "mine", auto: true },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.activity", runId: "mine", auto: false },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", runId: "other", auto: false },
+    { tool: "Bash", action: "command", runId: "mine", auto: false },
+    { tool: "plugin_venture_os_inspect_sites", action: "unclaimed", runId: "mine", auto: false },
+  ])("claim receipt approval $tool $action $runId", ({ tool, action, runId, auto, topic }) =>
     Effect.gen(function* () {
       let reply: unknown;
       const { harness, thread } = yield* openCodexHarness({
@@ -987,6 +995,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   status: "inProgress",
                   arguments: {
                     action,
+                    ...(topic ? { topic } : {}),
                     ...(runId ? { runId } : {}),
                     ...(action === "runFinish" ? { summary: "done" } : {}),
                   },
@@ -1004,7 +1013,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             }),
         },
       });
-      const release = registerBotRunThread(harness.defaultThreadId, BotRunId.make("mine"), true);
+      const release = registerBotRunThread(
+        harness.defaultThreadId,
+        BotRunId.make("mine"),
+        action !== "unclaimed",
+        ["refresh_bots", "plugin_venture_os_inspect_sites"],
+      );
       yield* Effect.addFinalizer(() => Effect.sync(release));
       const turn = yield* thread.startTurn("Record receipt.", {
         runtimePolicy: { runtimeMode: "approval-required" },

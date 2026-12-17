@@ -141,7 +141,7 @@ import {
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { botRunEnvForThread, isClaimReceipt } from "../../bots/run/botRunEnv.ts";
+import { botRunEnvForThread, isClaimToolApproved } from "../../bots/run/botRunEnv.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
@@ -7249,15 +7249,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.turnId &&
               payload.mode === "form" &&
               context.input.runtimePolicy.runtimeMode === "approval-required" &&
-              payload.serverName === CODEX_T3_MCP_SERVER &&
-              payload.message === 'Allow the t3-code MCP server to run tool "refresh_bots"?'
+              payload.serverName === CODEX_T3_MCP_SERVER
             ) {
               const tools = (yield* Ref.get(runningDynamicToolsByTurn)).get(payload.turnId);
               const item = tools?.size === 1 ? tools.values().next().value : undefined;
               if (
                 item?.type === "mcpToolCall" &&
                 item.server === payload.serverName &&
-                isClaimReceipt(context.input.threadId, item.tool, item.arguments)
+                payload.message === `Allow the t3-code MCP server to run tool "${item.tool}"?` &&
+                isClaimToolApproved(context.input.threadId, item.tool, item.arguments)
               )
                 return acceptance;
             }

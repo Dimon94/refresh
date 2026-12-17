@@ -2340,10 +2340,23 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     { action: "runFinish", tool: "refresh_bots", id: "other", auto: false },
     { action: "emit", tool: "refresh_bots", id: "mine", auto: false },
     { action: "runStart", tool: "another", id: "mine", auto: false },
-  ])("Claude claim receipt $tool $action $id", ({ action, tool, id, auto }) =>
+    { tool: "plugin_venture_os_inspect_sites", action: "inspect", id: "mine", auto: true },
+    { tool: "plugin_venture_os_inspect_sites", action: "inspect", id: "other", auto: false },
+    { tool: "plugin_venture_os_dd_get_context", action: "read", id: "mine", auto: false },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", id: "mine", auto: true },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.activity", id: "mine", auto: false },
+    { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", id: "other", auto: false },
+    { tool: "Bash", action: "command", id: "mine", auto: false },
+    { tool: "plugin_venture_os_inspect_sites", action: "unclaimed", id: "mine", auto: false },
+  ])("Claude claim receipt $tool $action $id", ({ action, tool, id, auto, topic }) =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("claim-test");
-      const release = registerBotRunThread(threadId, BotRunId.make("mine"), true);
+      const release = registerBotRunThread(
+        threadId,
+        BotRunId.make("mine"),
+        action !== "unclaimed",
+        ["refresh_bots", "plugin_venture_os_inspect_sites"],
+      );
       yield* Effect.addFinalizer(() => Effect.sync(release));
       const h = yield* makeClaudeHarness({
         threadId,
@@ -2352,8 +2365,13 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       yield* h.startTurn("Record a receipt.");
       const pending = yield* h.claude
         .requestToolPermission({
-          toolName: "mcp__t3-code__" + tool,
-          toolInput: { action, runId: id },
+          toolName: tool === "Bash" ? tool : "mcp__t3-code__" + tool,
+          toolInput:
+            tool === "Bash"
+              ? { command: "echo test" }
+              : action === "inspect" && id === "mine"
+                ? {}
+                : { action, runId: id, ...(topic ? { topic } : {}) },
           toolUseID: "toolu_receipt",
         })
         .pipe(Effect.forkScoped);

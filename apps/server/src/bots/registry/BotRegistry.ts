@@ -5,6 +5,7 @@ import {
   Bot,
   BotId,
   BotModelPools,
+  BotAutoApprovedTools,
   BotNotFoundError,
   BotStillEnabledError,
   BotValidationError,
@@ -45,6 +46,8 @@ const defaultModel = {
 };
 const invalid = (message: string) => new BotValidationError({ message });
 const avatarCodec = Schema.fromJsonString(Bot.fields.avatar);
+const toolsCodec = Schema.fromJsonString(BotAutoApprovedTools);
+const encodeTools = Schema.encodeSync(toolsCodec);
 const poolsCodec = Schema.fromJsonString(BotModelPools);
 const encodePools = Schema.encodeSync(poolsCodec);
 const modelCodec = Schema.fromJsonString(Bot.fields.modelSelection);
@@ -72,6 +75,7 @@ const decodeRow = Schema.decodeUnknownSync(
     home_project_id: Bot.fields.homeProjectId,
     conversation_thread_id: Bot.fields.conversationThreadId,
     model_selection_json: modelCodec,
+    auto_approved_tools_json: toolsCodec,
     model_pools_json: Schema.NullOr(poolsCodec),
     credential_refs_json: credentialsCodec,
     allowed_topics_json: topicsCodec,
@@ -99,6 +103,7 @@ interface BotRow {
   home_project_id: string;
   conversation_thread_id: string | null;
   model_selection_json: string;
+  auto_approved_tools_json: string;
   model_pools_json: string | null;
   credential_refs_json: string;
   allowed_topics_json: string;
@@ -366,9 +371,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             ? ({ kind: "template", templateId: from.templateId } as const)
             : ({ kind: "manual" } as const);
         yield* sql`
-        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json,
+        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, auto_approved_tools_json,
           credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json)
-        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null},
+        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${encodeTools(template?.autoApprovedTools ?? [])},
           ${encodeCredentials(credentialRefs)}, ${encodeTopics(allowedTopics)}, ${encodeSource(source)},
           ${from.kind === "manual" ? from.prompt : null}, 'disabled', ${encodeCreator(by)})
       `.pipe(Effect.orDie);
@@ -509,6 +514,9 @@ function botFromRow(row: BotRow): Bot {
     homeProjectId: decoded.home_project_id,
     conversationThreadId: decoded.conversation_thread_id,
     modelSelection: decoded.model_selection_json,
+    ...(decoded.auto_approved_tools_json.length
+      ? { autoApprovedTools: decoded.auto_approved_tools_json }
+      : {}),
     ...(decoded.model_pools_json ? { modelPools: decoded.model_pools_json } : {}),
     credentialRefs: decoded.credential_refs_json,
     canManageBots: row.can_manage_bots === 1,

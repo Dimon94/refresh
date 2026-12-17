@@ -1,4 +1,4 @@
-import { isClaimReceipt } from "../run/botRunEnv.ts";
+import { isClaimToolApproved } from "../run/botRunEnv.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
 import * as DateTime from "effect/DateTime";
@@ -760,9 +760,33 @@ it.effect(
         const registry = yield* Contract.BotRegistry;
         const groups = yield* Contract.BotGroups;
         const runs = yield* Contract.BotRunService;
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "claim-tools-" });
+        const inspect = "plugin_venture_os_inspect_sites";
+        yield* fs.writeFileString(
+          dir + "/template.json",
+          JSON.stringify({
+            id: "inspection",
+            displayName: "Worker",
+            allowedTopics: ["refresh.inbox"],
+            credentialRefs: [],
+            defaultSchedules: [],
+            autoApprovedTools: [inspect, "refresh_bots"],
+          }),
+        );
+        yield* fs.writeFileString(dir + "/prompt.md", "Inspect");
+        yield* fs.writeFileString(dir + "/soul.md", "Worker");
+        yield* (yield* Contract.TemplateLoader).importDir(dir);
         const [chief, worker, other] = yield* Effect.forEach(["Chief", "Worker", "Other"], (name) =>
           registry.create(
-            { name, allowedTopics: ["refresh.inbox"], from: { kind: "manual", prompt: name } },
+            {
+              name,
+              allowedTopics: ["refresh.inbox"],
+              from:
+                name === "Worker"
+                  ? { kind: "template", templateId: "inspection" }
+                  : { kind: "manual", prompt: name },
+            },
             { kind: "user" },
           ),
         );
@@ -802,17 +826,32 @@ it.effect(
         expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
         expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
         for (const action of ["runStart", "runFinish"]) {
-          expect(isClaimReceipt(job.threadId!, "refresh_bots", { action })).toBe(true);
-          expect(isClaimReceipt(job.threadId!, "refresh_bots", { action, runId: job.id })).toBe(
-            true,
-          );
+          expect(isClaimToolApproved(job.threadId!, "refresh_bots", { action })).toBe(true);
           expect(
-            isClaimReceipt(job.threadId!, "refresh_bots", { action, runId: principal.id }),
+            isClaimToolApproved(job.threadId!, "refresh_bots", { action, runId: job.id }),
+          ).toBe(true);
+          expect(
+            isClaimToolApproved(job.threadId!, "refresh_bots", { action, runId: principal.id }),
           ).toBe(false);
-          expect(isClaimReceipt(thread, "refresh_bots", { action })).toBe(false);
-          expect(isClaimReceipt(job.threadId!, "other", { action })).toBe(false);
+          expect(isClaimToolApproved(thread, "refresh_bots", { action })).toBe(false);
+          expect(isClaimToolApproved(job.threadId!, "other", { action })).toBe(false);
         }
-        expect(isClaimReceipt(job.threadId!, "refresh_bots", { action: "emit" })).toBe(false);
+        expect(isClaimToolApproved(job.threadId!, "refresh_bots", { action: "emit" })).toBe(false);
+        expect(isClaimToolApproved(job.threadId!, inspect, {})).toBe(true);
+        expect(isClaimToolApproved(thread, inspect, {})).toBe(false);
+        expect(
+          isClaimToolApproved(job.threadId!, "refresh_bots", {
+            action: "emit",
+            topic: "refresh.inbox",
+          }),
+        ).toBe(true);
+        expect(
+          isClaimToolApproved(job.threadId!, "refresh_bots", {
+            action: "emit",
+            topic: "refresh.inbox",
+            threadId: thread,
+          }),
+        ).toBe(false);
         const escalation = {
           action: "escalate_inbox",
           groupId: room.id,

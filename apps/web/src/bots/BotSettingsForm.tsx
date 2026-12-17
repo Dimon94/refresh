@@ -6,7 +6,7 @@ import {
   type BotModelPools,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "../components/ui/button";
@@ -103,6 +103,20 @@ export function BotSettingsForm({
         environmentId={environmentId}
         disabled={busy || !canUpdate}
       />
+      <div className="grid gap-1.5">
+        <span className="text-sm font-medium">
+          {m(msg("Auto-approved tools for delegated Runs"))}
+        </span>
+        <div className="text-xs break-all text-muted-foreground">
+          {bot.autoApprovedTools?.length
+            ? bot.autoApprovedTools.map((tool) => (
+                <div key={tool}>
+                  {tool === "refresh_bots" ? [tool, "emit", "refresh.inbox"].join(" → ") : tool}
+                </div>
+              ))
+            : m(botsMessages.none)}
+        </div>
+      </div>
       <div className="grid gap-1.5">
         <Label htmlFor="bot-settings-credentials">{m(botsMessages.credentials)}</Label>
         <Input

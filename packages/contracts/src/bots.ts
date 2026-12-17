@@ -150,7 +150,15 @@ export const BotModelAttempt = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
 });
 export type BotModelAttempt = typeof BotModelAttempt.Type;
+export const BotAutoApprovedTools = Schema.Array(
+  Schema.Literals([
+    "refresh_bots",
+    "plugin_venture_os_inspect_sites",
+    "plugin_venture_os_dd_get_context",
+  ]),
+);
 export const Bot = Schema.Struct({
+  autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
   modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   canManageBots: Schema.optionalKey(Schema.Boolean),
@@ -194,6 +202,7 @@ export const CreateBotInput = Schema.Struct({
 export type CreateBotInput = typeof CreateBotInput.Type;
 
 export const TemplateManifest = Schema.Struct({
+  autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
   defaultModelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   id: Schema.String,

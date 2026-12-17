@@ -223,7 +223,11 @@ import {
 import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { botRunEnvForThread, isClaimThread, isClaimReceipt } from "../../bots/run/botRunEnv.ts";
+import {
+  botRunEnvForThread,
+  isClaimThread,
+  isClaimToolApproved,
+} from "../../bots/run/botRunEnv.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -14841,8 +14845,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !requiresClaudeApproval(context) ||
             (context.input.runtimePolicy.runtimeMode === "approval-required" &&
               callbackOptions.matchedAskRule === undefined &&
-              toolName === "mcp__t3-code__refresh_bots" &&
-              isClaimReceipt(context.input.threadId, "refresh_bots", toolInput))
+              toolName.startsWith("mcp__t3-code__") &&
+              isClaimToolApproved(
+                context.input.threadId,
+                toolName.slice("mcp__t3-code__".length),
+                toolInput,
+              ))
           ) {
             return {
               behavior: "allow",

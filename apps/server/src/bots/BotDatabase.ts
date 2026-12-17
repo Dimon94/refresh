@@ -190,6 +190,8 @@ const make = Effect.gen(function* () {
       )
     `;
       const botColumnsForControl = yield* sql<{ name: string }>`PRAGMA table_info(bots)`;
+      if (!botColumnsForControl.some(({ name }) => name === "auto_approved_tools_json"))
+        yield* sql`ALTER TABLE bots ADD COLUMN auto_approved_tools_json TEXT NOT NULL DEFAULT '[]'`;
       if (!botColumnsForControl.some(({ name }) => name === "model_pools_json"))
         yield* sql`ALTER TABLE bots ADD COLUMN model_pools_json TEXT`;
       const runColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_runs)`;

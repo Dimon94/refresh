@@ -408,6 +408,7 @@ it.effect("imports a Template independently of its source and versions fresh fil
     const manifest = {
       id: "example",
       displayName: "Example Bot",
+      autoApprovedTools: ["plugin_venture_os_inspect_sites"],
       allowedTopics: ["example.topic"],
       defaultSchedules: [],
       credentialRefs: ["GSC_TOKEN"],
@@ -424,6 +425,9 @@ it.effect("imports a Template independently of its source and versions fresh fil
       "upstream-sync",
       "example",
     ]);
+    const registry = yield* Contract.BotRegistry;
+    const bot = yield* registry.create({ from: { kind: "template", templateId: "example" } }, by);
+    expect(bot.autoApprovedTools).toEqual(manifest.autoApprovedTools);
     const initial = yield* templates.load("example");
     expect(initial).toMatchObject({
       manifest,
@@ -431,6 +435,31 @@ it.effect("imports a Template independently of its source and versions fresh fil
       version: { kind: "digest" },
     });
 
+    const rewrite = (tools: string[]) =>
+      fs.writeFileString(
+        path.join(initial.dir, "template.json"),
+        JSON.stringify({ ...manifest, autoApprovedTools: tools }),
+      );
+    for (const tool of [
+      "Bash",
+      "shell",
+      "plugin_*",
+      "plugin_venture_os_dd_fetch_evidence",
+      "plugin_venture_os_kw_screen",
+      "refresh_bots.*",
+    ]) {
+      yield* rewrite([tool]);
+      expect(yield* Effect.flip(templates.load("example"))).toMatchObject({
+        _tag: "TemplateError",
+      });
+    }
+    yield* rewrite(["refresh_bots"]);
+    yield* registry.update(bot.id, { name: "Renamed" });
+    expect((yield* templates.load("example")).manifest.autoApprovedTools).toEqual(["refresh_bots"]);
+    expect((yield* registry.list()).find((b) => b.id === bot.id)?.autoApprovedTools).toEqual(
+      manifest.autoApprovedTools,
+    );
+    yield* rewrite(manifest.autoApprovedTools);
     yield* fs.writeFileString(path.join(initial.dir, "skills", "SKILL.md"), "Second version");
     expect((yield* templates.load("example")).version).not.toEqual(initial.version);
     yield* initializeRepo(initial.dir);

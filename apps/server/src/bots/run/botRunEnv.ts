@@ -1,9 +1,17 @@
 import type { BotRunId, ThreadId } from "@t3tools/contracts";
 
-const runningByThread = new Map<ThreadId, { runId: BotRunId; claimed: boolean }>();
+const runningByThread = new Map<
+  ThreadId,
+  { runId: BotRunId; claimed: boolean; tools: readonly string[] }
+>();
 
-export function registerBotRunThread(threadId: ThreadId, runId: BotRunId, claimed = false) {
-  runningByThread.set(threadId, { runId, claimed });
+export function registerBotRunThread(
+  threadId: ThreadId,
+  runId: BotRunId,
+  claimed = false,
+  tools: readonly string[] = [],
+) {
+  runningByThread.set(threadId, { runId, claimed, tools });
   return () => runningByThread.delete(threadId);
 }
 
@@ -12,19 +20,22 @@ export function botRunEnvForThread(threadId: ThreadId): Record<string, string> {
   return runId === undefined ? {} : { REFRESH_BOT_RUN_ID: runId };
 }
 
-export function isClaimReceipt(threadId: ThreadId, tool: string, args: unknown): boolean {
+export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unknown): boolean {
   const run = runningByThread.get(threadId);
+  if (!run?.claimed || !args || typeof args !== "object" || Array.isArray(args)) return false;
   if (
-    !run?.claimed ||
-    tool !== "refresh_bots" ||
-    !args ||
-    typeof args !== "object" ||
-    !("action" in args)
+    ("runId" in args && args.runId !== run.runId) ||
+    ("threadId" in args && args.threadId !== threadId)
   )
     return false;
+  if (tool !== "refresh_bots") return run.tools.includes(tool);
+  if (!("action" in args)) return false;
+  if (args.action === "runStart" || args.action === "runFinish") return true;
   return (
-    (args.action === "runStart" || args.action === "runFinish") &&
-    (!("runId" in args) || args.runId === run.runId)
+    args.action === "emit" &&
+    run.tools.includes(tool) &&
+    "topic" in args &&
+    args.topic === "refresh.inbox"
   );
 }
 

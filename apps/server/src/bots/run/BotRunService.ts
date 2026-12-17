@@ -2,6 +2,7 @@ import { runPool, decodeAttempts } from "./modelPools.ts";
 import {
   Bot,
   BotModelPools,
+  BotAutoApprovedTools,
   BotBusyError,
   type BotValidationError,
   BotNotFoundError,
@@ -57,6 +58,8 @@ import { registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
 const RUN_TIMEOUT_MS = 60 * 60_000;
+const toolsCodec = Schema.fromJsonString(BotAutoApprovedTools);
+const decodeTools = Schema.decodeUnknownSync(toolsCodec);
 const triggerCodec = Schema.fromJsonString(BotRunTrigger);
 const versionCodec = Schema.fromJsonString(Schema.NullOr(TemplateVersion));
 const receiptCodec = Schema.fromJsonString(RunStartReceipt);
@@ -71,6 +74,7 @@ const decodeBot = Schema.decodeUnknownSync(
   Schema.Struct({
     name: Bot.fields.name,
     source_json: Schema.fromJsonString(Bot.fields.source),
+    auto_approved_tools_json: toolsCodec,
     model_pools_json: Schema.NullOr(Schema.fromJsonString(BotModelPools)),
     model_selection_json: Schema.fromJsonString(Bot.fields.modelSelection),
     credential_refs_json: Schema.fromJsonString(Bot.fields.credentialRefs),
@@ -335,7 +339,7 @@ export const make = Effect.gen(function* () {
     claim?: (id: BotRunId) => Effect.Effect<boolean>,
   ) {
     const [source] = yield* sql`
-      SELECT name, source_json, model_pools_json, model_selection_json, credential_refs_json, allowed_topics_json,
+      SELECT name, source_json, auto_approved_tools_json, model_pools_json, model_selection_json, credential_refs_json, allowed_topics_json,
         manual_prompt, (SELECT prompt FROM bot_schedules WHERE bot_id = bots.id
           AND id = ${by.kind === "schedule" ? by.scheduleId : null}) AS schedule_prompt
       FROM bots WHERE id = ${botId} AND status <> 'deleted'
@@ -501,7 +505,10 @@ export const make = Effect.gen(function* () {
         UPDATE bot_runs SET thread_id = ${allocated}, start_receipt_json = ${encodeReceipt(receipt)}
         WHERE id = ${id}
       `.pipe(Effect.orDie);
-      registrations.set(allocated, registerBotRunThread(allocated, id, claim !== undefined));
+      registrations.set(
+        allocated,
+        registerBotRunThread(allocated, id, claim !== undefined, bot.auto_approved_tools_json),
+      );
 
       const messageId = runMessageId(id);
       const text = [
@@ -632,11 +639,18 @@ export const make = Effect.gen(function* () {
     pending,
     (row) =>
       Effect.gen(function* () {
+        const [config] = yield* sql<{
+          auto_approved_tools_json: string;
+        }>`SELECT auto_approved_tools_json FROM bots WHERE id=${row.bot_id}`.pipe(Effect.orDie);
+        const tools = decodeTools(config?.auto_approved_tools_json ?? "[]");
         const triggerInfo = decodeTrigger(row.trigger_json);
         const claimed = triggerInfo.kind === "agent" && triggerInfo.dispatchGroupId !== undefined;
         if (row.finish_deadline_ms !== null) {
           if (row.thread_id !== null) {
-            registrations.set(row.thread_id, registerBotRunThread(row.thread_id, row.id, claimed));
+            registrations.set(
+              row.thread_id,
+              registerBotRunThread(row.thread_id, row.id, claimed, tools),
+            );
           }
           yield* awaitFinish(row.id, row.finish_deadline_ms).pipe(Effect.forkIn(scope));
           return;
@@ -653,7 +667,7 @@ export const make = Effect.gen(function* () {
             ({ userMessageId }) => userMessageId === runMessageId(row.id),
           );
           if (projection !== null && run !== undefined) {
-            registrations.set(threadId, registerBotRunThread(threadId, row.id, claimed));
+            registrations.set(threadId, registerBotRunThread(threadId, row.id, claimed, tools));
             yield* watch(row, projection.thread.projectId, threadId, run.id).pipe(
               Effect.forkIn(scope),
             );
