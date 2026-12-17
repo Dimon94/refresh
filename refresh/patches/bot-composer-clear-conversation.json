@@ -1,0 +1,7 @@
+{
+  "id": "bot-composer-clear-conversation",
+  "upstreamPath": "apps/web/src/components/chat/useComposerSend.ts",
+  "summary": "Route /clear in a Bot conversation through the Bot service.",
+  "reason": "Clearing a Bot conversation must check the current thread and return to the Bot workbench.",
+  "exitCondition": "Remove when the upstream composer supports the Bot conversation lifecycle."
+}

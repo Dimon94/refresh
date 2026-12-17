@@ -1,0 +1,7 @@
+{
+  "id": "bot-activity-client-projection",
+  "upstreamPath": "packages/client-runtime/src/state/models.ts",
+  "summary": "Preserve activity phase and label in client thread models.",
+  "reason": "The Bot dock displays the activity reported by the thread shell.",
+  "exitCondition": "Remove when upstream client models carry both activity fields."
+}
