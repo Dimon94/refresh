@@ -4,8 +4,8 @@ import {
 } from "@t3tools/shared/refreshBrand";
 
 export const DEFAULT_MAX_PLUGIN_MODULE_BYTES = 1024 * 1024;
-export const DEFAULT_MAX_PLUGIN_MODULE_ENTRIES = 64;
-export const DEFAULT_MAX_PLUGIN_MODULE_TOTAL_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_PLUGIN_MODULE_ENTRIES = 64;
+const DEFAULT_MAX_PLUGIN_MODULE_TOTAL_BYTES = 16 * 1024 * 1024;
 
 export interface PluginModuleRouteOptions {
   readonly expectedOrigin: string;
