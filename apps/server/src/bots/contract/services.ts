@@ -64,6 +64,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
+import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
 import * as Groups from "../groups/BotGroups.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
@@ -295,7 +296,7 @@ export const botGroupsLayer = Layer.effect(
   Effect.gen(function* () {
     return yield* Groups.make(yield* BotRunService, yield* TopicBus);
   }),
-).pipe(Layer.provide(Layer.merge(botRunLayer, topicBusLayer)));
+).pipe(Layer.provide(Layer.mergeAll(botRunLayer, topicBusLayer, ConversationPrompt.layer)));
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
 
 export const layer = Layer.mergeAll(

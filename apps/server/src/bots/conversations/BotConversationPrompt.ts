@@ -1,3 +1,4 @@
+import { voice } from "../BotVoice.ts";
 import {
   Bot,
   BotDeletedError,
@@ -76,11 +77,12 @@ const make = Effect.gen(function* () {
       const peers = memberRows.map((entry) => entry.name).join(", ");
       groupContext = [
         `You are ${bot.name} participating in the multi-bot group chat room "${roomName}" (members: ${peers || bot.name}).`,
-        "Messages prefixed with [User] or [BotName] come from the shared room timeline. Reply directly as yourself without trying to invoke other bots.",
+        "Messages prefixed with [User] or [BotName] come from the shared room timeline. When contributing, speak as yourself without trying to invoke other bots.",
       ].join("\n");
     }
 
     return [
+      parsedGroup ? voice.group : voice.direct,
       template?.soul,
       template?.prompt ?? bot.manual_prompt,
       groupContext,
