@@ -55,6 +55,7 @@ import {
 } from "../contract/services.ts";
 import { runBotSchedules } from "../registry/schedules.ts";
 import { makeScheduleWake } from "./scheduleWake.ts";
+import { promptMemory, wakeScope } from "../memory/BotMemory.ts";
 import { registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
@@ -518,6 +519,13 @@ export const make = Effect.gen(function* () {
         template?.prompt ?? bot.manual_prompt,
         bot.schedule_prompt,
         focusedBrief,
+        yield* promptMemory(
+          home.homeDir,
+          input ?? focusedBrief ?? bot.schedule_prompt ?? "",
+          false,
+          undefined,
+          wakeScope(by),
+        ),
         input,
       ]
         .filter((part) => part?.trim())
