@@ -1,0 +1,7 @@
+{
+  "id": "bot-activity-phase-tests",
+  "upstreamPath": "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
+  "summary": "Cover activity phase and label derivation.",
+  "reason": "Bot activity indicators depend on how active tool calls, reasoning and idle states are classified.",
+  "exitCondition": "Remove when upstream tests cover the same activity projections."
+}

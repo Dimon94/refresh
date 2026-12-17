@@ -1,0 +1,7 @@
+{
+  "id": "bot-command-palette-conversations",
+  "upstreamPath": "apps/web/src/components/CommandPaletteThreadItems.tsx",
+  "summary": "Hide empty Bot conversations in the command palette.",
+  "reason": "Bot threads can exist before their first message and should not create duplicate navigation entries.",
+  "exitCondition": "Remove when upstream thread search filters empty Bot conversations."
+}
