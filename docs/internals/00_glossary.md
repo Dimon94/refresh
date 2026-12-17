@@ -47,3 +47,11 @@ Shared vocabulary across Refresh. Architecture and lifecycle constraints belong 
 | Term      | Meaning                                                                                                                                                                                          |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Quiet Run | A background Bot run that finishes normally with zero actionable outputs (no pending approvals, errors, or unread findings) and returns to idle without surfacing a triage item or notification. |
+
+## Plugins and navigation
+
+| Term               | Meaning                                                                                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contribution Point | A declarative manifest hook through which a plugin registers into a host-owned UI surface while the host retains layout authority.                         |
+| Opt-In Pinning     | Placement policy where plugins collapse into a secondary surface by default and occupy a prominent top slot only when explicitly declared and permitted.   |
+| Utility Navigation | The secondary icon-level navigation strip in the sidebar footer for auxiliary tools and collapsed extensions, separated from primary conversation chrome.  |
