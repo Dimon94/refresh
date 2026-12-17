@@ -249,7 +249,7 @@ export const make = Effect.gen(function* () {
     return rows.map(toMessage);
   });
 
-  const subscribe = (topic: string) =>
+  const subscribe = (topic: string, onReady?: Effect.Effect<void>) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(committed);
@@ -257,6 +257,7 @@ export const make = Effect.gen(function* () {
         const [watermark] = yield* sql<{ readonly seq: number }>`
           SELECT COALESCE(MAX(seq), 0) AS seq FROM topic_messages WHERE topic = ${topic}
         `.pipe(Effect.orDie);
+        if (onReady) yield* onReady;
         let afterSeq = watermark?.seq ?? 0;
         const limit = 128;
         return Stream.fromSubscription(subscription).pipe(

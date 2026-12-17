@@ -1,3 +1,8 @@
+import * as TestClock from "effect/testing/TestClock";
+import * as Queue from "effect/Queue";
+import * as DateTime from "effect/DateTime";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import {
   BotId,
   IsoDateTime,
@@ -114,6 +119,7 @@ interface MockThreadState {
 function makeTestHarness(
   baseDir: string,
   options?: {
+    readonly opened?: Queue.Queue<ThreadId>;
     readonly replyFor?: (input: {
       readonly threadId: ThreadId;
       readonly prompt: string;
@@ -122,7 +128,16 @@ function makeTestHarness(
   },
 ) {
   const threadsById = new Map<ThreadId, MockThreadState>();
-  const launchOrder: Array<{ readonly threadId: ThreadId; readonly prompt: string }> = [];
+  const launchOrder: Array<{
+    readonly threadId: ThreadId;
+    readonly prompt: string;
+    runtimeMode?: string | undefined;
+  }> = [];
+  const interrupted: ThreadId[] = [];
+  const current = new Map<
+    ThreadId,
+    { id: RunId; userMessageId: MessageId | undefined; status: "running" }
+  >();
   const activeRunResults = new Map<
     string,
     Deferred.Deferred<{ readonly status: "completed" | "failed" }>
@@ -133,20 +148,35 @@ function makeTestHarness(
     ensureBotHomeProject: (botId: BotId) =>
       Effect.succeed({
         projectId: ProjectId.make(`bot-home:${botId}`),
+        homeDir: `${baseDir}/bots/${botId}`,
         workspaceRoot: `${baseDir}/bots/${botId}`,
         created: true,
       }),
   } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]);
 
-  const runTurn = (threadId: ThreadId, prompt: string, state: MockThreadState) =>
+  const runTurn = (
+    threadId: ThreadId,
+    prompt: string,
+    state: MockThreadState,
+    initial?: ThreadLaunch.ThreadLaunchInput,
+  ) =>
     Effect.gen(function* () {
       runSeq += 1;
       const runId = RunId.make(`run-${runSeq}`);
-      launchOrder.push({ threadId, prompt });
+      launchOrder.push({ threadId, prompt, runtimeMode: initial?.runtimeMode });
       state.prompts.push(prompt);
       const deferred = yield* Deferred.make<{ readonly status: "completed" | "failed" }>();
       activeRunResults.set(runId, deferred);
 
+      if (options?.opened) {
+        current.set(threadId, {
+          id: runId,
+          userMessageId: initial?.initialMessage?.messageId,
+          status: "running",
+        });
+        yield* Queue.offer(options.opened, threadId);
+        return runId;
+      }
       const outcome = options?.replyFor
         ? yield* options.replyFor({ threadId, prompt, runId })
         : { status: "completed" as const, text: `Reply from ${threadId}` };
@@ -175,22 +205,30 @@ function makeTestHarness(
         };
         threadsById.set(threadId, state);
         const prompt = input.initialMessage?.text ?? "";
-        const runId = yield* runTurn(threadId, prompt, state);
+        const runId = yield* runTurn(threadId, prompt, state, input);
         return {
           threadId,
-          projection: { runs: [{ id: runId }] },
+          projection: { runs: [{ id: runId, userMessageId: input.initialMessage?.messageId }] },
           resumed: false,
         };
       }),
   } as unknown as ThreadLaunch.ThreadLaunchService["Service"]);
 
   const managementLayer = Layer.succeed(ThreadManagement.ThreadManagementService, {
+    getThreadTitles: (ids: ThreadId[]) =>
+      Effect.succeed(Object.fromEntries(ids.map((id) => [id, "Test"]))),
+    getThreadRecords: (threadId: ThreadId) =>
+      Effect.succeed({
+        thread: { projectId: threadsById.get(threadId)?.projectId },
+        runs: [current.get(threadId)],
+      }),
     getThreadShell: (threadId: ThreadId) =>
       Effect.sync(() => {
         const state = threadsById.get(threadId);
         if (!state) return null;
         return {
           id: threadId,
+          activeRunId: current.get(threadId)?.id,
           projectId: state.projectId,
           deletedAt: null,
           archivedAt: null,
@@ -209,7 +247,7 @@ function makeTestHarness(
           run: {
             id: input.runId ?? RunId.make("run-0"),
             status: outcome.status,
-            completedAt: now,
+            completedAt: yield* DateTime.now,
           },
           timedOut: false,
         };
@@ -238,7 +276,11 @@ function makeTestHarness(
         }
         return {};
       }),
-    interruptThread: () => Effect.succeed({ type: "no_active_run" }),
+    interruptThread: ({ threadId }: { threadId: ThreadId }) =>
+      Effect.sync(() => {
+        interrupted.push(threadId);
+        return { type: "interrupted" };
+      }),
   } as unknown as ThreadManagement.ThreadManagementService["Service"]);
 
   const providerRegistryLayer = Layer.succeed(ProviderInstanceRegistry, {
@@ -250,9 +292,14 @@ function makeTestHarness(
       }),
   } as unknown as ProviderInstanceRegistry["Service"]);
 
-  const configLayer = ServerConfig.ServerConfig.layerTest(baseDir, {
-    prefix: "t3-bot-groups-test-",
-  });
+  const configLayer = ServerConfig.ServerConfig.layerTest(
+    baseDir,
+    options?.opened
+      ? baseDir
+      : {
+          prefix: "t3-bot-groups-test-",
+        },
+  );
 
   const infraLayer = Layer.mergeAll(
     configLayer,
@@ -267,7 +314,9 @@ function makeTestHarness(
     Layer.provideMerge(infraLayer),
   );
 
-  return { layer, threadsById, launchOrder };
+  const endThread = (id: ThreadId, status: "completed") =>
+    Deferred.succeed(activeRunResults.get(current.get(id)!.id)!, { status });
+  return { layer, threadsById, launchOrder, interrupted, endThread };
 }
 
 it.effect(
@@ -327,6 +376,26 @@ it.effect(
         });
         expect(created.members.every((m) => m.threadId === null)).toBe(true);
         expect(harness.threadsById.size).toBe(0);
+
+        expect(created.maxAutoRounds).toBe(0);
+        expect(created.coordinatorBotId).toBeNull();
+        for (const maxAutoRounds of [-1, 1.5, 21]) {
+          expect(
+            (yield* groups
+              .update({ groupId: created.id, coordinatorBotId: arch.id, maxAutoRounds })
+              .pipe(Effect.flip))._tag,
+          ).toBe("BotValidationError");
+        }
+        expect((yield* groups.getRoom(created.id))?.group.maxAutoRounds).toBe(0);
+        yield* groups.update({ groupId: created.id, coordinatorBotId: arch.id, maxAutoRounds: 20 });
+        yield* groups.update({ groupId: created.id, relayAction: "pause" });
+        const reset = yield* groups.update({ groupId: created.id, relayAction: "reset" });
+        expect(reset.relayPaused).toBe(true);
+        expect(reset.usedAutoRounds).toBe(0);
+        expect(
+          (yield* groups.update({ groupId: created.id, relayAction: "resume" })).relayPaused,
+        ).toBe(false);
+        yield* groups.update({ groupId: created.id, coordinatorBotId: null, maxAutoRounds: 0 });
 
         // 2. Plain message without @mention -> stored, 0 turns enqueued
         const plain = yield* groups.sendMessage({
@@ -647,4 +716,318 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
       expect(interrupted).toContain(botGroupThreadId(group.id, botA.id, 1));
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const manual = { kind: "manual", by: "user" } as const;
+const page = { limit: 10 };
+const fixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-relay-" });
+  const opened = yield* Queue.unbounded<ThreadId>();
+  const {
+    layer,
+    launchOrder: launches,
+    endThread,
+    interrupted,
+  } = makeTestHarness(baseDir, { opened });
+  const open = Effect.fnUntraced(function* () {
+    const scope = yield* Scope.make();
+    const stop = Scope.close(scope, Exit.void);
+    yield* Effect.addFinalizer(() => stop);
+    const context = yield* Layer.buildWithScope(layer, scope);
+    return { context, stop };
+  });
+  const { context, stop } = yield* open();
+  return { context, stop, open, opened, launches, endThread, interrupted };
+});
+const withFixture = <A, E, R>(
+  test: (harness: Effect.Success<typeof fixture>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const harness = yield* fixture;
+    return yield* test(harness).pipe(Effect.provide(harness.context));
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
+
+it.effect(
+  "limits concurrent coordinator assignments, holds one return and rejects stale authority",
+  () =>
+    withFixture(({ endThread, launches, opened, interrupted }) =>
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const groups = yield* Contract.BotGroups;
+        const runs = yield* Contract.BotRunService;
+        const [chief, worker, other] = yield* Effect.forEach(["Chief", "Worker", "Other"], (name) =>
+          registry.create({ name, from: { kind: "manual", prompt: name } }, { kind: "user" }),
+        );
+        if (!chief || !worker || !other) return yield* Effect.die("Missing fixture");
+        for (const bot of [chief, worker, other]) yield* registry.setEnabled(bot.id, true);
+        const room = yield* groups.create({
+          name: "Release",
+          memberBotIds: [chief.id, worker.id],
+          coordinatorBotId: chief.id,
+          maxAutoRounds: 1,
+        });
+        const principal = yield* runs.trigger(chief.id, manual);
+        const thread = principal.threadId!;
+        const ask = {
+          action: "trigger_bot",
+          groupId: room.id,
+          botId: worker.id,
+          dispatchId: "first",
+          input: "Review",
+        } as const;
+        expect((yield* groups.control(thread, ask).pipe(Effect.flip))._tag).toBe(
+          "BotValidationError",
+        );
+        yield* registry.update(chief.id, { canManageBots: true });
+        expect(yield* groups.control(thread, { action: "list_bots", groupId: room.id })).toEqual([
+          { id: worker.id, name: "Worker", status: "enabled" },
+        ]);
+        for (const botId of [other.id, chief.id])
+          expect((yield* groups.control(thread, { ...ask, botId }).pipe(Effect.flip))._tag).toBe(
+            "BotValidationError",
+          );
+        const requests = yield* Effect.forEach(
+          [ask, { ...ask, dispatchId: "second" }],
+          (req) => groups.control(thread, req).pipe(Effect.result),
+          { concurrency: 2 },
+        );
+        expect(requests.filter((r) => r._tag === "Success")).toHaveLength(1);
+        const [run] = yield* runs.listForBot(worker.id, { limit: 10 });
+        if (!run) return yield* Effect.die("No dispatch");
+        expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
+        expect(
+          yield* groups.control(thread, {
+            ...ask,
+            dispatchId: requests[0]?._tag === "Success" ? "first" : "second",
+          }),
+        ).toEqual({ runId: run.id });
+        expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        const [observed] = yield* runs.diagnose(worker.id);
+        expect(
+          yield* groups.control(thread, {
+            action: "repair_stuck_run",
+            groupId: room.id,
+            botId: worker.id,
+            runId: run.id,
+            observedRevision: observed!.observedRevision,
+          }),
+        ).toEqual({ repaired: false });
+        yield* groups.update({ groupId: room.id, relayAction: "pause" });
+        yield* runs.finish(run.id, "Review complete");
+        yield* endThread(run.threadId!, "completed");
+        yield* runs.awaitOutcome(run.id);
+        yield* groups.onRunEnded(run.id);
+        yield* groups.onRunEnded(run.id);
+        const snapshot = yield* groups.getRoom(room.id);
+        expect(snapshot?.messages.map((m) => m.text)).toEqual(["Review complete"]);
+        expect(snapshot?.group.pendingReturn).toBe(true);
+        expect(launches).toHaveLength(2);
+        yield* groups.update({ groupId: room.id, relayAction: "reset" });
+        yield* groups.update({ groupId: room.id, relayAction: "resume" });
+        yield* groups.onRunEnded(run.id);
+        expect(launches).toHaveLength(2);
+        yield* groups.control(thread, { ...ask, dispatchId: "third" });
+        const [next] = (yield* runs.listForBot(worker.id, page)).filter((r) => r.id !== run.id);
+        if (!next) return yield* Effect.die("Missing next run");
+        yield* runs.finish(next.id, "Checked");
+        yield* endThread(next.threadId!, "completed");
+        const finished = yield* runs.awaitOutcome(next.id);
+        const bus = yield* Contract.TopicBus;
+        expect((yield* bus.readRunEnded(next.id))?.payload).toMatchObject({
+          runId: next.id,
+          botId: worker.id,
+          outcome: finished.outcome,
+          endedAt: finished.endedAt,
+        });
+        for (let i = 0; i < 3; i++) yield* Queue.take(opened);
+        const returned = yield* Queue.take(opened);
+        expect(isBotGroupThread(returned)).toBe(true);
+        yield* groups.onRunEnded(next.id);
+        expect(launches).toHaveLength(4);
+        expect(launches.at(-1)?.prompt).toContain("Checked");
+        expect(
+          (yield* groups.control(thread, { ...ask, dispatchId: "fourth" }).pipe(Effect.flip))._tag,
+        ).toBe("BotBusyError");
+        yield* groups.update({ groupId: room.id, maxAutoRounds: 2 });
+        yield* groups.control(thread, { ...ask, dispatchId: "fourth" });
+        const [stuck] = (yield* runs.listForBot(worker.id, page)).filter(
+          (r) => r.outcome.status === "running",
+        );
+        if (!stuck) return yield* Effect.die("Expected running assignment");
+        const before = (yield* runs.diagnose(worker.id)).find((r) => r.runId === stuck.id)!;
+        yield* runs.start(stuck.id);
+        yield* TestClock.adjust("60 minutes");
+        const repair = (observedRevision: string) =>
+          groups.control(thread, {
+            action: "repair_stuck_run",
+            groupId: room.id,
+            botId: worker.id,
+            runId: stuck.id,
+            observedRevision,
+          });
+        expect(yield* repair(before!.observedRevision)).toEqual({ repaired: false });
+        const after = (yield* runs.diagnose(worker.id)).find((r) => r.runId === stuck.id)!;
+        expect(after.stuck).toBe(true);
+        expect(yield* repair(after.observedRevision)).toEqual({ repaired: true });
+        expect(yield* repair(after.observedRevision)).toEqual({ repaired: false });
+        expect(interrupted).toEqual([stuck.threadId]);
+        yield* groups.onRunEnded(stuck.id);
+        const tripped = yield* groups.update({ groupId: room.id, maxAutoRounds: 20 });
+        expect(tripped.relayTripped).toBe(true);
+        expect(tripped.usedAutoRounds).toBe(2);
+        expect(
+          (yield* groups.control(thread, { ...ask, dispatchId: "fifth" }).pipe(Effect.flip))._tag,
+        ).toBe("BotBusyError");
+        yield* registry.update(chief.id, { canManageBots: false });
+        expect(
+          (yield* groups
+            .control(thread, { action: "list_runs", botId: worker.id, groupId: room.id })
+            .pipe(Effect.flip))._tag,
+        ).toBe("BotValidationError");
+      }),
+    ),
+);
+
+it.effect("recovers a paused assignment after restart and enforces the twentieth round", () =>
+  withFixture(({ open, stop, opened, endThread, launches }) =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const groups = yield* Contract.BotGroups;
+      const runs = yield* Contract.BotRunService;
+      const chief = yield* registry.create(
+        { name: "Lead", from: { kind: "manual", prompt: "Review" } },
+        { kind: "user" },
+      );
+      const worker = yield* registry.create(
+        { name: "Writer", from: { kind: "manual", prompt: "Write" } },
+        { kind: "user" },
+      );
+      yield* registry.setEnabled(chief.id, true);
+      yield* registry.setEnabled(worker.id, true);
+      yield* registry.update(chief.id, { canManageBots: true });
+      const room = yield* groups.create({
+        name: "Relay",
+        memberBotIds: [chief.id, worker.id],
+        coordinatorBotId: chief.id,
+        maxAutoRounds: 20,
+      });
+      const principal = yield* runs.trigger(chief.id, manual);
+      const thread = yield* Queue.take(opened);
+      expect(thread).toBe(principal.threadId);
+      const assign = (round: number) =>
+        ({
+          action: "trigger_bot",
+          groupId: room.id,
+          botId: worker.id,
+          dispatchId: String(round),
+          input: "Review",
+        }) as const;
+      yield* groups.control(thread, assign(1));
+      yield* groups.update({ groupId: room.id, relayAction: "pause" });
+      const [first] = yield* runs.listForBot(worker.id, page);
+      yield* runs.finish(first!.id, "First");
+      yield* endThread(yield* Queue.take(opened), "completed");
+      yield* runs.awaitOutcome(first!.id);
+      yield* stop;
+      const restarted = yield* open();
+      yield* Effect.gen(function* () {
+        const recovered = yield* Contract.BotGroups;
+        const service = yield* Contract.BotRunService;
+        expect((yield* recovered.getRoom(room.id))?.group).toMatchObject({
+          pendingReturn: true,
+          relayPaused: true,
+          usedAutoRounds: 1,
+        });
+        yield* recovered.update({ groupId: room.id, relayAction: "resume" });
+        for (let round = 2; round <= 21; round++) {
+          const caller = yield* Queue.take(opened);
+          expect(isBotGroupThread(caller)).toBe(true);
+          const active = yield* recovered.subscribeRoom(room.id).pipe(
+            Stream.filter((r) => r?.group.activeTurn?.threadId === caller),
+            Stream.runHead,
+          );
+          expect(active._tag).toBe("Some");
+          if (round === 21) {
+            expect((yield* recovered.control(caller, assign(round)).pipe(Effect.flip))._tag).toBe(
+              "BotBusyError",
+            );
+            break;
+          }
+          yield* recovered.control(caller, assign(round));
+          const work = yield* Queue.take(opened);
+          const [run] = yield* service
+            .listRunning()
+            .pipe(Effect.map((rows) => rows.filter((r) => r.botId === worker.id)));
+          yield* service.finish(run!.id, "Reviewed");
+          yield* endThread(work, "completed");
+          yield* service.awaitOutcome(run!.id);
+
+          yield* endThread(caller, "completed");
+        }
+        expect((yield* recovered.getRoom(room.id))?.group.usedAutoRounds).toBe(20);
+        expect(launches).toHaveLength(41);
+      }).pipe(Effect.provide(restarted.context));
+    }),
+  ),
+);
+
+it.effect(
+  "returns a group assignment only once even when its owner subscribes to run completion",
+  () =>
+    withFixture(({ opened, endThread, launches }) =>
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry,
+          groups = yield* Contract.BotGroups,
+          runs = yield* Contract.BotRunService;
+        const create = (name: string) =>
+          registry.create({ name, from: { kind: "manual", prompt: name } }, { kind: "user" });
+        const chief = yield* create("Lead"),
+          worker = yield* create("Reviewer");
+        yield* registry.update(chief.id, {
+          canManageBots: true,
+          topicSubscriptions: [{ topic: "refresh.bot.run.ended", sourceBotId: worker.id }],
+        });
+        for (const bot of [chief, worker]) yield* registry.setEnabled(bot.id, true);
+        const group = yield* groups.create({
+          name: "Release",
+          memberBotIds: [chief.id, worker.id],
+          coordinatorBotId: chief.id,
+          maxAutoRounds: 1,
+        });
+        yield* groups.sendMessage({ groupId: group.id, text: "@Lead verify" });
+        const caller = yield* Queue.take(opened);
+        yield* groups.subscribeRoom(group.id).pipe(
+          Stream.filter((r) => r?.group.activeTurn?.threadId === caller),
+          Stream.runHead,
+        );
+        yield* groups.control(caller, {
+          action: "trigger_bot",
+          groupId: group.id,
+          botId: worker.id,
+          dispatchId: "one",
+          input: "verify",
+        });
+        yield* endThread(caller, "completed");
+        const work = yield* Queue.take(opened);
+        const [task] = yield* runs.listForBot(worker.id, page);
+        yield* runs.finish(task!.id, "verified");
+        yield* endThread(work, "completed");
+        expect(yield* Queue.take(opened)).toBe(caller);
+        expect(launches.at(-1)?.prompt).toContain("verified");
+        yield* endThread(caller, "completed");
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* runs.listForBot(chief.id, page)).toHaveLength(0);
+        const outside = yield* runs.trigger(worker.id, manual);
+        expect(yield* Queue.take(opened)).toBe(outside.threadId);
+        yield* runs.finish(outside.id, "independent");
+        yield* endThread(outside.threadId!, "completed");
+        yield* runs.awaitOutcome(outside.id);
+        yield* TestClock.adjust("1 second");
+        const topicThread = yield* Queue.take(opened);
+        expect(yield* runs.listForBot(chief.id, page)).toMatchObject([
+          { threadId: topicThread, trigger: { kind: "topic" } },
+        ]);
+      }),
+    ),
 );

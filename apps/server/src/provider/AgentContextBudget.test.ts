@@ -1,5 +1,6 @@
 import {
   botGroupsLayer,
+  botThreadGuardLayer,
   botManagementLayer,
   botRunLayer,
   topicBusLayer,
@@ -309,7 +310,15 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provide(Layer.mergeAll(botManagementLayer, botGroupsLayer, botRunLayer, topicBusLayer)),
+  Layer.provide(
+    Layer.mergeAll(
+      botManagementLayer,
+      botGroupsLayer,
+      botRunLayer,
+      botThreadGuardLayer,
+      topicBusLayer,
+    ),
+  ),
   Layer.provide(layerPeersAndHandoff),
 );
 

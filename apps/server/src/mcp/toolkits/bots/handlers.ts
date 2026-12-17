@@ -1,5 +1,7 @@
 import {
   BotGroupId,
+  isBotGroupThread,
+  isBotConversationThread,
   BotNotImplementedError,
   OrchestratorMcpFailure,
   REFRESH_BOTS_MCP_TOOL,
@@ -150,7 +152,45 @@ export const layer = McpToolAccess.toLayer(
       | FileSystem.FileSystem
       | Path.Path
     >();
-    const list = (request: RefreshBotsRequest) => {
+    const groups = yield* BotServices.BotGroups;
+    const guard = yield* BotServices.BotThreadGuard;
+    const restricted = Effect.fn("mcp.refreshBots.restricted")(function* (
+      request: RefreshBotsRequest,
+    ) {
+      const { thread } = yield* McpInvocationContext.McpInvocationContext;
+      const denied = new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Coordinator access denied.",
+      });
+      switch (request.action) {
+        case "list_bots":
+        case "list_runs":
+        case "trigger_bot":
+        case "repair_stuck_run":
+          if (!thread) return yield* denied;
+          return yield* groups.control(thread.threadId, request).pipe(
+            Effect.mapError((error) =>
+              error._tag === "BotBusyError"
+                ? new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: "Bot busy or relay unavailable.",
+                  })
+                : denied,
+            ),
+            Effect.flatMap(result),
+          );
+        default:
+          if (
+            thread &&
+            (isBotGroupThread(thread.threadId) ||
+              isBotConversationThread(thread.threadId) ||
+              (yield* guard.actingBot(thread.threadId)) !== null)
+          )
+            return yield* denied;
+          return yield* legacy(request);
+      }
+    });
+    const legacy = (request: RefreshBotsRequest) => {
       switch (request.action) {
         case "list":
           return BotServices.BotRegistry.use((registry) =>
@@ -177,18 +217,64 @@ export const layer = McpToolAccess.toLayer(
             Effect.flatMap(result),
             Effect.provide(services),
           );
+        case "probe":
+          return BotProbe.run(request.timeoutMinutes).pipe(
+            Effect.flatMap(result),
+            Effect.provide(services),
+          );
+        case "setScheduleEnabled":
+          return setScheduleEnabled(request).pipe(Effect.provide(services));
+        case "createGroup":
+          return Effect.flatMap(BotServices.BotGroups, (groups) =>
+            groups.create({
+              name: request.name,
+              memberBotIds: request.memberBotIds,
+            }),
+          ).pipe(
+            Effect.flatMap(result),
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: String(cause),
+                }),
+            ),
+            Effect.provide(services),
+          );
+        case "sendGroupMessage":
+          return Effect.flatMap(BotServices.BotGroups, (groups) =>
+            groups.sendMessage({
+              groupId: BotGroupId.make(request.groupId),
+              text: request.text,
+              ...(request.mentionBotIds !== undefined
+                ? { mentionBotIds: request.mentionBotIds }
+                : {}),
+            }),
+          ).pipe(
+            Effect.flatMap(result),
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: String(cause),
+                }),
+            ),
+            Effect.provide(services),
+          );
         default:
-          return unavailable(request);
+          return trigger(request).pipe(Effect.provide(services));
       }
     };
     return {
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) =>
+          action === "list_bots" ||
+          action === "list_runs" ||
           action === "list" ||
           action === "listActivity" ||
           action === "listInbox" ||
           action === "listGroups",
-        McpToolAccess.reads(list),
+        McpToolAccess.reads(restricted),
         McpToolAccess.either(
           ({ action }) => action === "emit" || action === "runStart" || action === "runFinish",
           McpToolAccess.writes((request: RefreshBotsRequest) =>
@@ -196,56 +282,11 @@ export const layer = McpToolAccess.toLayer(
               ? dispatchWrite(request).pipe(Effect.provide(services))
               : runReceipt(request).pipe(Effect.provide(services)),
           ),
-          McpToolAccess.writesOwnerWork("operate Refresh Bots", (request) => {
-            switch (request.action) {
-              case "probe":
-                return BotProbe.run(request.timeoutMinutes).pipe(
-                  Effect.flatMap(result),
-                  Effect.provide(services),
-                );
-              case "setScheduleEnabled":
-                return setScheduleEnabled(request).pipe(Effect.provide(services));
-              case "createGroup":
-                return Effect.flatMap(BotServices.BotGroups, (groups) =>
-                  groups.create({
-                    name: request.name,
-                    memberBotIds: request.memberBotIds,
-                  }),
-                ).pipe(
-                  Effect.flatMap(result),
-                  Effect.mapError(
-                    (cause) =>
-                      new OrchestratorMcpFailure({
-                        code: "invalid_request",
-                        message: String(cause),
-                      }),
-                  ),
-                  Effect.provide(services),
-                );
-              case "sendGroupMessage":
-                return Effect.flatMap(BotServices.BotGroups, (groups) =>
-                  groups.sendMessage({
-                    groupId: BotGroupId.make(request.groupId),
-                    text: request.text,
-                    ...(request.mentionBotIds !== undefined
-                      ? { mentionBotIds: request.mentionBotIds }
-                      : {}),
-                  }),
-                ).pipe(
-                  Effect.flatMap(result),
-                  Effect.mapError(
-                    (cause) =>
-                      new OrchestratorMcpFailure({
-                        code: "invalid_request",
-                        message: String(cause),
-                      }),
-                  ),
-                  Effect.provide(services),
-                );
-              default:
-                return trigger(request).pipe(Effect.provide(services));
-            }
-          }),
+          McpToolAccess.either(
+            ({ action }) => action === "trigger_bot" || action === "repair_stuck_run",
+            McpToolAccess.writesWithCapability(restricted),
+            McpToolAccess.writesOwnerWork("operate Refresh Bots", restricted),
+          ),
         ),
       ),
     };

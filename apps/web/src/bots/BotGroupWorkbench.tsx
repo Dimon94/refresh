@@ -1,3 +1,15 @@
+import ChatView from "../components/ChatView";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
+import {
+  Dialog,
+  DialogPopup,
+  DialogTitle,
+  DialogHeader,
+  DialogFooter,
+  DialogDescription,
+} from "../components/ui/dialog";
+import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -13,20 +25,23 @@ import {
   type Bot,
   type BotGroup,
   type BotGroupMessage,
+  type ThreadId,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react";
 import {
-  ArchiveIcon,
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  PanelRightIcon,
+  PlusIcon,
+  XIcon,
   AtSignIcon,
   CircleAlertIcon,
-  RotateCcwIcon,
   SendIcon,
   ShieldAlertIcon,
   SquareIcon,
   TerminalIcon,
-  UsersIcon,
 } from "lucide-react";
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
@@ -36,6 +51,7 @@ import { toastManager } from "../components/ui/toast";
 import { useQuietThreadShells } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
+import { GroupRelay } from "./GroupRelay";
 import { BotAvatar } from "./BotAvatar";
 import { botsMessages } from "./messages";
 import { botEnvironment, openBotGroupDialog } from "./state";
@@ -98,10 +114,12 @@ export function BotGroupWorkbench({
 
   return (
     <BotGroupWorkbenchView
+      key={JSON.stringify([environmentId, groupId])}
       environmentId={environmentId}
       group={snapshot.group}
       messages={snapshot.messages}
       bots={bots}
+      shells={envShells}
       presenceByBotId={presence.byBotId}
     />
   );
@@ -112,22 +130,32 @@ function BotGroupWorkbenchView({
   group,
   messages,
   bots,
+  shells,
   presenceByBotId,
 }: {
   environmentId: EnvironmentId;
   group: BotGroup;
   messages: ReadonlyArray<BotGroupMessage>;
   bots: ReadonlyArray<Bot>;
+  shells: ReturnType<typeof useQuietThreadShells>;
   presenceByBotId: ReadonlyMap<BotId, BotPresenceEntry>;
 }) {
   const m = useMessages();
   const locale = useLocale();
-  const navigate = useNavigate();
 
   const sendMessage = useAtomCommand(botEnvironment.groups.sendMessage);
   const cancelQueue = useAtomCommand(botEnvironment.groups.cancelQueue);
   const clearContext = useAtomCommand(botEnvironment.groups.clearContext);
-  const archiveGroup = useAtomCommand(botEnvironment.groups.archive);
+  const [showDetails, setShowDetails] = useState(false);
+  const [mentionMember, setMentionMember] = useState<BotId | null>(null);
+  const [clearOpen, setClearOpen] = useState(false);
+  const canClear = useAtomValue(botEnvironment.groups.clearContext.permissionAtom(environmentId));
+  const [source, setSource] = useState<{
+    threadId: ThreadId;
+    name: string;
+    approval?: boolean;
+  } | null>(null);
+
   const unarchiveGroup = useAtomCommand(botEnvironment.groups.unarchive);
 
   const [draft, setDraft] = useState("");
@@ -192,6 +220,10 @@ function BotGroupWorkbenchView({
     event?.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed || sending || group.status === "archived") return;
+    if (isClearComposerCommand(trimmed)) {
+      if (canClear) setClearOpen(true);
+      return;
+    }
     setSending(true);
     const result = await sendMessage({
       environmentId,
@@ -253,6 +285,7 @@ function BotGroupWorkbenchView({
   };
 
   const handleClearContext = async () => {
+    setClearOpen(false);
     const result = await clearContext({ environmentId, input: { groupId: group.id } });
     if (!AsyncResult.isSuccess(result)) {
       toastManager.add({
@@ -262,13 +295,14 @@ function BotGroupWorkbenchView({
       });
       return;
     }
+    if (isClearComposerCommand(draft)) setDraft("");
     toastManager.add({
       type: "success",
       title: m(botsMessages.groupResetContextSuccess),
     });
   };
 
-  const handleArchiveToggle = async () => {
+  const handleRestore = async () => {
     if (group.status === "archived") {
       const result = await unarchiveGroup({ environmentId, input: { groupId: group.id } });
       if (!AsyncResult.isSuccess(result)) {
@@ -279,14 +313,6 @@ function BotGroupWorkbenchView({
         });
       }
       return;
-    }
-    const result = await archiveGroup({ environmentId, input: { groupId: group.id } });
-    if (!AsyncResult.isSuccess(result)) {
-      toastManager.add({
-        type: "error",
-        title: m(botsMessages.groupArchiveFailed),
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
-      });
     }
   };
 
@@ -312,6 +338,38 @@ function BotGroupWorkbenchView({
         item !== null,
     );
 
+  const member = mentionMember ? memberBots.find((bot) => bot.id === mentionMember) : null;
+  if (source) {
+    const available = shells.some(
+      (shell) => shell.id === source.threadId && shell.deletedAt === null,
+    );
+    return (
+      <SidebarInset className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <header className="flex items-center gap-3 border-b px-4 py-2">
+          <Button size="sm" variant="ghost" onClick={() => setSource(null)}>
+            <ArrowLeftIcon />
+            {m(botsMessages.backToGroup)}
+          </Button>
+          <h2 className="truncate text-sm font-medium">
+            {source.name} · {group.name}
+          </h2>
+        </header>
+        {available ? (
+          <ChatView
+            environmentId={environmentId}
+            threadId={source.threadId}
+            routeKind="server"
+            hideHeader
+            hideComposer={!source.approval}
+          />
+        ) : (
+          <p className="m-auto text-sm text-muted-foreground">
+            {m(botsMessages.sourceUnavailable)}
+          </p>
+        )}
+      </SidebarInset>
+    );
+  }
   const hasQueue = group.activeTurn !== null || group.pendingQueue.length > 0;
 
   return (
@@ -321,105 +379,62 @@ function BotGroupWorkbenchView({
     >
       {/* Room Header */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-2.5">
-        <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold text-foreground">{group.name}</h1>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {memberBots.map((bot) => {
-            const entry = presenceByBotId.get(bot.id);
-            const member = group.members.find((candidate) => candidate.botId === bot.id);
-            const isRunning = entry?.bucket === "running";
-            const isWaiting = entry?.bucket === "todo" && entry.todoKind === "waiting";
-            const isError = entry?.bucket === "todo" && entry.todoKind === "error";
-            const phaseText = isWaiting
-              ? m(botsMessages.triageWaitingLabel)
-              : isError
-                ? entry.activityLabel || m(botsMessages.triageErrorLabel)
-                : isRunning
-                  ? entry.activityLabel ||
-                    (entry.activityPhase === "tool"
-                      ? m(botsMessages.dockRunningPhaseTool)
-                      : m(botsMessages.dockRunningPhaseThinking))
-                  : m(botsMessages.dockIdleLabel);
-            return (
+        <Menu>
+          <MenuTrigger
+            render={
               <button
-                key={bot.id}
                 type="button"
-                onClick={() =>
-                  void navigate({
-                    to: "/bots/$environmentId/$botId",
-                    params: { environmentId, botId: bot.id },
-                    search: member?.threadId ? { threadId: member.threadId } : {},
-                  })
-                }
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-accent/60",
-                  isWaiting
-                    ? "border-warning/50 bg-warning/10 text-foreground"
-                    : isError
-                      ? "border-destructive/50 bg-destructive/10 text-foreground"
-                      : isRunning
-                        ? "border-primary/40 bg-primary/10 text-foreground"
-                        : "border-border/60 bg-muted/30 text-muted-foreground",
-                )}
-              >
-                <BotAvatar avatar={bot.avatar} small />
-                <span className="max-w-24 truncate font-medium text-foreground">{bot.name}</span>
-                {isRunning && entry.activityPhase === "tool" && (
-                  <TerminalIcon className="size-3 shrink-0 text-primary" />
-                )}
-                {isWaiting && <ShieldAlertIcon className="size-3 shrink-0 text-warning" />}
-                {isError && <CircleAlertIcon className="size-3 shrink-0 text-destructive" />}
-                <span className="max-w-28 truncate text-2xs opacity-80">{phaseText}</span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => openBotGroupDialog({ mode: "manage", groupId: group.id, environmentId })}
+                className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-sm font-medium hover:bg-accent"
+              />
+            }
           >
-            <UsersIcon className="size-3.5" />
-            <span>{m(botsMessages.groupMembersLabel)}</span>
-          </Button>
+            <span className="truncate">{group.name}</span>
+            <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+          </MenuTrigger>
+          <MenuPopup align="start" className="w-64">
+            <MenuItem
+              disabled={!canClear || group.status === "archived"}
+              onClick={() => setClearOpen(true)}
+            >
+              <PlusIcon />
+              <span className="flex-1">{m(botsMessages.newChat)}</span>
+              <kbd>/clear</kbd>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+        {group.status === "active" && (
           <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => void handleClearContext()}
-          >
-            <RotateCcwIcon className="size-3.5" />
-            <span>{m(botsMessages.groupResetContext)}</span>
-          </Button>
-          <Button
-            type="button"
-            size="xs"
+            size="sm"
             variant="ghost"
-            onClick={() => void handleArchiveToggle()}
+            aria-expanded={showDetails}
+            onClick={() => setShowDetails(!showDetails)}
           >
-            <ArchiveIcon className="size-3.5" />
-            <span>
-              {group.status === "archived"
-                ? m(botsMessages.groupRestoreAction)
-                : m(botsMessages.groupArchiveAction)}
-            </span>
+            <PanelRightIcon />
+            {m(botsMessages.groupDetails)}
           </Button>
-        </div>
+        )}
       </header>
-
+      <Dialog open={clearOpen} onOpenChange={setClearOpen}>
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>{m(botsMessages.newChat)}</DialogTitle>
+            <DialogDescription>{m(botsMessages.clearGroupHint)}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setClearOpen(false)}>
+              {m(botsMessages.cancel)}
+            </Button>
+            <Button disabled={!canClear} onClick={() => void handleClearContext()}>
+              {m(botsMessages.newChat)}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
       {/* Archived Banner */}
       {group.status === "archived" && (
         <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
           <span>{m(botsMessages.groupArchivedBanner)}</span>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => void handleArchiveToggle()}
-          >
+          <Button type="button" size="xs" variant="outline" onClick={() => void handleRestore()}>
             {m(botsMessages.groupRestoreAction)}
           </Button>
         </div>
@@ -478,13 +493,7 @@ function BotGroupWorkbenchView({
                 type="button"
                 size="xs"
                 variant="outline"
-                onClick={() =>
-                  void navigate({
-                    to: "/bots/$environmentId/$botId",
-                    params: { environmentId, botId: bot.id },
-                    search: { threadId },
-                  })
-                }
+                onClick={() => setSource({ threadId, name: bot.name, approval: true })}
               >
                 {m(botsMessages.groupReviewApproval)}
               </Button>
@@ -493,180 +502,288 @@ function BotGroupWorkbenchView({
         </div>
       )}
 
-      {/* Shared Room Timeline */}
-      <section className="scrollbar-gutter-both flex-1 overflow-y-auto px-4 py-4">
-        {messages.length === 0 ? (
-          <div className="mx-auto flex max-w-md flex-col items-center justify-center py-16 text-center">
-            <div className="mb-3 flex items-center -space-x-2">
-              {memberBots.slice(0, 4).map((bot) => (
-                <BotAvatar key={bot.id} avatar={bot.avatar} />
-              ))}
-            </div>
-            <h2 className="text-sm font-medium text-foreground">
-              {m(botsMessages.groupEmptyTitle)}
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {m(botsMessages.groupEmptyDescription)}
-            </p>
-          </div>
-        ) : (
-          <div className="mx-auto flex max-w-3xl flex-col gap-3">
-            {messages.map((message) => {
-              const isUser = message.sender.kind === "user";
-              const senderBot =
-                message.sender.kind === "bot" ? botById.get(message.sender.botId) : undefined;
-              return (
-                <article
-                  key={message.id}
-                  className={cn("flex gap-2.5", isUser ? "justify-end" : "justify-start")}
-                >
-                  {!isUser && senderBot && (
-                    <div className="mt-0.5 shrink-0">
-                      <BotAvatar avatar={senderBot.avatar} small />
-                    </div>
-                  )}
-                  <div
-                    className={cn(
-                      "max-w-[82%] rounded-xl border px-3.5 py-2.5 text-sm",
-                      isUser
-                        ? "border-primary/30 bg-primary/10 text-foreground"
-                        : "border-border/70 bg-card text-foreground",
-                    )}
-                  >
-                    <div className="mb-1 flex items-center gap-2 text-2xs text-muted-foreground">
-                      <span className="font-medium text-foreground">
-                        {isUser
-                          ? m(botsMessages.groupSenderYou)
-                          : (senderBot?.name ??
-                            (message.sender.kind === "bot"
-                              ? message.sender.botId
-                              : m(botsMessages.groupSenderBot)))}
-                      </span>
-                      <span>{formatShortTime(message.createdAt, locale)}</span>
-                      {message.sender.kind === "bot" && message.sender.threadId && (
-                        <button
-                          type="button"
-                          className="ml-auto text-2xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                          onClick={() => {
-                            if (message.sender.kind !== "bot" || !message.sender.threadId) return;
-                            void navigate({
-                              to: "/bots/$environmentId/$botId",
-                              params: { environmentId, botId: message.sender.botId },
-                              search: { threadId: message.sender.threadId },
-                            });
-                          }}
-                        >
-                          {m(botsMessages.groupInspectSession)}
-                        </button>
+      <div className="relative flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Shared Room Timeline */}
+          <section className="scrollbar-gutter-both min-w-0 flex-1 overflow-y-auto px-4 py-4">
+            {messages.length === 0 ? (
+              <div className="mx-auto flex max-w-md flex-col items-center justify-center py-16 text-center">
+                <div className="mb-3 flex items-center -space-x-2">
+                  {memberBots.slice(0, 4).map((bot) => (
+                    <BotAvatar key={bot.id} avatar={bot.avatar} />
+                  ))}
+                </div>
+                <h2 className="text-sm font-medium text-foreground">
+                  {m(botsMessages.groupEmptyTitle)}
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {m(botsMessages.groupEmptyDescription)}
+                </p>
+              </div>
+            ) : (
+              <div className="mx-auto flex max-w-3xl flex-col gap-3">
+                {messages.map((message) => {
+                  const isUser = message.sender.kind === "user";
+                  const senderBot =
+                    message.sender.kind === "bot" ? botById.get(message.sender.botId) : undefined;
+                  return (
+                    <article
+                      key={message.id}
+                      className={cn(
+                        "group/message flex gap-2.5",
+                        isUser ? "justify-end" : "justify-start",
                       )}
-                    </div>
-                    <div className="whitespace-pre-wrap break-words leading-relaxed">
-                      {message.text}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Composer with @mention Autocomplete */}
-      <footer className="relative border-t border-border/70 px-4 py-3">
-        {mentionOpen && mentionOptions.length > 0 && (
-          <div
-            role="listbox"
-            aria-label={m(botsMessages.groupMentionPickerTitle)}
-            className="absolute bottom-full left-4 z-20 mb-2 w-72 rounded-lg border border-border bg-popover p-1.5 shadow-lg"
-          >
-            <div className="border-b border-border/60 px-2 pb-1.5 pt-0.5 text-2xs text-muted-foreground">
-              {m(botsMessages.groupMentionPickerTitle)}
-            </div>
-            <div className="mt-1 space-y-0.5">
-              {mentionOptions.map((option, idx) => (
-                <button
-                  key={option.kind === "all" ? "@all" : option.bot.id}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === safeMentionIndex}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    insertMentionToken(option.token);
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
-                    idx === safeMentionIndex
-                      ? "bg-accent text-accent-foreground"
-                      : "hover:bg-accent/50",
-                  )}
-                >
-                  {option.kind === "bot" ? (
-                    <>
-                      <BotAvatar avatar={option.bot.avatar} small />
-                      <span className="truncate font-medium">@{option.bot.name}</span>
-                    </>
-                  ) : (
-                    <>
-                      <AtSignIcon className="size-4 shrink-0 text-primary" />
-                      <div className="min-w-0">
-                        <div className="font-medium">@all</div>
-                        <div className="truncate text-2xs text-muted-foreground">
-                          {m(botsMessages.groupMentionAllLabel)}
+                    >
+                      {!isUser && senderBot && (
+                        <div className="mt-0.5 shrink-0">
+                          <BotAvatar avatar={senderBot.avatar} small />
+                        </div>
+                      )}
+                      <div
+                        className={cn(
+                          "max-w-[82%] rounded-xl border px-3.5 py-2.5 text-sm",
+                          isUser
+                            ? "border-primary/30 bg-primary/10 text-foreground"
+                            : "border-border/70 bg-card text-foreground",
+                        )}
+                      >
+                        <div className="mb-1 flex items-center gap-2 text-2xs text-muted-foreground">
+                          <span className="font-medium text-foreground">
+                            {isUser
+                              ? m(botsMessages.groupSenderYou)
+                              : (senderBot?.name ??
+                                (message.sender.kind === "bot"
+                                  ? message.sender.botId
+                                  : m(botsMessages.groupSenderBot)))}
+                          </span>
+                          <span>{formatShortTime(message.createdAt, locale)}</span>
+                          {message.sender.kind === "bot" && message.sender.threadId && (
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={
+                                  <button
+                                    type="button"
+                                    aria-label={
+                                      m(botsMessages.groupInspectSession) +
+                                      " · " +
+                                      (senderBot?.name ?? m(botsMessages.groupSenderBot))
+                                    }
+                                    className="ml-auto -my-1 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
+                                    onClick={() => {
+                                      if (message.sender.kind === "bot" && message.sender.threadId)
+                                        setSource({
+                                          threadId: message.sender.threadId,
+                                          name: senderBot?.name ?? m(botsMessages.groupSenderBot),
+                                        });
+                                    }}
+                                  />
+                                }
+                              >
+                                <ArrowUpRightIcon className="size-4" />
+                              </TooltipTrigger>
+                              <TooltipPopup side="right">
+                                {m(botsMessages.groupInspectSession)} · {senderBot?.name}
+                              </TooltipPopup>
+                            </Tooltip>
+                          )}
+                        </div>
+                        <div className="whitespace-pre-wrap break-words leading-relaxed">
+                          {message.text}
                         </div>
                       </div>
-                    </>
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+          {/* Composer with @mention Autocomplete */}
+          <footer className="relative border-t border-border/70 px-4 py-3">
+            {mentionOpen && mentionOptions.length > 0 && (
+              <div
+                role="listbox"
+                aria-label={m(botsMessages.groupMentionPickerTitle)}
+                className="absolute bottom-full left-4 z-20 mb-2 w-72 rounded-lg border border-border bg-popover p-1.5 shadow-lg"
+              >
+                <div className="border-b border-border/60 px-2 pb-1.5 pt-0.5 text-2xs text-muted-foreground">
+                  {m(botsMessages.groupMentionPickerTitle)}
+                </div>
+                <div className="mt-1 space-y-0.5">
+                  {mentionOptions.map((option, idx) => (
+                    <button
+                      key={option.kind === "all" ? "@all" : option.bot.id}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === safeMentionIndex}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        insertMentionToken(option.token);
+                      }}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
+                        idx === safeMentionIndex
+                          ? "bg-accent text-accent-foreground"
+                          : "hover:bg-accent/50",
+                      )}
+                    >
+                      {option.kind === "bot" ? (
+                        <>
+                          <BotAvatar avatar={option.bot.avatar} small />
+                          <span className="truncate font-medium">@{option.bot.name}</span>
+                        </>
+                      ) : (
+                        <>
+                          <AtSignIcon className="size-4 shrink-0 text-primary" />
+                          <div className="min-w-0">
+                            <div className="font-medium">@all</div>
+                            <div className="truncate text-2xs text-muted-foreground">
+                              {m(botsMessages.groupMentionAllLabel)}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
-        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-          <span>{m(botsMessages.groupMentionHint)}</span>
-          {enabledMemberBots.map((bot) => (
-            <button
-              key={bot.id}
-              type="button"
-              disabled={group.status === "archived"}
-              onClick={() => insertMentionToken(`@${bot.name}`)}
-              className="rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground hover:bg-accent disabled:opacity-50"
-            >
-              @{bot.name}
-            </button>
-          ))}
-          {enabledMemberBots.length > 1 && (
-            <button
-              type="button"
-              disabled={group.status === "archived"}
-              onClick={() => insertMentionToken("@all")}
-              className="rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground hover:bg-accent disabled:opacity-50"
-            >
-              @all
-            </button>
-          )}
+            <form onSubmit={(event) => void handleSend(event)} className="flex items-end gap-2">
+              <textarea
+                ref={textareaRef}
+                rows={2}
+                value={draft}
+                disabled={group.status === "archived" || sending}
+                onChange={(event) =>
+                  handleDraftChange(event.target.value, event.target.selectionStart)
+                }
+                onKeyDown={handleComposerKeyDown}
+                placeholder={m(botsMessages.groupComposerPlaceholder)}
+                className="min-h-[42px] flex-1 resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring disabled:opacity-50"
+              />
+              <Button
+                type="submit"
+                disabled={sending || group.status === "archived" || draft.trim().length === 0}
+              >
+                <SendIcon className="size-3.5" />
+                <span>{m(botsMessages.send)}</span>
+              </Button>
+            </form>
+          </footer>
         </div>
+        {showDetails && group.status === "active" && (
+          <aside className="w-76 shrink-0 overflow-y-auto border-l bg-background p-3 text-sm max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:max-w-full max-md:shadow-lg">
+            <div className="flex items-center justify-between px-2">
+              <strong className="text-sm font-medium">{m(botsMessages.groupDetails)}</strong>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={m(botsMessages.groupDetails)}
+                onClick={() => setShowDetails(false)}
+              >
+                <XIcon />
+              </Button>
+            </div>
+            <GroupRelay
+              environmentId={environmentId}
+              group={group}
+              bot={group.coordinatorBotId ? botById.get(group.coordinatorBotId) : undefined}
+            />
+            <div className="flex items-center justify-between border-t pt-3 pl-2 text-xs text-muted-foreground">
+              {m(botsMessages.groupMembersLabel)} · {memberBots.length}
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() =>
+                  openBotGroupDialog({ mode: "manage", groupId: group.id, environmentId })
+                }
+              >
+                {m(botsMessages.manageGroupTitle)}
+              </Button>
+            </div>
+            {memberBots.map((bot) => {
+              const entry = presenceByBotId.get(bot.id);
 
-        <form onSubmit={(event) => void handleSend(event)} className="flex items-end gap-2">
-          <textarea
-            ref={textareaRef}
-            rows={2}
-            value={draft}
-            disabled={group.status === "archived" || sending}
-            onChange={(event) => handleDraftChange(event.target.value, event.target.selectionStart)}
-            onKeyDown={handleComposerKeyDown}
-            placeholder={m(botsMessages.groupComposerPlaceholder)}
-            className="min-h-[42px] flex-1 resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring disabled:opacity-50"
-          />
-          <Button
-            type="submit"
-            disabled={sending || group.status === "archived" || draft.trim().length === 0}
-          >
-            <SendIcon className="size-3.5" />
-            <span>{m(botsMessages.send)}</span>
-          </Button>
-        </form>
-      </footer>
+              const isRunning = entry?.bucket === "running";
+              const isWaiting = entry?.bucket === "todo" && entry.todoKind === "waiting";
+              const isError = entry?.bucket === "todo" && entry.todoKind === "error";
+              const phaseText = isWaiting
+                ? m(botsMessages.triageWaitingLabel)
+                : isError
+                  ? entry.activityLabel || m(botsMessages.triageErrorLabel)
+                  : isRunning
+                    ? entry.activityLabel ||
+                      (entry.activityPhase === "tool"
+                        ? m(botsMessages.dockRunningPhaseTool)
+                        : m(botsMessages.dockRunningPhaseThinking))
+                    : m(botsMessages.dockIdleLabel);
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  disabled={bot.status !== "enabled"}
+                  onClick={() => setMentionMember(bot.id)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-accent/60",
+                    isWaiting
+                      ? "border-warning/50 bg-warning/10 text-foreground"
+                      : isError
+                        ? "border-destructive/50 bg-destructive/10 text-foreground"
+                        : isRunning
+                          ? "border-primary/40 bg-primary/10 text-foreground"
+                          : " text-muted-foreground",
+                  )}
+                >
+                  <BotAvatar avatar={bot.avatar} small />
+                  <span className="max-w-24 truncate font-medium text-foreground">{bot.name}</span>
+                  {isRunning && entry.activityPhase === "tool" && (
+                    <TerminalIcon className="size-3 shrink-0 text-primary" />
+                  )}
+                  {isWaiting && <ShieldAlertIcon className="size-3 shrink-0 text-warning" />}
+                  {isError && <CircleAlertIcon className="size-3 shrink-0 text-destructive" />}
+                  <span className="ml-auto max-w-28 truncate text-2xs opacity-80">{phaseText}</span>
+                </button>
+              );
+            })}
+            <Dialog
+              open={!!member}
+              onOpenChange={(open) => {
+                if (!open) setMentionMember(null);
+              }}
+            >
+              <DialogPopup>
+                <DialogHeader>
+                  <DialogTitle>{member?.name}</DialogTitle>
+                  <DialogDescription>
+                    {group.name} ·{" "}
+                    {m(
+                      member?.id === group.coordinatorBotId
+                        ? botsMessages.coordinator
+                        : botsMessages.groupMembersLabel,
+                    )}
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button variant="ghost" onClick={() => setMentionMember(null)}>
+                    {m(botsMessages.cancel)}
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      if (member) {
+                        setMentionMember(null);
+                        setShowDetails(false);
+                        insertMentionToken("@" + member.name);
+                      }
+                    }}
+                  >
+                    @{member?.name}
+                  </Button>
+                </DialogFooter>
+              </DialogPopup>
+            </Dialog>
+          </aside>
+        )}
+      </div>
     </SidebarInset>
   );
 }
