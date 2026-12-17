@@ -615,7 +615,7 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
     id: BotRunId.make("r"),
     botId: BotId.make("Reporter"),
     threadId: botThread.id,
-    trigger: { kind: "manual", by: "user" },
+    trigger: { kind: "topic", topic: "vos.signal", messageId: "m1", seq: 1 },
     input: null,
     templateVersion: null,
     startedAt: now,
@@ -642,7 +642,7 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
   const toggle = screen.getByRole("button", { name: /Running.*2/ });
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
-  await expect.element(screen.getByRole("button", { name: /Reporter/ })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Reporter.*Topic/ })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Ordinary" })).toBeVisible();
   await expect.element(screen.getByText("Underlying")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Ordinary" }).click();

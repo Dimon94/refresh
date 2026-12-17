@@ -57,6 +57,7 @@ export function useRunningPulseCard(environmentId: EnvironmentId): HomePulseCard
             const bot = byId.get(run.botId);
             const threadId = run.threadId;
             const trigger = {
+              topic: botsMessages.activityTopic,
               schedule: botsMessages.schedule,
               manual: botsMessages.manual,
               plugin: botsMessages.activitySourcePlugin,

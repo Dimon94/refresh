@@ -7,6 +7,7 @@ import {
   BotNotFoundError,
   BotStillEnabledError,
   BotValidationError,
+  TopicSubscriptions,
   isBotProviderDriver,
   DEFAULT_TEXT_GENERATION_MODEL,
   ProviderInstanceId,
@@ -43,6 +44,7 @@ const avatarCodec = Schema.fromJsonString(Bot.fields.avatar);
 const modelCodec = Schema.fromJsonString(Bot.fields.modelSelection);
 const credentialsCodec = Schema.fromJsonString(Bot.fields.credentialRefs);
 const topicsCodec = Schema.fromJsonString(Bot.fields.allowedTopics);
+const decodeSubscriptions = Schema.decodeUnknownSync(Schema.fromJsonString(TopicSubscriptions));
 const schedulesCodec = Schema.fromJsonString(Bot.fields.schedules);
 const sourceCodec = Schema.fromJsonString(Bot.fields.source);
 const creatorCodec = Schema.fromJsonString(Bot.fields.createdBy);
@@ -89,6 +91,7 @@ interface BotRow {
   model_selection_json: string;
   credential_refs_json: string;
   allowed_topics_json: string;
+  subscriptions: string;
   schedules: string;
   source_json: string;
   status: Bot["status"];
@@ -108,6 +111,10 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const readRows = (id?: BotId) =>
     sql<BotRow>`
     SELECT bots.*, (
+      SELECT json_group_array(CASE WHEN source = '' THEN json_object('topic',topic)
+        ELSE json_object('topic',topic,'sourceBotId',source) END ORDER BY rowid)
+      FROM bot_topic_rules WHERE bot_id = bots.id
+    ) AS subscriptions, (
       SELECT json_group_array(json_object(
         'id', id, 'cron', cron, 'prompt', prompt, 'enabled', json(iif(enabled, 'true', 'false')),
         'lastResult', json(CASE
@@ -181,6 +188,52 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       Effect.uninterruptible,
     );
 
+  const setRules = Effect.fn("BotRegistry.setRules")(function* (
+    id: BotId,
+    rules: NonNullable<BotPatch["topicSubscriptions"]>,
+  ) {
+    const existing = yield* sql<{
+      topic: string;
+      source: string;
+    }>`SELECT topic,source FROM bot_topic_rules WHERE bot_id = ${id}`.pipe(Effect.orDie);
+    for (const { topic, source } of existing) {
+      if (rules.some((r) => r.topic === topic && (r.sourceBotId ?? "") === source)) continue;
+      yield* sql`DELETE FROM bot_topic_rules WHERE bot_id=${id} AND topic=${topic} AND source=${source}`.pipe(
+        Effect.orDie,
+      );
+    }
+    yield* sql`DELETE FROM bot_topic_pending AS p WHERE bot_id=${id} AND NOT EXISTS (
+      SELECT 1 FROM bot_topic_rules r JOIN topic_messages m ON m.seq=p.seq
+      WHERE r.bot_id=p.bot_id AND m.topic GLOB r.topic
+      AND (r.source='' OR r.source=json_extract(m.payload_json,'$.botId'))
+    )`.pipe(Effect.orDie);
+    for (const { topic, sourceBotId } of rules) {
+      const ended = topic === "refresh.bot.run.ended";
+      if (
+        (topic.startsWith("refresh.") && !ended && topic !== "refresh.inbox.decided") ||
+        !isTopicName(topic.replace(/\.\*$/, ".wildcard")) ||
+        (ended ? !sourceBotId : sourceBotId !== undefined)
+      ) {
+        return yield* invalid("Invalid topic subscription.");
+      }
+      if (sourceBotId) {
+        const [valid] = yield* sql`
+          WITH RECURSIVE upstream(id) AS (
+            SELECT ${sourceBotId} UNION SELECT r.source FROM bot_topic_rules r
+            JOIN upstream u ON r.bot_id=u.id WHERE r.source <> ''
+          )
+          SELECT id FROM bots WHERE id=${sourceBotId} AND status <> 'deleted'
+            AND NOT EXISTS (SELECT 1 FROM upstream WHERE id=${id})
+        `.pipe(Effect.orDie);
+        if (!valid)
+          return yield* invalid("Choose an existing source Bot without a subscription cycle.");
+      }
+      yield* sql`INSERT INTO bot_topic_rules(bot_id,topic,source,cursor)
+        VALUES(${id},${topic},${sourceBotId ?? ""},(SELECT COALESCE(MAX(seq),0) FROM topic_messages))
+        ON CONFLICT DO NOTHING`.pipe(Effect.orDie);
+    }
+  });
+
   const insertSchedules = (botId: BotId, schedules: readonly BotSchedule[]) =>
     Effect.forEach(schedules, (schedule) =>
       sql`
@@ -248,6 +301,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           ${encodeCredentials(credentialRefs)}, ${encodeTopics(allowedTopics)}, ${encodeSource(source)},
           ${from.kind === "manual" ? from.prompt : null}, 'disabled', ${encodeCreator(by)})
       `.pipe(Effect.orDie);
+        yield* setRules(id, input.topicSubscriptions ?? template?.topicSubscriptions ?? []);
         yield* insertSchedules(id, schedules);
         return yield* get(id).pipe(Effect.orDie);
       }),
@@ -268,6 +322,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         WHERE id = ${id}
       `.pipe(Effect.orDie);
 
+        if (patch.topicSubscriptions !== undefined) yield* setRules(id, patch.topicSubscriptions);
         if (patch.schedules !== undefined) {
           const unmatched = [...bot.schedules];
           for (const definition of patch.schedules) {
@@ -293,6 +348,12 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const bot = yield* get(id);
         const status: Bot["status"] = enabled ? "enabled" : "disabled";
         yield* sql`UPDATE bots SET status = ${status} WHERE id = ${id}`.pipe(Effect.orDie);
+        if (bot.status !== status) {
+          yield* sql`UPDATE bot_topic_rules SET cursor=(SELECT COALESCE(MAX(seq),0) FROM topic_messages) WHERE bot_id=${id}`.pipe(
+            Effect.orDie,
+          );
+          yield* sql`DELETE FROM bot_topic_pending WHERE bot_id=${id}`.pipe(Effect.orDie);
+        }
         if (!enabled) {
           yield* sql`UPDATE bot_schedules SET next_due_at = NULL WHERE bot_id = ${id}`.pipe(
             Effect.orDie,
@@ -364,6 +425,7 @@ function botFromRow(row: BotRow): Bot {
     modelSelection: decoded.model_selection_json,
     credentialRefs: decoded.credential_refs_json,
     allowedTopics: decoded.allowed_topics_json,
+    topicSubscriptions: decodeSubscriptions(row.subscriptions),
     schedules: decoded.schedules,
     source: decoded.source_json,
     status: decoded.status,

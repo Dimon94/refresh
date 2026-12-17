@@ -12,6 +12,7 @@ import {
   type ActivityUndoneNotification,
   type BotId,
   type BotRunId,
+  type BotRunEndedNotification,
   type EmitInput,
   type InboxDecidedNotification,
   type ThreadId,
@@ -276,25 +277,50 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const notifyRunEnded = Effect.fn("TopicBus.notifyRunEnded")((item: BotRunEndedNotification) =>
+    persistMessage(
+      { kind: "host" },
+      "refresh.bot.run.ended",
+      stableStringify(item),
+      item.runId,
+    ).pipe(Effect.orDie, Effect.asVoid),
+  );
+  const readRunEnded = Effect.fn("TopicBus.readRunEnded")(function* (id: BotRunId) {
+    const [message] = yield* readBySource("refresh.bot.run.ended", { kind: "host" }, 1, id).pipe(
+      Effect.provideService(BotDatabase, sql),
+    );
+    return message;
+  });
+  const commits = Stream.unwrap(
+    Effect.map(PubSub.subscribe(committed), (subscription) =>
+      Stream.concat(Stream.make(undefined), Stream.fromSubscription(subscription)),
+    ),
+  );
   const activityRevision = () =>
-    Stream.unwrap(
-      Effect.map(PubSub.subscribe(committed), (subscription) =>
-        Stream.concat(Stream.make(undefined), Stream.fromSubscription(subscription)).pipe(
-          Stream.mapEffect(() =>
-            sql<{ readonly seq: number }>`
+    commits.pipe(
+      Stream.mapEffect(() =>
+        sql<{ readonly seq: number }>`
               SELECT MAX(
                 COALESCE((SELECT MAX(seq) FROM topic_messages WHERE topic = 'refresh.activity'), 0),
                 COALESCE((SELECT MAX(seq) FROM topic_messages WHERE topic = 'refresh.activity.undone'), 0)
               ) AS seq
             `.pipe(
-              Effect.orDie,
-              Effect.map(([row]) => row!.seq),
-            ),
-          ),
-          Stream.changes,
+          Effect.orDie,
+          Effect.map(([row]) => row!.seq),
         ),
       ),
+      Stream.changes,
     );
 
-  return { emit, read, subscribe, activityRevision, notifyActivityUndone, notifyInboxDecided };
+  return {
+    commits,
+    notifyRunEnded,
+    readRunEnded,
+    emit,
+    read,
+    subscribe,
+    activityRevision,
+    notifyActivityUndone,
+    notifyInboxDecided,
+  };
 });
