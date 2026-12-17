@@ -762,7 +762,7 @@ it.effect(
         const runs = yield* Contract.BotRunService;
         const fs = yield* FileSystem.FileSystem;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "claim-tools-" });
-        const inspect = "plugin_venture_os_inspect_sites";
+        const inspect = "plugin_weather_forecast";
         yield* fs.writeFileString(
           dir + "/template.json",
           JSON.stringify({

@@ -408,7 +408,7 @@ it.effect("imports a Template independently of its source and versions fresh fil
     const manifest = {
       id: "example",
       displayName: "Example Bot",
-      autoApprovedTools: ["plugin_venture_os_inspect_sites"],
+      autoApprovedTools: ["plugin_weather_forecast"],
       allowedTopics: ["example.topic"],
       defaultSchedules: [],
       credentialRefs: ["GSC_TOKEN"],
@@ -444,8 +444,15 @@ it.effect("imports a Template independently of its source and versions fresh fil
       "Bash",
       "shell",
       "plugin_*",
-      "plugin_venture_os_dd_fetch_evidence",
-      "plugin_venture_os_kw_screen",
+      "bash",
+      "exec_command",
+      "run_shell",
+      "write_file",
+      "edit",
+      "publish",
+      "plugin_weather_*",
+      "plugin_weather.forecast",
+      "a".repeat(65),
       "refresh_bots.*",
     ]) {
       yield* rewrite([tool]);

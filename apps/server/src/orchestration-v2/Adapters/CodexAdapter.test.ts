@@ -967,14 +967,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { tool: "refresh_bots", action: "runFinish", runId: "other", auto: false },
     { tool: "refresh_bots", action: "emit", runId: "mine", auto: false },
     { tool: "other", action: "runStart", runId: "mine", auto: false },
-    { tool: "plugin_venture_os_inspect_sites", action: "inspect", runId: "mine", auto: true },
-    { tool: "plugin_venture_os_inspect_sites", action: "inspect", runId: "other", auto: false },
-    { tool: "plugin_venture_os_dd_get_context", action: "read", runId: "mine", auto: false },
+    { tool: "plugin_weather_forecast", action: "inspect", runId: "mine", auto: true },
+    { tool: "plugin_weather_forecast", action: "inspect", runId: "other", auto: false },
+    { tool: "plugin_weather_history", action: "read", runId: "mine", auto: false },
     { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", runId: "mine", auto: true },
     { tool: "refresh_bots", action: "emit", topic: "refresh.activity", runId: "mine", auto: false },
     { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", runId: "other", auto: false },
     { tool: "Bash", action: "command", runId: "mine", auto: false },
-    { tool: "plugin_venture_os_inspect_sites", action: "unclaimed", runId: "mine", auto: false },
+    { tool: "plugin_weather_forecast", action: "unclaimed", runId: "mine", auto: false },
   ])("claim receipt approval $tool $action $runId", ({ tool, action, runId, auto, topic }) =>
     Effect.gen(function* () {
       let reply: unknown;
@@ -1017,7 +1017,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         harness.defaultThreadId,
         BotRunId.make("mine"),
         action !== "unclaimed",
-        ["refresh_bots", "plugin_venture_os_inspect_sites"],
+        ["refresh_bots", "plugin_weather_forecast"],
       );
       yield* Effect.addFinalizer(() => Effect.sync(release));
       const turn = yield* thread.startTurn("Record receipt.", {

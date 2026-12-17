@@ -150,12 +150,13 @@ export const BotModelAttempt = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
 });
 export type BotModelAttempt = typeof BotModelAttempt.Type;
+const deniedToolPart =
+  /(?:^|_)(?:bash|sh|zsh|powershell|shell|command|cmd|exec|execute|write|edit|multiedit|notebookedit|publish|apply_patch)(?:_|$)/;
 export const BotAutoApprovedTools = Schema.Array(
-  Schema.Literals([
-    "refresh_bots",
-    "plugin_venture_os_inspect_sites",
-    "plugin_venture_os_dd_get_context",
-  ]),
+  Schema.String.check(
+    Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/),
+    Schema.makeFilter((name) => !deniedToolPart.test(name)),
+  ),
 );
 export const Bot = Schema.Struct({
   autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),

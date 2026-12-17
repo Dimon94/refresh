@@ -2340,14 +2340,14 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     { action: "runFinish", tool: "refresh_bots", id: "other", auto: false },
     { action: "emit", tool: "refresh_bots", id: "mine", auto: false },
     { action: "runStart", tool: "another", id: "mine", auto: false },
-    { tool: "plugin_venture_os_inspect_sites", action: "inspect", id: "mine", auto: true },
-    { tool: "plugin_venture_os_inspect_sites", action: "inspect", id: "other", auto: false },
-    { tool: "plugin_venture_os_dd_get_context", action: "read", id: "mine", auto: false },
+    { tool: "plugin_weather_forecast", action: "inspect", id: "mine", auto: true },
+    { tool: "plugin_weather_forecast", action: "inspect", id: "other", auto: false },
+    { tool: "plugin_weather_history", action: "read", id: "mine", auto: false },
     { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", id: "mine", auto: true },
     { tool: "refresh_bots", action: "emit", topic: "refresh.activity", id: "mine", auto: false },
     { tool: "refresh_bots", action: "emit", topic: "refresh.inbox", id: "other", auto: false },
     { tool: "Bash", action: "command", id: "mine", auto: false },
-    { tool: "plugin_venture_os_inspect_sites", action: "unclaimed", id: "mine", auto: false },
+    { tool: "plugin_weather_forecast", action: "unclaimed", id: "mine", auto: false },
   ])("Claude claim receipt $tool $action $id", ({ action, tool, id, auto, topic }) =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("claim-test");
@@ -2355,7 +2355,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         threadId,
         BotRunId.make("mine"),
         action !== "unclaimed",
-        ["refresh_bots", "plugin_venture_os_inspect_sites"],
+        ["refresh_bots", "plugin_weather_forecast"],
       );
       yield* Effect.addFinalizer(() => Effect.sync(release));
       const h = yield* makeClaudeHarness({
