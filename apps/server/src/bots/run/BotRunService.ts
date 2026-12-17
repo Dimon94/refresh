@@ -199,12 +199,14 @@ export const make = Effect.gen(function* () {
         const { outcome } = toRun(row);
         if (outcome.status === "running")
           return yield* Effect.die(new Error("Bot Run did not reach a terminal state."));
-        yield* bus.notifyRunEnded({
-          botId: row.bot_id,
-          runId: row.id,
-          outcome,
-          endedAt: isoTime(input.now),
-        });
+        if (outcome.status !== "skipped_precheck" && outcome.status !== "skipped_gate") {
+          yield* bus.notifyRunEnded({
+            botId: row.bot_id,
+            runId: row.id,
+            outcome,
+            endedAt: isoTime(input.now),
+          });
+        }
         yield* publish(row);
         if (decodeTrigger(row.trigger_json).kind === "schedule") {
           yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));

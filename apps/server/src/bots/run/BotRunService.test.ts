@@ -938,12 +938,7 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
             endedAt: scheduleDay(9, 3),
             outcome: { status: "skipped_precheck", reason: "empty" },
           });
-          expect((yield* (yield* TopicBus).readRunEnded(first!.id))?.payload).toEqual({
-            botId: bot.id,
-            runId: first!.id,
-            outcome: first!.outcome,
-            endedAt: first!.endedAt,
-          });
+          expect(yield* (yield* TopicBus).readRunEnded(first!.id)).toBeUndefined();
           expect(gate.calls).toHaveLength(0);
           expect(yield* runs.listRunning()).toEqual([]);
           expect((yield* registry.list())[0]!.schedules[0]?.lastResult).toMatchObject({
