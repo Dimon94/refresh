@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
@@ -1269,6 +1269,115 @@ describe("Refresh web plugin host", () => {
         .querySelector('[data-sidebar-plugins="true"]')
         ?.querySelector('[data-plugin-sidebar-entry="fixture.four"]'),
     ).not.toBeNull();
+  });
+
+  it("pins inline utility plugins via keyboard context menu and PluginsSettingsPanel toggle", async () => {
+    using _scope = pluginTestScope();
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.inline",
+            title: "Inline Plugin",
+            icon: "layers",
+            slots: ["sidebar", "main"],
+            status: "enabled",
+          },
+          {
+            pluginId: "fixture.disabled",
+            title: "Disabled Plugin",
+            icon: "shield",
+            slots: ["sidebar", "main"],
+            status: "disabled",
+          },
+          {
+            pluginId: "fixture.unhealthy",
+            title: "Paused Plugin",
+            icon: "clock",
+            slots: ["sidebar", "main"],
+            status: "safe_disabled",
+          },
+          {
+            pluginId: "fixture.nosidebar",
+            title: "Main Only Plugin",
+            icon: "rocket",
+            slots: ["main"],
+            status: "enabled",
+          },
+        ],
+      }),
+    });
+
+    const router = createPluginTestRouter("/settings/plugins", { sidebarWidth: 260 });
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    const inlineButton = screen.getByRole("button", { name: "Open plugin Inline Plugin" });
+    await expect.element(inlineButton).toBeVisible();
+    await expect
+      .element(inlineButton)
+      .toHaveAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
+
+    const inlineEl = inlineButton.element() as HTMLElement;
+    inlineEl.focus();
+    expect(document.activeElement).toBe(inlineEl);
+
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    const pinMenuItem = page.getByRole("menuitem", { name: "Pin to top" });
+    await expect.element(pinMenuItem).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(pinMenuItem).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(document.activeElement).toBe(inlineEl));
+
+    await userEvent.keyboard("{ContextMenu}");
+    await expect.element(pinMenuItem).toBeVisible();
+
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector(
+          '[data-sidebar-plugins="true"] [data-plugin-sidebar-entry="fixture.inline"]',
+        ),
+      ).not.toBeNull(),
+    );
+
+    const settingsPinToggle = screen.getByRole("button", {
+      name: "Pin to sidebar: Inline Plugin",
+    });
+    await expect.element(settingsPinToggle).toBeVisible();
+    await expect.element(settingsPinToggle).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(settingsPinToggle)
+      .toHaveAttribute("data-plugin-settings-pin", "fixture.inline");
+
+    expect(
+      screen.container.querySelector('[data-plugin-settings-pin="fixture.disabled"]'),
+    ).toBeNull();
+    expect(
+      screen.container.querySelector('[data-plugin-settings-pin="fixture.unhealthy"]'),
+    ).toBeNull();
+    expect(
+      screen.container.querySelector('[data-plugin-settings-pin="fixture.nosidebar"]'),
+    ).toBeNull();
+
+    (settingsPinToggle.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(settingsPinToggle).toHaveAttribute("aria-pressed", "false");
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-sidebar-plugins="true"]')).toBeNull(),
+    );
+
+    await userEvent.keyboard(" ");
+    await expect.element(settingsPinToggle).toHaveAttribute("aria-pressed", "true");
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector(
+          '[data-sidebar-plugins="true"] [data-plugin-sidebar-entry="fixture.inline"]',
+        ),
+      ).not.toBeNull(),
+    );
   });
 });
 
