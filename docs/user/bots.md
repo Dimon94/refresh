@@ -10,6 +10,22 @@ Bot 可以在项目里开会话并把任务转交给该会话的 Agent。要交�
 
 Bot 可以把办完的会话收进 Settled。侧栏的 Settled 保留会话及其历史。打开会话后，可点顶部横幅的「恢复」将它移回活跃列表。Bot 仍可继续处理这条会话。
 
+## Bot 记忆
+
+在 Bot 私聊中单独发送 `!memory {"action":"remember","text":"日报用北京时间"}`。每条事实带日期与出处。超出常驻预算时，Bot 会收到省略提示。可以让它用 `bot_recall` 查找较早的事实。直接编辑文件不会将新文字认定为你确认过的事实。
+
+发送 `!memory {"action":"scope","ventures":["P"]}` 将当前私聊切到 P。用空列表回到全局。选择多个 Venture 时可读这些范围，新事实归全局。写入时加 `"pinned":true` 可让同一 Bot 在所有范围看到该事实。要给其他唤醒来源指定范围，在 scope 命令中加入 `"target":"schedule:计划ID"`，其他可用目标为 `manual`、`topic:主题`、`plugin:插件ID`、`group:群组ID` 和 `agent:会话ID`。
+
+Bot 的推断和执行观察会汇总到私聊。发 `!memory review` 可再次查看。核对后发送 `!memory {"action":"review","batch":"批次号","accept":["选中的条目ID"]}`。未选条目会被驳回。
+
+要整理记忆，发送 `!memory {"action":"snapshot"}` 获取行引用和可撤销批次。用实际引用替换下例中的占位符。
+
+```text
+!memory {"action":"consolidate","ops":[{"op":"merge","lines":["引用A","引用B"],"keep":"引用A"},{"op":"retire","line":"引用C","reason":"done"},{"op":"demote","lines":["引用D"],"topic":"旧项目"}]}
+```
+
+发送 `!memory {"action":"undo","id":"批次号"}` 整批撤销。相关文件有新修改时会拒绝覆盖。历史保留 90 天。整理移出的事实在 14 天内不会自动写回，你仍可以亲口要求记住它。
+
 ## 操作记录
 
 在管理 Bot 对话框左侧选择「操作记录」，或在命令面板选择「打开操作记录」。这里汇集 Bot、对话和插件已经执行的业务动作。可按 Bot、来源、主题和起始日期筛选。展开一条记录可查看依据与撤销说明。各 Bot 的运行历史在其「运行」页签。

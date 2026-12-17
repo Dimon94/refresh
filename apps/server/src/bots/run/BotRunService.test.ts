@@ -1,3 +1,4 @@
+import { promptMemory } from "../memory/BotMemory.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -475,7 +476,7 @@ it.effect("S9 rejects manual triggers and records skipped scheduled triggers whi
 );
 
 it.effect(
-  "S3/S11/S17/S18 use the launch snapshot, preserve the first finish and reject late writes",
+  "DD-927 S3/S11/S17/S18 use the launch snapshot, preserve the first finish and reject late writes",
   () =>
     withFixture(({ fs, path, launches, threads, endThread }) =>
       Effect.gen(function* () {
@@ -550,6 +551,12 @@ it.effect(
         expect(yield* runs.get(first.id)).toEqual(succeeded);
         expect(yield* bus.read("example.topic", page)).toHaveLength(1);
 
+        const fact = yield* promptMemory(
+          receipt.homeDir,
+          '!memory {"action":"remember","text":"Use the UTC clock"}',
+          true,
+        );
+        expect(fact).toContain("Use the UTC clock");
         threads.get(threadId)!.deleted = true;
         const dueAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
         const second = yield* runs.trigger(
@@ -565,6 +572,7 @@ it.effect(
             template.soul,
             "Updated template prompt.",
             bot.schedules[0]!.prompt,
+            fact,
             "Scheduled input",
           ].join("\n\n"),
         );

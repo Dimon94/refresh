@@ -1,12 +1,35 @@
 {
   "entities": {
+    "invariant.bot_memory_isolation": {
+      "verifier_files": {
+        "apps/server/src/bots/contract/entrypoints.test.ts": {
+          "content_hash": "fd0815807bf12cee3c9e90b77c1a7701843e505160118e7e7a689f7e601b9943"
+        },
+        "apps/server/src/bots/contract/services.test.ts": {
+          "content_hash": "9b434e9cb65af864ad78c39e88e364a72c5acb3f113295b98b38839dedbb3d34"
+        },
+        "apps/server/src/bots/groups/BotGroups.test.ts": {
+          "content_hash": "672723c6727c5137a3802018cde67d201995c7bd9e469762452ea376eb81ee0f"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "c5a7c3a2cabee5341e7783812061680af1bec79e4f1af392e64861075e91fdc0"
+        }
+      }
+    },
+    "invariant.bot_memory_reversal": {
+      "verifier_files": {
+        "apps/server/src/bots/contract/services.test.ts": {
+          "content_hash": "9b434e9cb65af864ad78c39e88e364a72c5acb3f113295b98b38839dedbb3d34"
+        }
+      }
+    },
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "7b47487ed37283a9fe2090fdcd758e33e6572babbaac109bafd3336e8c14baf1"
+          "content_hash": "c5a7c3a2cabee5341e7783812061680af1bec79e4f1af392e64861075e91fdc0"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
-          "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"
+          "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"
         }
       }
     },
@@ -23,7 +46,7 @@
     "invariant.no_io_in_orchestrator_decision": {
       "verifier_files": {
         "apps/server/src/orchestration-v2/ProjectionStore.test.ts": {
-          "content_hash": "a85d046ddf9aeb150f12477bc1bf946937155ee64c3beee8334df569cb934408"
+          "content_hash": "e77ad46cdb1f9c55f0dc116099ffd8edaac8dcd08b5ac2e72d11f0b5cc9af556"
         },
         "apps/server/src/orchestration-v2/RunCompletionReads.test.ts": {
           "content_hash": "abcfd44535879e78add417f0593a00eb6851bcc6c6d6dc893186f0144da78187"
@@ -33,10 +56,10 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "7b47487ed37283a9fe2090fdcd758e33e6572babbaac109bafd3336e8c14baf1"
+          "content_hash": "c5a7c3a2cabee5341e7783812061680af1bec79e4f1af392e64861075e91fdc0"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
-          "content_hash": "34b97a4d6589d3003e5bb8e56e2072555600843be3b386bbd20607fd63c6a3d4"
+          "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"
         }
       }
     }

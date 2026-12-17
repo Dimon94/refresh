@@ -1,3 +1,4 @@
+import { promptMemory } from "../memory/BotMemory.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
 import * as DateTime from "effect/DateTime";
@@ -322,7 +323,7 @@ function makeTestHarness(
 }
 
 it.effect(
-  "executes @mention turns serially in order with isolated sessions, MEMORY.md prompt, and zero bot-to-bot auto-loops",
+  "DD-927 executes @mention turns serially in order with isolated sessions, MEMORY.md prompt, and zero bot-to-bot auto-loops",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -449,6 +450,15 @@ it.effect(
           harness.threadsById.get(archThread)?.projectId,
         );
 
+        const dir = (yield* ServerConfig.ServerConfig).baseDir + "/bots/" + arch.id;
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* promptMemory(
+          dir,
+          '!memory {"action":"remember","text":"Architect private fact"}',
+          true,
+        );
+        expect(yield* prompt(archThread, 2)).toContain("Architect private fact");
+        expect((yield* prompt(revThread, 2)) ?? "").not.toContain("Architect private fact");
         const archPrompt = yield* prompt(archThread, 1);
         expect(archPrompt).toContain("Release War Room");
         expect(archPrompt).toContain("MEMORY.md");

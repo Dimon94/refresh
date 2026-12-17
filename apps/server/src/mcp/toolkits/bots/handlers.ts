@@ -1,5 +1,7 @@
 import {
   BotGroupId,
+  BotRunTrigger,
+  parseBotGroupThreadId,
   isBotGroupThread,
   isBotConversationThread,
   BotNotImplementedError,
@@ -9,9 +11,12 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { memory, wakeScope } from "../../../bots/memory/BotMemory.ts";
+import { ServerConfig } from "../../../config.ts";
+import { botHomeDirectory } from "../../../project/ManagedProjectFolders.ts";
 import { BotDatabase } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
 import * as BotServices from "../../../bots/contract/services.ts";
@@ -23,6 +28,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { BotsToolkit } from "./tools.ts";
 
+const decodeWake = Schema.decodeEffect(Schema.fromJsonString(BotRunTrigger));
 const unavailable = (_request: RefreshBotsRequest) => Effect.fail(BotNotImplementedError.stub);
 
 const jsonResult = Schema.decodeUnknownEffect(Schema.Json);
@@ -152,6 +158,9 @@ export const layer = McpToolAccess.toLayer(
       | FileSystem.FileSystem
       | Path.Path
     >();
+    const config = yield* Effect.serviceOption(ServerConfig);
+    const path = yield* Path.Path;
+    const db = yield* BotDatabase;
     const groups = yield* BotServices.BotGroups;
     const guard = yield* BotServices.BotThreadGuard;
     const restricted = Effect.fn("mcp.refreshBots.restricted")(function* (
@@ -163,6 +172,46 @@ export const layer = McpToolAccess.toLayer(
         message: "Coordinator access denied.",
       });
       switch (request.action) {
+        case "bot_recall":
+        case "bot_propose": {
+          if (!thread || config._tag === "None") return yield* denied;
+          const group = parseBotGroupThreadId(thread.threadId);
+          const id = group?.botId ?? (yield* guard.actingBot(thread.threadId));
+          if (!id || !/^[-a-zA-Z0-9_]+$/.test(id)) return yield* denied;
+          const [active] =
+            yield* db`SELECT id FROM bots WHERE id=${id} AND status <> 'deleted'`.pipe(
+              Effect.orDie,
+            );
+          if (!active) return yield* denied;
+          if (group) {
+            const [member] =
+              yield* db`SELECT 1 FROM bot_group_members WHERE group_id=${group.groupId} AND bot_id=${id} AND thread_id=${thread.threadId}`.pipe(
+                Effect.orDie,
+              );
+            if (!member) return yield* denied;
+          }
+          const [run] = yield* db<{
+            trigger_json: string;
+            status: string;
+          }>`SELECT trigger_json,status FROM bot_runs WHERE thread_id=${thread.threadId} AND bot_id=${id}`.pipe(
+            Effect.orDie,
+          );
+          if (run && run.status !== "running") return yield* denied;
+          const scope = group
+            ? "group:" + group.groupId
+            : run
+              ? wakeScope(yield* decodeWake(run.trigger_json).pipe(Effect.mapError(() => denied)))
+              : "private";
+          return yield* memory(
+            botHomeDirectory(config.value.baseDir, id, path),
+            request.action === "bot_recall"
+              ? { action: request.action, query: request.query, scope }
+              : { ...request, source: thread.threadId, scope },
+          ).pipe(
+            Effect.mapError(() => denied),
+            Effect.flatMap(result),
+          );
+        }
         case "list_bots":
         case "list_runs":
         case "trigger_bot":
@@ -268,6 +317,7 @@ export const layer = McpToolAccess.toLayer(
     return {
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) =>
+          action === "bot_recall" ||
           action === "list_bots" ||
           action === "list_runs" ||
           action === "list" ||
@@ -276,11 +326,17 @@ export const layer = McpToolAccess.toLayer(
           action === "listGroups",
         McpToolAccess.reads(restricted),
         McpToolAccess.either(
-          ({ action }) => action === "emit" || action === "runStart" || action === "runFinish",
+          ({ action }) =>
+            action === "bot_propose" ||
+            action === "emit" ||
+            action === "runStart" ||
+            action === "runFinish",
           McpToolAccess.writes((request: RefreshBotsRequest) =>
-            request.action === "emit"
-              ? dispatchWrite(request).pipe(Effect.provide(services))
-              : runReceipt(request).pipe(Effect.provide(services)),
+            request.action === "bot_propose"
+              ? restricted(request)
+              : request.action === "emit"
+                ? dispatchWrite(request).pipe(Effect.provide(services))
+                : runReceipt(request).pipe(Effect.provide(services)),
           ),
           McpToolAccess.either(
             ({ action }) => action === "trigger_bot" || action === "repair_stuck_run",
