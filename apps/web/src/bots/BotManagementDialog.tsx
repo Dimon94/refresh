@@ -448,6 +448,11 @@ function ScheduleRow({
           : schedule.lastResult.status === "skipped"
             ? m(botsMessages.scheduleSkippedBusy)
             : m(runStatusMessages[schedule.lastResult.status])}
+        {schedule.lastResult &&
+          "runId" in schedule.lastResult &&
+          "reason" in schedule.lastResult && (
+            <span className="wrap-anywhere"> · {schedule.lastResult.reason}</span>
+          )}
       </span>
       {failed && (
         <p role="alert" className="text-xs text-destructive">

@@ -19,6 +19,16 @@
           "content_hash": "abcfd44535879e78add417f0593a00eb6851bcc6c6d6dc893186f0144da78187"
         }
       }
+    },
+    "invariant.schedule_wake_cost": {
+      "verifier_files": {
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "895ee05bd70bcbd112a55469e5b41aa09a7885877670251156a2685a2804c794"
+        },
+        "apps/web/src/bots/HomeDesk.browser.test.tsx": {
+          "content_hash": "448730df34cf2b98f0b0ec1e7956806e5f615e7c98220fec1d81b4d904f7e925"
+        }
+      }
     }
   }
 }

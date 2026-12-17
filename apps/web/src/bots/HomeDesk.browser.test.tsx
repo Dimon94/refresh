@@ -5,6 +5,7 @@ import {
   BotGroupId,
   BotId,
   BotRunId,
+  ScheduleId,
   IsoDateTime,
   botConversationThreadId,
   EnvironmentId,
@@ -39,6 +40,7 @@ import {
 } from "../questionAttachments";
 import { toastManager } from "../components/ui/toast";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { BotRunList } from "./BotRunList";
 import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
 
 import {
@@ -1090,4 +1092,39 @@ it("SidebarBotsDock renders active multi-bot groups with 3-row fold and zero ove
   await screen.container.querySelector<HTMLButtonElement>("[data-bot-groups-toggle]")!.click();
   expect(document.querySelectorAll("[data-bot-group-row]").length).toBe(5);
   expect(groupsList!.scrollWidth).toBeLessThanOrEqual(groupsList!.clientWidth);
+});
+
+it("DD-921 keeps skip reasons in the sixth column without a conversation link", async () => {
+  const botId = BotId.make("scheduled");
+  const runs: BotRun[] = (["skipped_precheck", "skipped_gate"] as const).map((status, index) => ({
+    id: BotRunId.make(status),
+    botId,
+    threadId: null,
+    threadState: "not_started",
+    trigger: { kind: "schedule", scheduleId: ScheduleId.make("daily"), dueAt: now },
+    input: null,
+    templateVersion: null,
+    startedAt: now,
+    endedAt: now,
+    startReceivedAt: null,
+    finishReceivedAt: null,
+    outputCount: 0,
+    outcome: { status, reason: index === 0 ? "No new tasks" : "Already assigned" },
+  }));
+  using _spy = vi
+    .spyOn(botEnvironment, "runs")
+    .mockReturnValue(Atom.make(AsyncResult.success(runs)));
+  await using screen = await render(
+    <BotRunList bot={{ id: botId }} environmentId={EnvironmentId.make("local")} />,
+  );
+  await expect.element(screen.getByText("Skipped by precheck")).toBeVisible();
+  await expect.element(screen.getByText("Skipped by gate")).toBeVisible();
+  for (const run of runs) {
+    const row = document.querySelector(`[data-bot-run="${run.id}"]`)!;
+    expect(row.querySelectorAll("td")).toHaveLength(6);
+    expect(row.querySelector("td:last-child")?.textContent).toBe(
+      "reason" in run.outcome ? run.outcome.reason : null,
+    );
+    expect(row.querySelector("a,button")).toBeNull();
+  }
 });

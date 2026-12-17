@@ -63,8 +63,11 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       );
       const model = request.modelSelection.model;
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
+      const modelState = started.sessionSetupResult.models;
+      let selected = modelOption
+        ? modelOption.currentValue === model
+        : modelState?.currentModelId === model;
       if (model.length > 0 && model !== "default" && modelOption?.currentValue !== model) {
-        const modelState = started.sessionSetupResult.models;
         const isCustomModel = readCustomModelEntries(input.settings.customModels).some(
           (entry) => entry.slug === model,
         );
@@ -76,6 +79,8 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             yield* runtime.setConfigOption(modelOption.id, model, {
               allowUnlistedValue: isCustomModel,
             });
+            selected =
+              findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue === model;
           }
         } else if (
           modelState != null &&
@@ -83,7 +88,14 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
         ) {
           yield* runtime.setSessionModel(model);
+          selected = true;
         }
+      }
+      if (request.allowFallback === false && !selected) {
+        return yield* new TextGenerationError({
+          operation: request.operation,
+          detail: "The ACP agent could not select the requested model.",
+        });
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
       yield* runtime

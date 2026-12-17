@@ -20,6 +20,7 @@ import {
   type BotRunNotFoundError,
   type BotRunPage,
   type BotRunTrigger,
+  type BotScheduleProbe,
   type BotStillEnabledError,
   type BotThreadAction,
   type BotThreadAttribution,
@@ -132,6 +133,12 @@ export const topicBusLayer = Layer.effect(TopicBus, TopicBusLive.make).pipe(
 export class BotRunService extends Context.Service<
   BotRunService,
   {
+    readonly registerProbe: (
+      pluginId: string,
+      botId: BotId,
+      name: string,
+      probe: BotScheduleProbe,
+    ) => Effect.Effect<() => void>;
     readonly trigger: (
       botId: BotId,
       trigger: BotRunTrigger,

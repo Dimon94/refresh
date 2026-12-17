@@ -43,6 +43,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { BotRegistry, TemplateLoader, ensureBotHomeProject } from "../contract/services.ts";
 import { runBotSchedules } from "../registry/schedules.ts";
+import { makeScheduleWake } from "./scheduleWake.ts";
 import { registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
@@ -92,7 +93,9 @@ function toRun(row: RunRow): BotRun {
   const outcome: BotRunOutcome =
     row.status === "succeeded"
       ? { status: row.status, summary: row.finish_summary! }
-      : row.status === "errored"
+      : row.status === "errored" ||
+          row.status === "skipped_precheck" ||
+          row.status === "skipped_gate"
         ? { status: row.status, reason: row.error_reason! }
         : { status: row.status };
   return {
@@ -118,6 +121,7 @@ const runMessageId = (id: BotRunId) => MessageId.make(`bot-run:${id}:prompt`);
 
 export const make = Effect.gen(function* () {
   const sql = yield* BotDatabase;
+  const { registerProbe, decide } = yield* makeScheduleWake(sql);
   const scheduleResults = yield* BotScheduleResults;
   const registry = yield* BotRegistry;
   const launch = yield* ThreadLaunchService;
@@ -390,6 +394,15 @@ export const make = Effect.gen(function* () {
         return;
       }
       const selection = bot.model_selection_json;
+      let focusedBrief: string | undefined;
+      if (by.kind === "schedule" && advance !== undefined) {
+        const decision = yield* decide(botId, by, selection).pipe(Effect.interruptible);
+        if (decision.status !== "wake") {
+          yield* end({ id, ...decision, now: yield* Clock.currentTimeMillis });
+          return;
+        }
+        focusedBrief = decision.brief;
+      }
       const driver =
         (yield* providers.getInstance(selection.instanceId))?.driverKind ?? selection.instanceId;
       if (!isBotProviderDriver(driver)) {
@@ -414,6 +427,13 @@ export const make = Effect.gen(function* () {
         allowedTopics: bot.allowed_topics_json,
         input: input ?? null,
       };
+      if (by.kind === "schedule" && advance !== undefined) {
+        const [active] = yield* sql`SELECT 1 FROM bot_schedules s JOIN bots b ON b.id=s.bot_id
+          WHERE s.id=${by.scheduleId} AND s.enabled=1 AND s.last_due_at=${by.dueAt} AND b.status='enabled'`.pipe(
+          Effect.orDie,
+        );
+        if (!active) return yield* failLaunch("Schedule is no longer active.");
+      }
       yield* sql`
         UPDATE bot_runs SET thread_id = ${allocated}, start_receipt_json = ${encodeReceipt(receipt)}
         WHERE id = ${id}
@@ -425,6 +445,7 @@ export const make = Effect.gen(function* () {
         template?.soul,
         template?.prompt ?? bot.manual_prompt,
         bot.schedule_prompt,
+        focusedBrief,
         input,
       ]
         .filter((part) => part?.trim())
@@ -600,5 +621,15 @@ export const make = Effect.gen(function* () {
     return yield* get(id);
   }, Effect.scoped);
 
-  return { trigger, start, finish, get, listForBot, listRunning, subscribe, awaitOutcome };
+  return {
+    registerProbe,
+    trigger,
+    start,
+    finish,
+    get,
+    listForBot,
+    listRunning,
+    subscribe,
+    awaitOutcome,
+  };
 });

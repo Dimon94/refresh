@@ -27,6 +27,25 @@ const cleanupPromptSentBy = (options?: { readonly enforcesOutputSchema?: boolean
 };
 
 describe("generateTranscriptionPostProcessing", () => {
+  it("passes verbatim gate JSON through prompt-only runners without a transcript envelope", async () => {
+    const reply = '{"shouldWake":false}';
+    const service = fromRunner("test", (request) => {
+      expect(request.allowFallback).toBe(false);
+      expect(request.prompt).toBe("Classify");
+      return decodeJsonReply(request, "test", reply);
+    });
+    const result = await service
+      .generateTranscriptionPostProcessing({
+        cwd: "/",
+        prompt: "Classify",
+        verbatimPrompt: true,
+        allowFallback: false,
+        modelSelection: { instanceId: ProviderInstanceId.make("pi"), model: "provider/small" },
+      })
+      .pipe(Effect.runPromise);
+    expect(result.transcription).toBe(reply);
+  });
+
   it("asks prompt-only runners for the JSON reply they decode", async () => {
     expect(await cleanupPromptSentBy()).toContain(
       'Return only a JSON object with a single "transcription"',

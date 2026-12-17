@@ -29,6 +29,10 @@ export function activate(ctx) {
     ctx.bots.importTemplate(NodeURL.fileURLToPath(new URL("./template/", import.meta.url))),
   );
   route("create", (input) => ctx.bots.create(input));
+  route("register", (id) => {
+    ctx.bots.registerProbe(id, "pending", async () => ({ exitCode: 1, stdout: "private output" }));
+    return true;
+  });
   route("list", () => ctx.bots.list());
   route("conversation", (id) => ctx.bots.openConversation(id));
   route("enable", (id) => ctx.bots.setEnabled(id, true));

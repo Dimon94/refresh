@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RunId,
   type BotRun,
+  type ScheduleChecks,
   type BotRunId,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
@@ -28,6 +29,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as ServerConfig from "../../config.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
@@ -133,6 +135,7 @@ const fixture = Effect.gen(function* () {
         const projection = {
           thread: { id: threadId, projectId: input.projectId, deletedAt: null },
           runs: [run],
+          messages: [],
         } as unknown as OrchestrationV2ThreadProjection;
         const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
         threads.set(threadId, { projection, events, error: null, deleted: false });
@@ -181,9 +184,17 @@ const fixture = Effect.gen(function* () {
       ),
     ),
   );
+  const gate = { calls: [] as string[], text: '{"shouldWake":false}' };
   const services = layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(PluginTextGeneration)({
+          generate: (_, input) =>
+            Effect.sync(() => {
+              gate.calls.push(input.prompt);
+              return { text: gate.text };
+            }),
+        }),
         launchLayer,
         management,
         folders,
@@ -228,6 +239,7 @@ const fixture = Effect.gen(function* () {
     fs,
     path,
     launches,
+    gate,
     failLaunch,
     threads,
     context,
@@ -254,13 +266,13 @@ const terminal = (runs: BotRunService["Service"], id: BotRunId) =>
     Effect.forkChild({ startImmediately: true }),
   );
 
-const dailySchedule = Effect.fnUntraced(function* () {
+const dailySchedule = Effect.fnUntraced(function* (options: ScheduleChecks = {}) {
   const registry = yield* BotRegistry;
   const bot = yield* registry.create(
     {
       name: "Daily schedule",
       from: { kind: "manual", prompt: "Check status" },
-      schedules: [{ cron: "0 3 * * *", prompt: "Daily check" }],
+      schedules: [{ cron: "0 3 * * *", prompt: "Daily check", ...options }],
     },
     { kind: "user" },
   );
@@ -704,4 +716,221 @@ it.effect.each(["failed", "interrupted", "cancelled", "rolled_back"] as const)(
         });
       }),
     ),
+);
+
+const smallGate = {
+  model: { instanceId: ProviderInstanceId.make("codex"), model: "small" },
+  prompt: "Classify pending items",
+};
+
+it.effect("DD-921 reserves a Run before probing and launches only with a focused brief", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ gate, launches, opened }) =>
+        Effect.gen(function* () {
+          const runs = yield* BotRunService;
+          const registry = yield* BotRegistry;
+          const { bot, schedule } = yield* dailySchedule({
+            precheck: { probeId: "demo:pending" },
+            gate: smallGate,
+          });
+          let work = false;
+          yield* runs.registerProbe("demo", bot.id, "pending", async () =>
+            work ? { hasWork: true, signal: "item 17" } : { hasWork: false, reason: "empty" },
+          );
+          yield* TestClock.adjust(0);
+          const tick = (day: number) => TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+          yield* tick(9);
+          const [first] = yield* runs.listForBot(bot.id, page);
+          expect(first).toMatchObject({
+            threadId: null,
+            threadState: "not_started",
+            outputCount: 0,
+            endedAt: scheduleDay(9, 3),
+            outcome: { status: "skipped_precheck", reason: "empty" },
+          });
+          expect(gate.calls).toHaveLength(0);
+          expect(yield* runs.listRunning()).toEqual([]);
+          expect((yield* registry.list())[0]!.schedules[0]?.lastResult).toMatchObject({
+            runId: first!.id,
+            status: "skipped_precheck",
+            reason: "empty",
+          });
+          work = true;
+          yield* tick(10);
+          expect((yield* runs.listForBot(bot.id, page))[0]).toMatchObject({
+            threadId: null,
+            outcome: { status: "skipped_gate" },
+          });
+          expect(gate.calls).toHaveLength(1);
+          expect(gate.calls[0]).toContain("item 17");
+          expect(launches).toHaveLength(0);
+          gate.text = '{"shouldWake":true,"focusedBrief":"Review #17"}';
+          yield* tick(11);
+          yield* Queue.take(opened);
+          expect(launches.map((l) => l.text)).toEqual([
+            "Check status\n\nDaily check\n\nReview #17",
+          ]);
+          expect((yield* registry.list())[0]!.schedules[0]?.id).toBe(schedule.id);
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "DD-921 backs off malformed gate replies for 1, 2 and 4 occurrences and resets on a valid veto",
+  () =>
+    beforeDue().pipe(
+      Effect.andThen(
+        withFixture(({ gate, launches }) =>
+          Effect.gen(function* () {
+            const { bot } = yield* dailySchedule({ gate: smallGate });
+            const runs = yield* BotRunService;
+            gate.text = '{"shouldWake":true,"focusedBrief":" "}';
+            yield* TestClock.adjust(0);
+            for (const [offset, expected] of [1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 5, 5, 6].entries()) {
+              if (offset === 10) gate.text = '{"shouldWake":false}';
+              if (offset === 11) gate.text = "not JSON";
+              yield* TestClock.setTime(Date.parse(scheduleDay(9 + offset, 3)));
+              expect(gate.calls).toHaveLength(expected);
+              expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe(
+                "skipped_gate",
+              );
+            }
+            expect(launches).toHaveLength(0);
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect("DD-921 aborts a slow probe, never launches late and keeps manual runs independent", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ gate, launches }) =>
+        Effect.gen(function* () {
+          const { bot } = yield* dailySchedule({
+            precheck: { probeId: "demo:slow", timeoutSeconds: 1 },
+            gate: smallGate,
+          });
+          const runs = yield* BotRunService;
+          const late = Promise.withResolvers<{ hasWork: true; signal: string }>();
+          let aborted = false;
+          yield* runs.registerProbe("demo", bot.id, "slow", (_, signal) => {
+            signal.addEventListener("abort", () => {
+              aborted = true;
+            });
+            return late.promise;
+          });
+          yield* TestClock.adjust(0);
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+          expect(yield* runs.listRunning()).toHaveLength(1);
+          yield* TestClock.adjust(1000);
+          late.resolve({ hasWork: true, signal: "late" });
+          yield* TestClock.adjust(0);
+          expect(aborted).toBe(true);
+          expect((yield* runs.listForBot(bot.id, page))[0]).toMatchObject({
+            threadId: null,
+            outcome: { status: "errored" },
+          });
+          expect(launches).toHaveLength(0);
+          yield* runs.trigger(bot.id, manual);
+          expect(launches.map((l) => l.text)).toEqual(["Check status"]);
+          expect(gate.calls).toEqual([]);
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("DD-921 upgrades legacy Run history and keeps the running uniqueness index", () =>
+  withFixture(({ open, stop }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const bot = yield* registry.create(
+        { name: "Legacy", from: { kind: "manual", prompt: "Manual" } },
+        { kind: "user" },
+      );
+      const sql = yield* BotDatabase;
+      yield* sql`DROP TABLE bot_runs`;
+      yield* sql`CREATE TABLE bot_runs (id TEXT PRIMARY KEY,bot_id TEXT,trigger_json TEXT,started_at TEXT,ended_at TEXT,status TEXT,finish_summary TEXT)`;
+      yield* sql`INSERT INTO bot_runs VALUES ('old',${bot.id},'{"kind":"manual","by":"user"}','2026-01-01T00:00:00.000Z','2026-01-01T00:01:00.000Z','succeeded','kept')`;
+      yield* stop;
+      const restarted = yield* open();
+      yield* Effect.gen(function* () {
+        const runs = yield* BotRunService;
+        expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+          status: "succeeded",
+          summary: "kept",
+        });
+        yield* runs.trigger(bot.id, manual);
+        expect(yield* Effect.flip(runs.trigger(bot.id, manual))).toMatchObject({
+          _tag: "BotBusyError",
+        });
+      }).pipe(Effect.provide(restarted.context));
+    }),
+  ),
+);
+it.effect.each(["default", "auto", "antigravity-default"])(
+  "DD-921 rejects implicit gate model %s before generation",
+  (model) =>
+    beforeDue().pipe(
+      Effect.andThen(
+        withFixture(({ gate, launches }) =>
+          Effect.gen(function* () {
+            const { bot } = yield* dailySchedule({
+              gate: { ...smallGate, model: { instanceId: ProviderInstanceId.make("pi"), model } },
+            });
+            gate.text = '{"shouldWake":true,"focusedBrief":"Review #17"}';
+            const runs = yield* BotRunService;
+            yield* TestClock.adjust(0);
+            yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+            expect(gate.calls).toHaveLength(0);
+            expect(launches).toHaveLength(0);
+            expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("skipped_gate");
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect("DD-921 withholds quoted credentials from history, gate input and the main thread", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ gate, launches }) =>
+        Effect.gen(function* () {
+          const { bot } = yield* dailySchedule({
+            gate: smallGate,
+            precheck: { probeId: "demo:items" },
+          });
+          const runs = yield* BotRunService;
+          const credential = '{"password":"fixture-only"}';
+          let signal = "public";
+          yield* runs.registerProbe("demo", bot.id, "items", async () => ({
+            hasWork: true,
+            signal,
+          }));
+          gate.text = '{"shouldWake":false,"reason":"{\\"password\\":\\"fixture-only\\"}"}';
+          yield* TestClock.adjust(0);
+          const tick = (day: number) => TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+          yield* tick(9);
+          expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+            status: "skipped_gate",
+            reason: "No action needed.",
+          });
+          signal = credential;
+          yield* tick(10);
+          expect(gate.calls).toHaveLength(1);
+          expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("errored");
+          signal = "public";
+          gate.text =
+            '{"shouldWake":true,"focusedBrief":"{\\"access_token\\":\\"fixture-only\\"}"}';
+          yield* tick(11);
+          expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("skipped_gate");
+          expect(launches).toHaveLength(0);
+        }),
+      ),
+    ),
+  ),
 );
