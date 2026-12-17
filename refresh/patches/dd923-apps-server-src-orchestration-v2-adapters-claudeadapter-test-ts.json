@@ -1,0 +1,7 @@
+{
+  "id": "dd923-apps-server-src-orchestration-v2-adapters-claudeadapter-test-ts",
+  "upstreamPath": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts",
+  "summary": "验证 claim 派单 Run 仅对自身回执与模板声明的精确工具免审批。",
+  "reason": "Refresh Bot 下属 Run 需要在不扩大审批边界的前提下自行回执；上游没有 Bot Run 与模板工具清单概念。",
+  "exitCondition": "上游提供按线程注入的工具审批策略，并能表达 Bot Run 自身回执与精确工具清单时移除。"
+}

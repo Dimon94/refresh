@@ -779,6 +779,7 @@ describe("M1c scenarios index", () => {
         const call = () => rpc("tools/call", { name, arguments: args });
         const expected = {
           result: {
+            structuredContent: { args, call: { threadId } },
             content: [{ type: "text", text: JSON.stringify({ args, call: { threadId } }) }],
           },
         };
@@ -786,6 +787,14 @@ describe("M1c scenarios index", () => {
           expect.objectContaining({ name, inputSchema: toolDefinition.inputSchema }),
         ]);
         expect(await call()).toMatchObject(expected);
+
+        await post(route("register"), { ...toolDefinition, name: "plain", behavior: "text" });
+        const plain = await rpc("tools/call", {
+          name: "plugin_fixture_m1c_plain",
+          arguments: args,
+        });
+        expect(plain.result).toMatchObject({ content: [{ type: "text", text: "plain text" }] });
+        expect(plain.result).not.toHaveProperty("structuredContent");
 
         const outside = await mcpClient(endpoint, await outsideMcpAuthorization());
         expect(

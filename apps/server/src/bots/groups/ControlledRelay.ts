@@ -3,8 +3,10 @@ import {
   BotRunEndedNotification,
   type BotRunId,
   BotValidationError,
-  type BotControlRequest,
+  BotControlRequest,
+  type BotCoordinatorAction,
   type BotDispatchHistory,
+  type BotDispatchScope,
   type BotId,
   type ThreadId,
   type CreateBotGroupInput,
@@ -19,6 +21,7 @@ import type { BotRunService, TopicBus } from "../contract/services.ts";
 
 const invalid = (message: string) => new BotValidationError({ message });
 const denied = () => invalid("Coordinator access denied.");
+const decodeControl = Schema.decodeOption(BotControlRequest);
 const decodeEnd = Schema.decodeUnknownOption(BotRunEndedNotification);
 export const makeRelay = (
   sql: BotDatabase["Service"],
@@ -131,7 +134,10 @@ export const makeRelay = (
       id: BotId;
       name: string;
       status: string;
-    }>`SELECT b.id,b.name,b.status FROM bots b JOIN bot_group_members m ON m.bot_id=b.id WHERE m.group_id=${req.groupId} AND b.id!=${row.coordinator} AND b.status!='deleted'`.pipe(
+      template: string | null;
+      running: number;
+    }>`SELECT b.id,b.name,b.status,json_extract(b.source_json,'$.templateId') AS template,
+      EXISTS(SELECT 1 FROM bot_runs WHERE bot_id=b.id AND status='running') AS running FROM bots b JOIN bot_group_members m ON m.bot_id=b.id WHERE m.group_id=${req.groupId} AND b.id!=${row.coordinator} AND b.status!='deleted'`.pipe(
       Effect.orDie,
     );
     if (
@@ -143,20 +149,16 @@ export const makeRelay = (
       return yield* denied();
     return { row, members };
   });
-  const control = Effect.fn("BotGroups.control")(function* (
-    thread: ThreadId,
-    req: BotControlRequest,
+  const history = Effect.fn("BotGroups.dispatchHistory")(function* (
+    groupId: string,
+    botId: BotId,
+    coordinator: BotId,
   ) {
-    const { row, members } = yield* authorize(thread, req);
-    if (req.action === "list_bots") return members;
-    if (req.action === "list_runs") {
-      if (!req.dispatchHistory) return yield* runs.diagnose(req.botId);
-      const { groupId, botId } = req;
-      const rows = yield* sql<{
-        runId: BotRunId;
-        dispatchId: string | null;
-        dispatchedAt: string | null;
-      }>`
+    const rows = yield* sql<{
+      runId: BotRunId;
+      dispatchId: string | null;
+      dispatchedAt: string | null;
+    }>`
         SELECT r.id AS runId, d.dispatch_id AS dispatchId, r.started_at AS dispatchedAt
         FROM bot_group_dispatch d FULL JOIN bot_runs r ON r.id=d.run_id AND r.bot_id=d.target
         WHERE (d.group_id=${groupId} AND d.target=${botId})
@@ -166,21 +168,78 @@ export const makeRelay = (
                  OR (json_extract(r.trigger_json,'$.dispatchGroupId') IS NULL
                    AND json_extract(r.trigger_json,'$.threadId') IN (
                      SELECT thread_id FROM bot_group_turns WHERE group_id=${groupId}
-                     UNION ALL SELECT thread_id FROM bot_runs WHERE bot_id=${row.coordinator}
+                     UNION ALL SELECT thread_id FROM bot_runs WHERE bot_id=${coordinator}
                    ))))
         ORDER BY r.started_at DESC, r.rowid DESC LIMIT 21
       `.pipe(Effect.orDie);
-      const receipts = rows
-        .flatMap(({ runId, dispatchId, dispatchedAt }) =>
-          dispatchId && dispatchedAt ? [{ runId, dispatchId, dispatchedAt }] : [],
-        )
-        .slice(0, 20);
+    const receipts = rows
+      .flatMap(({ runId, dispatchId, dispatchedAt }) =>
+        dispatchId && dispatchedAt ? [{ runId, dispatchId, dispatchedAt }] : [],
+      )
+      .slice(0, 20);
+    return {
+      groupId,
+      botId,
+      complete: receipts.length === rows.length,
+      receipts,
+    } satisfies BotDispatchHistory;
+  });
+
+  const dispatchReceipts = Effect.fn("BotGroups.dispatchReceipts")(
+    function* (thread: ThreadId) {
+      const rooms = yield* sql<{ group_id: string; coordinator: BotId; template: string | null }>`
+      SELECT r.group_id,r.coordinator, json_extract(b.source_json,'$.templateId') AS template
+      FROM bot_runs run JOIN bots b ON b.id=run.bot_id
+      JOIN bot_group_relay r ON r.coordinator=b.id JOIN bot_groups g ON g.id=r.group_id
+      WHERE run.thread_id=${thread} AND run.status='running' AND g.status='active'
+    `.pipe(Effect.orDie);
+      if (!rooms.length) return yield* denied();
+      const groups = yield* Effect.forEach(rooms, ({ group_id: groupId }) =>
+        Effect.gen(function* () {
+          const { row, members } = yield* authorize(thread, { action: "list_bots", groupId });
+          const [removed] = yield* sql`
+        SELECT 1 FROM bot_group_dispatch d WHERE group_id=${groupId} AND NOT EXISTS(
+          SELECT 1 FROM bot_group_members m JOIN bots b ON b.id=m.bot_id
+          WHERE m.group_id=d.group_id AND m.bot_id=d.target AND b.status!='deleted'
+        ) LIMIT 1`.pipe(Effect.orDie);
+          const targets = yield* Effect.forEach(members, (member) =>
+            Effect.gen(function* () {
+              const record = yield* history(groupId, member.id, row.coordinator);
+              return {
+                ...record,
+                complete: !removed && record.complete,
+                templateId: member.template,
+                enabled: member.status === "enabled",
+                running: !!member.running,
+              };
+            }),
+          );
+          return {
+            groupId,
+            blocked: !!row.paused || !!row.tripped || row.used >= row.max_rounds,
+            targets,
+          };
+        }),
+      );
       return {
-        groupId,
-        botId,
-        complete: receipts.length === rows.length,
-        receipts,
-      } satisfies BotDispatchHistory;
+        coordinatorBotId: rooms[0]!.coordinator,
+        coordinatorTemplateId: rooms[0]!.template,
+        groups,
+      } satisfies BotDispatchScope;
+    },
+    sql.withTransaction,
+    Effect.catchTags({ SqlError: Effect.die }),
+  );
+  const control = Effect.fn("BotGroups.control")(function* (
+    thread: ThreadId,
+    req: BotControlRequest,
+  ) {
+    const { row, members } = yield* authorize(thread, req);
+    if (req.action === "list_bots")
+      return members.map(({ id, name, status }) => ({ id, name, status }));
+    if (req.action === "list_runs") {
+      if (!req.dispatchHistory) return yield* runs.diagnose(req.botId);
+      return yield* history(req.groupId, req.botId, row.coordinator);
     }
     if (req.action === "repair_stuck_run")
       return yield* runs.repair(
@@ -313,12 +372,41 @@ export const makeRelay = (
           : Effect.void;
       }),
     );
+  const executeCoordinatorAction = Effect.fn("BotGroups.executeCoordinatorAction")(function* (
+    thread: ThreadId,
+    request: BotCoordinatorAction,
+  ) {
+    const { row } = yield* authorize(thread, { action: "list_bots", groupId: request.groupId });
+    const [caller] = yield* sql<{
+      id: BotRunId;
+    }>`SELECT id FROM bot_runs WHERE thread_id=${thread} AND bot_id=${row.coordinator} AND status='running'`.pipe(
+      Effect.orDie,
+    );
+    if (!caller) return yield* denied();
+    if (request.action === "trigger_bot") {
+      const decoded = decodeControl(request);
+      if (decoded._tag === "None" || decoded.value.action !== "trigger_bot") return yield* denied();
+      return yield* control(thread, decoded.value);
+    }
+    if (request.action !== "escalate_inbox") return yield* denied();
+    return yield* bus.emit(
+      { kind: "bot_run", botId: row.coordinator, botRunId: caller.id },
+      {
+        topic: "refresh.inbox",
+        dedupeScope: "bot",
+        dedupeKey: request.dedupeKey,
+        payload: request.payload,
+      },
+    );
+  });
   return {
+    executeCoordinatorAction,
     claimReturn,
     read,
     configure,
     invalidate,
     control,
+    dispatchReceipts,
     onRunEnded,
     reconcile,
     listen,

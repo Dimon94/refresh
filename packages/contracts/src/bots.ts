@@ -128,7 +128,39 @@ export const TopicSubscriptions = Schema.Array(
   }),
 );
 const subscriptions = Schema.optionalKey(TopicSubscriptions);
+export const BotModelMember = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  selection: ModelSelection,
+});
+export type BotModelMember = typeof BotModelMember.Type;
+export const BotModelPools = Schema.Struct({
+  brain: Schema.Array(BotModelMember),
+  small: Schema.Array(BotModelMember),
+  runRole: Schema.Literals(["brain", "small"]),
+});
+export type BotModelPools = typeof BotModelPools.Type;
+export const BotModelAttempt = Schema.Struct({
+  phase: Schema.Literals(["gate", "run"]),
+  role: Schema.Literals(["brain", "small"]),
+  memberId: Schema.String,
+  selection: ModelSelection,
+  at: IsoDateTime,
+  status: Schema.Literals(["skipped", "starting", "started", "failed"]),
+  reason: Schema.optionalKey(Schema.String),
+});
+export type BotModelAttempt = typeof BotModelAttempt.Type;
+const deniedToolPart =
+  /(?:^|_)(?:bash|sh|zsh|powershell|shell|command|cmd|exec|execute|write|edit|multiedit|notebookedit|publish|apply_patch)(?:_|$)/;
+export const BotAutoApprovedTools = Schema.Array(
+  Schema.String.check(
+    Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/),
+    Schema.makeFilter((name) => !deniedToolPart.test(name)),
+  ),
+);
 export const Bot = Schema.Struct({
+  autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
+  modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   canManageBots: Schema.optionalKey(Schema.Boolean),
   id: BotId,
@@ -147,6 +179,7 @@ export const Bot = Schema.Struct({
 export type Bot = typeof Bot.Type;
 
 const BotSettings = Schema.Struct({
+  modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   name: Schema.optionalKey(Schema.String),
   avatar: Schema.optionalKey(BotAvatar),
@@ -170,6 +203,8 @@ export const CreateBotInput = Schema.Struct({
 export type CreateBotInput = typeof CreateBotInput.Type;
 
 export const TemplateManifest = Schema.Struct({
+  autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
+  defaultModelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   id: Schema.String,
   displayName: Schema.String,
@@ -237,6 +272,7 @@ export const BotRunEndedNotification = Schema.Struct({
 });
 export type BotRunEndedNotification = typeof BotRunEndedNotification.Type;
 export const BotRun = Schema.Struct({
+  modelAttempts: Schema.optionalKey(Schema.Array(BotModelAttempt)),
   id: BotRunId,
   botId: BotId,
   trigger: BotRunTrigger,
@@ -291,6 +327,7 @@ export const EmitInput = Schema.Struct({
   topic: Schema.String,
   payload: Schema.Unknown,
   dedupeKey: Schema.optionalKey(Schema.String),
+  dedupeScope: Schema.optionalKey(Schema.Literal("bot")),
 });
 export type EmitInput = typeof EmitInput.Type;
 export const TopicEmitResult = Schema.Struct({ message: TopicMessage, duplicate: Schema.Boolean });
@@ -522,6 +559,20 @@ export const BotDispatchHistory = Schema.Struct({
 });
 export type BotDispatchHistory = typeof BotDispatchHistory.Type;
 
+export interface BotDispatchScope {
+  readonly coordinatorBotId: BotId;
+  readonly coordinatorTemplateId: string | null;
+  readonly groups: readonly {
+    readonly groupId: string;
+    readonly blocked: boolean;
+    readonly targets: readonly (BotDispatchHistory & {
+      readonly templateId: string | null;
+      readonly enabled: boolean;
+      readonly running: boolean;
+    })[];
+  }[];
+}
+
 export const BotControlRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list_bots"), ...coordinatorScope }),
   Schema.Struct({
@@ -546,6 +597,9 @@ export const BotControlRequest = Schema.Union([
   }),
 ]);
 export type BotControlRequest = typeof BotControlRequest.Type;
+export type BotCoordinatorAction =
+  | Extract<BotControlRequest, { action: "trigger_bot" }>
+  | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
   Schema.Struct({ action: Schema.Literal("list") }),

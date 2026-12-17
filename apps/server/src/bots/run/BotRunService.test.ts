@@ -187,6 +187,7 @@ const fixture = Effect.gen(function* () {
     ),
   );
   const gate = { calls: [] as string[], text: '{"shouldWake":false}' };
+  const available = new Map<string, string[]>();
   const services = layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -200,7 +201,33 @@ const fixture = Effect.gen(function* () {
         launchLayer,
         management,
         folders,
-        Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+        Layer.mock(ProviderInstanceRegistry)({
+          getInstance: (instanceId) =>
+            Effect.sync(() => {
+              const models = available.get(instanceId);
+              if (!models) return undefined;
+              return {
+                driverKind: "codex",
+                snapshot: {
+                  getSnapshot: Effect.succeed({
+                    driver: "codex",
+                    instanceId,
+                    enabled: true,
+                    installed: true,
+                    status: "ready",
+                    models: models.map((slug) => ({
+                      slug,
+                      name: slug,
+                      aliases: [slug + "-alias"],
+                    })),
+                    ...(instanceId === "spent"
+                      ? { usageLimits: { windows: [{ usedPercent: 100 }] } }
+                      : {}),
+                  }),
+                },
+              } as unknown as import("@t3tools/provider-core/server/driver").ProviderInstance;
+            }),
+        }),
         ServerConfig.layerTest(home, home),
       ),
     ),
@@ -241,6 +268,7 @@ const fixture = Effect.gen(function* () {
     fs,
     path,
     launches,
+    available,
     gate,
     failLaunch,
     threads,
@@ -757,6 +785,18 @@ it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their
           topic: "refresh.inbox",
           payload: { title, detail: "Details", basis: "Reviewed", proposedAction: "Proceed" },
         });
+      const escalation = {
+        topic: "refresh.inbox",
+        dedupeScope: "bot",
+        dedupeKey: "stall",
+        payload: {
+          title: "Stalled",
+          detail: "Details",
+          basis: "Reviewed",
+          proposedAction: "Review",
+        },
+      } as const;
+      const original = yield* bus.emit(source, escalation);
       const a = yield* desk.decide((yield* propose("One")).message.id, { kind: "adopted" });
       const b = yield* desk.decide((yield* propose("Two")).message.id, {
         kind: "rejected",
@@ -776,6 +816,18 @@ it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their
       const [second] = yield* runs.listForBot(author.id, page);
       expect(second?.trigger).toMatchObject({ kind: "topic", topic: "refresh.inbox.decided" });
       expect(JSON.parse((yield* runs.start(second!.id)).input!)).toEqual(a);
+      const retry = { ...source, botRunId: second!.id };
+      expect(yield* bus.emit(retry, escalation)).toEqual({
+        message: original.message,
+        duplicate: true,
+      });
+      expect(
+        (yield* bus.emit(retry, {
+          topic: escalation.topic,
+          payload: escalation.payload,
+          dedupeKey: "stall",
+        })).duplicate,
+      ).toBe(false);
       yield* finish(second!);
       yield* TestClock.adjust("29 seconds");
       expect(launches).toHaveLength(2);
@@ -1123,6 +1175,162 @@ it.effect("DD-921 withholds quoted credentials from history, gate input and the 
           yield* tick(11);
           expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("skipped_gate");
           expect(launches).toHaveLength(0);
+        }),
+      ),
+    ),
+  ),
+);
+
+const tickPool = Effect.fnUntraced(function* (
+  runs: BotRunService["Service"],
+  bot: { id: BotRun["botId"] },
+) {
+  const settled = yield* runs.subscribe(bot.id).pipe(
+    Stream.filter(
+      (run) =>
+        run.botId === bot.id &&
+        (run.outcome.status !== "running" ||
+          run.modelAttempts?.some((a) => a.phase === "run" && a.status === "started") === true),
+    ),
+    Stream.runHead,
+    Effect.forkChild({ startImmediately: true }),
+  );
+  yield* TestClock.adjust(0);
+  yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+  yield* Fiber.join(settled);
+});
+
+it.effect(
+  "keeps ordered gate and Run choices on one scheduled Run and persists the projection",
+  () =>
+    beforeDue().pipe(
+      Effect.andThen(
+        withFixture(({ available, gate, launches }) =>
+          Effect.gen(function* () {
+            const registry = yield* BotRegistry;
+            const runs = yield* BotRunService;
+            available.set("codex", ["large", "small"]);
+            available.set("spent", ["small", "large"]);
+            const member = (id: string, model: string, instance = "codex", enabled = true) => ({
+              id,
+              enabled,
+              selection: { instanceId: ProviderInstanceId.make(instance), model },
+            });
+            const { bot } = yield* dailySchedule({ gate: smallGate });
+            const brain = [
+              member("off", "unused", "codex", false),
+              member("old", "missing"),
+              member("big", "large"),
+            ];
+            const small = [member("limited", "small", "spent"), member("fast", "small")];
+            const modelPools = { runRole: "brain", brain, small } as const;
+            const saved = yield* registry.update(bot.id, { modelPools });
+            expect(saved.modelSelection.model).toBe("missing");
+            expect((yield* registry.list())[0]?.modelPools).toEqual(modelPools);
+            for (const invalid of [
+              { ...modelPools, small: [] },
+              { ...modelPools, brain: small },
+              { ...modelPools, brain: [member("alias", "small-alias")] },
+              { ...modelPools, brain: [...brain, member("dupe", "large")] },
+            ]) {
+              expect(
+                (yield* Effect.result(registry.update(bot.id, { modelPools: invalid })))._tag,
+              ).toBe("Failure");
+            }
+            gate.text = '{"shouldWake":true,"focusedBrief":"due"}';
+            yield* tickPool(runs, bot);
+            expect(gate.calls).toHaveLength(1);
+            expect(launches).toHaveLength(1);
+            expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
+              {
+                modelAttempts: [
+                  { phase: "gate", memberId: "limited", reason: "quota_exhausted" },
+                  { phase: "gate", memberId: "fast", status: "started" },
+                  { phase: "run", memberId: "old", reason: "model_unavailable" },
+                  { phase: "run", memberId: "big", status: "started" },
+                ],
+              },
+            ]);
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect("keeps worker gates explicit and never replays an ambiguous launch failure", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ available, gate, launches, failLaunch }) =>
+        Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const runs = yield* BotRunService;
+          available.set("codex", ["large", "small"]);
+          const { bot } = yield* dailySchedule({ gate: smallGate });
+          const small = ["medium", "high"].map((value) => ({
+            id: value,
+            enabled: true,
+            selection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "large",
+              options: [{ id: "reasoningEffort", value }],
+            },
+          }));
+          const modelPools = { runRole: "small", brain: [], small } as const;
+          yield* registry.update(bot.id, { modelPools });
+          expect(
+            (yield* Effect.result(
+              registry.update(bot.id, {
+                modelPools: {
+                  ...modelPools,
+                  small: [{ id: "conflict", enabled: true, selection: smallGate.model }],
+                },
+              }),
+            ))._tag,
+          ).toBe("Failure");
+          gate.text = '{"shouldWake":true,"focusedBrief":"due"}';
+          failLaunch.value = true;
+          yield* tickPool(runs, bot);
+          expect(gate.calls).toHaveLength(1);
+          expect(launches).toHaveLength(1);
+          expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
+            {
+              outcome: { status: "errored" },
+              modelAttempts: [
+                { phase: "run", role: "small", memberId: "medium", reason: "launch_failed" },
+              ],
+            },
+          ]);
+        }),
+      ),
+    ),
+  ),
+);
+it.effect("exhausted gate skips once without an ended event or a Run launch", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ available, gate, launches }) =>
+        Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const runs = yield* BotRunService;
+          available.set("codex", ["large"]);
+          const { bot } = yield* dailySchedule({ gate: smallGate });
+          const row = { id: "one", enabled: true, selection: smallGate.model };
+          yield* registry.update(bot.id, {
+            modelPools: {
+              runRole: "brain",
+              brain: [{ ...row, selection: { ...row.selection, model: "large" } }],
+              small: [row],
+            },
+          });
+          yield* tickPool(runs, bot);
+          const [run] = yield* runs.listForBot(bot.id, page);
+          expect(run).toMatchObject({
+            outcome: { status: "skipped_gate" },
+            modelAttempts: [{ phase: "gate", reason: "model_unavailable" }],
+          });
+          expect(yield* (yield* TopicBus).readRunEnded(run!.id)).toBeUndefined();
+          expect(launches).toHaveLength(0);
+          expect(gate.calls).toHaveLength(0);
         }),
       ),
     ),

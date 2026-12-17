@@ -1,5 +1,7 @@
+import type { runPool } from "./modelPools.ts";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  TextGenerationError,
   ScheduleChecks,
   type BotId,
   type BotRunTrigger,
@@ -73,6 +75,7 @@ export const makeScheduleWake = Effect.fn("BotRunService.makeScheduleWake")(func
     botId: BotId,
     by: Tick,
     main: ModelSelection,
+    pooled?: ReturnType<typeof runPool>["gate"],
   ): Effect.fn.Return<Decision> {
     const [row] =
       yield* sql<ScheduleRow>`SELECT checks_json,gate_delay,gate_remaining,prompt FROM bot_schedules
@@ -125,17 +128,13 @@ export const makeScheduleWake = Effect.fn("BotRunService.makeScheduleWake")(func
       };
     }
     const model = gate.model.model.trim().toLowerCase();
-    const reply =
-      Option.isNone(text) ||
-      !model ||
-      model === main.model.trim().toLowerCase() ||
-      model === "default" ||
-      model === "auto" ||
-      model === ANTIGRAVITY_DEFAULT_MODEL
-        ? Option.none()
-        : yield* text.value
+    const service = Option.getOrUndefined(text);
+
+    const generate = (model: ModelSelection) =>
+      service
+        ? service
             .generate("refresh.bot.schedule", {
-              model: gate.model,
+              model,
               allowFallback: false,
               prompt: [
                 gate.prompt,
@@ -143,11 +142,26 @@ export const makeScheduleWake = Effect.fn("BotRunService.makeScheduleWake")(func
                 encodeSignal({ task: row.prompt, signal }),
               ].join("\n"),
             })
-            .pipe(
-              Effect.timeout(30_000),
-              Effect.map(({ text }) => text),
-              Effect.option,
-            );
+            .pipe(Effect.map((value) => value.text))
+        : Effect.fail(
+            new TextGenerationError({
+              operation: "generateTranscriptionPostProcessing",
+              detail: "Gate unavailable",
+            }),
+          );
+    const reply =
+      !service ||
+      (!pooled &&
+        (!model ||
+          model === main.model.trim().toLowerCase() ||
+          model === "default" ||
+          model === "auto" ||
+          model === ANTIGRAVITY_DEFAULT_MODEL))
+        ? Option.none()
+        : yield* (pooled ? pooled(generate) : generate(gate.model)).pipe(
+            Effect.timeout(30000),
+            Effect.option,
+          );
     const verdict = Option.flatMap(reply, parseGate);
     if (Option.isSome(verdict)) {
       const value = verdict.value;
