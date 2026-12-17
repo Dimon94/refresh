@@ -23,6 +23,26 @@ const invalid = (message: string) => new BotValidationError({ message });
 const denied = () => invalid("Coordinator access denied.");
 const decodeControl = Schema.decodeOption(BotControlRequest);
 const decodeEnd = Schema.decodeUnknownOption(BotRunEndedNotification);
+export interface RelayStateRow {
+  readonly coordinator: BotId | null;
+  readonly max_rounds: number | null;
+  readonly used: number | null;
+  readonly paused: number | null;
+  readonly tripped: number | null;
+  readonly pending: number | null;
+}
+
+export function toRelayState(row?: RelayStateRow) {
+  return {
+    coordinatorBotId: row?.coordinator ?? null,
+    maxAutoRounds: row?.max_rounds ?? 0,
+    usedAutoRounds: row?.used ?? 0,
+    relayPaused: Boolean(row?.paused),
+    relayTripped: Boolean(row?.tripped),
+    pendingReturn: Boolean(row?.pending),
+  };
+}
+
 export const makeRelay = (
   sql: BotDatabase["Service"],
   runs: BotRunService["Service"],
@@ -31,24 +51,10 @@ export const makeRelay = (
   drain: (id: BotGroupId) => Effect.Effect<void>,
 ) => {
   const read = Effect.fn("BotGroups.readRelay")(function* (id: BotGroupId) {
-    const [r] = yield* sql<{
-      coordinator: BotId | null;
-      max_rounds: number;
-      used: number;
-      paused: number;
-      tripped: number;
-      pending: number;
-    }>`
+    const [r] = yield* sql<RelayStateRow>`
  SELECT *,EXISTS(SELECT 1 FROM bot_group_dispatch d WHERE d.group_id=r.group_id AND state='pending') AS pending
  FROM bot_group_relay r WHERE group_id=${id}`.pipe(Effect.orDie);
-    return {
-      coordinatorBotId: r?.coordinator ?? null,
-      maxAutoRounds: r?.max_rounds ?? 0,
-      usedAutoRounds: r?.used ?? 0,
-      relayPaused: !!r?.paused,
-      relayTripped: !!r?.tripped,
-      pendingReturn: !!r?.pending,
-    };
+    return toRelayState(r);
   });
   const invalidate = Effect.fn("BotGroups.invalidate")(function* (id: BotGroupId) {
     yield* sql`UPDATE bot_group_relay SET generation=generation+1 WHERE group_id=${id}`;

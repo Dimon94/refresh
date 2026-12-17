@@ -11,6 +11,7 @@ import {
   BotGroupMessage,
   BotGroupMessageId,
   BotGroupNotFoundError,
+  type BotGroupRoomStreamEvent,
   BotGroupSnapshot,
   BotGroupTurn,
   BotGroupTurnId,
@@ -44,7 +45,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
-import { makeRelay } from "./ControlledRelay.ts";
+import { makeRelay, toRelayState, type RelayStateRow } from "./ControlledRelay.ts";
 import type { BotRunService, TopicBus } from "../contract/services.ts";
 import { BotDatabase } from "../BotDatabase.ts";
 
@@ -60,6 +61,8 @@ interface GroupRow {
   readonly created_at: string;
   readonly updated_at: string;
 }
+
+interface GroupWithRelayRow extends GroupRow, RelayStateRow {}
 
 interface MemberRow {
   readonly group_id: string;
@@ -270,6 +273,28 @@ function toMember(row: MemberRow): BotGroupMember {
   };
 }
 
+function toGroup(
+  row: GroupWithRelayRow,
+  members: ReadonlyArray<BotGroupMember>,
+  turns: ReadonlyArray<BotGroupTurn>,
+): BotGroup {
+  const activeTurn = turns.find((turn) => turn.status === "running") ?? null;
+  const pendingQueue = turns.filter((turn) => turn.status === "queued");
+  return {
+    id: BotGroupId.make(row.id),
+    name: row.name,
+    ...toRelayState(row),
+    epoch: row.epoch,
+    status: row.status,
+    memberBotIds: members.map((member) => member.botId),
+    members,
+    activeTurn,
+    pendingQueue,
+    createdAt: IsoDateTime.make(row.created_at),
+    updatedAt: IsoDateTime.make(row.updated_at),
+  };
+}
+
 export const make = Effect.fn("BotGroups.make")(function* (
   runs: BotRunService["Service"],
   bus: TopicBus["Service"],
@@ -282,6 +307,10 @@ export const make = Effect.fn("BotGroups.make")(function* (
   const threads = yield* ThreadManagementService;
   const scope = yield* Scope.Scope;
   const changes = yield* PubSub.sliding<BotGroupId | null>(16);
+  const listSnapshots = yield* PubSub.sliding<ReadonlyArray<BotGroup>>(16);
+  let listSubscriberCount = 0;
+  let listRefreshRunning = false;
+  let listRefreshDirty = false;
 
   // One serial runner fiber per groupId prevents concurrent bot replies in the same room.
   const activeRunners = new Map<BotGroupId, Fiber.Fiber<void, never>>();
@@ -296,14 +325,28 @@ export const make = Effect.fn("BotGroups.make")(function* (
     WHERE status = 'running' OR (status = 'queued' AND id NOT LIKE 'relay:%')
   `.pipe(Effect.orDie);
 
-  const notify = (groupId: BotGroupId | null) =>
-    PubSub.publish(changes, groupId).pipe(Effect.asVoid);
-
   const readGroupById = Effect.fnUntraced(function* (groupId: BotGroupId) {
-    const [row] = yield* sql<GroupRow>`
-        SELECT id, name, epoch, context_floor_seq, status, created_at, updated_at
-        FROM bot_groups
-        WHERE id = ${groupId}
+    const [row] = yield* sql<GroupWithRelayRow>`
+        SELECT
+          g.id,
+          g.name,
+          g.epoch,
+          g.context_floor_seq,
+          g.status,
+          g.created_at,
+          g.updated_at,
+          r.coordinator,
+          r.max_rounds,
+          r.used,
+          r.paused,
+          r.tripped,
+          EXISTS(
+            SELECT 1 FROM bot_group_dispatch d
+            WHERE d.group_id = r.group_id AND d.state = 'pending'
+          ) AS pending
+        FROM bot_groups g
+        LEFT JOIN bot_group_relay r ON r.group_id = g.id
+        WHERE g.id = ${groupId}
       `;
     if (row === undefined) return null;
 
@@ -321,39 +364,97 @@ export const make = Effect.fn("BotGroups.make")(function* (
         ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, position ASC, created_at ASC, id ASC
       `;
 
-    const turns = turnRows.map(toTurn);
-    const activeTurn = turns.find((turn) => turn.status === "running") ?? null;
-    const pendingQueue = turns.filter((turn) => turn.status === "queued");
-    const members = memberRows.map(toMember);
-
-    const group: BotGroup = {
-      id: BotGroupId.make(row.id),
-      name: row.name,
-      ...(yield* relay.read(groupId)),
-      epoch: row.epoch,
-      status: row.status,
-      memberBotIds: members.map((member) => member.botId),
-      members,
-      activeTurn,
-      pendingQueue,
-      createdAt: IsoDateTime.make(row.created_at),
-      updatedAt: IsoDateTime.make(row.updated_at),
-    };
-    return group;
+    return toGroup(row, memberRows.map(toMember), turnRows.map(toTurn));
   }, Effect.orDie);
 
   const list = Effect.fn("BotGroups.list")(function* () {
-    const rows = yield* sql<{ id: string }>`
-      SELECT id FROM bot_groups
-      ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, updated_at DESC, id ASC
-    `.pipe(Effect.orDie);
-    const groups: Array<BotGroup> = [];
-    for (const row of rows) {
-      const group = yield* readGroupById(BotGroupId.make(row.id));
-      if (group !== null) groups.push(group);
+    const groupRows = yield* sql<GroupWithRelayRow>`
+      SELECT
+        g.id,
+        g.name,
+        g.epoch,
+        g.context_floor_seq,
+        g.status,
+        g.created_at,
+        g.updated_at,
+        r.coordinator,
+        r.max_rounds,
+        r.used,
+        r.paused,
+        r.tripped,
+        EXISTS(
+          SELECT 1 FROM bot_group_dispatch d
+          WHERE d.group_id = r.group_id AND d.state = 'pending'
+        ) AS pending
+      FROM bot_groups g
+      LEFT JOIN bot_group_relay r ON r.group_id = g.id
+      ORDER BY CASE WHEN g.status = 'active' THEN 0 ELSE 1 END, g.updated_at DESC, g.id ASC
+    `;
+
+    const memberRows = yield* sql<MemberRow>`
+      SELECT group_id, bot_id, thread_id, last_seen_seq, joined_at
+      FROM bot_group_members
+      ORDER BY joined_at ASC, bot_id ASC
+    `;
+
+    const turnRows = yield* sql<TurnRow>`
+      SELECT id, group_id, bot_id, source_message_id, thread_id, status, position, error_reason, created_at, started_at, ended_at
+      FROM bot_group_turns
+      WHERE status IN ('running', 'queued')
+      ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, position ASC, created_at ASC, id ASC
+    `;
+
+    const membersByGroup = new Map<string, Array<BotGroupMember>>();
+    for (const row of memberRows) {
+      let bucket = membersByGroup.get(row.group_id);
+      if (bucket === undefined) {
+        bucket = [];
+        membersByGroup.set(row.group_id, bucket);
+      }
+      bucket.push(toMember(row));
     }
-    return groups as ReadonlyArray<BotGroup>;
+
+    const turnsByGroup = new Map<string, Array<BotGroupTurn>>();
+    for (const row of turnRows) {
+      let bucket = turnsByGroup.get(row.group_id);
+      if (bucket === undefined) {
+        bucket = [];
+        turnsByGroup.set(row.group_id, bucket);
+      }
+      bucket.push(toTurn(row));
+    }
+
+    return groupRows.map((row) =>
+      toGroup(row, membersByGroup.get(row.id) ?? [], turnsByGroup.get(row.id) ?? []),
+    ) as ReadonlyArray<BotGroup>;
+  }, Effect.orDie);
+
+  const runListRefreshLoop: Effect.Effect<void> = Effect.gen(function* () {
+    while (true) {
+      listRefreshDirty = false;
+      if (listSubscriberCount <= 0) return;
+      const snapshot = yield* list();
+      yield* PubSub.publish(listSnapshots, snapshot);
+      if (!listRefreshDirty || listSubscriberCount <= 0) return;
+    }
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        listRefreshRunning = false;
+      }),
+    ),
+  );
+
+  const scheduleListRefresh: Effect.Effect<void> = Effect.suspend(() => {
+    if (listSubscriberCount <= 0) return Effect.void;
+    listRefreshDirty = true;
+    if (listRefreshRunning) return Effect.void;
+    listRefreshRunning = true;
+    return Effect.forkIn(runListRefreshLoop, scope).pipe(Effect.asVoid);
   });
+
+  const notify = (groupId: BotGroupId | null) =>
+    PubSub.publish(changes, groupId).pipe(Effect.andThen(scheduleListRefresh));
 
   const getRoom = Effect.fn("BotGroups.getRoom")(function* (groupId: BotGroupId) {
     const group = yield* readGroupById(groupId);
@@ -1147,19 +1248,81 @@ export const make = Effect.fn("BotGroups.make")(function* (
     return result;
   });
 
-  const subscribe = () =>
-    Stream.concat(
-      Stream.fromEffect(list()),
-      Stream.fromPubSub(changes).pipe(Stream.mapEffect(() => list())),
+  const subscribe = (): Stream.Stream<ReadonlyArray<BotGroup>> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(listSnapshots);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            listSubscriberCount += 1;
+          }),
+          () =>
+            Effect.sync(() => {
+              listSubscriberCount = Math.max(0, listSubscriberCount - 1);
+            }),
+        );
+        return Stream.concat(Stream.fromEffect(list()), Stream.fromSubscription(subscription));
+      }),
     );
 
-  const subscribeRoom = (groupId: BotGroupId) =>
-    Stream.concat(
-      Stream.fromEffect(getRoom(groupId)),
-      Stream.fromPubSub(changes).pipe(
-        Stream.filter((changedId) => changedId === null || changedId === groupId),
-        Stream.mapEffect(() => getRoom(groupId)),
-      ),
+  const subscribeRoom = (groupId: BotGroupId): Stream.Stream<BotGroupRoomStreamEvent> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        let hasSnapshot = false;
+        let lastSeq = 0;
+
+        const initial = Stream.fromEffect(
+          getRoom(groupId).pipe(
+            Effect.map((snapshot): BotGroupRoomStreamEvent => {
+              if (snapshot !== null) {
+                hasSnapshot = true;
+                lastSeq = snapshot.messages.at(-1)?.seq ?? 0;
+              }
+              return { kind: "snapshot", snapshot };
+            }),
+          ),
+        );
+
+        const updates = Stream.fromSubscription(subscription).pipe(
+          Stream.filter((changedId) => changedId === null || changedId === groupId),
+          Stream.mapEffect(() =>
+            Effect.gen(function* () {
+              const group = yield* readGroupById(groupId);
+              if (group === null) {
+                hasSnapshot = false;
+                lastSeq = 0;
+                return { kind: "snapshot", snapshot: null } satisfies BotGroupRoomStreamEvent;
+              }
+              const messageRows = yield* sql<MessageRow>`
+                SELECT seq, id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
+                FROM bot_group_messages
+                WHERE group_id = ${groupId} AND seq > ${lastSeq}
+                ORDER BY seq ASC
+              `.pipe(Effect.orDie);
+              const appendedMessages = messageRows.map(toMessage);
+              const newest = appendedMessages.at(-1);
+              if (newest !== undefined) {
+                lastSeq = newest.seq;
+              }
+              if (!hasSnapshot) {
+                hasSnapshot = true;
+                return {
+                  kind: "snapshot",
+                  snapshot: { group, messages: appendedMessages },
+                } satisfies BotGroupRoomStreamEvent;
+              }
+              return {
+                kind: "delta",
+                group,
+                appendedMessages,
+              } satisfies BotGroupRoomStreamEvent;
+            }),
+          ),
+        );
+
+        return Stream.concat(initial, updates);
+      }),
     );
 
   return {
