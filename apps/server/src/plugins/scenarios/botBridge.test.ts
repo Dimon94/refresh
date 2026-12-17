@@ -28,6 +28,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { BotDatabase } from "../../bots/BotDatabase.ts";
 import * as Bots from "../../bots/contract/services.ts";
 import * as ServerConfig from "../../config.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
@@ -126,6 +127,9 @@ const withFixture = <A, E, R>(
           PluginThreads.layerOffline,
           PluginTextGeneration.layerOffline,
           PluginTools.layer,
+          Layer.mock(ProjectionStoreV2)({
+            latestAssistantMessageAt: () => Effect.succeed(null),
+          }),
         ),
       ),
       Layer.provideMerge(Bots.layer.pipe(Layer.provide(dependencies))),

@@ -12,6 +12,9 @@ import {
   TemplateLoader,
   TopicBus,
 } from "../contract/services.ts";
+import { BotDatabase } from "../BotDatabase.ts";
+import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 
 type Capabilities = { readonly bus: PluginBotBus; readonly bots: PluginBots };
 export type Factory = (pluginId: string, scope: Scope.Scope) => Capabilities;
@@ -24,6 +27,9 @@ export const make = Effect.gen(function* () {
   const runs = yield* BotRunService;
   const conversations = yield* BotConversations;
   const topics = yield* TopicBus;
+  const botSql = yield* BotDatabase;
+  const projections = yield* ProjectionStoreV2;
+  const evidence = makeCeoEvidence(botSql, projections);
   const context = yield* Effect.context<never>();
   const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
@@ -83,6 +89,9 @@ export const make = Effect.gen(function* () {
         setEnabled: (botId, enabled) => runPromise(registry.setEnabled(botId, enabled)),
         runNow: (botId, input) => runPromise(runs.trigger(botId, source, input)),
         getRun: (runId) => runPromise(runs.get(runId)),
+        readCeoActivity: (botId) => runPromise(evidence.readCeoActivity(botId)),
+        readCeoFollowUp: (botId, subjectId, openedAt) =>
+          runPromise(evidence.readCeoFollowUp(botId, subjectId, openedAt)),
       },
     };
   }) satisfies Factory;
@@ -110,5 +119,7 @@ export const offline: Factory = () => ({
     setEnabled: unavailable,
     runNow: unavailable,
     getRun: unavailable,
+    readCeoActivity: unavailable,
+    readCeoFollowUp: unavailable,
   },
 });

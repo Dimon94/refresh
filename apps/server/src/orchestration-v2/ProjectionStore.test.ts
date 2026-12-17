@@ -3154,6 +3154,44 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
   }
 });
 
+it.effect("reads the latest finalized assistant message time only", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:latest-assistant");
+    yield* store.apply(recordsThreadCreated(threadId));
+    const runId = RunId.make("run:latest-assistant");
+    const nodeId = NodeId.make("node:latest-assistant");
+    const speech = (name: string, second: number, streaming: boolean) => ({
+      id: EventId.make(`event:latest:${name}`),
+      type: "message.updated",
+      threadId,
+      occurredAt: recordsAt(second),
+      payload: {
+        createdBy: streaming ? "agent" : name === "user" ? "user" : "agent",
+        creationSource: streaming ? "provider" : name === "user" ? "web" : "provider",
+        id: MessageId.make(`message:latest:${name}`),
+        threadId,
+        runId,
+        nodeId,
+        role: name === "user" ? "user" : "assistant",
+        text: name,
+        attachments: [],
+        streaming,
+        createdAt: recordsAt(second),
+        updatedAt: recordsAt(second),
+      },
+    });
+    assert.isNull(yield* store.latestAssistantMessageAt(threadId));
+    // A user message and a streaming (unfinished) assistant fragment never count as speech.
+    yield* store.apply(speech("user", 5, false) as never);
+    yield* store.apply(speech("assistant-draft", 8, true) as never);
+    assert.isNull(yield* store.latestAssistantMessageAt(threadId));
+    yield* store.apply(speech("assistant-final", 3, false) as never);
+    yield* store.apply(speech("assistant-newer", 7, false) as never);
+    assert.strictEqual(yield* store.latestAssistantMessageAt(threadId), "2026-01-01T00:00:07.000Z");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads message ordinals through their index", () =>
   messageOrdinalsReadThroughTheirIndex.pipe(Effect.provide(layerTest)),
 );

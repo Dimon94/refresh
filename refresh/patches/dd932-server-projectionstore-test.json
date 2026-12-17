@@ -1,0 +1,7 @@
+{
+  "id": "dd932-server-projectionstore-test",
+  "upstreamPath": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+  "summary": "Cover latestAssistantMessageAt finalized-speech projection.",
+  "reason": "CEO activity evidence (DD-932) depends on the new projection read; the fork adds a regression test upstream does not have.",
+  "exitCondition": "Remove when upstream covers the projection reads the fork adds for plugin evidence, or the projection test returns to upstream-parity."
+}
