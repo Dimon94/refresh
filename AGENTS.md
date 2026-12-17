@@ -47,6 +47,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Pull requests
 
+- Default integration route: integrate verified work locally onto `main` and push `origin main` directly when pushing to remote (no PR required unless explicitly requested).
 - Create a PR only when the developer explicitly asks. The only PR target for Refresh is `github.com/Dimon94/refresh`. Never open a PR against the public upstream `pingdotgg/t3code`.
 - In each clone, set `git config --local t3.pullRequestRepository github.com/Dimon94/refresh` and `gh repo set-default Dimon94/refresh`. Create PRs through Refresh so the server checks the configured destination before publishing. Verify base and head before creation and read back the PR URL, target repository, and base afterward.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
