@@ -169,7 +169,7 @@ export default function VirtualTablePreview(props: {
           {!props.source ? (
             <div
               role="row"
-              className="relative z-10 flex min-h-[29px] shrink-0 border-b border-border bg-muted/60 font-medium backdrop-blur"
+              className="surface-glass relative z-10 flex min-h-[29px] shrink-0 border-b border-border font-medium"
             >
               <div
                 className="sticky left-0 z-10 shrink-0 border-r border-border bg-background"
