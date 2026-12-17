@@ -448,7 +448,7 @@ it("archives only stopped requests, restoring the card on failure", async () => 
   await archive.click();
   await expect.element(screen.getByRole("link", { name: "Stopped" })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("link", { name: "Working" })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: /Running.*0/ })).toBeVisible();
+  await expect.element(screen.getByText("Running: 0")).toBeVisible();
   expect(channel.send).toHaveBeenLastCalledWith(threadEnvironment.archive.label, {
     environmentId: env,
     input: { threadId: stopped.id },
@@ -459,6 +459,7 @@ it("archives an Inbox source independently of its decision", async () => {
   const thread = shell("Source");
   const { ui } = setup({ items: [proposal], threads: [thread], sourceThread: thread });
   await using screen = await render(ui);
+  await screen.getByRole("button", { name: "Details" }).click();
   const archive = screen.getByRole("button", { name: "Archive source conversation" });
   await expect
     .element(screen.getByRole("link", { name: "Open source conversation" }))
@@ -501,6 +502,7 @@ it("counts a decision once when the count stream updates before its list", async
 it("leaves rejection presets unselected initially, supports free-text or preset rejection, retains input on rollback and displays recorded decisions", async () => {
   const { ui, registry, decidedPage } = setup({ items: [proposal] });
   await using screen = await render(ui);
+  await screen.getByRole("button", { name: "Details" }).click();
   const reject = screen.getByRole("button", { name: "Reject", exact: true });
   await reject.click();
   for (const label of [
@@ -570,7 +572,7 @@ it("leaves rejection presets unselected initially, supports free-text or preset 
       decision: { kind: "rejected", reasonCode: "out_of_scope", reason: "" },
     },
   });
-  await screen.getByRole("button", { name: "Decided", exact: true }).click();
+  await screen.getByRole("button", { name: "History", exact: true }).click();
   await act(() =>
     registry.set(
       decidedPage,
@@ -597,6 +599,9 @@ it("leaves rejection presets unselected initially, supports free-text or preset 
       ]),
     ),
   );
+  for (const details of screen.getByRole("button", { name: "Details" }).all()) {
+    await details.click();
+  }
   await expect.element(screen.getByText("Another reason")).toBeVisible();
   await expect.element(screen.getByText("Other", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Not right now", { exact: true })).toBeVisible();
@@ -641,12 +646,15 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
     ],
   });
   await using screen = await render(ui);
+  await screen.getByRole("button", { name: "Status & plugins" }).click();
   const toggle = screen.getByRole("button", { name: /Running.*2/ });
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
   await expect.element(screen.getByRole("button", { name: /Reporter.*Topic/ })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Ordinary" })).toBeVisible();
-  await expect.element(screen.getByText("Underlying")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("region", { name: "Pulse" }).getByText("Underlying"))
+    .not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Ordinary" }).click();
   expect(screen.router?.state.location.pathname).toBe("/local/Underlying");
   await act(() => screen.router!.navigate({ to: "/" }));
@@ -667,9 +675,12 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
   await filters.getByRole("button", { name: "All" }).click();
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await act(() => registry.set(runningRuns, AsyncResult.failure(Cause.die("stream disconnected"))));
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Could not load Bot runs.");
+  const pulseRegion = screen.getByRole("region", { name: "Pulse" });
   await expect
-    .element(screen.getByRole("article", { name: "Running" }))
+    .element(pulseRegion.getByRole("alert"))
+    .toHaveTextContent("Could not load Bot runs.");
+  await expect
+    .element(pulseRegion.getByRole("article", { name: "Running" }))
     .toHaveAttribute("data-tone", "attention");
   expect(details).not.toHaveBeenCalled();
   expect(
@@ -754,6 +765,8 @@ it("S2/S3 keeps Pulse focus temporary and preserves loaded metrics and manual co
     ],
   });
   await using screen = await render(ui);
+  await expect.element(screen.getByRole("tab", { name: /Needs attention.*2/ })).toBeVisible();
+  await screen.getByRole("button", { name: "Status & plugins" }).click();
   const pulse = screen.getByRole("region", { name: "Pulse" });
   const filters = pulse.getByRole("group", { name: "Filter cards" });
   const order = () =>
@@ -765,7 +778,6 @@ it("S2/S3 keeps Pulse focus temporary and preserves loaded metrics and manual co
   const stormCard = pulse.getByRole("article", { name: "Storm" });
   await expect.element(flood.getByText("River report")).toBeVisible();
   expect(order()).toEqual(["Flood", "Storm", "Forecast", "Running"]);
-  await expect.element(screen.getByText("Pending: 0 · Alerts: 2")).toBeVisible();
   await flood.getByText("Other stations").click();
   await expect.element(flood.getByText("Upland")).toBeVisible();
   await stormCard.getByRole("button").click();

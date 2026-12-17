@@ -23,7 +23,8 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { Atom } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ApprovalText } from "../components/chat/ApprovalText";
@@ -31,7 +32,9 @@ import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendi
 import { PushHooksApprovalDetails } from "../components/chat/PushHooksApprovalDetails";
 import { usePendingUserInputDraft } from "../components/chat/usePendingThreadRequests";
 import { Button } from "../components/ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Textarea } from "../components/ui/textarea";
+import { cn } from "../lib/utils";
 import {
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
@@ -306,20 +309,28 @@ function Question({
   );
 }
 
-function InterruptCard({
+function InterruptRow({
   thread,
   request,
 }: {
   thread: EnvironmentThreadShell;
   request: ThreadPendingApproval | ThreadPendingUserInput;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const { environmentId, id: threadId } = thread;
   const ref = { environmentId, threadId };
   const key = requestKey(environmentId, threadId, request.requestId);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const respondApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
   const run = useDeskCommand();
   const entry = useAtomValue(deskLedgerAtom).get(key);
+  const isQuestion = "questions" in request;
+  const stopped = request.responseCapability === "not_resumable";
+  const [expanded, setExpanded] = useState(isQuestion || stopped);
+  const open = expanded || Boolean(entry?.error);
   const submit: Submit = (execute) =>
     run(
       key,
@@ -335,58 +346,106 @@ function InterruptCard({
       }),
       execute,
     );
-  const stopped = request.responseCapability === "not_resumable";
+  const summary = isQuestion
+    ? (request.questions[0]?.question ?? thread.title)
+    : request.pushHooks
+      ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+      : request.detail || request.requestKind;
   return (
-    <article
-      hidden={isDeskItemHidden(entry)}
-      className="grid gap-3 rounded-2xl border border-border/70 bg-card shadow-xs p-4 sm:p-5"
-    >
-      <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-semibold">
-          <Link to="/$environmentId/$threadId" params={ref}>
-            {thread.title}
-          </Link>
-        </h3>
-        <Link
-          className="text-sm underline-offset-4 hover:underline"
-          to="/$environmentId/$threadId"
-          params={ref}
-        >
-          {m(botsMessages.openThread)}
-        </Link>
-      </header>
-      {"questions" in request ? (
-        <Question
-          thread={ref}
-          request={request}
-          disabled={!canOperate || stopped}
-          submit={submit}
-        />
-      ) : (
-        <Approval
-          thread={ref}
-          request={request}
-          disabled={!canOperate || stopped}
-          submit={submit}
-        />
-      )}
-      {stopped && (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-sm text-muted-foreground">{m(botsMessages.stopped)}</p>
-          <ArchiveThreadAction thread={thread} />
+    <article hidden={isDeskItemHidden(entry)} className="border-b border-border/70 last:border-b-0">
+      <Collapsible open={open} onOpenChange={setExpanded}>
+        <div className="flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-accent/40">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
+          <CollapsibleTrigger className="flex min-w-0 flex-1 items-baseline gap-2 text-start">
+            <span className="truncate text-sm font-medium text-foreground">{summary}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{thread.title}</span>
+          </CollapsibleTrigger>
+          <div className="flex shrink-0 items-center gap-1">
+            {!isQuestion && !stopped && !open && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canOperate || request.responseCapability !== "live"}
+                onClick={() =>
+                  void submit(() =>
+                    respondApproval({
+                      environmentId,
+                      input: { threadId, requestId: request.requestId, decision: "accept" },
+                    }),
+                  )
+                }
+              >
+                {gt({ context: "verb, response to an approval request" })`Approve`}
+              </Button>
+            )}
+            <CollapsibleTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={m(botsMessages.homeDetails)}
+                >
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn("size-3.5 transition-transform", open && "rotate-90")}
+                  />
+                </Button>
+              }
+            />
+          </div>
         </div>
-      )}
-      {entry?.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {entry.error}
-        </p>
-      )}
+        <CollapsiblePanel animate={false}>
+          <div className="grid gap-3 border-t border-border/50 bg-muted/20 px-4 py-3 text-sm">
+            <header className="flex flex-wrap items-baseline justify-between gap-2">
+              <Link
+                className="font-medium underline-offset-4 hover:underline"
+                to="/$environmentId/$threadId"
+                params={ref}
+              >
+                {thread.title}
+              </Link>
+              <Link
+                className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                to="/$environmentId/$threadId"
+                params={ref}
+              >
+                {m(botsMessages.openThread)}
+              </Link>
+            </header>
+            {isQuestion ? (
+              <Question
+                thread={ref}
+                request={request}
+                disabled={!canOperate || stopped}
+                submit={submit}
+              />
+            ) : (
+              <Approval
+                thread={ref}
+                request={request}
+                disabled={!canOperate || stopped}
+                submit={submit}
+              />
+            )}
+            {stopped && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm text-muted-foreground">{m(botsMessages.stopped)}</p>
+                <ArchiveThreadAction thread={thread} />
+              </div>
+            )}
+            {entry?.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {entry.error}
+              </p>
+            )}
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
     </article>
   );
 }
 
-export function HomeInterrupts({ environmentId }: { environmentId: EnvironmentId }) {
-  const m = useMessages();
+export function useDeskInterruptCards(environmentId: EnvironmentId) {
   const groups = useAtomValue(deskInterrupts(environmentId));
   const ledger = useAtomValue(deskLedgerAtom);
   const cards = groups.flatMap(({ thread, requests }) =>
@@ -394,31 +453,27 @@ export function HomeInterrupts({ environmentId }: { environmentId: EnvironmentId
       ? []
       : [...requests.approvals, ...requests.userInputs].map((request) => ({ thread, request })),
   );
+  const visibleCount = cards.filter(
+    ({ thread, request }) =>
+      !isDeskItemHidden(ledger.get(requestKey(environmentId, thread.id, request.requestId))),
+  ).length;
   const waiting = groups.some((group) => group.requests === null);
+  return { cards, visibleCount, waiting };
+}
+
+export function HomeInterrupts({ environmentId }: { environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const { cards, visibleCount } = useDeskInterruptCards(environmentId);
+  if (visibleCount === 0 && cards.length === 0) return null;
   return (
-    <section
-      data-home-zone="interrupt-resume"
-      aria-label={m(botsMessages.interrupts)}
-      className="grid gap-3"
-    >
-      <header>
-        <h2 className="text-lg font-semibold">{m(botsMessages.interrupts)}</h2>
-      </header>
+    <div data-home-zone="interrupt-resume" aria-label={m(botsMessages.interrupts)}>
       {cards.map(({ thread, request }) => (
-        <InterruptCard
+        <InterruptRow
           key={requestKey(environmentId, thread.id, request.requestId)}
           thread={thread}
           request={request}
         />
       ))}
-      {!cards.some(
-        ({ thread, request }) =>
-          !isDeskItemHidden(ledger.get(requestKey(environmentId, thread.id, request.requestId))),
-      ) && (
-        <p className="text-sm text-muted-foreground">
-          {m(waiting ? botsMessages.loading : botsMessages.noInterrupts)}
-        </p>
-      )}
-    </section>
+    </div>
   );
 }
