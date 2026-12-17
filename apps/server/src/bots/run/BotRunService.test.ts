@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -45,6 +46,8 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { BotDatabase } from "../BotDatabase.ts";
+import { makeRelay } from "../groups/ControlledRelay.ts";
+import { isClaimToolApproved } from "./botRunEnv.ts";
 import {
   BotRegistry,
   BuiltInDesk,
@@ -52,7 +55,10 @@ import {
   TemplateLoader,
   TopicBus,
   botRunEnvForThread,
-  layer,
+  botManagementLayer,
+  botRunLayer,
+  builtInDeskLayer,
+  topicBusLayer,
 } from "../contract/services.ts";
 
 const manual = { kind: "manual", by: "user" } as const;
@@ -66,7 +72,7 @@ interface FixtureThread {
   deleted: boolean;
 }
 
-const fixture = Effect.gen(function* () {
+const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* fs.makeTempDirectoryScoped({ prefix: "dd782-" });
@@ -79,6 +85,7 @@ const fixture = Effect.gen(function* () {
     cwd: string | undefined;
     env: Record<string, string>;
   }> = [];
+  const runtimeModes = new Map<ThreadId, string>();
   const failLaunch = { value: false };
   const interrupted: ThreadId[] = [];
   const opened = yield* Queue.unbounded<ThreadId>();
@@ -100,7 +107,8 @@ const fixture = Effect.gen(function* () {
           return yield* Effect.die("Bot Run must allocate its thread");
         const threadId = input.threadId;
         expect(input.workspaceStrategy).toEqual({ type: "root" });
-        expect(input.runtimeMode).toBe("auto");
+        if (!allowClaimed) expect(input.runtimeMode).toBe("auto");
+        runtimeModes.set(threadId, input.runtimeMode);
         launches.push({
           title: input.title,
           generateTitle: input.generateTitle,
@@ -188,7 +196,12 @@ const fixture = Effect.gen(function* () {
   );
   const gate = { calls: [] as string[], text: '{"shouldWake":false}' };
   const available = new Map<string, string[]>();
-  const services = layer.pipe(
+  const services = Layer.mergeAll(
+    botManagementLayer,
+    botRunLayer,
+    builtInDeskLayer,
+    topicBusLayer,
+  ).pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(PluginTextGeneration)({
@@ -268,6 +281,7 @@ const fixture = Effect.gen(function* () {
     fs,
     path,
     launches,
+    runtimeModes,
     available,
     gate,
     failLaunch,
@@ -282,10 +296,11 @@ const fixture = Effect.gen(function* () {
 });
 
 const withFixture = <A, E, R>(
-  test: (harness: Effect.Success<typeof fixture>) => Effect.Effect<A, E, R>,
+  test: (harness: Effect.Success<ReturnType<typeof fixture>>) => Effect.Effect<A, E, R>,
+  allowClaimed = false,
 ) =>
   Effect.gen(function* () {
-    const harness = yield* fixture;
+    const harness = yield* fixture(allowClaimed);
     return yield* test(harness).pipe(Effect.provide(harness.context));
   }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
 
@@ -1334,5 +1349,328 @@ it.effect("exhausted gate skips once without an ended event or a Run launch", ()
         }),
       ),
     ),
+  ),
+);
+
+const commitmentDeadline = { kind: "deadline" } as const;
+
+const finishCommitmentFixtureRun = Effect.fn("test.finishCommitmentFixtureRun")(function* (
+  endThread: Effect.Success<ReturnType<typeof fixture>>["endThread"],
+  run: BotRun,
+) {
+  const runs = yield* BotRunService;
+  yield* runs.finish(run.id, "Checked the work");
+  yield* endThread(run.threadId!, "completed");
+  yield* runs.awaitOutcome(run.id);
+});
+
+const enabledBot = Effect.fn("test.enabledBot")(function* (name: string) {
+  const registry = yield* BotRegistry;
+  const bot = yield* registry.create(
+    {
+      name,
+      allowedTopics: ["refresh.inbox"],
+      from: { kind: "manual", prompt: "Check assigned work" },
+    },
+    { kind: "user" },
+  );
+  return yield* registry.setEnabled(bot.id, true);
+});
+
+it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across restart", () =>
+  withFixture(
+    ({ open, opened, endThread, stop, context, runtimeModes, launches }) =>
+      Effect.gen(function* () {
+        const pending = yield* Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const runs = yield* BotRunService;
+          const owner = yield* enabledBot("Owner");
+          const peer = yield* enabledBot("Peer");
+          yield* registry.update(peer.id, { topicSubscriptions: [{ topic: "demo.peer" }] });
+          const origin = yield* runs.trigger(owner.id, manual);
+          yield* Queue.take(opened);
+          const thread = origin.threadId!;
+          expect(
+            yield* Effect.flip(
+              runs.promise(thread, "Read peer result", { kind: "topic", topic: "demo.peer" }),
+            ),
+          ).toMatchObject({ _tag: "BotValidationError" });
+          expect(yield* runs.listCommitments(thread)).toEqual([]);
+          const [promise, duplicate] = yield* Effect.all(
+            [
+              runs.promise(thread, "Check whether the bill clears", commitmentDeadline),
+              runs.promise(thread, "Check whether the bill clears", commitmentDeadline),
+            ],
+            { concurrency: 2 },
+          );
+          expect(duplicate).toEqual(promise);
+          const fulfilled = yield* runs.promise(
+            thread,
+            "Read the acknowledgement",
+            commitmentDeadline,
+          );
+          const cancelled = yield* runs.promise(thread, "Send a status update", commitmentDeadline);
+          yield* runs.settleCommitment(thread, fulfilled.id, {
+            kind: "fulfilled",
+            evidence: "Acknowledgement 12",
+          });
+          yield* runs.settleCommitment(thread, cancelled.id, {
+            kind: "cancelled",
+            reason: "Request withdrawn",
+          });
+          expect(
+            yield* runs.settleCommitment(thread, fulfilled.id, {
+              kind: "cancelled",
+              reason: "Retry raced",
+            }),
+          ).toMatchObject({ status: "fulfilled", detail: "Acknowledgement 12" });
+          const foreign = yield* runs.trigger(peer.id, manual);
+          yield* Queue.take(opened);
+          expect(launches.at(-1)?.text).not.toContain(promise.criteria);
+          expect(yield* runs.listCommitments(foreign.threadId!, promise.id)).toEqual([]);
+          expect(
+            yield* Effect.flip(
+              runs.settleCommitment(foreign.threadId!, promise.id, {
+                kind: "cancelled",
+                reason: "Foreign mutation",
+              }),
+            ),
+          ).toMatchObject({ _tag: "BotValidationError" });
+          yield* finishCommitmentFixtureRun(endThread, foreign);
+          yield* TestClock.adjust("45 minutes");
+          expect(yield* Queue.size(opened)).toBe(0);
+          yield* finishCommitmentFixtureRun(endThread, origin);
+          const wake = yield* Queue.take(opened);
+          expect(runtimeModes.get(wake)).toBe("approval-required");
+          expect(
+            isClaimToolApproved(wake, "refresh_bots", {
+              action: "settleCommitment",
+              commitmentId: promise.id,
+            }),
+          ).toBe(true);
+          expect(
+            isClaimToolApproved(wake, "refresh_bots", {
+              action: "settleCommitment",
+              commitmentId: fulfilled.id,
+            }),
+          ).toBe(false);
+          expect(launches.at(-1)?.text).toContain(promise.criteria);
+          expect(launches.at(-1)?.text).not.toContain(fulfilled.criteria);
+          expect(launches.at(-1)?.text).not.toContain(cancelled.criteria);
+          const [run] = yield* runs.listRunning();
+          expect(run?.threadId).toBe(wake);
+          yield* finishCommitmentFixtureRun(endThread, run!);
+          return { owner, promise, fulfilled, cancelled };
+        }).pipe(Effect.provide(context));
+
+        yield* stop;
+        const restarted = yield* open();
+        yield* Effect.gen(function* () {
+          const runs = yield* BotRunService;
+          const bus = yield* TopicBus;
+          const desk = yield* BuiltInDesk;
+          for (const expected of [2, 3]) {
+            yield* TestClock.adjust("45 minutes");
+            const wake = yield* Queue.take(opened);
+            const [run] = yield* runs.listRunning();
+            expect(run?.threadId).toBe(wake);
+            expect(yield* runs.listCommitments(wake, pending.promise.id)).toMatchObject([
+              { nudges: expected, status: "open" },
+            ]);
+            yield* finishCommitmentFixtureRun(endThread, run!);
+          }
+          const ready = yield* Deferred.make<void>();
+          const inbox = yield* bus
+            .subscribe("refresh.inbox", Deferred.succeed(ready, undefined).pipe(Effect.asVoid))
+            .pipe(Stream.runHead, Effect.forkChild);
+          yield* Deferred.await(ready);
+          yield* TestClock.adjust("45 minutes");
+          yield* Fiber.join(inbox);
+          expect(yield* bus.read("refresh.activity", page)).toHaveLength(3);
+          const rows = yield* bus.read("refresh.inbox", page);
+          expect(rows).toMatchObject([{ payload: { basis: pending.promise.id } }]);
+          yield* desk.decide(rows[0]!.id, { kind: "rejected", reason: "Handle manually" });
+          yield* TestClock.adjust("7 days");
+          expect(yield* bus.read("refresh.inbox", page)).toEqual(rows);
+          expect(yield* Queue.size(opened)).toBe(0);
+          const check = yield* runs.trigger(pending.owner.id, manual);
+          expect(yield* runs.listCommitments(check.threadId!)).toMatchObject([
+            { id: pending.cancelled.id, status: "cancelled" },
+            { id: pending.fulfilled.id, status: "fulfilled" },
+            { id: pending.promise.id, status: "escalated", nudges: 3, inboxId: rows[0]!.id },
+          ]);
+        }).pipe(Effect.provide(restarted.context));
+      }),
+    true,
+  ),
+);
+
+it.effect(
+  "DD-928 reuses topic delivery, holds due work during a pause and cancels on deletion",
+  () =>
+    withFixture(
+      ({ opened, endThread, launches }) =>
+        Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const sql = yield* BotDatabase;
+          const runs = yield* BotRunService;
+          const bus = yield* TopicBus;
+          const bot = yield* enabledBot("Owner");
+          const topic = "demo.result";
+          yield* registry.update(bot.id, { topicSubscriptions: [{ topic }] });
+          const origin = yield* runs.trigger(bot.id, manual);
+          yield* Queue.take(opened);
+          const promise = yield* runs.promise(origin.threadId!, "Verify the delivery receipt", {
+            kind: "topic",
+            topic,
+          });
+          yield* finishCommitmentFixtureRun(endThread, origin);
+          const event = { topic, payload: { delivered: true }, dedupeKey: "delivery" };
+          yield* bus.emit({ kind: "user" }, event);
+          yield* bus.emit({ kind: "user" }, event);
+          yield* TestClock.adjust("1 second");
+          const wake = yield* Queue.take(opened);
+          const [run] = yield* runs.listRunning();
+          expect(run?.threadId).toBe(wake);
+          expect(run?.trigger.kind).toBe("topic");
+          expect(launches.at(-1)?.text).toContain(promise.id);
+          yield* finishCommitmentFixtureRun(endThread, run!);
+          yield* registry.setEnabled(bot.id, false);
+          yield* TestClock.adjust("1 day");
+          expect(yield* Queue.size(opened)).toBe(0);
+          yield* registry.setEnabled(bot.id, true);
+          const resumed = yield* Queue.take(opened);
+          const [current] = yield* runs.listRunning();
+          expect(yield* runs.listCommitments(resumed, promise.id)).toMatchObject([
+            { status: "open", nudges: 1 },
+          ]);
+          yield* finishCommitmentFixtureRun(endThread, current!);
+          yield* registry.setEnabled(bot.id, false);
+          yield* registry.remove(bot.id);
+          expect(
+            yield* sql`SELECT status,detail FROM bot_commitments WHERE id=${promise.id}`,
+          ).toEqual([{ status: "cancelled", detail: "Bot deleted." }]);
+          expect(yield* bus.read("refresh.inbox", page)).toEqual([]);
+        }),
+      true,
+    ),
+);
+
+it.effect("DD-928 adopts legacy follow-through receipts without giving both paths ownership", () =>
+  withFixture(
+    ({ opened, endThread }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const sql = yield* BotDatabase;
+        const runs = yield* BotRunService;
+        const bus = yield* TopicBus;
+        const chief = yield* enabledBot("Chief");
+        const worker = yield* enabledBot("Worker");
+        yield* registry.update(chief.id, { canManageBots: true });
+        const groupId = "existing-room";
+        const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+        yield* sql`INSERT INTO bot_groups(id,name,status,created_at,updated_at)
+        VALUES(${groupId},'Review','active',${openedAt},${openedAt})`;
+        yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds)
+        VALUES(${groupId},${chief.id},10)`;
+        for (const bot of [chief, worker]) {
+          yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at) VALUES(${groupId},${bot.id},${openedAt})`;
+        }
+        const relay = makeRelay(
+          sql,
+          runs,
+          bus,
+          () => Effect.void,
+          () => Effect.void,
+        );
+        let principal = yield* runs.trigger(chief.id, manual);
+        yield* Queue.take(opened);
+        let thread = principal.threadId!;
+        const advanceCoordinator = Effect.fn("test.advanceCoordinator")(function* (
+          by: "45 minutes" | "44 minutes" | "1 minute",
+        ) {
+          yield* finishCommitmentFixtureRun(endThread, principal);
+          yield* TestClock.adjust(by);
+          principal = yield* runs.trigger(chief.id, manual);
+          thread = principal.threadId!;
+          yield* Queue.take(opened);
+        });
+        const request = {
+          action: "follow_up",
+          groupId,
+          botId: worker.id,
+          subjectId: "finding",
+          openedAt,
+          input: "Inspect",
+          escalation: {
+            title: "Review",
+            detail: "Still open",
+            basis: "finding",
+            proposedAction: "Assign a reviewer",
+          },
+        } as const;
+        const legacy = (n: number) =>
+          ({
+            action: "trigger_bot",
+            groupId,
+            botId: worker.id,
+            dispatchId: JSON.stringify(["finding", openedAt, n]),
+            input: request.input,
+          }) as const;
+        const acceptWorker = Effect.gen(function* () {
+          const launch = yield* Queue.take(opened);
+          const [run] = yield* runs.listForBot(worker.id, page);
+          expect(run?.threadId).toBe(launch);
+          yield* finishCommitmentFixtureRun(endThread, run!);
+          yield* relay.onRunEnded(run!.id);
+          expect(yield* relay.claimReturn(`relay:${run!.id}`)).toBe(true);
+        });
+        yield* relay.executeCoordinatorAction(thread, legacy(0));
+        yield* acceptWorker;
+        yield* advanceCoordinator("45 minutes");
+        const both = yield* Effect.all(
+          [
+            relay.executeCoordinatorAction(thread, request).pipe(Effect.result),
+            relay.executeCoordinatorAction(thread, legacy(1)).pipe(Effect.result),
+          ],
+          { concurrency: 2 },
+        );
+        expect(both.some((attempt) => attempt._tag === "Success")).toBe(true);
+        yield* acceptWorker;
+        expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
+          action: "wait",
+        });
+        for (const index of [2, 3]) {
+          yield* advanceCoordinator("44 minutes");
+          expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
+            action: "wait",
+          });
+          expect(
+            yield* Effect.flip(relay.executeCoordinatorAction(thread, legacy(index))),
+          ).toMatchObject({ _tag: "BotValidationError" });
+          yield* advanceCoordinator("1 minute");
+          expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
+            action: "nudge",
+          });
+          yield* acceptWorker;
+        }
+        yield* advanceCoordinator("45 minutes");
+        expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
+          action: "escalate_inbox",
+        });
+        expect(yield* relay.executeCoordinatorAction(thread, request)).toMatchObject({
+          action: "wait",
+        });
+        const receipts = (yield* relay.dispatchReceipts(thread)).groups[0]!.targets[0]!.receipts;
+        expect(receipts.map(({ dispatchId }) => dispatchId)).toEqual(
+          [3, 2, 1, 0].map((n) => legacy(n).dispatchId),
+        );
+        expect(yield* bus.read("refresh.inbox", page)).toMatchObject([
+          {
+            dedupeKey: JSON.stringify(["ceo-stall", groupId, "finding", openedAt]),
+          },
+        ]);
+      }),
+    true,
   ),
 );

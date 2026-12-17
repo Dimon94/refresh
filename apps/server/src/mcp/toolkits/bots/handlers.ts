@@ -3,6 +3,7 @@ import {
   isBotGroupThread,
   isBotConversationThread,
   BotNotImplementedError,
+  type BotValidationError,
   OrchestratorMcpFailure,
   REFRESH_BOTS_MCP_TOOL,
   type RefreshBotsRequest,
@@ -35,6 +36,30 @@ const result = (value: unknown) =>
 
 const missingRun = () =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: "The Bot Run was not found." });
+
+const commitment = Effect.fn("mcp.refreshBots.commitment")(function* (
+  request: Extract<
+    RefreshBotsRequest,
+    { action: "promise" | "settleCommitment" | "listCommitments" }
+  >,
+) {
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  if (!thread) return yield* missingRun();
+  const runs = yield* BotServices.BotRunService;
+  const operation: Effect.Effect<unknown, BotValidationError> =
+    request.action === "promise"
+      ? runs.promise(thread.threadId, request.criteria, request.wake)
+      : request.action === "settleCommitment"
+        ? runs.settleCommitment(thread.threadId, request.commitmentId, request.outcome)
+        : runs.listCommitments(thread.threadId, request.commitmentId);
+  return yield* operation.pipe(
+    Effect.catchTags({
+      BotValidationError: (error) =>
+        new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+    }),
+    Effect.flatMap(result),
+  );
+});
 
 const dispatchWrite = Effect.fn("mcp.refreshBots.dispatchWrite")(function* (
   request: RefreshBotsRequest,
@@ -273,15 +298,31 @@ export const layer = McpToolAccess.toLayer(
           action === "list" ||
           action === "listActivity" ||
           action === "listInbox" ||
-          action === "listGroups",
-        McpToolAccess.reads(restricted),
+          action === "listGroups" ||
+          action === "listCommitments",
+        McpToolAccess.reads((request: RefreshBotsRequest) =>
+          request.action === "listCommitments"
+            ? commitment(request).pipe(Effect.provide(services))
+            : restricted(request),
+        ),
         McpToolAccess.either(
-          ({ action }) => action === "emit" || action === "runStart" || action === "runFinish",
-          McpToolAccess.writes((request: RefreshBotsRequest) =>
-            request.action === "emit"
-              ? dispatchWrite(request).pipe(Effect.provide(services))
-              : runReceipt(request).pipe(Effect.provide(services)),
-          ),
+          ({ action }) =>
+            action === "emit" ||
+            action === "runStart" ||
+            action === "runFinish" ||
+            action === "promise" ||
+            action === "settleCommitment",
+          McpToolAccess.writes((request: RefreshBotsRequest) => {
+            switch (request.action) {
+              case "emit":
+                return dispatchWrite(request).pipe(Effect.provide(services));
+              case "promise":
+              case "settleCommitment":
+                return commitment(request).pipe(Effect.provide(services));
+              default:
+                return runReceipt(request).pipe(Effect.provide(services));
+            }
+          }),
           McpToolAccess.either(
             ({ action }) => action === "trigger_bot" || action === "repair_stuck_run",
             McpToolAccess.writesWithCapability(restricted),

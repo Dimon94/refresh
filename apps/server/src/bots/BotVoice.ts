@@ -60,6 +60,7 @@ export const voice = {
     AGENT_VOICE_RULES,
     scope,
     "Do not send an acknowledgement for background work without a requester.",
+    "Before promising a later update, register it with refresh_bots action promise, a completion criterion, and an available wake. Use settleCommitment after checking completion evidence or when cancelling for a reason. If you have no evidence or progress, stop and leave the deadline to the host.",
   ].join("\n"),
   group: [
     AGENT_VOICE_RULES,
