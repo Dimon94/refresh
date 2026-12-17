@@ -139,17 +139,27 @@ function BotGroupEditorForm({
     editingGroup?.memberBotIds ?? enabledBots.slice(0, 2).map((bot) => bot.id),
   );
   const [coordinator, setCoordinator] = useState(editingGroup?.coordinatorBotId ?? "");
-  const [limit, setLimit] = useState(String(editingGroup?.maxAutoRounds ?? 0));
+  const [relayEnabled, setRelayEnabled] = useState((editingGroup?.maxAutoRounds ?? 0) > 0);
+  const [limit, setLimit] = useState(String(editingGroup?.maxAutoRounds || 1));
   const candidates = enabledBots.filter((bot) => selectedBotIds.includes(bot.id));
   const selected = candidates.find((bot) => bot.id === coordinator);
   const items = [
     { label: m(botsMessages.noCoordinator), value: "" },
     ...candidates.map((bot) => ({ label: bot.name, value: bot.id })),
   ];
-  const relay = { coordinatorBotId: selected?.id ?? null, maxAutoRounds: Number(limit) };
+  const rounds = relayEnabled ? Number(limit) : 0;
+  const invalidRelay =
+    (ownerOnly || !editingGroup) &&
+    relayEnabled &&
+    (!selected || !Number.isInteger(rounds) || rounds < 1 || rounds > 20);
+  const relay = { coordinatorBotId: selected?.id ?? null, maxAutoRounds: rounds };
   const [submitting, setSubmitting] = useState(false);
 
   const toggleBot = (botId: BotId) => {
+    if (coordinator === botId) {
+      setCoordinator("");
+      setRelayEnabled(false);
+    }
     setSelectedBotIds((prev) =>
       prev.includes(botId) ? prev.filter((id) => id !== botId) : [...prev, botId],
     );
@@ -158,7 +168,7 @@ function BotGroupEditorForm({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!canEdit || !trimmed || selectedBotIds.length === 0 || submitting) return;
+    if (invalidRelay || !canEdit || !trimmed || selectedBotIds.length === 0 || submitting) return;
     setSubmitting(true);
     if (editingGroup) {
       const result = await updateGroup({
@@ -290,7 +300,7 @@ function BotGroupEditorForm({
                     value={selected?.id ?? ""}
                     onValueChange={(value) => {
                       setCoordinator(value ?? "");
-                      if (!value) setLimit("0");
+                      if (!value) setRelayEnabled(false);
                     }}
                   >
                     <SelectTrigger id="coordinator">
@@ -308,15 +318,10 @@ function BotGroupEditorForm({
                 {selected && (
                   <label className="flex items-center justify-between text-sm">
                     {m(botsMessages.relayOn)}
-                    <Switch
-                      checked={limit !== "0"}
-                      onCheckedChange={(v) =>
-                        setLimit(v ? String(editingGroup?.maxAutoRounds || 1) : "0")
-                      }
-                    />
+                    <Switch checked={relayEnabled} onCheckedChange={setRelayEnabled} />
                   </label>
                 )}
-                {selected && limit !== "0" && (
+                {selected && relayEnabled && (
                   <label className="grid gap-1.5 text-xs">
                     {m(botsMessages.roundLimit)}
                     <Input
@@ -331,7 +336,7 @@ function BotGroupEditorForm({
                   </label>
                 )}
               </div>
-              {selected && limit !== "0" && (
+              {selected && relayEnabled && (
                 <p className="text-xs text-muted-foreground">{m(botsMessages.limitHint)}</p>
               )}
               {selected && (
@@ -362,7 +367,7 @@ function BotGroupEditorForm({
           type="submit"
           disabled={
             !canEdit ||
-            ((ownerOnly || !editingGroup) && Number(limit) > 0 && !selected) ||
+            invalidRelay ||
             submitting ||
             name.trim().length === 0 ||
             selectedBotIds.length === 0

@@ -20633,7 +20633,7 @@
   "c70356b2723c37f0": "Group coordinator",
   "d10d6a72bd72d745": "No coordinator",
   "478e6a042b87217d": "Automatic round limit",
-  "708b7e97f9fc9d07": "Set 0 to turn off or 1–20 to enable. Each accepted assignment costs one round. The final reply is included.",
+  "7ae6fc2abbdecf44": "Choose 1–20 rounds. Each accepted assignment costs one round. The final reply is included.",
   "e8740969c6a67fad": "Manage permissions",
   "1dda972c142bfa0a": "Bot permissions",
   "691cad515561d63c": "Manage Bots in coordinated groups",

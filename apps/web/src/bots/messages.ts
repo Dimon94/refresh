@@ -231,7 +231,7 @@ export const botsMessages = {
   noCoordinator: msg("No coordinator"),
   roundLimit: msg("Automatic round limit"),
   limitHint: msg(
-    "Set 0 to turn off or 1–20 to enable. Each accepted assignment costs one round. The final reply is included.",
+    "Choose 1–20 rounds. Each accepted assignment costs one round. The final reply is included.",
   ),
   managePermissions: msg("Manage permissions"),
   permissions: msg("Bot permissions"),

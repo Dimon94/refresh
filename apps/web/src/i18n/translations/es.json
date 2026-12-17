@@ -20879,7 +20879,7 @@
   "c70356b2723c37f0": "Coordinador del grupo",
   "d10d6a72bd72d745": "Sin coordinador",
   "478e6a042b87217d": "Límite de rondas automáticas",
-  "708b7e97f9fc9d07": "0 desactiva la función. De 1 a 20, cada asignación aceptada consume una ronda, incluida la respuesta final.",
+  "7ae6fc2abbdecf44": "Elige de 1 a 20 rondas. Cada tarea aceptada consume una ronda, incluida la respuesta final.",
   "e8740969c6a67fad": "Gestionar permisos",
   "1dda972c142bfa0a": "Permisos del bot",
   "691cad515561d63c": "Gestionar bots de los grupos que coordina",

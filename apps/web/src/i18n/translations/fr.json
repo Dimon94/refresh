@@ -21005,7 +21005,7 @@
   "c70356b2723c37f0": "Coordinateur du groupe",
   "d10d6a72bd72d745": "Aucun coordinateur",
   "478e6a042b87217d": "Limite de tours automatiques",
-  "708b7e97f9fc9d07": "0 désactive le relais. De 1 à 20, chaque tâche acceptée compte pour un tour, réponse finale comprise.",
+  "7ae6fc2abbdecf44": "Choisissez de 1 à 20 tours. Chaque tâche acceptée compte pour un tour, réponse finale comprise.",
   "e8740969c6a67fad": "Gérer les autorisations",
   "1dda972c142bfa0a": "Autorisations du bot",
   "691cad515561d63c": "Gérer les bots des groupes coordonnés",
