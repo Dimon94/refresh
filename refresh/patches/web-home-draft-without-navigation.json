@@ -1,0 +1,7 @@
+{
+  "id": "web-home-draft-without-navigation",
+  "upstreamPath": "apps/web/src/hooks/useHandleNewThread.ts",
+  "summary": "handleNewThread 支持 navigate:false，在首页原地准备草稿线程而不跳转。",
+  "reason": "Refresh 首页复用新线程页的草稿 composer；上游首页不承载草稿线程。",
+  "exitCondition": "上游首页复用草稿 composer 或提供不跳转的草稿准备入口时移除。"
+}
