@@ -97,9 +97,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 :root {
   --app-scrollbar-width: 6px;
-  --appearance-contrast-base: 100%;
-  --appearance-contrast-boost: 0%;
-  --appearance-contrast-border-boost: 0%;
+  --appearance-contrast-base: var(--user-appearance-contrast-base, 100%);
+  --appearance-contrast-boost: var(--user-appearance-contrast-boost, 0%);
+  --appearance-contrast-border-boost: var(--user-appearance-contrast-border-boost, 0%);
   --appearance-contrast-target: black;
   --app-scrollbar-thumb: rgb(217 217 217);
   --app-scrollbar-thumb-hover: rgb(191 191 191);
@@ -124,9 +124,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up), including the
      thread details card when it opens as a popover and the composer suggestion menu. */
   --z-sheet: 46;
-  --glass-blur: 12px;
-  --glass-opacity: 80%;
-  --glass-saturation: 1.14;
+  --glass-blur-default: 12px;
+  --glass-saturation-default: 1.14;
+  --glass-backdrop-opacity-default: 60%;
+  --glass-blur: var(--user-glass-blur, var(--glass-blur-default));
+  --glass-opacity: var(--user-glass-opacity, 80%);
+  --glass-saturation: var(--glass-saturation-default);
+  --glass-backdrop-blur: min(var(--glass-blur), 4px);
+  --glass-backdrop-opacity: var(--glass-backdrop-opacity-default);
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
   --workspace-controls-top: 0px;
@@ -161,8 +166,27 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     /* Keeps the idle thumb above 3:1 (WCAG 1.4.11) on #000; 35% renders as gray 89, just under. */
     --app-scrollbar-thumb: rgb(255 255 255 / 36%);
     --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
-    --glass-blur: 16px;
-    --glass-saturation: 1.08;
+    --glass-blur-default: 16px;
+    --glass-saturation-default: 1.08;
+    --glass-backdrop-opacity-default: 64%;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-opacity: 100%;
+    --glass-blur: 0px;
+    --glass-backdrop-blur: 0px;
+    --glass-backdrop-opacity: 100%;
+    --glass-saturation: 1;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --appearance-contrast-base: max(var(--user-appearance-contrast-base, 100%), 100%);
+    --appearance-contrast-boost: max(var(--user-appearance-contrast-boost, 0%), 40%);
+    --appearance-contrast-border-boost: max(var(--user-appearance-contrast-border-boost, 0%), 10%);
   }
 }
 
@@ -526,13 +550,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility dialog-backdrop {
-  background: color-mix(in srgb, var(--background) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-
-  @variant dark {
-    background: color-mix(in srgb, var(--background) 64%, transparent);
-  }
+  background: color-mix(in srgb, var(--background) var(--glass-backdrop-opacity), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-backdrop-blur));
+  backdrop-filter: blur(var(--glass-backdrop-blur));
 }
 
 @utility dropdown-glass {
