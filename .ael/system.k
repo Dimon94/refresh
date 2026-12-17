@@ -736,3 +736,27 @@ impl.Bind(ref.invariant("schedule_wake_cost")) {
         impl.file("apps/web/src/bots/HomeDesk.browser.test.tsx", "Run history, reasons and unavailable thread actions.")
     ]
 }
+
+ael.Decision("bot_voice_delivery") {
+    title = "One voice policy and one room writer"
+    statement = "BotConversationPrompt(threadId, ordinal) and BotRunService use one immutable voice block with local persona. BotGroups.sendMessage and relay share the same guarded completion transaction."
+    governs = [ref.component("server")]
+    rationale = "Only BotGroups knows which peer sequence was presented, which epoch is valid and whether the turn is still running."
+    rejected_alternatives = {
+        separate_send_service = "send(botId, groupId, text) with a separate cursor races the existing queue and duplicates ownership."
+        prompt_only = "A model cannot see a message committed after it drafted the reply."
+    }
+}
+ael.Invariant("bot_room_voice") {
+    title = "One considered contribution per group turn"
+    category = "consistency"
+    scope = [ref.component("server")]
+    statement = "Bot prompts retain local identity and shared voice. A running turn in the current epoch may post at most once, only after seeing the latest peer input. Silence and holds never publish placeholders or re-dispatch work."
+}
+impl.Bind(ref.invariant("bot_room_voice")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/contract/services.test.ts", "S1 direct conversation voice, persona, memory and ordinary thread isolation"),
+        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "S1-S5 group input, silence, freshness, deduplication and DD-922 recovery"),
+        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "S1 standalone Run voice and memory coexistence")
+    ]
+}
