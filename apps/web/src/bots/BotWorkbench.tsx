@@ -36,8 +36,9 @@ import { Popover, PopoverPopup } from "../components/ui/popover";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
-import { newMessageId } from "../lib/utils";
+import { cn, newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { useQuietThreadShells } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -310,11 +311,13 @@ function BotWorkbenchHeader({
   return (
     <header
       data-bot-workbench-header
-      className={
+      className={cn(
+        "[[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
         isElectron
           ? "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1.5 border-b border-border bg-background px-3 sm:px-5"
-          : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1.5 border-b border-border bg-background px-4"
-      }
+          : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1.5 border-b border-border bg-background px-4",
+        COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+      )}
     >
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger
