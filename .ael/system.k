@@ -233,6 +233,7 @@ impl.Bind(ref.component("client_runtime")) {
 # ==============================================================================
 
 ael.Component("server") {
+    preserves = [ref.invariant("schedule_wake_cost")]
     title = "T3 Code Server"
     statement = "Runs the Node WebSocket server, event-sourced orchestration (Orchestrator -> EventSink -> EffectWorker), provider processes, terminals, Git checkpoints, and durable SQLite state."
     runtime = "node_service"
