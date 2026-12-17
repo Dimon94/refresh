@@ -1197,7 +1197,13 @@ export const layer: Layer.Layer<
       );
       const botPrompt = yield* Option.match(botConversationPrompt, {
         onNone: () => Effect.undefined,
-        onSome: (prompt) => prompt(threadId, run.ordinal),
+        onSome: (prompt) =>
+          prompt(threadId, run.ordinal, {
+            text: providerMessage.text,
+            owner:
+              providerMessage.createdBy === "user" && providerMessage.scheduledTaskId === undefined,
+            messageId: providerMessage.id,
+          }),
       }).pipe(Effect.result);
       if (botPrompt._tag === "Failure") {
         yield* settleStartFailure({

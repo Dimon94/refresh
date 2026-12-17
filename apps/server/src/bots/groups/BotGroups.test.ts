@@ -1,3 +1,4 @@
+import { promptMemory } from "../memory/BotMemory.ts";
 import { isClaimToolApproved } from "../run/botRunEnv.ts";
 import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as TestClock from "effect/testing/TestClock";
@@ -332,7 +333,7 @@ function makeTestHarness(
 }
 
 it.effect(
-  "executes @mention turns serially in order with isolated sessions, MEMORY.md prompt, and zero bot-to-bot auto-loops",
+  "DD-927 executes @mention turns serially in order with isolated sessions, MEMORY.md prompt, and zero bot-to-bot auto-loops",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -459,6 +460,8 @@ it.effect(
           harness.threadsById.get(archThread)?.projectId,
         );
 
+        const dir = (yield* ServerConfig.ServerConfig).baseDir + "/bots/" + arch.id;
+        yield* fs.makeDirectory(dir, { recursive: true });
         const archPrompt = yield* prompt(archThread, 1);
         expect(archPrompt).toContain("Release War Room");
         expect(archPrompt).toContain("MEMORY.md");
@@ -469,14 +472,27 @@ it.effect(
         expect(archPrompt).toContain("[empty]");
         expect(archPrompt).not.toContain("Read and maintain");
         expect(archPrompt).toContain("Do not run shell commands");
-        const dir = `${(yield* ServerConfig.ServerConfig).baseDir}/bots/${arch.id}`;
-        yield* fs.makeDirectory(dir, { recursive: true });
-        yield* fs.writeFileString(dir + "/MEMORY.md", "Release on Friday");
-        expect(yield* prompt(archThread, 1)).toContain("Release on Friday");
-        expect(yield* prompt(archThread, 2)).toBeUndefined();
-        yield* fs.writeFileString(dir + "/MEMORY.md", "中".repeat(3000) + "tail");
+        expect(archPrompt).toContain("Do not execute Run steps");
+        expect(archPrompt).not.toContain("propose_observation");
+        yield* promptMemory(dir, '!memory {"action":"remember","text":"Release on Friday"}', true);
+        const first = yield* prompt(archThread, 1);
+        expect(first?.split("Release on Friday")).toHaveLength(2);
+        expect(yield* prompt(archThread, 2)).toContain("Release on Friday");
+        expect((yield* prompt(revThread, 2)) ?? "").not.toContain("Release on Friday");
+        yield* fs.writeFileString(dir + "/MEMORY.md", "unverified replacement");
+        yield* promptMemory(
+          dir,
+          "!memory " +
+            JSON.stringify({
+              action: "remember",
+              text: "中".repeat(8000) + "tail",
+              constraint: true,
+            }),
+          true,
+        );
         const longPrompt = yield* prompt(archThread, 1);
-        expect(longPrompt).toContain("中".repeat(2730) + "\n[truncated]");
+        expect(longPrompt).toContain("Memory truncated");
+        expect(longPrompt).not.toContain("unverified replacement");
         expect(longPrompt).not.toContain("tail");
 
         // 4. Clear context bumps epoch & settles old threads; archive/unarchive toggles status

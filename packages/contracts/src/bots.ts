@@ -631,6 +631,9 @@ export type BotCoordinatorAction =
   | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
+  Schema.Struct({ action: Schema.Literal("bot_recall"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_inference"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_observation"), text: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("create"), input: CreateBotInput }),
   Schema.Struct({ action: Schema.Literal("setEnabled"), botId: BotId, enabled: Schema.Boolean }),
