@@ -1082,12 +1082,14 @@ it.effect(
           groupId: otherRoom.id,
           botId: worker.id,
           complete: true,
+          incompletenessCauses: [],
           receipts: [],
         });
         expect(yield* history(room.id)).toEqual({
           groupId: room.id,
           botId: worker.id,
           complete: true,
+          incompletenessCauses: [],
           receipts: [
             {
               runId: run.id,
@@ -1181,8 +1183,15 @@ it.effect(
         ).toBe("BotBusyError");
         const sql = yield* BotDatabase.BotDatabase;
         yield* sql`DELETE FROM bot_group_dispatch WHERE run_id=${run.id}`;
-        expect(yield* history(room.id)).toMatchObject({ complete: false });
-        expect(yield* history(otherRoom.id)).toMatchObject({ complete: true, receipts: [] });
+        expect(yield* history(room.id)).toMatchObject({
+          complete: false,
+          incompletenessCauses: ["missing_identity"],
+        });
+        expect(yield* history(otherRoom.id)).toMatchObject({
+          complete: true,
+          incompletenessCauses: [],
+          receipts: [],
+        });
         yield* sql`UPDATE bot_runs SET trigger_json=json_remove(trigger_json,'$.dispatchGroupId')
           WHERE id=${run.id}`;
         expect(yield* history(room.id)).toMatchObject({ complete: false });
@@ -1281,6 +1290,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
               groupId: room.id,
               botId: worker.id,
               complete: true,
+              incompletenessCauses: [],
               receipts: [
                 { runId: first!.id, dispatchId: "1", dispatchedAt: first!.startedAt },
                 { runId: prior!.id, dispatchId: "0", dispatchedAt: prior!.startedAt },
@@ -1293,6 +1303,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
               Array.from({ length: 20 }, (_, i) => String(20 - i)),
             );
             expect(result.complete).toBe(false);
+            expect(result.incompletenessCauses).toEqual(["truncated"]);
             expect((yield* recovered.control(caller, assign(round)).pipe(Effect.flip))._tag).toBe(
               "BotBusyError",
             );

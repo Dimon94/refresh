@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -527,6 +528,11 @@ export type BotScheduleProbe = (
   | { hasWork: true; signal: string }
   | { exitCode: number; stdout: string }
 >;
+export type CeoFollowUpEvidence =
+  | { readonly status: "open" | "not_adopted"; nextEligibleAt: string; blocked: boolean }
+  | { readonly status: "fulfilled" | "cancelled" }
+  | { readonly status: "escalated"; inboxItemId: string };
+
 export interface PluginBots {
   registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
   list(): Promise<readonly Bot[]>;
@@ -536,6 +542,12 @@ export interface PluginBots {
   setEnabled(botId: BotId, enabled: boolean): Promise<Bot>;
   runNow(botId: BotId, input?: string): Promise<BotRun>;
   getRun(runId: BotRunId): Promise<BotRun>;
+  readCeoActivity?(botId: string): Promise<{ lastActiveAt: string | null } | undefined>;
+  readCeoFollowUp?(
+    botId: string,
+    subjectId: string,
+    openedAt: string,
+  ): Promise<CeoFollowUpEvidence | undefined>;
 }
 
 export const REFRESH_BOTS_MCP_TOOL = "refresh_bots";
@@ -546,10 +558,17 @@ export const BotScheduleSetEnabledInput = Schema.Struct({
 });
 const OptionalRunId = { runId: Schema.optionalKey(BotRunId) };
 const coordinatorScope = { groupId: TrimmedNonEmptyString };
+export const BotDispatchIncompletenessCauses = Schema.Array(
+  Schema.Literals(["truncated", "missing_identity", "target_removed", "target_deleted"]),
+);
+export type BotDispatchIncompletenessCauses = typeof BotDispatchIncompletenessCauses.Type;
 export const BotDispatchHistory = Schema.Struct({
   ...coordinatorScope,
   botId: BotId,
   complete: Schema.Boolean,
+  incompletenessCauses: BotDispatchIncompletenessCauses.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   receipts: Schema.Array(
     Schema.Struct({
       runId: BotRunId,

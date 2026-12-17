@@ -11,7 +11,7 @@ export const followThroughLimit = 3;
 export const followThroughKey = (subjectId: string, openedAt: string, slot: number) =>
   JSON.stringify([subjectId, openedAt, slot]);
 
-const followThroughInboxKey = (groupId: string, subjectId: string, openedAt: string) =>
+export const followThroughInboxKey = (groupId: string, subjectId: string, openedAt: string) =>
   JSON.stringify(["ceo-stall", groupId, subjectId, openedAt]);
 
 function readFollowThroughKey(key: string, groupId: string, kind: "dispatch" | "inbox") {
