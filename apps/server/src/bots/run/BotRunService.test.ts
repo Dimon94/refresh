@@ -948,10 +948,12 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
           });
           work = true;
           yield* tick(10);
-          expect((yield* runs.listForBot(bot.id, page))[0]).toMatchObject({
+          const gated = (yield* runs.listForBot(bot.id, page))[0];
+          expect(gated).toMatchObject({
             threadId: null,
             outcome: { status: "skipped_gate" },
           });
+          expect(yield* (yield* TopicBus).readRunEnded(gated!.id)).toBeUndefined();
           expect(gate.calls).toHaveLength(1);
           expect(gate.calls[0]).toContain("item 17");
           expect(launches).toHaveLength(0);
