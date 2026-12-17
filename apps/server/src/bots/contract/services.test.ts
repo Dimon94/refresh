@@ -345,7 +345,7 @@ it.effect(
   },
 );
 
-it.effect("rejects model providers outside Claude and Codex before provisioning a Bot", () =>
+it.effect("rejects replay providers and allows other configured Refresh providers", () =>
   Effect.gen(function* () {
     const registry = yield* Contract.BotRegistry;
     const bad = yield* Effect.flip(
@@ -362,6 +362,18 @@ it.effect("rejects model providers outside Claude and Codex before provisioning 
       message: "This model is not supported for Bots.",
     });
     expect(yield* registry.list()).toEqual([]);
+
+    const created = yield* registry.create(
+      {
+        ...probe,
+        modelSelection: { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-4" },
+      },
+      by,
+    );
+    expect(created.modelSelection).toEqual({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4",
+    });
   }).pipe(withBotServices),
 );
 

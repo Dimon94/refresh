@@ -653,7 +653,7 @@ it.effect.each(["missing template", "unsupported provider", "launch failure"] as
           case "unsupported provider": {
             const sql = yield* BotDatabase;
             const model = JSON.stringify({
-              instanceId: ProviderInstanceId.make("cursor"),
+              instanceId: ProviderInstanceId.make("devReplay"),
               model: "fixture",
             });
             yield* sql`UPDATE bots SET model_selection_json = ${model} WHERE id = ${bot.id}`;

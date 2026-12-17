@@ -12,8 +12,12 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import type { PluginMainNavigationTarget } from "./plugins.ts";
 
-export const isBotProviderDriver = (driver: string) =>
-  driver === "claudeAgent" || driver === "codex";
+const UNSUPPORTED_BOT_PROVIDERS = new Set(["devReplay", "replay", "t3code_no_provider"]);
+
+export const isBotProviderDriver = (driver: string) => {
+  const trimmed = driver.trim();
+  return trimmed.length > 0 && !UNSUPPORTED_BOT_PROVIDERS.has(trimmed);
+};
 
 export const isBuiltInBotTemplateId = (id: string) => id === "probe" || id === "upstream-sync";
 

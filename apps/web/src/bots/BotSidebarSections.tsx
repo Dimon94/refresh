@@ -624,7 +624,11 @@ export function SidebarBotsDock({
                       <MenuItem
                         onClick={() => {
                           closeMobile();
-                          openBotDialog("manage", { botId: entry.bot.id, environmentId });
+                          openBotDialog("manage", {
+                            botId: entry.bot.id,
+                            environmentId,
+                            tab: "settings",
+                          });
                         }}
                       >
                         <Settings2Icon />

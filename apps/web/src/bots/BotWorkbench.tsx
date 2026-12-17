@@ -359,7 +359,11 @@ function BotWorkbenchHeader({
               </span>
             ) : null}
           </MenuItem>
-          <MenuItem onClick={() => openBotDialog("manage", { botId: bot.id, environmentId })}>
+          <MenuItem
+            onClick={() =>
+              openBotDialog("manage", { botId: bot.id, environmentId, tab: "settings" })
+            }
+          >
             <Settings2Icon />
             <span>{m(botsMessages.botSettings)}</span>
           </MenuItem>

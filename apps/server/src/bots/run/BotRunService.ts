@@ -478,7 +478,7 @@ export const make = Effect.gen(function* () {
       if (!selection) return yield* failLaunch("Run model pool exhausted.");
       const driver =
         (yield* providers.getInstance(selection.instanceId))?.driverKind ?? selection.instanceId;
-      if (!isBotProviderDriver(driver)) {
+      if (!isBotProviderDriver(selection.instanceId) || !isBotProviderDriver(driver)) {
         yield* failLaunch("这个模型暂不支持 Bot");
         return;
       }

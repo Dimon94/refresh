@@ -16,6 +16,7 @@ import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
+  BotAvatar,
   BOT_AVATAR_EYES,
   BOT_AVATAR_FILLS,
   BOT_AVATAR_SILHOUETTES,
@@ -321,6 +322,43 @@ export function LiveBotAvatarCustomizer({
         <p className="text-xs text-muted-foreground">
           {m(saving ? botsMessages.avatarSaving : botsMessages.avatarAutoSaveHint)}
         </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function BotAvatarField({ value, onChange, disabled = false }: BotAvatarCustomizerProps) {
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="grid min-w-0">
+      <div className="flex items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-foreground">{m(botsMessages.avatar)}</div>
+            <p className="truncate text-xs text-muted-foreground">
+              {value.shape} · {value.customColor ?? value.color}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <BotAvatar avatar={value} />
+          <Button
+            type="button"
+            size="xs"
+            variant={expanded ? "secondary" : "outline"}
+            disabled={disabled}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {m(expanded ? botsMessages.avatarHide : botsMessages.avatarCustomize)}
+          </Button>
+        </div>
+      </div>
+      {expanded ? (
+        <div className="border-t border-border/50 bg-muted/20 px-3 py-3 sm:px-4">
+          <BotAvatarCustomizer value={value} onChange={onChange} disabled={disabled} />
+        </div>
       ) : null}
     </div>
   );

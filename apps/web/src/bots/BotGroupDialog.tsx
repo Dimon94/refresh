@@ -8,7 +8,9 @@ import { useMessages } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { SettingsGroup } from "../components/settings/SettingsGroup";
 import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -18,6 +20,8 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
 import {
   Select,
   SelectItem,
@@ -26,7 +30,6 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
-import { Input } from "../components/ui/input";
 import { toastManager } from "../components/ui/toast";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -49,7 +52,7 @@ export function BotGroupDialog() {
         if (!open) closeBotGroupDialog();
       }}
     >
-      <DialogPopup className="max-w-md">
+      <DialogPopup className="sm:max-w-lg">
         <BotGroupDialogContent
           key={`${dialog.mode}:${dialog.mode === "manage" ? dialog.groupId : "none"}`}
           environmentId={environmentId}
@@ -237,14 +240,8 @@ function BotGroupEditorForm({
         <div className="space-y-4">
           {!ownerOnly && (
             <>
-              {" "}
-              <div className="space-y-1.5">
-                <label
-                  className="text-xs font-medium text-muted-foreground"
-                  htmlFor="bot-group-name"
-                >
-                  {m(botsMessages.groupNameLabel)}
-                </label>
+              <div className="grid gap-1.5">
+                <Label htmlFor="bot-group-name">{m(botsMessages.groupNameLabel)}</Label>
                 <Input
                   id="bot-group-name"
                   value={name}
@@ -254,36 +251,32 @@ function BotGroupEditorForm({
                   required
                 />
               </div>
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-muted-foreground">
-                  {m(botsMessages.groupMembersLabel)}
-                </div>
+              <div className="grid gap-1.5">
+                <Label>{m(botsMessages.groupMembersLabel)}</Label>
                 {enabledBots.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
                     {m(botsMessages.groupNoEnabledBots)}
                   </p>
                 ) : (
-                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  <SettingsGroup className="max-h-56 overflow-y-auto">
                     {enabledBots.map((bot) => {
                       const checked = selectedBotIds.includes(bot.id);
                       return (
                         <label
                           key={bot.id}
-                          className="flex cursor-pointer items-center gap-2.5 rounded-md border border-border/60 px-2.5 py-2 text-sm hover:bg-accent/40"
+                          className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-accent/40"
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={checked}
                             disabled={editingGroup?.coordinatorBotId === bot.id}
-                            onChange={() => toggleBot(bot.id)}
-                            className="size-3.5 accent-primary"
+                            onCheckedChange={() => toggleBot(bot.id)}
                           />
                           <BotAvatar avatar={bot.avatar} small />
                           <span className="min-w-0 flex-1 truncate">{bot.name}</span>
                         </label>
                       );
                     })}
-                  </div>
+                  </SettingsGroup>
                 )}
               </div>
             </>
@@ -292,9 +285,7 @@ function BotGroupEditorForm({
             <>
               <div className="grid gap-3">
                 <div className="grid gap-1.5">
-                  <label className="text-xs" htmlFor="coordinator">
-                    {m(botsMessages.coordinator)}
-                  </label>
+                  <Label htmlFor="coordinator">{m(botsMessages.coordinator)}</Label>
                   <Select
                     items={items}
                     value={selected?.id ?? ""}

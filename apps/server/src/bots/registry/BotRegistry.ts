@@ -184,7 +184,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const selection = member.selection;
         const driver =
           (yield* providers.getInstance(selection.instanceId))?.driverKind ?? selection.instanceId;
-        if (!isBotProviderDriver(driver)) return yield* invalid("Unsupported Bot provider.");
+        if (!isBotProviderDriver(selection.instanceId) || !isBotProviderDriver(driver))
+          return yield* invalid("Unsupported Bot provider.");
         if (["auto", "default"].includes(selection.model.toLowerCase()))
           return yield* invalid("Choose an explicit model.");
         if (choices.some((other) => modelSelectionsEqual(other, selection)))
@@ -227,7 +228,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     if (patch.modelSelection !== undefined) {
       const { instanceId } = patch.modelSelection;
       const driver = (yield* providers.getInstance(instanceId))?.driverKind ?? instanceId;
-      if (!isBotProviderDriver(driver)) {
+      if (!isBotProviderDriver(instanceId) || !isBotProviderDriver(driver)) {
         return yield* invalid("This model is not supported for Bots.");
       }
     }
