@@ -45,7 +45,12 @@ export async function storage(home: string) {
   );
   const pathOf = (file: string) => {
     if (file === "MEMORY.md") return NodePath.join(home, file);
-    if (!/^(?:[\p{L}\p{N}_-]+\.md|\.state\.json|\.pending\.json)$/u.test(file))
+    if (file === "memory/MEMORY.md") return NodePath.join(dir, "MEMORY.md");
+    if (
+      !/^[\p{L}\p{N}_ .-]+\.md$/iu.test(file) &&
+      file !== ".state.json" &&
+      file !== ".pending.json"
+    )
       throw Error("Invalid memory name");
     return NodePath.join(dir, file);
   };
@@ -109,7 +114,11 @@ export async function storage(home: string) {
       const docs = [];
       for (const name of [null, ...names]) {
         const raw = await read(name ? NodePath.join(dir, name) : pathOf("MEMORY.md"));
-        if (raw) docs.push({ file: name ?? "MEMORY.md", raw });
+        if (raw)
+          docs.push({
+            file: name === "MEMORY.md" ? "memory/MEMORY.md" : (name ?? "MEMORY.md"),
+            raw,
+          });
       }
       return docs;
     },

@@ -6,7 +6,7 @@
           "content_hash": "87c98f0550863b739ec77ae846cf86bffd65337e8961725678c5e60ca88b3117"
         },
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "490a7cc4a1d9c4013743efcf7b5f72e3626b517155816687db15ff7e643cc5a5"
+          "content_hash": "5cea6675cee1f6e1be3a2d7b842797530fc15a137419d2b07320248ca431652e"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "672723c6727c5137a3802018cde67d201995c7bd9e469762452ea376eb81ee0f"
@@ -19,7 +19,7 @@
     "invariant.bot_memory_reversal": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "490a7cc4a1d9c4013743efcf7b5f72e3626b517155816687db15ff7e643cc5a5"
+          "content_hash": "5cea6675cee1f6e1be3a2d7b842797530fc15a137419d2b07320248ca431652e"
         }
       }
     },

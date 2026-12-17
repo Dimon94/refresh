@@ -100,7 +100,6 @@ const format = (f: Fact) =>
   " [" +
   f.id +
   "]";
-const ref = (f: Fact, i: number) => "L" + (i + 1) + "#" + hash(format(f)).slice(0, 12);
 const size = (s: string) => Array.from(s).length;
 function clean(text: string) {
   if (
@@ -274,7 +273,15 @@ async function execute(home: string, r: Request, now: number) {
     return "Pending owner review";
   }
   let result = "";
-  const current = () => state.facts.filter((f) => f.file === index && visible(f));
+  const snapshot = async () => {
+    const facts = state.facts.filter(visible);
+    for (const file of new Set(facts.map((f) => f.file))) await read(file);
+    const digest = hash(JSON.stringify([ventures, facts, [...files]]));
+    return facts.map((fact, i) => ({
+      fact,
+      ref: "L" + (i + 1) + "#" + hash(JSON.stringify([digest, fact.id, fact.file])).slice(0, 24),
+    }));
+  };
   if (
     r.action === "turn" &&
     r.text !== "!memory review" &&
@@ -325,18 +332,23 @@ async function execute(home: string, r: Request, now: number) {
         break;
       case "snapshot":
         return JSON.stringify({
-          lines: current().map((f, i) => ({ ref: ref(f, i), text: f.text })),
+          lines: (await snapshot()).map(({ fact, ref }) => ({
+            ref,
+            text: fact.text,
+            file: fact.file,
+          })),
           batches: history.filter((b) => b.undoable).map((b) => b.id),
         });
       case "consolidate": {
-        const snapshot = current();
-        const raw = (await read(index)) ?? "";
-        const lines = raw.split(/\r?\n/);
-        const targets = new Map(snapshot.map((f, i) => [ref(f, i), f]));
+        const rows = await snapshot();
+        const targets = new Map(rows.map(({ ref, fact }) => [ref, fact]));
+        const residentCount = rows.filter(({ fact }) => fact.file === index).length;
+        const moving = new Map<string, Set<string>>();
+        const archived: Fact[] = [];
         const touched = new Set<string>();
         const removed: Fact[] = [];
         const added: Fact[] = [];
-        let loss = 0;
+        let residentLoss = 0;
         for (const op of c.ops) {
           const ids = op.op === "retire" ? [op.line] : op.lines;
           if (
@@ -346,35 +358,57 @@ async function execute(home: string, r: Request, now: number) {
             throw Error("Invalid operation");
           for (const id of ids) {
             const fact = targets.get(id);
+            if (!fact || touched.has(id) || (fact.file !== index && op.op !== "retire"))
+              throw Error("Invalid snapshot target");
+            const matches = (files.get(fact.file) ?? "")
+              .split(/\r?\n/)
+              .filter((line) => line === onDisk(fact)).length;
             if (
-              !fact ||
-              touched.has(id) ||
-              lines.filter((line) => line === onDisk(fact)).length !== 1
+              matches > 1 ||
+              (!matches && op.op !== "retire") ||
+              state.facts.some(
+                (other) =>
+                  other !== fact && other.file === fact.file && onDisk(other) === onDisk(fact),
+              )
             )
-              throw Error("Snapshot changed");
+              throw Error("Ambiguous or missing line");
             touched.add(id);
             if (op.op === "merge" && id === op.keep) continue;
+            const lines = moving.get(fact.file) ?? new Set<string>();
+            lines.add(onDisk(fact));
+            moving.set(fact.file, lines);
             removed.push(fact);
             if (op.op === "demote") {
               if (!/^[\p{L}\p{N}_-]+$/u.test(op.topic) || /^(archive|memory)$/i.test(op.topic))
                 throw Error("Invalid topic");
               const moved = { ...fact, pinned: false, file: op.topic + ".md" };
               added.push(moved);
-              await append(moved.file, onDisk(moved));
             } else {
-              loss++;
-              await append("archive.md", format(fact));
+              if (fact.file === index) residentLoss++;
+              archived.push(fact);
             }
           }
         }
-        if (!removed.length || loss > Math.max(1, Math.floor(snapshot.length * 0.25)))
+        const limit = (count: number) => Math.max(1, Math.floor(count / 4));
+        if (
+          !removed.length ||
+          residentLoss > limit(residentCount) ||
+          archived.length - residentLoss > limit(rows.length - residentCount)
+        )
           throw Error("Loss limit");
-        const moving = new Set(removed.map(onDisk));
-        const body = raw
-          .split(/(?<=\n)/)
-          .filter((line) => !moving.has(line.replace(/\r?\n$/, "")))
-          .join("");
-        edits.set(index, body);
+        // A topic may both lose and receive lines in one atomic batch.
+        for (const [file, lines] of moving) {
+          const body = files.get(file);
+          edits.set(
+            file,
+            body
+              ?.split(/(?<=\n)/)
+              .filter((line) => !lines.has(line.replace(/\r?\n$/, "")))
+              .join("") ?? null,
+          );
+        }
+        for (const fact of archived) await append("archive.md", format(fact));
+        for (const fact of added) await append(fact.file, onDisk(fact));
         const id = newId();
         history.push({
           id,

@@ -18,7 +18,7 @@ Bot 可以把办完的会话收进 Settled。侧栏的 Settled 保留会话及�
 
 Bot 的推断和执行观察会汇总到私聊。发 `!memory review` 可再次查看。核对后发送 `!memory {"action":"review","batch":"批次号","accept":["选中的条目ID"]}`。未选条目会被驳回。
 
-要整理记忆，发送 `!memory {"action":"snapshot"}` 获取行引用和可撤销批次。用实际引用替换下例中的占位符。
+要整理记忆，发送 `!memory {"action":"snapshot"}` 获取当前范围内常驻和参考记忆的行引用、文件名和可撤销批次。两层都能用 `retire` 退役，只有常驻记忆能合并或降级。每层一次合并移除和退役的总数最多为该层条数的 25%（向下取整，至少允许一条）。任一层超限都会取消整批操作。删除文件不会让 Bot 忘记事实，请在主人私聊中获取新快照再退役。用实际引用替换下例中的占位符。
 
 ```text
 !memory {"action":"consolidate","ops":[{"op":"merge","lines":["引用A","引用B"],"keep":"引用A"},{"op":"retire","line":"引用C","reason":"done"},{"op":"demote","lines":["引用D"],"topic":"旧项目"}]}

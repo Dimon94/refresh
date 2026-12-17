@@ -1275,3 +1275,88 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "DD-927 retires references by snapshot with independent layer limits and atomic undo",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = (yield* fs.makeTempDirectoryScoped()) + "/bot";
+        yield* fs.makeDirectory(home + "/memory", { recursive: true });
+        const legacy = home + "/memory/old notes.md";
+        const original = "LegacyACME\r\nOtherClient\r\n";
+        yield* fs.writeFileString(legacy, original);
+        const owner = (command: unknown) =>
+          promptMemory(home, "!memory " + JSON.stringify(command), true);
+        const recall = (query: string) => requestMemory(home, { action: "bot_recall", query });
+        const long = "ExtendedNote " + "文".repeat(201);
+        for (const text of [
+          "MoveTopic",
+          "FirstResident",
+          "SecondResident",
+          "ThirdResident",
+          "FourthResident",
+          long,
+        ])
+          yield* owner({ action: "remember", text });
+        const snapshot = Effect.gen(function* () {
+          const rows: { text: string; ref: string }[] = JSON.parse(
+            yield* owner({ action: "snapshot" }),
+          ).lines;
+          return (text: string) => rows.find((row) => row.text === text)!.ref;
+        });
+        const apply = (...ops: unknown[]) => owner({ action: "consolidate", ops });
+        const retire = (line: string) => ({ op: "retire", line, reason: "done" });
+        const undo = (result: string) =>
+          owner({ action: "undo", id: result.split("\n")[0]!.slice("Memory batch ".length) });
+        const ref = yield* snapshot;
+        expect(yield* apply({ op: "demote", lines: [ref("MoveTopic")], topic: "work" })).toContain(
+          "Memory batch",
+        );
+        const current = yield* snapshot;
+        const resident = retire(current("FirstResident"));
+        const old = retire(current("LegacyACME"));
+        expect(yield* apply(resident, old, retire(current(long)))).toContain("rejected");
+        expect(yield* apply(resident, old, retire(current("SecondResident")))).toContain(
+          "rejected",
+        );
+        expect(yield* apply({ op: "demote", lines: [current(long)], topic: "work" })).toContain(
+          "rejected",
+        );
+        expect(yield* fs.readFileString(legacy)).toBe(original);
+        expect(yield* fs.exists(home + "/memory/archive.md")).toBe(false);
+        const mixed = yield* apply(resident, old);
+        expect(mixed).toContain("Memory batch");
+        expect(yield* fs.readFileString(legacy)).toBe("OtherClient\r\n");
+        expect(yield* recall("LegacyACME")).toBe("");
+        expect(yield* recall("FirstResident")).toBe("");
+        yield* undo(mixed);
+        expect(yield* fs.readFileString(legacy)).toBe(original);
+        for (const [text, file] of [
+          [long, "reference.md"],
+          ["MoveTopic", "work.md"],
+          ["LegacyACME", "old notes.md"],
+        ] as const) {
+          const path = home + "/memory/" + file;
+          const query = text.split(" ")[0]!;
+          const stale = yield* snapshot;
+          yield* text === long ? fs.remove(path) : fs.writeFileString(path, "");
+          expect(yield* apply(retire(stale(text)))).toContain("rejected");
+          const fresh = yield* snapshot;
+          const result = yield* apply(retire(fresh(text)));
+          expect(result).toContain("Memory batch");
+          expect(yield* recall(query)).toBe("");
+          expect(yield* promptMemory(home, query)).not.toContain(text);
+          yield* fs.writeFileString(path, "later edit");
+          expect(yield* undo(result)).toContain("rejected");
+          expect(yield* recall(query)).toBe("");
+          yield* text === long ? fs.remove(path) : fs.writeFileString(path, "");
+          yield* undo(result);
+          if (text === long) expect(yield* fs.exists(path)).toBe(false);
+          else expect(yield* fs.readFileString(path)).toBe("");
+          expect(yield* recall(query)).toContain(text);
+        }
+      }),
+    ),
+);
