@@ -1806,15 +1806,14 @@ const layerPluginTools = Layer.effectDiscard(
                   isError: true,
                   content: [{ type: "text", text: error.message }],
                 }),
-              onSuccess: (result) =>
-                new McpSchema.CallToolResult({
-                  content: [
-                    {
-                      type: "text",
-                      text: typeof result === "string" ? result : encodeJsonText(result.json),
-                    },
-                  ],
-                }),
+              onSuccess: (result) => {
+                const text = typeof result === "string" ? result : encodeJsonText(result.json);
+                const json: unknown = typeof result === "string" ? undefined : JSON.parse(text);
+                return new McpSchema.CallToolResult({
+                  ...(Predicate.isObject(json) ? { structuredContent: json } : {}),
+                  content: [{ type: "text", text }],
+                });
+              },
             }),
           );
       }),
