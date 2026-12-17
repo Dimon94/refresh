@@ -267,7 +267,7 @@ ael.Component("server") {
             reason = "Production server code must not depend on model eval harnesses."
         },
     ]
-    preserves = [ref.invariant("no_io_in_orchestrator_decision")]
+    preserves = [ref.invariant("no_io_in_orchestrator_decision"), ref.invariant("bot_topic_delivery")]
 }
 
 impl.Bind(ref.component("server")) {
