@@ -1489,6 +1489,11 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           expect(yield* bus.read("refresh.activity", page)).toHaveLength(3);
           const rows = yield* bus.read("refresh.inbox", page);
           expect(rows).toMatchObject([{ payload: { basis: pending.promise.id } }]);
+          const inspect = yield* runs.trigger(pending.owner.id, manual);
+          yield* Queue.take(opened);
+          expect(launches.at(-1)?.text).toContain(rows[0]!.id);
+          expect(launches.at(-1)?.text).not.toContain(pending.promise.criteria);
+          yield* finishCommitmentFixtureRun(endThread, inspect);
           yield* desk.decide(rows[0]!.id, { kind: "rejected", reason: "Handle manually" });
           yield* TestClock.adjust("7 days");
           expect(yield* bus.read("refresh.inbox", page)).toEqual(rows);
