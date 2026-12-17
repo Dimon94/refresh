@@ -144,6 +144,7 @@ function Approval({
       )}
       <div className="flex flex-wrap gap-2">
         <ComposerPendingApprovalActions
+          environmentId={thread.environmentId}
           requestId={request.requestId}
           options={request.options}
           isResponding={false}

@@ -52,13 +52,6 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "67a20e92bc2f64d2": [
-    "Förbered kontexten medan agenten arbetar med ",
-    ["providers"],
-    ". För ",
-    ["openCode"],
-    " börjar ändringarna gälla nästa gång Refresh startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
-  ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
   "6df173423afc9e8e": "Innan cachen går ut (beta)",
@@ -219,12 +212,6 @@
   "883d489d2c10e9c0": ["Godkänd för ", ["machine"]],
   "9438f05ee269d191": "Avböjd",
   "d507ee6caf81d7fd": "Stängd",
-  "5cee86587b8cd0dd": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Refresh.",
-  "43ac6f7d192f0e93": [
-    "Lokala agenter och deras verktyg använder cirka ",
-    ["usage"],
-    ". macOS kan räkna in detta i minnesanvändningen för Refresh."
-  ],
   "cd1f04ec5213bc69": ["stängde det här som ", ["reason"]],
   "37e7b53aa3d58048": "stängde det här",
   "1dde5015333c008e": "öppnade det här igen",
@@ -3104,7 +3091,6 @@
   "805d4132c9755233": "Versionerna har inte kontrollerats. Återanslut värden och kontrollera versionerna.",
   "ee8f10f9673d9aa2": "Uppdatering väntar. Nödvändiga verktyg installeras automatiskt nästa gång de används. Värden behöver nätverksåtkomst; en äldre installation används inte som reserv.",
   "97ecf466ac79272d": "Nödvändiga verktyg installeras automatiskt när de behövs. Att kontrollera versioner installerar eller startar ingenting.",
-  "cc362a9a5a436486": "Den här miljöns Refresh-server väljer versioner av enhetsverktygen för sig själv och sina SSH-värdar. Uppdatera den servern för att få nyare verktygsversioner; att bara uppdatera webbläsaren eller mobilappen uppdaterar inte en fjärrserver.",
   "eb6ece736b73c30b": "Ingen DPoP-signerare finns för att auktorisera miljöbegäran.",
   "1cc3606699b32265": "Kunde inte skapa auktoriseringsbeviset för miljöbegäran.",
   "80f2e896f90df81a": "Miljön är inte ansluten.",
@@ -3416,6 +3402,8 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
+  "806f44c2bf6a1aa6": "T3 Code-verktyg",
+  "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -3604,6 +3592,7 @@
     ]
   ],
   "a413c99814db28ad": "Godkännande av push-hooks",
+  "c28f422543af48ca": "Tillåt alltid i det här projektet",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
@@ -3848,11 +3837,19 @@
   "9993eae2878cea04": "Komprimerar kontext",
   "652d49a870f94e28": ["Kontexten komprimerades ", ["before"], " → ", ["after"], " token"],
   "16c02d4e869171fd": "Kontexten komprimerades",
+  "5ef0f0c490befdec": ["Nekad · ", ["label"]],
+  "dd7a0e610bf902ea": ["Stoppad · ", ["label"]],
+  "9853fc48123a72bc": ["Misslyckades · ", ["label"]],
   "72161971be7a78f6": "Kör kommando",
   "0ab0a23e9ef2d537": "Misslyckat kommando",
   "f1a5c9265c6696b0": "Avböjt kommando",
   "0e2fac3a29f00795": "Stoppat kommando",
   "88a050751d858e0e": "Körde kommando",
+  "07376fb60aafbb40": ["Nekad · ", ["path"]],
+  "fab434b13ad60559": ["Stoppad · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Kunde inte skapa ", ["label"]],
+  "ff98175d9ea0ed3b": ["Kunde inte redigera ", ["label"]],
+  "2c35be7a859941f0": ["Skapar ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -4393,90 +4390,6 @@
       }
     ]
   ],
-  "b0fa4dc32e73ae76": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Skapade Refresh-trådar",
-        "declined": "Avböjde att skapa Refresh-trådar",
-        "failed": "Kunde inte skapa Refresh-trådar",
-        "inProgress": "Skapar Refresh-trådar",
-        "other": "Skapar Refresh-trådar",
-        "stopped": "Slutade skapa Refresh-trådar"
-      }
-    ]
-  ],
-  "15e5648c56c0cbb8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Startade en Refresh-tråd",
-        "declined": "Avböjde att starta en Refresh-tråd",
-        "failed": "Kunde inte starta en Refresh-tråd",
-        "inProgress": "Startar en Refresh-tråd",
-        "other": "Startar en Refresh-tråd",
-        "stopped": "Slutade starta en Refresh-tråd"
-      }
-    ]
-  ],
-  "9c20b3c5f99fc834": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listade Refresh-trådar",
-        "declined": "Avböjde att lista Refresh-trådar",
-        "failed": "Kunde inte lista Refresh-trådar",
-        "inProgress": "Listar Refresh-trådar",
-        "other": "Listar Refresh-trådar",
-        "stopped": "Slutade lista Refresh-trådar"
-      }
-    ]
-  ],
-  "489b8dc33e098777": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Läste en Refresh-tråd",
-        "declined": "Avböjde att läsa en Refresh-tråd",
-        "failed": "Kunde inte läsa en Refresh-tråd",
-        "inProgress": "Läser en Refresh-tråd",
-        "other": "Läser en Refresh-tråd",
-        "stopped": "Slutade läsa en Refresh-tråd"
-      }
-    ]
-  ],
-  "af5f6cac91647e39": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Skickade till en Refresh-tråd",
-        "declined": "Avböjde att skicka till en Refresh-tråd",
-        "failed": "Kunde inte skicka till en Refresh-tråd",
-        "inProgress": "Skickar till en Refresh-tråd",
-        "other": "Skickar till en Refresh-tråd",
-        "stopped": "Slutade skicka till en Refresh-tråd"
-      }
-    ]
-  ],
-  "02334f286df27005": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Väntade på en Refresh-tråd",
-        "declined": "Avböjde att vänta på en Refresh-tråd",
-        "failed": "Kunde inte vänta på en Refresh-tråd",
-        "inProgress": "Väntar på en Refresh-tråd",
-        "other": "Väntar på en Refresh-tråd",
-        "stopped": "Slutade vänta på en Refresh-tråd"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -4502,20 +4415,6 @@
         "inProgress": "Uppdaterar bakgrundsväntan",
         "other": "Uppdaterar bakgrundsväntan",
         "stopped": "Slutade uppdatera bakgrundsväntan"
-      }
-    ]
-  ],
-  "72b80041689e0c24": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Begärde avbrott av en Refresh-tråd",
-        "declined": "Avböjde att avbryta en Refresh-tråd",
-        "failed": "Kunde inte avbryta en Refresh-tråd",
-        "inProgress": "Avbryter en Refresh-tråd",
-        "other": "Avbryter en Refresh-tråd",
-        "stopped": "Slutade försöka avbryta en Refresh-tråd"
       }
     ]
   ],
@@ -5163,20 +5062,6 @@
       }
     ]
   ],
-  "6533594e04a836cd": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Uppdaterade Refresh-trådens metadata",
-        "declined": "Avböjde att uppdatera Refresh-trådens metadata",
-        "failed": "Kunde inte uppdatera Refresh-trådens metadata",
-        "inProgress": "Uppdaterar Refresh-trådens metadata",
-        "other": "Uppdaterar Refresh-trådens metadata",
-        "stopped": "Slutade uppdatera Refresh-trådens metadata"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -5666,15 +5551,7 @@
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
-  "60161925426182f9": [
-    "Den här prompten är längre än ",
-    ["maxLength"],
-    " tecken, så Refresh öppnade den inte."
-  ],
-  "56be2f140c33d875": "Den här prompten innehöll bara dolda tecken, så den kan vara skadlig. Refresh öppnade den inte.",
-  "7406dee58799bb92": "Den här länken pekar på en pull request som Refresh inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
-  "5ca267792b02b926": "Den här länken pekar på ett repo som Refresh inte kan läsa.",
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],
@@ -5723,15 +5600,8 @@
   "40c8e225eed10ca7": "Uppdatera en schemalagd uppgift",
   "0e50139ae52e8574": "Ta bort en schemalagd uppgift",
   "426e688beafeafb5": "Be om en hemlighet",
-  "b03fcf0e01ad1ae9": "Skapa Refresh-trådar",
-  "519bd757564d1f5a": "Starta en Refresh-tråd",
-  "05c21714be04da21": "Lista Refresh-trådar",
-  "9cd1be7ac0974e4f": "Läs en Refresh-tråd",
-  "3d6758b503f084a4": "Skicka till en Refresh-tråd",
-  "577e1270e4912500": "Vänta på en Refresh-tråd",
   "6c0f36e93d8e8707": "Stoppa ett arbetsflöde",
   "ad9eee7524568002": "Uppdatera bakgrundsväntan",
-  "5605012900dda8a8": "Avbryt en Refresh-tråd",
   "c2df5bdda884d8bc": "Lämna över tråden till en git-worktree",
   "d27ed5407327d529": "Hämta trådens worktree-status",
   "fc504215ae399b8d": "Hämta förhandsvisningswebbläsarens status",
@@ -5778,7 +5648,6 @@
   "b8f026420851a65e": "Sök i trådinnehåll",
   "5f92fd5ae0997594": "Läs trådöverföringar",
   "51dba0dc3fafe4af": "Organisera en tråd",
-  "75dde363bd931945": "Uppdatera Refresh-trådens metadata",
   "bfe15d7f26aa7012": "Lista arbetsytans grenar",
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
@@ -6142,13 +6011,6 @@
   "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
   "d8c6ecae71665200": "Det här projektet förbereder worktrees med ett eget kommando, som ingen har godkänt som det är skrivet nu. Den här anslutningen kan inte godkänna det: godkänn det från en klient som får använda terminalen.",
   "10daa080e8af2b4c": "Det gick inte att godkänna layoutkommandot för worktrees.",
-  "1d4b76afcda8935a": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " fler att hantera"
-  ],
   "97b85134b9d73306": "Responsiv",
   "03728d59d210ff9e": "Enhetsverktygsfält för webbläsaren",
   "1d68e640c7feba0c": "Enhetsförval för webbläsaren",
@@ -7830,9 +7692,6 @@
   "663f4b255cfd45d7": "Klara",
   "3fa8f2db539948b2": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
-  "04a4a9259d578087": "All",
-  "713ea89654d13177": "Threads",
-  "c231871b1d02bcb7": "Bot",
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
   "6392f9e0f61ae70c": "Inga projekt än",
   "19df05d390e2c3ae": "Visa alla projekt",
@@ -8321,6 +8180,8 @@
   "455a49ba1fb24aef": "Ny terminal",
   "cbbd08753f9cc234": ["Stäng terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Stäng terminal",
+  "f438fadd0a448d3c": ["Dölj terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Dölj terminal",
   "9b1326a11cfe3308": "Inga terminalsessioner för den här tråden än.",
   "f49a87f1d9610d58": "Körs när en worktree-tråd startar och när dess mapp återställs",
   "98afc858aabb8604": "Körs när en tråds worktree tas bort",
@@ -8571,18 +8432,6 @@
     "Den värden når ",
     ["label"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
-  ],
-  "4082eaf4fdfb8806": [
-    ["label"],
-    " kör Refresh ",
-    ["serverVersion"],
-    ", men den här skrivbordsappen är ",
-    ["appVersion"],
-    ", och servern kunde inte ta emot parkopplingen. Starta om Refresh-servern på ",
-    ["label"],
-    " så att den kör ",
-    ["appVersion"],
-    " och försök sedan igen."
   ],
   "c491de1edb2de01a": "Logga in på T3 Connect för att ansluta den här miljön.",
   "1ffd2114f5398807": "T3 Connect-sessionen är inte tillgänglig.",
@@ -9939,7 +9788,6 @@
       "v": "v"
     }
   ],
-  "66eec10f659072c6": ["Stäng av ", ["server"], " för agenter i Refresh"],
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
   "7833bb766b06f6d4": "Fråga inte igen",
@@ -10228,18 +10076,6 @@
   "d636ea8968d17cf4": "Redigera köat meddelande",
   "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
   "c40dd083ef2241c1": "Visa färre",
-  "c2cb29128044e0d2": "New group",
-  "ba9987097b38295a": "Create Bot group",
-  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
-  "ae951ab0739a027b": "Manage Bot group",
-  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
-  "01bd63ff4f324cb5": "Room name",
-  "57a5ad503b5bb443": "e.g. Release War Room",
-  "7cbb077c92b90863": "Members",
-  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
-  "765cff869ed51b4e": "Create room",
-  "dd642adcf9122288": "Could not create group room.",
-  "11bdb4e324fa5561": "Could not update group room.",
   "a65ef296dab81f1b": [
     [
       "count",
@@ -11242,6 +11078,8 @@
   "8adb8d5bf0dd8021": "Datorns belastning",
   "65ffeb57c792abf4": "Härkomst och sidochattar",
   "be81ceabbb653b72": ["Redigerar ", ["label"]],
+  "0f8f5455c3cd666f": ["Skapade ", ["label"]],
+  "e33b2780c2056117": ["Redigerade ", ["label"]],
   "42f51f3ddf0d05fa": ["Söker på webben efter ", ["label"]],
   "d5e49858274cf431": ["Söker efter ", ["label"]],
   "d68b45e475008816": [["text"], " Mer i tråden."],
@@ -11592,7 +11430,6 @@
   "5f22769ea6e0ca23": "Mobilklienter",
   "e3fdf96d0915cc82": "Mobila enheter som får aviseringar från dina miljöer.",
   "fe4e834cd36123fe": "Inga mobilklienter",
-  "d354414e2b0d6dde": "Installera Refresh på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
   "de111af2fe5653a6": "Kunde inte läsa in mobilklienter",
   "789f6d23627d33da": "T3 Connect-inställningar",
   "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
@@ -12221,6 +12058,7 @@
   "56d3f4a265db57b9": "Uppdaterar…",
   "17b6d4a362afabc4": "Uppdatera filer",
   "3e7ac644de5ef747": "Sök filer",
+  "fa7de5b27d4622aa": "Öppna i ny flik",
   "c505637f45050dc1": "Öppna förhandsvisning",
   "9b06e8601b5b3727": "Kopiera omnämnande",
   "b0e67819483ba238": "Det gick inte att kopiera omnämnandet",
@@ -12376,33 +12214,6 @@
   "469b418f19575d8e": "Föregående bild",
   "7b5d16b083976c01": "Nästa blad",
   "134f15fef3d90829": "Nästa sida",
-  "a959d634705a5dc5": "New chat",
-  "18cbbfcdac8c0c40": "Bot settings",
-  "297f415036fbc412": "History",
-  "fa67b48ad81cbea6": "Background runs",
-  "8a5e0264e3bbabe3": "No history yet",
-  "522bcb1ef01e9818": "Back to current",
-  "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
-  "49556439a551c11e": "Continue this conversation",
-  "fa8b82a342f63f95": "Current",
-  "3c1b66a2c683daa3": "Send",
-  "00f565e7ee8d8cef": "Bot not found.",
-  "c19c2ccb22a6e62a": "Could not start a new chat.",
-  "157e22b08afc2efd": "Started a new chat. Previous conversation saved to history.",
-  "57d5c00de984d548": "Conversation restored as current.",
-  "9d142df08d21db07": "Ready whenever you are. Send a message or pick a starter below.",
-  "61a7a0bac94b08fb": "Summarize what happened recently",
-  "b8e81b60295e1b37": "Check what needs my attention",
-  "d7b53921e8269fdc": "Help me draft a quick plan",
-  "dcea11bb1cc20fc1": "Statusfält för Bots",
-  "fa30d9501e166245": "Inga aktiva bots",
-  "43be1057c5d97b7d": "Kör verktyg",
-  "f908b637f2c5c295": "Öppna Bot-lista",
-  "b31026f3a3f0de5f": "Sök bots…",
-  "e000613916a6a3ec": "Inga matchande bots",
-  "0527d2482ae9f701": "Åtgärdskö för Bots",
-  "4ca2baf7556ee2af": "Väntar på svar",
   "67c16462cae72b42": "Nästa bild",
   "b4c3fbeba12067e8": "Blad",
   "574b6dbc53fdd351": ["Bild ", ["page"], " av ", ["count"]],
@@ -13323,7 +13134,6 @@
   "60abb7032bfcfda5": "Öppna i skrivbordsappen",
   "74da45ffb53c3ab1": "Den här prompten hade dolda tecken och kan vara skadlig",
   "2053d7c11214c657": "Fortsätt här",
-  "fd98cfa901331555": "Skaffa Refresh",
   "d2e48075c05360e5": "Kom ihåg mitt val",
   "f3498c9e655a4498": [
     "Länken bad om ",
@@ -15184,6 +14994,7 @@
   "7b11edc242a29002": "Granskar",
   "5fdab46eb9ca236f": "Skapade av mig",
   "bfe64d19a9ab2aa8": "Redo för merge",
+  "414c9ade40857df8": "Nummer",
   "b6edb2d330721604": "Väntar på mig",
   "331f9006b4859f9c": "Nyaste visas",
   "982b7558f3bba684": "Äldsta visas",
@@ -15435,7 +15246,6 @@
   "20f3cb39c1f669d7": "Kunde inte inaktivera ACP-leverantören",
   "47d6ece51d3ebbb2": "Kunde inte logga ut från ACP-agenten",
   "d625821545e3ae43": "Inbyggda sessioner",
-  "8520a971f745b097": "Återuppta agentägda konversationer som Refresh-trådar.",
   "e516960215bf709e": "Lägg till ett projekt innan du importerar sessioner.",
   "8b3cdd5bc557db66": "Loggar ut",
   "5271f62a8c9e39ef": "Logga ut",
@@ -16509,7 +16319,6 @@
   "d489f6ab9a0ef0cd": "Resurshistorik",
   "2f19f17367b3ab23": "Uppdatera resurshistorik",
   "cb4cf9fd738f6d4d": "CPU-tid",
-  "5f531e94482a1d00": "Ungefärlig aktiv CPU-tid för Refresh-serverns rotprocess och dess underordnade processer under det valda fönstret. Den växer bara medan de samplade processerna använder CPU, och äldre sampel försvinner när fönstret flyttas.",
   "683c45c1912cd9de": "Sampel",
   "c3b9d0afcb711282": "Processampel som servern håller i minnet. Servern samplar bara medan diagnostiken är öppen, och detta nollställs när servern startar om.",
   "6fc1033f8bf7f4ed": "Intervall",
@@ -17137,6 +16946,9 @@
   "7e162f5e585f704e": "Tråd: stoppa",
   "fc6b079f314157b8": "Tråd: föregående",
   "1c49865d3474a6fc": "Tråd: nästa",
+  "b81f5fc9003057ee": "Tråd: föregående omgång",
+  "173fd40dfa216f55": "Tråd: nästa omgång",
+  "30d79ff11cedf981": "Tråd: Växla mellan läst och oläst",
   "f3d8f81de0f3f663": "Tråd: markera som klar",
   "81af34b9e2bb4ed7": "Tråd: fäst",
   "8298dd9ebe225f36": "Tråd: generera om titel",
@@ -17206,7 +17018,6 @@
   "7649181bd2173f19": "Automatisk",
   "a0027242afc82925": "Agenter skickar ingen återkoppling till T3-teamet.",
   "a5660eb857f3a3e2": "När du ber om det visar agenter en kort rapport om T3 Code och skickar den till T3-teamet om du godkänner den.",
-  "6624ade9cfb66a75": "Agenter rapporterar även problem med Refresh som de själva stöter på, till exempel ett Refresh-verktyg som misslyckats.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "36cb362e5532a52c": "Stäng av enkelt sidofält",
@@ -17222,7 +17033,6 @@
   "0fe6e693462795bc": "beta trådgrupp ton färg bakgrund markering sidofält tint colour background",
   "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "8d64869059ad6f90": "Gästlänkar",
-  "6d1c57990bcbac14": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns Refresh-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "1c1929d5704758d3": "Länkade miljöer",
   "b43641ed4dc3539a": "Arbetsflöden",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
@@ -17234,7 +17044,6 @@
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "889c35cc22f62748": "MCP-gateway",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
-  "c10dfe473fc7f252": "På en Mac klonas nya worktrees från en utcheckning som cachas i Refresh-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "c883c4e2a030429c": "De valda datorerna använder olika lägen för återkoppling från agenter.",
   "81db114dcfa23e26": "Återkoppling från agenter",
@@ -17358,11 +17167,6 @@
     " avslutas också om den svarar."
   ],
   "0c2beb684fd0c722": [["label"], " svarade inte"],
-  "867a78b914015b5c": [
-    "Återkalla ”Refresh · …” under Delning och åtkomst på ",
-    ["label"],
-    " för att avsluta sessionen där också."
-  ],
   "135dc50eb50cd920": "Kunde inte glömma länken",
   "130e51beb6cf5aad": "Länka en miljö",
   "122c3e355699e69d": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar där. Den visas under Auktoriserade klienter i miljöns Delning och åtkomst, där den kan återkallas.",
@@ -17633,41 +17437,6 @@
   "107ff5d9c23c6c12": "Fäst",
   "d2c450be66287f70": "Fästa projekt visas först i projektväljare.",
   "3da73251e71a30f9": "Arkiv",
-  "38cff4f1fa314e4a": "Restore",
-  "4cdd699ba17c3d8d": "This group room is archived. Restore it to send new messages.",
-  "272c9acf4db70687": "Could not archive group room.",
-  "cf3cbc6b6a5878b2": "Could not restore group room.",
-  "05586898ffb0ab8d": "Reset context",
-  "206fe5cb6345650b": "Group context reset. Each Bot will start a fresh session while keeping its personal MEMORY.md.",
-  "b5da406ddaab73b7": "Could not reset group context.",
-  "defaefdf27253d67": "Group room not found.",
-  "d927142604dfac5a": "Loading group room…",
-  "85b220228327eb2a": "Could not load group room.",
-  "30ca40d04c87e0aa": "Turn queue",
-  "5fd3e9d8430ef53c": "Queued",
-  "2e74e3d21a74bafc": "Stop queue",
-  "91ef642a77067471": "Could not stop turn queue.",
-  "fa430cfc18a7daed": "Could not send group message.",
-  "f17c32fd9f439091": "Message room… use @BotName or @all to queue ordered replies",
-  "73dcbeced27b5502": "Mention to queue reply:",
-  "5cd4ae6fe2657705": "Queue Bot replies in mention order",
-  "478366a0d6a4cd47": "Queue all enabled members serially",
-  "5038eaecd4a9351d": "Room is ready",
-  "d184f310ef877833": "No Bot threads are created until first mention. Use @BotName or @all to start ordered replies.",
-  "ec5f4f9885939b59": "Approval required on this Bot's group session",
-  "770f2d61ec42a5f1": "Review & approve",
-  "ad6a40f65f7c4e1c": "Konversationsinfo",
-  "32213dbfa1ad7df4": "Tillbaka till gruppen",
-  "10ad0b329a35114b": "Den ursprungliga sessionen är inte tillgänglig.",
-  "77f221b4b48649a8": "Omnämn samordnaren för att fördela uppgifter och sammanfatta resultaten.",
-  "46c16923695b6440": "Pågående och köade svar stoppas. Medlemmarna börjar om. Meddelanden, personligt minne och antal rundor sparas.",
-  "a7326a483e72117c": "Arkivera gruppen? Meddelanden och historik sparas.",
-  "b398303b44ef119f": "Inspect session",
-  "04245d8e963c54af": "Archived groups",
-  "3f2a06efe261ab06": "Show more groups",
-  "b914289175a5ed48": "Show fewer groups",
-  "d0a2a754a9c7374e": "Överhoppad efter förkontroll",
-  "f9de86497dc1c655": "Överhoppad efter modellbedömning",
   "cae1a7e34f4bb4f7": "Dold i projektväljare. Trådar och filer behålls.",
   "ae211d5b43d0bd29": "Döljer projektet i projektväljare. Trådar och filer behålls.",
   "40149cfc72f02040": "Kunde inte arkivera projektet",
@@ -18067,7 +17836,6 @@
   "5970e844f127f37f": "Ta bort nedladdad körmiljö",
   "b539d9ac22f1d10e": "Försök hämta konfigurationsstatus igen",
   "47707c446d5d4f6b": "Hoppa över nu",
-  "661ca216f34efc8d": "Välkommen till Refresh",
   "b745d481a18e6108": "Av",
   "66767f7dc1521327": "Läs PR",
   "37db37a785bc7fb1": "Läs och agera",
@@ -18277,7 +18045,6 @@
       }
     ]
   ],
-  "2f8257aa12a01391": ["Servern ", ["label"]],
   "7c16da895b8f6c2a": "Uppdatera",
   "b0c86b3130480d20": ["Stäng av ", ["label"]],
   "84cc62623bcaa084": ["Slå på ", ["label"]],
@@ -18769,6 +18536,8 @@
   "b885cead8901c361": "Fönstertitel för skärmläsare",
   "6e01051c277edcf0": "Strömning av svar",
   "bcc780e6b128c078": "Uppdateringskontroller för leverantörer",
+  "43ce31475247915b": "Uppdatera leverantörs-CLI:er automatiskt",
+  "f1dda22dd1fee9bf": "Installera nyare leverantörs-CLI:er när ingen agent arbetar. Kräver uppdateringskontroller för leverantörer; fästa eller manuellt installerade CLI:er lämnas orörda.",
   "57f49234792f5ab8": "Fortsätt trådar efter omstarter",
   "786cf46a0c226dc5": "Bakgrundsaktivitet",
   "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",
@@ -19797,7 +19566,6 @@
   "4d6851557ad60082": "Ej committade ändringar",
   "768b9a26068535b1": "Redigerade spårade filer",
   "80efb3b748eec039": [["counts"], " på alla datorer"],
-  "113a1060436a4c16": "Mapp där nya worktrees skapas, på valfri enhet, till exempel D:\\worktrees eller ~/worktrees. Befintliga worktrees ligger kvar där de är. Lämna tomt för att använda Refresh-hemmappen.",
   "d8db23c37e3b4683": "Återställ plats för worktrees till standard",
   "06488e13efb35ebc": "Plats för worktrees",
   "95e2dbc011342486": ["Minska ", ["label"]],
@@ -20332,15 +20100,17 @@
   "c8d5543577ecec87": "Återställ instruktioner för trådtitlar till standard",
   "4a1a459e284d0d3e": "Håll titlarna till några ord. Börja med huvudämnet.",
   "66029954dc3532cb": "MCP-servrar",
-  "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "1ed037385c0ab77b": "Det här projektets servrar",
+  "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
   "7f29049c25857579": ["Utloggad från ", ["server"]],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " togs bort"],
-  "0a68c373fd018843": ["Ta bort ", ["server"], " från Refresh"],
   "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
-  "560b9e00c6447ea9": ["Slå på ", ["server"], " igen för agenter i Refresh"],
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
   "88159ef0732ea254": [
     [
@@ -20363,8 +20133,10 @@
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
   "6e26e63dc5feafca": "Använder rubriker",
   "f32721eb9465ffc3": "Använder rubrikerna som anges här. Alla agenter får den.",
+  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
   "599789f783e8fee1": "Ingen inloggning",
   "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
   "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
   "87f474254f5564fe": "Avstängd i inställningarna.",
   "d7bf7c4fdd617190": "Kontrollerar dina MCP-servrar …",
@@ -20381,9 +20153,6 @@
   "1513719fec2eab1c": "Inloggad",
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
-  "ad92fe265fd7a34f": "Agenter i Refresh slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
-  "db8ebc1e9abe17a1": "Refresh loggar ut dig om ingen annan konfiguration använder inloggningen.",
-  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
   "ce3e67b64d87bb9c": "Loggar ut …",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
   "14f96c8b70800339": "Det gick inte att läsa dina agenters konfigurationer",
@@ -20487,6 +20256,7 @@
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
   "0387aace40c65bee": ["Sluta använda din ", ["name"], "-fil; filen ligger kvar på disken"],
   "d810ec7c6078968a": ["Ta bort ", ["name"]],
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
   "07eef13e9bd59a25": "Lägg till ord, avgränsade med kommatecken",
   "79bd76f73cb78738": ["Lägg till ett ord eller en fras i ", ["label"]],
   "77c7740b0f77268b": ["Alias för ", ["term"]],
@@ -20730,7 +20500,6 @@
   "29b296900c01419b": "Ogiltiga webhook-inställningar",
   "8e946af2ec660847": "Sammanslagningsfönstret måste vara hela sekunder från 10 till 3600.",
   "72dba8a6224b38cf": "Körningen misslyckades",
-  "984721768c494778": "Nytt resultat klart",
   "a24cfa941c8517d5": "Dubblett",
   "e41c3578557b5093": "Sammanslagen",
   "f8eddc4f38cb578f": "Filtrerad",
@@ -20746,7 +20515,6 @@
   "12036a935185b94f": "Anslut en miljö för att spara inställningen.",
   "a13bf104e9658b64": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att återställa åsidosättningen.",
   "ccbf9b85953438d9": "Anslut miljöerna för att återställa åsidosättningarna.",
-  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
   "bb07d11abf370eed": "Detaljer om bakgrundspolicy",
   "0a8e9faa011e7f80": ["Återställ ", ["title"], " till standard"],
   "c0b6755ebd063022": "Återställ åsidosättning till standard",
@@ -20785,32 +20553,6 @@
   "b5833e5aa46f8faa": "Delning och åtkomst",
   "aba29d437ae25c42": "Inställningar",
   "6eefc4a4a2fea182": "Kod",
-  "c70356b2723c37f0": "Gruppsamordnare",
-  "d10d6a72bd72d745": "Ingen samordnare",
-  "478e6a042b87217d": "Gräns för automatiska rundor",
-  "7ae6fc2abbdecf44": "Välj 1–20 rundor. Varje antaget uppdrag räknas som en runda, inklusive slutsvaret.",
-  "e8740969c6a67fad": "Hantera behörigheter",
-  "1dda972c142bfa0a": "Botbehörigheter",
-  "691cad515561d63c": "Hantera botar i samordnade grupper",
-  "e132dcd3938e8557": "I alla grupper som boten samordnar kan den granska medlemmar och körningar, tilldela arbete och åtgärda bekräftade tidsgränsöverskridanden. Mänskliga godkännanden gäller fortfarande. Endast användare får ändra behörigheten.",
-  "58d7fc72258b9450": "Behörig",
-  "6d8506d2e4992e6b": "Behörighet krävs",
-  "e33e95882d647fe8": "Automatisk överlämning av",
-  "83fac92c3b5c267f": "Automatisk överlämning",
-  "3387b938eb8cfc63": "Överlämning pausad",
-  "2e5d4b649eda0e00": "Överlämning stoppad efter tidsgräns",
-  "f8d0f389b26640cd": "Ett resultat väntar",
-  "543a2a60c2ff948e": "Gränsen för rundor är nådd",
-  "794e61560e298173": "Pausa överlämning",
-  "c8924c34d29aebf2": "Återuppta överlämning",
-  "0775a57486293bb2": "Nollställ rundor",
-  "171ffa06ce53f9d7": "Nollställer räknaren och tar bort tidsspärren. Meddelanden och historik finns kvar. Tidigare resultat startar inte om överlämningen. Pausen behålls.",
-  "69f00c2f17cf819d": "Höj gränsen",
-  "10b219b73ba67cf8": "Använda rundor räknas fortfarande. Högst 20.",
-  "e41e8b583f821ea6": "Konfigurera överlämning",
-  "4adb0aee4c7d95c6": "rundor",
-  "3a601e93742e9ceb": "Grupper som den här boten samordnar",
-  "9de6b1983ee2670d": "Endast manuella omnämnanden",
   "b35682794f0edef1": "Anslutningar",
   "b9ffed6cd6a28aed": [["label"], "-konton och token"],
   "867dca6444e71536": ["Autentiseringsuppgifter för ", ["label"]],
@@ -21292,7 +21034,6 @@
   "f2b9f0ec0a0cdd88": "Kunde inte starta nedladdningen av uppdateringen",
   "090e7070ddac5217": "Söker efter uppdateringar…",
   "8c7ca771b5379228": "Kunde inte uppdatera allt",
-  "f533879b60932c1c": ["Uppdatera Refresh till ", ["version"], " manuellt på den här datorn."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Versionsinformation för uppdateringen",
   "9dd53d8800e2c835": "Intel-version på Apple Silicon",
@@ -21777,7 +21518,6 @@
       "v": "v"
     }
   ],
-  "31569acd194b7798": "Refresh kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
@@ -22635,9 +22375,7 @@
   "b71568956ab7ff02": ["Fäst ", ["label"]],
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
   "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
-  "60ef8fcd409cb272": ["Refresh på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "96b19540d3b0d48b": "T3 Connect avvisade den här enhetens inloggningsbevis",
-  "ae65d3c1c994b216": ["Refresh på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
   "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "f121312ffb55e385": [
     "Den här enhetens session på ",
@@ -22689,11 +22427,6 @@
     " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
     ["host"],
     " som ger de behörigheter som behövs."
-  ],
-  "c209d6b07190ed5e": [
-    "Refresh på ",
-    ["host"],
-    " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
   "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
   "4e35f20768655e8d": "Miljösessionen har gått ut.",
@@ -22883,7 +22616,6 @@
   "1ed563e1ec14a8ef": "Parkoppla adressen så att den fortsätter fungera utan T3 Connect. Värden listar enheten under Delning och åtkomst.",
   "621b9cb6cfa5b290": "Parkoppla direkt",
   "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
-  "ce1cf14fc9941e79": "Uppdatera Refresh i den här miljön för att parkoppla direkt.",
   "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
   "7277ba8fdbec9bf4": "parkopplad direkt",
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
@@ -23011,8 +22743,6 @@
   "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
-  "1315c0cecbeb223e": [["target"], " är inte online i Refresh."],
-  "d9fb87f9588c8451": "Starta Refresh där och återanslut sedan för att länka utan parkopplingskod.",
   "fa895ba7c209a3e5": [
     "Din session på ",
     {
@@ -23119,6 +22849,403 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skrev T3-feedback",
+        "declined": "Avböjde att skriva T3-feedback",
+        "failed": "Kunde inte skriva T3-feedback",
+        "inProgress": "Skriver T3-feedback",
+        "other": "Skriver T3-feedback",
+        "stopped": "Slutade skriva T3-feedback"
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ställde in en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Ställde in hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ställa in en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Försökte ställa in hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade hemskärmswidgetar ", ["count"], " gång"],
+        "other": ["Listade hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista hemskärmswidgetar ", ["count"], " gång"],
+        "other": ["Försökte lista hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Tog bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Hemskärmswidget",
+  "f50e3d0a2b067ba7": "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av T3 Code-appen för telefonen kan lägga till den här widgeten.",
+  "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
+  "6bfbb7478e35f0f6": "ordlistan",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "67a20e92bc2f64d2": [
+    "Förbered kontexten medan agenten arbetar med ",
+    ["providers"],
+    ". För ",
+    ["openCode"],
+    " börjar ändringarna gälla nästa gång Refresh startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+  ],
+  "5cee86587b8cd0dd": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Refresh.",
+  "43ac6f7d192f0e93": [
+    "Lokala agenter och deras verktyg använder cirka ",
+    ["usage"],
+    ". macOS kan räkna in detta i minnesanvändningen för Refresh."
+  ],
+  "cc362a9a5a436486": "Den här miljöns Refresh-server väljer versioner av enhetsverktygen för sig själv och sina SSH-värdar. Uppdatera den servern för att få nyare verktygsversioner; att bara uppdatera webbläsaren eller mobilappen uppdaterar inte en fjärrserver.",
+  "b0fa4dc32e73ae76": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skapade Refresh-trådar",
+        "declined": "Avböjde att skapa Refresh-trådar",
+        "failed": "Kunde inte skapa Refresh-trådar",
+        "inProgress": "Skapar Refresh-trådar",
+        "other": "Skapar Refresh-trådar",
+        "stopped": "Slutade skapa Refresh-trådar"
+      }
+    ]
+  ],
+  "15e5648c56c0cbb8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Startade en Refresh-tråd",
+        "declined": "Avböjde att starta en Refresh-tråd",
+        "failed": "Kunde inte starta en Refresh-tråd",
+        "inProgress": "Startar en Refresh-tråd",
+        "other": "Startar en Refresh-tråd",
+        "stopped": "Slutade starta en Refresh-tråd"
+      }
+    ]
+  ],
+  "9c20b3c5f99fc834": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade Refresh-trådar",
+        "declined": "Avböjde att lista Refresh-trådar",
+        "failed": "Kunde inte lista Refresh-trådar",
+        "inProgress": "Listar Refresh-trådar",
+        "other": "Listar Refresh-trådar",
+        "stopped": "Slutade lista Refresh-trådar"
+      }
+    ]
+  ],
+  "489b8dc33e098777": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste en Refresh-tråd",
+        "declined": "Avböjde att läsa en Refresh-tråd",
+        "failed": "Kunde inte läsa en Refresh-tråd",
+        "inProgress": "Läser en Refresh-tråd",
+        "other": "Läser en Refresh-tråd",
+        "stopped": "Slutade läsa en Refresh-tråd"
+      }
+    ]
+  ],
+  "af5f6cac91647e39": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skickade till en Refresh-tråd",
+        "declined": "Avböjde att skicka till en Refresh-tråd",
+        "failed": "Kunde inte skicka till en Refresh-tråd",
+        "inProgress": "Skickar till en Refresh-tråd",
+        "other": "Skickar till en Refresh-tråd",
+        "stopped": "Slutade skicka till en Refresh-tråd"
+      }
+    ]
+  ],
+  "02334f286df27005": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Väntade på en Refresh-tråd",
+        "declined": "Avböjde att vänta på en Refresh-tråd",
+        "failed": "Kunde inte vänta på en Refresh-tråd",
+        "inProgress": "Väntar på en Refresh-tråd",
+        "other": "Väntar på en Refresh-tråd",
+        "stopped": "Slutade vänta på en Refresh-tråd"
+      }
+    ]
+  ],
+  "72b80041689e0c24": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Begärde avbrott av en Refresh-tråd",
+        "declined": "Avböjde att avbryta en Refresh-tråd",
+        "failed": "Kunde inte avbryta en Refresh-tråd",
+        "inProgress": "Avbryter en Refresh-tråd",
+        "other": "Avbryter en Refresh-tråd",
+        "stopped": "Slutade försöka avbryta en Refresh-tråd"
+      }
+    ]
+  ],
+  "6533594e04a836cd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade Refresh-trådens metadata",
+        "declined": "Avböjde att uppdatera Refresh-trådens metadata",
+        "failed": "Kunde inte uppdatera Refresh-trådens metadata",
+        "inProgress": "Uppdaterar Refresh-trådens metadata",
+        "other": "Uppdaterar Refresh-trådens metadata",
+        "stopped": "Slutade uppdatera Refresh-trådens metadata"
+      }
+    ]
+  ],
+  "60161925426182f9": [
+    "Den här prompten är längre än ",
+    ["maxLength"],
+    " tecken, så Refresh öppnade den inte."
+  ],
+  "56be2f140c33d875": "Den här prompten innehöll bara dolda tecken, så den kan vara skadlig. Refresh öppnade den inte.",
+  "7406dee58799bb92": "Den här länken pekar på en pull request som Refresh inte kan läsa.",
+  "5ca267792b02b926": "Den här länken pekar på ett repo som Refresh inte kan läsa.",
+  "b03fcf0e01ad1ae9": "Skapa Refresh-trådar",
+  "519bd757564d1f5a": "Starta en Refresh-tråd",
+  "05c21714be04da21": "Lista Refresh-trådar",
+  "9cd1be7ac0974e4f": "Läs en Refresh-tråd",
+  "3d6758b503f084a4": "Skicka till en Refresh-tråd",
+  "577e1270e4912500": "Vänta på en Refresh-tråd",
+  "5605012900dda8a8": "Avbryt en Refresh-tråd",
+  "75dde363bd931945": "Uppdatera Refresh-trådens metadata",
+  "1d4b76afcda8935a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fler att hantera"
+  ],
+  "04a4a9259d578087": "All",
+  "713ea89654d13177": "Threads",
+  "c231871b1d02bcb7": "Bot",
+  "4082eaf4fdfb8806": [
+    ["label"],
+    " kör Refresh ",
+    ["serverVersion"],
+    ", men den här skrivbordsappen är ",
+    ["appVersion"],
+    ", och servern kunde inte ta emot parkopplingen. Starta om Refresh-servern på ",
+    ["label"],
+    " så att den kör ",
+    ["appVersion"],
+    " och försök sedan igen."
+  ],
+  "66eec10f659072c6": ["Stäng av ", ["server"], " för agenter i Refresh"],
+  "c2cb29128044e0d2": "New group",
+  "ba9987097b38295a": "Create Bot group",
+  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
+  "ae951ab0739a027b": "Manage Bot group",
+  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
+  "01bd63ff4f324cb5": "Room name",
+  "57a5ad503b5bb443": "e.g. Release War Room",
+  "7cbb077c92b90863": "Members",
+  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
+  "765cff869ed51b4e": "Create room",
+  "dd642adcf9122288": "Could not create group room.",
+  "11bdb4e324fa5561": "Could not update group room.",
+  "d354414e2b0d6dde": "Installera Refresh på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
+  "a959d634705a5dc5": "New chat",
+  "18cbbfcdac8c0c40": "Bot settings",
+  "297f415036fbc412": "History",
+  "fa67b48ad81cbea6": "Background runs",
+  "8a5e0264e3bbabe3": "No history yet",
+  "522bcb1ef01e9818": "Back to current",
+  "82e3816ee5a25fc5": "Viewing a past conversation",
+  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
+  "49556439a551c11e": "Continue this conversation",
+  "fa8b82a342f63f95": "Current",
+  "3c1b66a2c683daa3": "Send",
+  "00f565e7ee8d8cef": "Bot not found.",
+  "c19c2ccb22a6e62a": "Could not start a new chat.",
+  "157e22b08afc2efd": "Started a new chat. Previous conversation saved to history.",
+  "57d5c00de984d548": "Conversation restored as current.",
+  "9d142df08d21db07": "Ready whenever you are. Send a message or pick a starter below.",
+  "61a7a0bac94b08fb": "Summarize what happened recently",
+  "b8e81b60295e1b37": "Check what needs my attention",
+  "d7b53921e8269fdc": "Help me draft a quick plan",
+  "dcea11bb1cc20fc1": "Statusfält för Bots",
+  "fa30d9501e166245": "Inga aktiva bots",
+  "43be1057c5d97b7d": "Kör verktyg",
+  "f908b637f2c5c295": "Öppna Bot-lista",
+  "b31026f3a3f0de5f": "Sök bots…",
+  "e000613916a6a3ec": "Inga matchande bots",
+  "0527d2482ae9f701": "Åtgärdskö för Bots",
+  "4ca2baf7556ee2af": "Väntar på svar",
+  "fd98cfa901331555": "Skaffa Refresh",
+  "8520a971f745b097": "Återuppta agentägda konversationer som Refresh-trådar.",
+  "5f531e94482a1d00": "Ungefärlig aktiv CPU-tid för Refresh-serverns rotprocess och dess underordnade processer under det valda fönstret. Den växer bara medan de samplade processerna använder CPU, och äldre sampel försvinner när fönstret flyttas.",
+  "6624ade9cfb66a75": "Agenter rapporterar även problem med Refresh som de själva stöter på, till exempel ett Refresh-verktyg som misslyckats.",
+  "6d1c57990bcbac14": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns Refresh-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
+  "c10dfe473fc7f252": "På en Mac klonas nya worktrees från en utcheckning som cachas i Refresh-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
+  "867a78b914015b5c": [
+    "Återkalla ”Refresh · …” under Delning och åtkomst på ",
+    ["label"],
+    " för att avsluta sessionen där också."
+  ],
+  "38cff4f1fa314e4a": "Restore",
+  "4cdd699ba17c3d8d": "This group room is archived. Restore it to send new messages.",
+  "272c9acf4db70687": "Could not archive group room.",
+  "cf3cbc6b6a5878b2": "Could not restore group room.",
+  "05586898ffb0ab8d": "Reset context",
+  "206fe5cb6345650b": "Group context reset. Each Bot will start a fresh session while keeping its personal MEMORY.md.",
+  "b5da406ddaab73b7": "Could not reset group context.",
+  "defaefdf27253d67": "Group room not found.",
+  "d927142604dfac5a": "Loading group room…",
+  "85b220228327eb2a": "Could not load group room.",
+  "30ca40d04c87e0aa": "Turn queue",
+  "5fd3e9d8430ef53c": "Queued",
+  "2e74e3d21a74bafc": "Stop queue",
+  "91ef642a77067471": "Could not stop turn queue.",
+  "fa430cfc18a7daed": "Could not send group message.",
+  "f17c32fd9f439091": "Message room… use @BotName or @all to queue ordered replies",
+  "73dcbeced27b5502": "Mention to queue reply:",
+  "5cd4ae6fe2657705": "Queue Bot replies in mention order",
+  "478366a0d6a4cd47": "Queue all enabled members serially",
+  "5038eaecd4a9351d": "Room is ready",
+  "d184f310ef877833": "No Bot threads are created until first mention. Use @BotName or @all to start ordered replies.",
+  "ec5f4f9885939b59": "Approval required on this Bot's group session",
+  "770f2d61ec42a5f1": "Review & approve",
+  "ad6a40f65f7c4e1c": "Konversationsinfo",
+  "32213dbfa1ad7df4": "Tillbaka till gruppen",
+  "10ad0b329a35114b": "Den ursprungliga sessionen är inte tillgänglig.",
+  "77f221b4b48649a8": "Omnämn samordnaren för att fördela uppgifter och sammanfatta resultaten.",
+  "46c16923695b6440": "Pågående och köade svar stoppas. Medlemmarna börjar om. Meddelanden, personligt minne och antal rundor sparas.",
+  "a7326a483e72117c": "Arkivera gruppen? Meddelanden och historik sparas.",
+  "b398303b44ef119f": "Inspect session",
+  "04245d8e963c54af": "Archived groups",
+  "3f2a06efe261ab06": "Show more groups",
+  "b914289175a5ed48": "Show fewer groups",
+  "d0a2a754a9c7374e": "Överhoppad efter förkontroll",
+  "f9de86497dc1c655": "Överhoppad efter modellbedömning",
+  "661ca216f34efc8d": "Välkommen till Refresh",
+  "2f8257aa12a01391": ["Servern ", ["label"]],
+  "113a1060436a4c16": "Mapp där nya worktrees skapas, på valfri enhet, till exempel D:\\worktrees eller ~/worktrees. Befintliga worktrees ligger kvar där de är. Lämna tomt för att använda Refresh-hemmappen.",
+  "0a68c373fd018843": ["Ta bort ", ["server"], " från Refresh"],
+  "560b9e00c6447ea9": ["Slå på ", ["server"], " igen för agenter i Refresh"],
+  "ad92fe265fd7a34f": "Agenter i Refresh slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
+  "db8ebc1e9abe17a1": "Refresh loggar ut dig om ingen annan konfiguration använder inloggningen.",
+  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
+  "984721768c494778": "Nytt resultat klart",
+  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
+  "c70356b2723c37f0": "Gruppsamordnare",
+  "d10d6a72bd72d745": "Ingen samordnare",
+  "478e6a042b87217d": "Gräns för automatiska rundor",
+  "7ae6fc2abbdecf44": "Välj 1–20 rundor. Varje antaget uppdrag räknas som en runda, inklusive slutsvaret.",
+  "e8740969c6a67fad": "Hantera behörigheter",
+  "1dda972c142bfa0a": "Botbehörigheter",
+  "691cad515561d63c": "Hantera botar i samordnade grupper",
+  "e132dcd3938e8557": "I alla grupper som boten samordnar kan den granska medlemmar och körningar, tilldela arbete och åtgärda bekräftade tidsgränsöverskridanden. Mänskliga godkännanden gäller fortfarande. Endast användare får ändra behörigheten.",
+  "58d7fc72258b9450": "Behörig",
+  "6d8506d2e4992e6b": "Behörighet krävs",
+  "e33e95882d647fe8": "Automatisk överlämning av",
+  "83fac92c3b5c267f": "Automatisk överlämning",
+  "3387b938eb8cfc63": "Överlämning pausad",
+  "2e5d4b649eda0e00": "Överlämning stoppad efter tidsgräns",
+  "f8d0f389b26640cd": "Ett resultat väntar",
+  "543a2a60c2ff948e": "Gränsen för rundor är nådd",
+  "794e61560e298173": "Pausa överlämning",
+  "c8924c34d29aebf2": "Återuppta överlämning",
+  "0775a57486293bb2": "Nollställ rundor",
+  "171ffa06ce53f9d7": "Nollställer räknaren och tar bort tidsspärren. Meddelanden och historik finns kvar. Tidigare resultat startar inte om överlämningen. Pausen behålls.",
+  "69f00c2f17cf819d": "Höj gränsen",
+  "10b219b73ba67cf8": "Använda rundor räknas fortfarande. Högst 20.",
+  "e41e8b583f821ea6": "Konfigurera överlämning",
+  "4adb0aee4c7d95c6": "rundor",
+  "3a601e93742e9ceb": "Grupper som den här boten samordnar",
+  "9de6b1983ee2670d": "Endast manuella omnämnanden",
+  "f533879b60932c1c": ["Uppdatera Refresh till ", ["version"], " manuellt på den här datorn."],
+  "31569acd194b7798": "Refresh kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
+  "60ef8fcd409cb272": ["Refresh på ", ["host"], " tog inte emot den här enhetens inloggning"],
+  "ae65d3c1c994b216": ["Refresh på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
+  "c209d6b07190ed5e": [
+    "Refresh på ",
+    ["host"],
+    " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
+  ],
+  "ce1cf14fc9941e79": "Uppdatera Refresh i den här miljön för att parkoppla direkt.",
+  "1315c0cecbeb223e": [["target"], " är inte online i Refresh."],
+  "d9fb87f9588c8451": "Starta Refresh där och återanslut sedan för att länka utan parkopplingskod.",
   "cc92e956f4278915": [
     [
       "count",
@@ -23136,20 +23263,6 @@
       {
         "one": ["Försökte söka bland Refresh-verktyg ", ["count"], " gång"],
         "other": ["Försökte söka bland Refresh-verktyg ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Skrev T3-feedback",
-        "declined": "Avböjde att skriva T3-feedback",
-        "failed": "Kunde inte skriva T3-feedback",
-        "inProgress": "Skriver T3-feedback",
-        "other": "Skriver T3-feedback",
-        "stopped": "Slutade skriva T3-feedback"
       }
     ]
   ],

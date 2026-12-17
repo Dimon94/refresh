@@ -48,6 +48,7 @@ See [Install Refresh](./install.md) for the build path and desktop CLI setup.
 | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `refresh doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
 | `refresh browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
+| `refresh browser open`  | Open a URL in the thread's built-in browser or the default browser; Linux terminals use it as `BROWSER`.   |
 | `refresh trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
-| `refresh triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the triage playbook.                       |
+| `refresh triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the T3 triage playbook.                    |
 | `refresh feedback`      | Send or inspect agent feedback reports (`list [--json]`, `--kind`, `--subject`, `--expected`, `--actual`). |

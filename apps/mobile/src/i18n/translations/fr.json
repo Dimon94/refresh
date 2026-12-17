@@ -89,6 +89,7 @@
   "35325225704f953e": "Réessayez ou supprimez la pièce jointe en échec",
   "3b7e9f240a52a34f": "Ce serveur ne prend pas en charge l’envoi d’images.",
   "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",
+  "f18e7c514079a1a3": "Touchez pour prendre une photo ou maintenez pour enregistrer une vidéo avec le son",
   "a8f24103897e078c": ["Vous pouvez joindre jusqu’à ", ["max"], " pièces jointes par message."],
   "646d46d0975c2a7b": "Impossible de coller les images",
   "988da29897defaed": "Réessayez.",
@@ -284,13 +285,8 @@
     ["reason"],
     " Tu peux toujours utiliser le navigateur diffusé pour cet onglet."
   ],
-  "72eeb9992a087f38": ["Mettez à jour Refresh sur ", ["environment"]],
   "75468727bc97f171": ["Non connecté à ", ["environment"]],
   "ef0966762e0bc8a2": ["Impossible d’atteindre ", ["host"]],
-  "e0f3f606a9ec7b02": [
-    ["environment"],
-    " exécute une version de Refresh qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
-  ],
   "e0024a2eaf9b5531": [
     "Les pages du localhost de ",
     ["environment"],
@@ -345,44 +341,6 @@
         "other": [["count"], " environnements"]
       }
     ]
-  ],
-  "6c7783b1a68522f1": [
-    ["device"],
-    " s’est connecté via ",
-    ["product"],
-    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de Refresh sur cet ordinateur."
-  ],
-  "0f1606a1c2bd8af6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " appareil s’est connecté"],
-        "other": [["count"], " appareils se sont connectés"]
-      }
-    ],
-    " via ",
-    ["product"],
-    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de Refresh sur cet ordinateur."
-  ],
-  "f090a879d9f5b669": [
-    ["device"],
-    " s’est connecté via ",
-    ["product"],
-    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de Refresh sur chaque ordinateur."
-  ],
-  "46ccac6d1248e553": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " appareil s’est connecté"],
-        "other": [["count"], " appareils se sont connectés"]
-      }
-    ],
-    " via ",
-    ["product"],
-    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de Refresh sur chaque ordinateur."
   ],
   "1b724aa461039271": "Refuser",
   "24cb27df6ff1c9fc": "Approuver",
@@ -459,7 +417,6 @@
   "803b8be95bc84f86": ["Enregistré dans ", ["folder"]],
   "adf5b34fa8c2558e": "Impossible d’enregistrer la vidéo",
   "5d9ec13a4496fad2": "Impossible d’enregistrer l’image",
-  "9e57f233fe4a4f29": "Autorisez Refresh à ajouter des photos dans Réglages.",
   "02a856cd05be1a3a": "Partager",
   "a2abf7c762846f68": "Image",
   "0b303b3ba7026e1f": "Fichiers",
@@ -641,11 +598,6 @@
   "20de429f218cecde": [["name"], " est surchargé"],
   "cc68f10e6c5a1150": "Les agents attendent sans cesse que le système libère de la mémoire, ils peuvent donc cesser de répondre. Arrêter le plus gros agent aide les autres.",
   "86bfd4007360f1b2": "Les agents échouent une fois le disque plein. Supprimez les worktrees dont vous n’avez plus besoin.",
-  "407a47f08e21fbc6": [
-    "Il reste ",
-    ["free"],
-    " là où Refresh conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
-  ],
   "79c1175191d93fb9": "Le travail attend un processeur libre la plupart du temps, les agents et les builds sont donc lents.",
   "a6932d527b6e3772": "Le travail attend la plupart du temps des lectures et écritures disque, les agents sont donc lents.",
   "8331636ba4228be0": [["agent"], " (partagé)"],
@@ -902,7 +854,6 @@
   "06f372b474ad4cc7": "Environnement hors ligne",
   "d499607681259951": "Reconnectez-vous pour charger les tickets.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
-  "12f1192428c364ad": "Mettez à jour le serveur Refresh de l’environnement pour parcourir les tickets.",
   "a20baba0c6f9c47f": "Connecter un environnement",
   "6302509a41c43566": "Ajoutez un environnement dans Paramètres pour parcourir ses tickets.",
   "ee07a37a7d4fa36f": "Le chargement de la page suivante a échoué.",
@@ -2238,6 +2189,7 @@
   "3ec5fb24a1d31358": "Effacer",
   "2175b734b4bd7172": "Rapport",
   "8250168b4848d840": "Accès à l’appareil photo requis",
+  "48a6fa34da982072": "Autorisez l’accès au microphone dans les réglages pour enregistrer des vidéos avec le son.",
   "9d66c6d090b00f0d": "L’accès à l’appareil photo a été refusé pour cette app. Ouvrez les Réglages pour l’activer.",
   "82d9625338708d43": "Ouvrir les Réglages",
   "01b45ad6a6f25940": "Code QR non valide",
@@ -2443,10 +2395,8 @@
   "67b629d0f2dcabdb": "À ma demande",
   "0c642bfe7530bfda": "À votre demande, un court rapport vous est présenté et vous l'envoyez si vous l'approuvez.",
   "7649181bd2173f19": "Automatique",
-  "a3d3db9287e5659a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans Refresh.",
   "7f4410b72f4ab572": ["Bêta : ", ["feature"]],
   "eaa192350a5a77de": "Checkout rapide des worktrees",
-  "c10dfe473fc7f252": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Refresh home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
   "6bcab932555ed08c": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "e16a9dad2a2b646f": "Connectez un environnement pour essayer ses bêtas.",
@@ -2869,6 +2819,9 @@
   "330452831840724c": "Entre environnements",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Appliquer les valeurs par défaut de clôture automatique",
+  "c3634a39f8c033a6": "Révoquer",
+  "fffe0c4762768026": "Tout réinitialiser",
+  "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "e2c145d54ad3df58": "Retirer les crédits d’agent lors de la fusion",
   "a3fb8ed4e97fd182": "Retire les crédits d’agent reconnus des messages de fusion et de squash sur les hébergeurs qui le permettent, en gardant les co-auteurs humains. Inclut la fusion automatique. Exclut les files de fusion, les fusions de pile et les commits existants.",
   "35aeafc51ae40ad1": "Branche par défaut",
@@ -3539,6 +3492,7 @@
   "9291d0f6e8eeb956": "Photothèque",
   "bff221736dc3a885": "Choisir des fichiers",
   "cfa7bb72203c70a8": "Ajouter une pièce jointe",
+  "d6515e16e908a762": "Prendre une photo ou une vidéo",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
   "fe3bfcfb45f5b2b3": "Choisissez comment envoyer ce message",
   "58340a699c9ec941": "Discussion annexe",
@@ -3549,7 +3503,6 @@
   "63fb55da2b0d1aa9": "Modification d’un message en file d’attente",
   "13f7bdd4cffdd47c": "Modèle indisponible. Ouvrez les paramètres du modèle.",
   "d718fdf33b5ef28a": "Votre prochain message démarre une nouvelle session. L’agent ne verra pas les messages précédents de ce fil.",
-  "4fd2650e76e97386": "Transcription",
   "771962ef67527f6f": "Espace pour utiliser",
   "59d08d0655f9c685": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
   "0fd616f271df36e3": "ouverte",
@@ -3696,7 +3649,6 @@
   "6d49600afc9dede2": "Aucun message en attente dans cette file.",
   "509a461bc24d0107": "Pièces jointes",
   "7ac271fd763812bc": "Message en file d’attente",
-  "faa75873fcbb9468": "Envoyé par Refresh",
   "79dc8f0e03d92a29": "En cours de modification",
   "a4a5a4c55a65e00d": ["Actions pour le message en file d’attente ", ["number"]],
   "30acc752519ca54c": "Envoyer maintenant",
@@ -4564,13 +4516,6 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
-  "67a20e92bc2f64d2": [
-    "Prépare le contexte pendant que l’agent travaille avec ",
-    ["providers"],
-    ". Pour ",
-    ["openCode"],
-    ", les changements prennent effet au prochain démarrage du serveur par Refresh. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
-  ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",
@@ -4729,12 +4674,6 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
-  "5cee86587b8cd0dd": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Refresh.",
-  "43ac6f7d192f0e93": [
-    "Les agents locaux et leurs outils utilisent environ ",
-    ["usage"],
-    ". macOS peut inclure cette mémoire dans le total de Refresh."
-  ],
   "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
   "37e7b53aa3d58048": "a fermé ce ticket",
   "1dde5015333c008e": "a rouvert ce ticket",
@@ -7635,7 +7574,6 @@
   "805d4132c9755233": "Les versions n’ont pas été vérifiées. Reconnectez l’hôte et vérifiez les versions.",
   "ee8f10f9673d9aa2": "Mise à jour en attente. Les outils requis s’installeront automatiquement à leur prochaine utilisation. L’hôte doit avoir accès au réseau ; une installation plus ancienne n’est pas utilisée en secours.",
   "97ecf466ac79272d": "Les outils requis s’installent automatiquement quand ils sont nécessaires. Vérifier les versions n’installe ni ne lance rien.",
-  "cc362a9a5a436486": "Le serveur Refresh de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
   "eb6ece736b73c30b": "Aucun signataire DPoP n’est disponible pour autoriser la requête vers l’environnement.",
   "1cc3606699b32265": "Impossible de créer la preuve d’autorisation de la requête vers l’environnement.",
   "b99d23b1147d1483": "Aucun service d’autorisation du relais n’est disponible pour la requête vers l’environnement.",
@@ -7953,6 +7891,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "806f44c2bf6a1aa6": "Outils T3 Code",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -8127,6 +8067,7 @@
     ]
   ],
   "a413c99814db28ad": "Approbation des hooks de push",
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
@@ -8367,11 +8308,22 @@
   "e6f8df86f9a695b1": "Compactage du contexte arrêté",
   "652d49a870f94e28": ["Contexte compacté de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexte compacté",
+  "5ef0f0c490befdec": ["Refusé · ", ["label"]],
+  "dd7a0e610bf902ea": ["Arrêté · ", ["label"]],
+  "9853fc48123a72bc": ["Échec · ", ["label"]],
   "72161971be7a78f6": "Exécution de la commande",
   "0ab0a23e9ef2d537": "Commande en échec",
   "f1a5c9265c6696b0": "Commande refusée",
   "0e2fac3a29f00795": "Commande arrêtée",
   "88a050751d858e0e": "Commande exécutée",
+  "07376fb60aafbb40": ["Refusé · ", ["path"]],
+  "fab434b13ad60559": ["Arrêté · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Échec de la création de ", ["label"]],
+  "ff98175d9ea0ed3b": ["Échec de la modification de ", ["label"]],
+  "2c35be7a859941f0": ["Création de ", ["label"]],
+  "be81ceabbb653b72": ["Modification de ", ["label"]],
+  "0f8f5455c3cd666f": ["Fichier créé · ", ["label"]],
+  "e33b2780c2056117": ["Fichier modifié · ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -8912,90 +8864,6 @@
       }
     ]
   ],
-  "b0fa4dc32e73ae76": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Fils Refresh créés",
-        "declined": "Refus de créer des fils Refresh",
-        "failed": "Impossible de créer des fils Refresh",
-        "inProgress": "Création de fils Refresh",
-        "other": "Création de fils Refresh",
-        "stopped": "Arrêt de la création de fils Refresh"
-      }
-    ]
-  ],
-  "15e5648c56c0cbb8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Fil Refresh démarré",
-        "declined": "Refus de démarrer un fil Refresh",
-        "failed": "Impossible de démarrer un fil Refresh",
-        "inProgress": "Démarrage d’un fil Refresh",
-        "other": "Démarrage d’un fil Refresh",
-        "stopped": "Arrêt du démarrage d’un fil Refresh"
-      }
-    ]
-  ],
-  "9c20b3c5f99fc834": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Fils Refresh listés",
-        "declined": "Refus de lister les fils Refresh",
-        "failed": "Impossible de lister les fils Refresh",
-        "inProgress": "Liste des fils Refresh",
-        "other": "Liste des fils Refresh",
-        "stopped": "Arrêt de la liste des fils Refresh"
-      }
-    ]
-  ],
-  "489b8dc33e098777": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Fil Refresh lu",
-        "declined": "Refus de lire un fil Refresh",
-        "failed": "Impossible de lire un fil Refresh",
-        "inProgress": "Lecture d’un fil Refresh",
-        "other": "Lecture d’un fil Refresh",
-        "stopped": "Arrêt de la lecture d’un fil Refresh"
-      }
-    ]
-  ],
-  "af5f6cac91647e39": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Envoyé vers un fil Refresh",
-        "declined": "Refus d’envoyer vers un fil Refresh",
-        "failed": "Impossible d’envoyer vers un fil Refresh",
-        "inProgress": "Envoi vers un fil Refresh",
-        "other": "Envoi vers un fil Refresh",
-        "stopped": "Arrêt de l’envoi vers un fil Refresh"
-      }
-    ]
-  ],
-  "02334f286df27005": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Fil Refresh attendu",
-        "declined": "Refus d’attendre un fil Refresh",
-        "failed": "Impossible d’attendre un fil Refresh",
-        "inProgress": "Attente d’un fil Refresh",
-        "other": "Attente d’un fil Refresh",
-        "stopped": "Arrêt de l’attente d’un fil Refresh"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -9021,20 +8889,6 @@
         "inProgress": "Mise à jour des attentes en arrière-plan",
         "other": "Mise à jour des attentes en arrière-plan",
         "stopped": "Arrêt de la mise à jour des attentes en arrière-plan"
-      }
-    ]
-  ],
-  "72b80041689e0c24": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Interruption d’un fil Refresh demandée",
-        "declined": "Refus d’interrompre un fil Refresh",
-        "failed": "Impossible d’interrompre un fil Refresh",
-        "inProgress": "Interruption d’un fil Refresh",
-        "other": "Interruption d’un fil Refresh",
-        "stopped": "Arrêt de l’interruption d’un fil Refresh"
       }
     ]
   ],
@@ -9682,20 +9536,6 @@
       }
     ]
   ],
-  "6533594e04a836cd": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Métadonnées du fil Refresh mises à jour",
-        "declined": "Refus de mettre à jour les métadonnées d’un fil Refresh",
-        "failed": "Impossible de mettre à jour les métadonnées d’un fil Refresh",
-        "inProgress": "Mise à jour des métadonnées d’un fil Refresh",
-        "other": "Mise à jour des métadonnées d’un fil Refresh",
-        "stopped": "Arrêt de la mise à jour des métadonnées d’un fil Refresh"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -10166,15 +10006,7 @@
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
   "28876a1af0f91aaf": [["name"], " (configuration)"],
   "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
-  "60161925426182f9": [
-    "Ce prompt dépasse ",
-    ["maxLength"],
-    " caractères, Refresh ne l’a donc pas ouvert."
-  ],
-  "56be2f140c33d875": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. Refresh ne l’a pas ouvert.",
-  "7406dee58799bb92": "Ce lien désigne une pull request que Refresh ne peut pas lire.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
-  "5ca267792b02b926": "Ce lien désigne un dépôt que Refresh ne peut pas lire.",
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],
@@ -10223,15 +10055,8 @@
   "40c8e225eed10ca7": "Mettre à jour une tâche planifiée",
   "0e50139ae52e8574": "Supprimer une tâche planifiée",
   "426e688beafeafb5": "Demander un secret",
-  "b03fcf0e01ad1ae9": "Créer des fils Refresh",
-  "519bd757564d1f5a": "Démarrer un fil Refresh",
-  "05c21714be04da21": "Lister les fils Refresh",
-  "9cd1be7ac0974e4f": "Lire un fil Refresh",
-  "3d6758b503f084a4": "Envoyer vers un fil Refresh",
-  "577e1270e4912500": "Attendre un fil Refresh",
   "6c0f36e93d8e8707": "Arrêter un workflow",
   "ad9eee7524568002": "Mettre à jour les attentes en arrière-plan",
-  "5605012900dda8a8": "Interrompre un fil Refresh",
   "c2df5bdda884d8bc": "Transférer le fil vers un worktree git",
   "d27ed5407327d529": "Récupérer le statut du worktree du fil",
   "fc504215ae399b8d": "Récupérer le statut du navigateur d’aperçu",
@@ -10278,7 +10103,6 @@
   "b8f026420851a65e": "Rechercher dans le contenu des fils",
   "5f92fd5ae0997594": "Lire les transferts de fil",
   "51dba0dc3fafe4af": "Organiser un fil",
-  "75dde363bd931945": "Mettre à jour les métadonnées d’un fil Refresh",
   "bfe15d7f26aa7012": "Lister les branches de l’espace de travail",
   "509b376752a0aaac": "Lister les onglets d’aperçu",
   "289a225a6b746ff3": "Fermer un onglet d’aperçu",
@@ -10432,7 +10256,6 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "Surface de contrôle mobile pour vos environnements de développement actifs",
-  "5b7b29ba91f468b6": "Refresh, Conversations",
   "fef8fba3d31d6e90": ["Relancer l’envoi de ", ["name"]],
   "c487d01b5d9e8bf4": ["Envoi de ", ["name"], ", ", ["percent"], " %"],
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
@@ -11132,7 +10955,6 @@
       "t": "s"
     }
   },
-  "531075e9fe5776f5": "Aide l’équipe Refresh à résoudre les problèmes de connexion. Les traces contiennent des durées, des types d’erreur, un identifiant de cette session de l’app et la version de l’app, jamais vos fils, prompts ni votre code. Modifiable dans Réglages > À propos de Refresh > Diagnostic.",
   "303f9e0e53a6ce33": ["Actions pour ", ["environment"]],
   "380ac33a4ff9f22e": "Chargement des environnements",
   "5db99c0d6e154509": "Les connexions de cet appareil sont gérées dans les Paramètres.",
@@ -11295,14 +11117,8 @@
   "7464b878a45eda77": "Les plantages au démarrage ne sont enregistrés que dans les builds de l’App Store et de TestFlight.",
   "b769ecfb64585798": "Rapports de plantage",
   "dc7bb245682702c3": "Envoyer les rapports de plantage",
-  "6a2fea8e10793546": [
-    "Quand l’app se connecte à un ordinateur via ",
-    ["product"],
-    ", elle envoie à l’équipe Refresh la durée de chaque étape, le type d’erreur, un identifiant de cette session de l’app et la version de l’app. Les traces n’incluent jamais vos fils, prompts ni votre code."
-  ],
   "93eb8ae0bf209025": "Lecture du journal des plantages…",
   "4429ccae147b2b2f": "Collez le rapport dans une issue GitHub. Il contient la version de l’app, le message d’erreur JavaScript et la pile des composants. Les messages d’erreur peuvent citer des valeurs de l’app, relisez-le donc avant de le partager.",
-  "31c1bc2ad151eb16": "Quand l’app plante ou rencontre une erreur, elle envoie à l’équipe Refresh le message d’erreur, la trace de pile, la version de l’app, ainsi que le modèle et la version du système de l’appareil. Chaque lancement envoie aussi les temps de démarrage. Les rapports portent un ID aléatoire propre à cette installation.",
   "1dd993097b000338": "Impossible d’afficher le diff",
   "9f5803fbf9c4c9f2": "Essayez de recharger la vue du diff.",
   "6303d25312581389": "Recharger le diff",
@@ -12563,7 +12379,6 @@
     }
   ],
   "22061afc7cad5f74": "Adresse de la page ouverte par votre navigateur",
-  "66eec10f659072c6": ["Désactiver ", ["server"], " pour les agents dans Refresh"],
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
   "5a0125dd9241cdec": "Chargement…",
@@ -13153,7 +12968,6 @@
   ],
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "411d9136c9e0dae3": "Afficher l’utilisation des agents ?",
-  "48c2137761ad8caa": "Refresh lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
   "16d1331d666983ae": "Vous pouvez modifier ce choix pour chaque agent dans Réglages → Fournisseurs, sur le web ou l'ordinateur.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Autoriser",
@@ -13305,7 +13119,6 @@
   "7b24d6356be51736": "Démarrer la dictée",
   "6cd19936ba9f9f89": "Relancer la dictée",
   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
-  "996842f7615d7633": "Mettez à jour Refresh pour transcrire dans un environnement.",
   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
   "5609160185fd6322": [
     "question posée",
@@ -13658,13 +13471,7 @@
   "d026e4c5624bd14c": ["Épingler ", ["title"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
-  "60ef8fcd409cb272": ["Refresh sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "96b19540d3b0d48b": "T3 Connect a rejeté la preuve de connexion de cet appareil",
-  "ae65d3c1c994b216": [
-    "Refresh sur ",
-    ["host"],
-    " a rejeté la preuve de connexion de cet appareil"
-  ],
   "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
   "f121312ffb55e385": [
     "La session de cet appareil sur ",
@@ -13717,11 +13524,6 @@
     ["host"],
     " qui accorde les permissions nécessaires."
   ],
-  "c209d6b07190ed5e": [
-    "Refresh sur ",
-    ["host"],
-    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
-  ],
   "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
   "4e35f20768655e8d": "La session de l’environnement a expiré.",
   "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
@@ -13756,6 +13558,7 @@
   "afbadb4e8f9cf280": "Terminez la connexion sur OpenRouter, puis revenez ici.",
   "394673f8222519ae": "ou collez une clé d’API",
   "e26f668651d90a25": "Impossible de charger les modèles vocaux. Vérifiez la connexion à l’environnement et la configuration du serveur vocal.",
+  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "d36051f565e7adbe": "Impossible de télécharger le modèle. Vérifiez la connexion et l’espace disque de l’environnement.",
   "0a75e07822f0a9dc": "Impossible de modifier le modèle. Réessayez.",
   "60558c23fb38674e": [
@@ -13795,7 +13598,6 @@
   "06159fe223ae0433": "Ignorer les blocs de code",
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
-  "2a6b203f5981af3a": "Voici Refresh. La réponse de votre agent est prête à être lue à voix haute.",
   "8ed56457c94b3078": "S’exécute sur l’environnement sélectionné : les réponses sont lues sans le quitter.",
   "635dac88b4f0e978": ["Annuler le téléchargement de ", ["name"]],
   "f3df412f1662e110": [["percent"], " % téléchargé"],
@@ -14028,6 +13830,9 @@
   "aee6ee218f9a6d73": "Désélectionne ce fil.",
   "7e2ae05570ad9a39": "Sélectionne ce fil.",
   "56ef974c72b05473": "Prendre une photo",
+  "140118abcfb24271": "Enregistrement vidéo en cours",
+  "551ac50634a4b00e": "Enregistrer une vidéo",
+  "3191668c53a48a74": "Arrêter l’enregistrement vidéo",
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
@@ -14041,7 +13846,6 @@
   "ef47854ab3206640": "Association…",
   "38d7dab5d4d934bd": "Associer directement",
   "4d46008614db6682": "Connectez-vous à cet environnement via T3 Connect avant de l’associer directement.",
-  "ce1cf14fc9941e79": "Mettez à jour Refresh sur cet environnement pour l’associer directement.",
   "392aee0f679754d8": "Vous vous êtes déconnecté de T3 Connect pendant l’association.",
   "7277ba8fdbec9bf4": "associé directement",
   "e5b172ccc7d67441": "Associé directement",
@@ -14171,8 +13975,6 @@
   "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
-  "1315c0cecbeb223e": [["target"], " n’est pas en ligne dans Refresh."],
-  "d9fb87f9588c8451": "Lancez Refresh dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "652e3e4292197762": "Seulement quand un fil a besoin de vous",
   "c484a6192b725afd": "Approbations, questions et échecs. Les tours terminés restent silencieux.",
   "733b1f24386eec96": "Impossible de mettre à jour les notifications",
@@ -14250,6 +14052,346 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Retour T3 rédigé",
+        "declined": "Refus de rédiger un retour T3",
+        "failed": "Impossible de rédiger un retour T3",
+        "inProgress": "Rédaction d’un retour T3",
+        "other": "Rédaction d’un retour T3",
+        "stopped": "Arrêt de la rédaction d’un retour T3"
+      }
+    ]
+  ],
+  "5743338afcf5b9ca": "Demandez à un agent dans T3 Code de créer un widget",
+  "16c8e9fab922a117": "Ce widget a été supprimé",
+  "78ec8705c8d14b46": "Mis à jour {time}",
+  "90edb9eecfedfd91": "Widgets de l’écran d’accueil",
+  "ae51556a21bc11d2": "Demandez un widget à un agent, par exemple « un widget avec mes PR ouvertes ». Ajoutez ensuite le widget T3 Code à votre écran d’accueil et sélectionnez-le.",
+  "c543325e531ea56f": "La connexion a été interrompue avant le chargement des widgets.",
+  "4d7489f5c0d58939": "Le serveur de cet environnement ne prend pas encore en charge les widgets de l’écran d’accueil.",
+  "1a6d5148c6afc7b2": "Chargement des widgets…",
+  "ddec2a75ea2105f3": "Aucun widget pour l’instant.",
+  "872dfeaefa15511e": "Supprimer le widget ?",
+  "d0851f9b44862d3e": "Impossible de supprimer le widget",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil défini ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Choisir un widget",
+  "25bccb6a4e3571f5": "Ce fil n'a pas été chargé. Vérifiez que son environnement est connecté.",
+  "159da61a487ae4d0": ["Envoyé à ", ["title"], "."],
+  "200b4b8a0e780bff": "Ce projet n'a pas été chargé. Vérifiez que son environnement est connecté.",
+  "bde35a67a94a3e42": [
+    "Discussion enregistrée dans ",
+    ["project"],
+    ". Elle démarrera lorsque l'environnement sera connecté."
+  ],
+  "6310de4b0aa9e385": ["Discussion démarrée dans ", ["project"], "."],
+  "af14d98ea14638ce": [["title"], ": démarré."],
+  "96443cf98fb8d972": "T3 Code n'a pas pu le faire.",
+  "d1ff4e050cceab22": "Cela a pris trop de temps, donc T3 Code ne l’a pas fait. Réessayez.",
+  "62fbb03140bb2a52": "T3 Code n’a pas pu lire les branches du projet. Réessayez.",
+  "f4b11cba3f95acdb": "Widget de l’écran d’accueil",
+  "3de27c47288a73e8": "Chargement du widget…",
+  "79660b93d914e497": "Ce widget a été supprimé.",
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "2c8c9a369371dbc7": "Les widgets de l’écran d’accueil ne sont pas pris en charge dans cette app.",
+  "6759f4c70136add9": "Ajouter à l’écran d’accueil",
+  "24efeff49e81ac53": [
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Modifier, puis Ajouter un widget. Recherchez T3 Code et ajoutez Custom Widget. Maintenez ensuite le doigt dessus, touchez Modifier le widget et choisissez « ",
+    ["title"],
+    " »."
+  ],
+  "4db0f99622091c2c": "Impossible de charger ce widget. Vérifiez que son environnement est connecté.",
+  "443675ffe9650859": [
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Widgets et ajoutez Custom Widget de T3 Code. Choisissez ensuite « ",
+    ["title"],
+    " »."
+  ],
+  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte.",
+  "72eeb9992a087f38": ["Mettez à jour Refresh sur ", ["environment"]],
+  "e0f3f606a9ec7b02": [
+    ["environment"],
+    " exécute une version de Refresh qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
+  ],
+  "6c7783b1a68522f1": [
+    ["device"],
+    " s’est connecté via ",
+    ["product"],
+    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de Refresh sur cet ordinateur."
+  ],
+  "0f1606a1c2bd8af6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " appareil s’est connecté"],
+        "other": [["count"], " appareils se sont connectés"]
+      }
+    ],
+    " via ",
+    ["product"],
+    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de Refresh sur cet ordinateur."
+  ],
+  "f090a879d9f5b669": [
+    ["device"],
+    " s’est connecté via ",
+    ["product"],
+    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de Refresh sur chaque ordinateur."
+  ],
+  "46ccac6d1248e553": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " appareil s’est connecté"],
+        "other": [["count"], " appareils se sont connectés"]
+      }
+    ],
+    " via ",
+    ["product"],
+    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de Refresh sur chaque ordinateur."
+  ],
+  "9e57f233fe4a4f29": "Autorisez Refresh à ajouter des photos dans Réglages.",
+  "407a47f08e21fbc6": [
+    "Il reste ",
+    ["free"],
+    " là où Refresh conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
+  ],
+  "12f1192428c364ad": "Mettez à jour le serveur Refresh de l’environnement pour parcourir les tickets.",
+  "a3d3db9287e5659a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans Refresh.",
+  "c10dfe473fc7f252": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Refresh home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
+  "faa75873fcbb9468": "Envoyé par Refresh",
+  "67a20e92bc2f64d2": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Pour ",
+    ["openCode"],
+    ", les changements prennent effet au prochain démarrage du serveur par Refresh. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+  ],
+  "5cee86587b8cd0dd": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Refresh.",
+  "43ac6f7d192f0e93": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de Refresh."
+  ],
+  "cc362a9a5a436486": "Le serveur Refresh de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
+  "b0fa4dc32e73ae76": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fils Refresh créés",
+        "declined": "Refus de créer des fils Refresh",
+        "failed": "Impossible de créer des fils Refresh",
+        "inProgress": "Création de fils Refresh",
+        "other": "Création de fils Refresh",
+        "stopped": "Arrêt de la création de fils Refresh"
+      }
+    ]
+  ],
+  "15e5648c56c0cbb8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fil Refresh démarré",
+        "declined": "Refus de démarrer un fil Refresh",
+        "failed": "Impossible de démarrer un fil Refresh",
+        "inProgress": "Démarrage d’un fil Refresh",
+        "other": "Démarrage d’un fil Refresh",
+        "stopped": "Arrêt du démarrage d’un fil Refresh"
+      }
+    ]
+  ],
+  "9c20b3c5f99fc834": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fils Refresh listés",
+        "declined": "Refus de lister les fils Refresh",
+        "failed": "Impossible de lister les fils Refresh",
+        "inProgress": "Liste des fils Refresh",
+        "other": "Liste des fils Refresh",
+        "stopped": "Arrêt de la liste des fils Refresh"
+      }
+    ]
+  ],
+  "489b8dc33e098777": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fil Refresh lu",
+        "declined": "Refus de lire un fil Refresh",
+        "failed": "Impossible de lire un fil Refresh",
+        "inProgress": "Lecture d’un fil Refresh",
+        "other": "Lecture d’un fil Refresh",
+        "stopped": "Arrêt de la lecture d’un fil Refresh"
+      }
+    ]
+  ],
+  "af5f6cac91647e39": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Envoyé vers un fil Refresh",
+        "declined": "Refus d’envoyer vers un fil Refresh",
+        "failed": "Impossible d’envoyer vers un fil Refresh",
+        "inProgress": "Envoi vers un fil Refresh",
+        "other": "Envoi vers un fil Refresh",
+        "stopped": "Arrêt de l’envoi vers un fil Refresh"
+      }
+    ]
+  ],
+  "02334f286df27005": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fil Refresh attendu",
+        "declined": "Refus d’attendre un fil Refresh",
+        "failed": "Impossible d’attendre un fil Refresh",
+        "inProgress": "Attente d’un fil Refresh",
+        "other": "Attente d’un fil Refresh",
+        "stopped": "Arrêt de l’attente d’un fil Refresh"
+      }
+    ]
+  ],
+  "72b80041689e0c24": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Interruption d’un fil Refresh demandée",
+        "declined": "Refus d’interrompre un fil Refresh",
+        "failed": "Impossible d’interrompre un fil Refresh",
+        "inProgress": "Interruption d’un fil Refresh",
+        "other": "Interruption d’un fil Refresh",
+        "stopped": "Arrêt de l’interruption d’un fil Refresh"
+      }
+    ]
+  ],
+  "6533594e04a836cd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Métadonnées du fil Refresh mises à jour",
+        "declined": "Refus de mettre à jour les métadonnées d’un fil Refresh",
+        "failed": "Impossible de mettre à jour les métadonnées d’un fil Refresh",
+        "inProgress": "Mise à jour des métadonnées d’un fil Refresh",
+        "other": "Mise à jour des métadonnées d’un fil Refresh",
+        "stopped": "Arrêt de la mise à jour des métadonnées d’un fil Refresh"
+      }
+    ]
+  ],
+  "60161925426182f9": [
+    "Ce prompt dépasse ",
+    ["maxLength"],
+    " caractères, Refresh ne l’a donc pas ouvert."
+  ],
+  "56be2f140c33d875": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. Refresh ne l’a pas ouvert.",
+  "7406dee58799bb92": "Ce lien désigne une pull request que Refresh ne peut pas lire.",
+  "5ca267792b02b926": "Ce lien désigne un dépôt que Refresh ne peut pas lire.",
+  "b03fcf0e01ad1ae9": "Créer des fils Refresh",
+  "519bd757564d1f5a": "Démarrer un fil Refresh",
+  "05c21714be04da21": "Lister les fils Refresh",
+  "9cd1be7ac0974e4f": "Lire un fil Refresh",
+  "3d6758b503f084a4": "Envoyer vers un fil Refresh",
+  "577e1270e4912500": "Attendre un fil Refresh",
+  "5605012900dda8a8": "Interrompre un fil Refresh",
+  "75dde363bd931945": "Mettre à jour les métadonnées d’un fil Refresh",
+  "5b7b29ba91f468b6": "Refresh, Conversations",
+  "531075e9fe5776f5": "Aide l’équipe Refresh à résoudre les problèmes de connexion. Les traces contiennent des durées, des types d’erreur, un identifiant de cette session de l’app et la version de l’app, jamais vos fils, prompts ni votre code. Modifiable dans Réglages > À propos de Refresh > Diagnostic.",
+  "6a2fea8e10793546": [
+    "Quand l’app se connecte à un ordinateur via ",
+    ["product"],
+    ", elle envoie à l’équipe Refresh la durée de chaque étape, le type d’erreur, un identifiant de cette session de l’app et la version de l’app. Les traces n’incluent jamais vos fils, prompts ni votre code."
+  ],
+  "31c1bc2ad151eb16": "Quand l’app plante ou rencontre une erreur, elle envoie à l’équipe Refresh le message d’erreur, la trace de pile, la version de l’app, ainsi que le modèle et la version du système de l’appareil. Chaque lancement envoie aussi les temps de démarrage. Les rapports portent un ID aléatoire propre à cette installation.",
+  "66eec10f659072c6": ["Désactiver ", ["server"], " pour les agents dans Refresh"],
+  "48c2137761ad8caa": "Refresh lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
+  "996842f7615d7633": "Mettez à jour Refresh pour transcrire dans un environnement.",
+  "60ef8fcd409cb272": ["Refresh sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
+  "ae65d3c1c994b216": [
+    "Refresh sur ",
+    ["host"],
+    " a rejeté la preuve de connexion de cet appareil"
+  ],
+  "c209d6b07190ed5e": [
+    "Refresh sur ",
+    ["host"],
+    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+  ],
+  "2a6b203f5981af3a": "Voici Refresh. La réponse de votre agent est prête à être lue à voix haute.",
+  "ce1cf14fc9941e79": "Mettez à jour Refresh sur cet environnement pour l’associer directement.",
+  "1315c0cecbeb223e": [["target"], " n’est pas en ligne dans Refresh."],
+  "d9fb87f9588c8451": "Lancez Refresh dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "cc92e956f4278915": [
     [
       "count",
@@ -14267,20 +14409,6 @@
       {
         "one": ["Tentative de recherche d’outils Refresh ", ["count"], " fois"],
         "other": ["Tentative de recherche d’outils Refresh ", ["count"], " fois"]
-      }
-    ]
-  ],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Retour T3 rédigé",
-        "declined": "Refus de rédiger un retour T3",
-        "failed": "Impossible de rédiger un retour T3",
-        "inProgress": "Rédaction d’un retour T3",
-        "other": "Rédaction d’un retour T3",
-        "stopped": "Arrêt de la rédaction d’un retour T3"
       }
     ]
   ],

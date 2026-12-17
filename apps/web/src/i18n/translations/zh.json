@@ -37,13 +37,6 @@
   "dd55ffa14363ed2b": [["organization"], " 的策略不允许导入浏览器 Cookie。"],
   "dd955cc248d3f3c2": [["organization"], " 的策略不允许在其他设备上打开此机器的本地服务器。"],
   "dd51c3de69b95eeb": [["organization"], " 的策略不允许使用项目的工作树布局命令。"],
-  "67a20e92bc2f64d2": [
-    "当智能体使用 ",
-    ["providers"],
-    " 工作时准备上下文。对于 ",
-    ["openCode"],
-    "，更改将在 Refresh 下次启动服务器时生效。在 Codex 测试中，暂停时间从 7–8 秒缩短至约 20 毫秒。Codex 需要远程压缩 v2，更改从下一轮生效。"
-  ],
   "5d32a2f2dc3fa825": "使用默认值",
   "9166fb07e13f1ba7": "在你回来后",
   "6df173423afc9e8e": "缓存过期前（测试版）",
@@ -185,12 +178,6 @@
   "883d489d2c10e9c0": ["已接受，移至 ", ["machine"]],
   "9438f05ee269d191": "已拒绝",
   "d507ee6caf81d7fd": "已关闭",
-  "5cee86587b8cd0dd": "macOS 可能会将本地智能体及其工具占用的内存计入 Refresh 的内存总量。",
-  "43ac6f7d192f0e93": [
-    "本地智能体及其工具约占用 ",
-    ["usage"],
-    " 内存。macOS 可能会将其计入 Refresh 的内存总量。"
-  ],
   "cd1f04ec5213bc69": ["以“", ["reason"], "”关闭了此 issue"],
   "37e7b53aa3d58048": "关闭了此 issue",
   "1dde5015333c008e": "重新打开了此 issue",
@@ -2670,7 +2657,6 @@
   "805d4132c9755233": "尚未检查版本。请重新连接主机并检查版本。",
   "ee8f10f9673d9aa2": "有待处理的更新。所需工具将在下次使用时自动安装。主机需要网络访问；不会回退使用旧版安装。",
   "97ecf466ac79272d": "所需工具会在需要时自动安装。检查版本不会安装或启动任何内容。",
-  "cc362a9a5a436486": "此环境的 Refresh 服务器为自身及其 SSH 主机选择设备工具版本。更新该服务器才能获得更新的工具版本；仅更新浏览器或移动应用不会更新远程服务器。",
   "eb6ece736b73c30b": "没有可用于授权环境请求的 DPoP 签名器。",
   "1cc3606699b32265": "无法创建环境请求授权证明。",
   "80f2e896f90df81a": "环境未连接。",
@@ -2963,6 +2949,8 @@
     "。"
   ],
   "bea831d808c58a30": "服务器更新失败：",
+  "806f44c2bf6a1aa6": "T3 Code 工具",
+  "4794fd5ae2302a97": ["始终允许 ", ["count"], " 项"],
   "7d58eea9b7b3617b": "无法同步环境数据。",
   "1f18ce565b54190e": [
     [
@@ -3142,6 +3130,7 @@
     ]
   ],
   "a413c99814db28ad": "推送钩子审批",
+  "c28f422543af48ca": "在此项目中始终允许",
   "a27e1df3756e7612": "运行此仓库的推送钩子？",
   "cd0fd292769f4198": "钩子文件",
   "86fd5e56fce46f08": "已配置的钩子",
@@ -3358,11 +3347,19 @@
   "9993eae2878cea04": "正在压缩上下文",
   "652d49a870f94e28": ["上下文已压缩：", ["before"], " → ", ["after"], " token"],
   "16c02d4e869171fd": "上下文已压缩",
+  "5ef0f0c490befdec": ["已拒绝 · ", ["label"]],
+  "dd7a0e610bf902ea": ["已停止 · ", ["label"]],
+  "9853fc48123a72bc": ["失败 · ", ["label"]],
   "72161971be7a78f6": "正在运行命令",
   "0ab0a23e9ef2d537": "命令失败",
   "f1a5c9265c6696b0": "已拒绝命令",
   "0e2fac3a29f00795": "已停止命令",
   "88a050751d858e0e": "已运行命令",
+  "07376fb60aafbb40": ["已拒绝 · ", ["path"]],
+  "fab434b13ad60559": ["已停止 · ", ["path"]],
+  "ab679a5ba95bf9b2": ["未能创建 ", ["label"]],
+  "ff98175d9ea0ed3b": ["未能编辑 ", ["label"]],
+  "2c35be7a859941f0": ["正在创建 ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -3895,90 +3892,6 @@
       }
     ]
   ],
-  "b0fa4dc32e73ae76": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已创建 Refresh 会话",
-        "declined": "已拒绝创建 Refresh 会话",
-        "failed": "创建 Refresh 会话失败",
-        "inProgress": "正在创建 Refresh 会话",
-        "other": "正在创建 Refresh 会话",
-        "stopped": "已停止创建 Refresh 会话"
-      }
-    ]
-  ],
-  "15e5648c56c0cbb8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已启动 Refresh 会话",
-        "declined": "已拒绝启动 Refresh 会话",
-        "failed": "启动 Refresh 会话失败",
-        "inProgress": "正在启动 Refresh 会话",
-        "other": "正在启动 Refresh 会话",
-        "stopped": "已停止启动 Refresh 会话"
-      }
-    ]
-  ],
-  "9c20b3c5f99fc834": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已列出 Refresh 会话",
-        "declined": "已拒绝列出 Refresh 会话",
-        "failed": "列出 Refresh 会话失败",
-        "inProgress": "正在列出 Refresh 会话",
-        "other": "正在列出 Refresh 会话",
-        "stopped": "已停止列出 Refresh 会话"
-      }
-    ]
-  ],
-  "489b8dc33e098777": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已读取 Refresh 会话",
-        "declined": "已拒绝读取 Refresh 会话",
-        "failed": "读取 Refresh 会话失败",
-        "inProgress": "正在读取 Refresh 会话",
-        "other": "正在读取 Refresh 会话",
-        "stopped": "已停止读取 Refresh 会话"
-      }
-    ]
-  ],
-  "af5f6cac91647e39": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已发送到 Refresh 会话",
-        "declined": "已拒绝发送到 Refresh 会话",
-        "failed": "发送到 Refresh 会话失败",
-        "inProgress": "正在发送到 Refresh 会话",
-        "other": "正在发送到 Refresh 会话",
-        "stopped": "已停止发送到 Refresh 会话"
-      }
-    ]
-  ],
-  "02334f286df27005": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已等待 Refresh 会话",
-        "declined": "已拒绝等待 Refresh 会话",
-        "failed": "等待 Refresh 会话失败",
-        "inProgress": "正在等待 Refresh 会话",
-        "other": "正在等待 Refresh 会话",
-        "stopped": "已停止等待 Refresh 会话"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -4004,20 +3917,6 @@
         "inProgress": "正在更新后台等待",
         "other": "正在更新后台等待",
         "stopped": "已停止更新后台等待"
-      }
-    ]
-  ],
-  "72b80041689e0c24": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已请求中断 Refresh 会话",
-        "declined": "已拒绝中断 Refresh 会话",
-        "failed": "中断 Refresh 会话失败",
-        "inProgress": "正在中断 Refresh 会话",
-        "other": "正在中断 Refresh 会话",
-        "stopped": "已停止中断 Refresh 会话"
       }
     ]
   ],
@@ -4665,20 +4564,6 @@
       }
     ]
   ],
-  "6533594e04a836cd": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已更新 Refresh 会话元数据",
-        "declined": "已拒绝更新 Refresh 会话元数据",
-        "failed": "更新 Refresh 会话元数据失败",
-        "inProgress": "正在更新 Refresh 会话元数据",
-        "other": "正在更新 Refresh 会话元数据",
-        "stopped": "已停止更新 Refresh 会话元数据"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -5167,11 +5052,7 @@
   "b6696b946a92478c": [["name"], "（设置，标为已搞定时）"],
   "28876a1af0f91aaf": [["name"], "（设置）"],
   "88cabe9d3d76aa3c": [["name"], "（标为已搞定时）"],
-  "60161925426182f9": ["此提示词超过 ", ["maxLength"], " 个字符，因此 Refresh 未打开它。"],
-  "56be2f140c33d875": "此提示词只包含隐藏字符，可能是恶意内容。Refresh 未打开它。",
-  "7406dee58799bb92": "此链接指向 Refresh 无法读取的 pull request。",
   "7e2a2a42f64ae9aa": "此链接不包含提示词。",
-  "5ca267792b02b926": "此链接指向 Refresh 无法读取的仓库。",
   "f6dd82054d2c8b75": [
     "停止录音后，",
     ["environment"],
@@ -5220,15 +5101,8 @@
   "40c8e225eed10ca7": "更新定时任务",
   "0e50139ae52e8574": "删除定时任务",
   "426e688beafeafb5": "请求凭据",
-  "b03fcf0e01ad1ae9": "创建 Refresh 会话",
-  "519bd757564d1f5a": "启动 Refresh 会话",
-  "05c21714be04da21": "列出 Refresh 会话",
-  "9cd1be7ac0974e4f": "读取 Refresh 会话",
-  "3d6758b503f084a4": "发送到 Refresh 会话",
-  "577e1270e4912500": "等待 Refresh 会话",
   "6c0f36e93d8e8707": "停止工作流",
   "ad9eee7524568002": "更新后台等待",
-  "5605012900dda8a8": "中断 Refresh 会话",
   "c2df5bdda884d8bc": "将会话移交给 Git 工作树",
   "d27ed5407327d529": "获取会话工作树状态",
   "fc504215ae399b8d": "获取预览浏览器状态",
@@ -5275,7 +5149,6 @@
   "b8f026420851a65e": "搜索会话内容",
   "5f92fd5ae0997594": "读取会话传输",
   "51dba0dc3fafe4af": "整理会话",
-  "75dde363bd931945": "更新 Refresh 会话元数据",
   "bfe15d7f26aa7012": "列出工作区分支",
   "509b376752a0aaac": "列出预览标签页",
   "289a225a6b746ff3": "关闭预览标签页",
@@ -5603,13 +5476,6 @@
   "a7bcc4ed3e4e3383": "该 VS Code 主题没有“editor.background”颜色，无法据此生成配色。",
   "d8c6ecae71665200": "此项目用自己的命令准备工作树，但目前写入的内容尚未有人批准。此连接无法批准：请在可以使用终端的客户端中批准。",
   "10daa080e8af2b4c": "无法批准工作树布局命令。",
-  "1d4b76afcda8935a": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 项待处理"
-  ],
   "97b85134b9d73306": "响应式",
   "03728d59d210ff9e": "浏览器设备工具栏",
   "1d68e640c7feba0c": "浏览器设备预设",
@@ -7248,9 +7114,6 @@
   "663f4b255cfd45d7": "已搞定",
   "3fa8f2db539948b2": "加载中",
   "b655b62eded46c1a": "无法加载更早的会话，点击重试",
-  "04a4a9259d578087": "全部",
-  "713ea89654d13177": "会话",
-  "c231871b1d02bcb7": "Bot",
   "08ff4b5e32bc46b8": "没有匹配的项目。",
   "6392f9e0f61ae70c": "暂无项目",
   "19df05d390e2c3ae": "显示所有项目",
@@ -7655,6 +7518,8 @@
   "455a49ba1fb24aef": "新建终端",
   "cbbd08753f9cc234": ["关闭终端（", ["shortcut"], "）"],
   "c058cbab7f260701": "关闭终端",
+  "f438fadd0a448d3c": ["隐藏终端（", ["shortcut"], "）"],
+  "e78f574e0e98f656": "隐藏终端",
   "9b1326a11cfe3308": "此会话还没有终端。",
   "f49a87f1d9610d58": "在工作树线程启动时以及其文件夹被恢复时运行",
   "98afc858aabb8604": "在线程的工作树被移除时运行",
@@ -7877,18 +7742,6 @@
   "5bbacca51fb6de81": ["无法准备 SSH 环境：", ["message"]],
   "7961921fa0027283": "SSH 环境没有签发配对凭据。",
   "5f186df546f1f73c": ["该主机连接到的是另一台机器 ", ["label"], "。请将其作为单独的环境添加。"],
-  "4082eaf4fdfb8806": [
-    ["label"],
-    " 运行的是 Refresh ",
-    ["serverVersion"],
-    "，但此桌面应用为 ",
-    ["appVersion"],
-    "，该服务器无法接受其配对。请重启 ",
-    ["label"],
-    " 上的 Refresh 服务器使其运行 ",
-    ["appVersion"],
-    "，然后重试。"
-  ],
   "c491de1edb2de01a": "请登录 T3 Connect 以连接此环境。",
   "1ffd2114f5398807": "T3 Connect 登录状态不可用。",
   "584160a2f4e6cbc8": ["无法加载桌面主凭据：", ["cause"]],
@@ -9166,7 +9019,6 @@
     },
     " 应用"
   ],
-  "66eec10f659072c6": ["在 Refresh 中为智能体停用 ", ["server"]],
   "247271111f0b1553": ["登录 ", ["server"]],
   "44217ed844aab32e": ["不再询问是否登录 ", ["server"]],
   "7833bb766b06f6d4": "不再询问",
@@ -9441,18 +9293,6 @@
   "d636ea8968d17cf4": "编辑排队消息",
   "2dc9aa6d357cd5bd": "移除排队消息",
   "c40dd083ef2241c1": "收起",
-  "c2cb29128044e0d2": "New group",
-  "ba9987097b38295a": "Create Bot group",
-  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
-  "ae951ab0739a027b": "Manage Bot group",
-  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
-  "01bd63ff4f324cb5": "Room name",
-  "57a5ad503b5bb443": "e.g. Release War Room",
-  "7cbb077c92b90863": "Members",
-  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
-  "765cff869ed51b4e": "Create room",
-  "dd642adcf9122288": "Could not create group room.",
-  "11bdb4e324fa5561": "Could not update group room.",
   "a65ef296dab81f1b": [
     [
       "count",
@@ -10415,6 +10255,8 @@
   "8adb8d5bf0dd8021": "机器负载",
   "65ffeb57c792abf4": "谱系和侧边聊天",
   "be81ceabbb653b72": ["正在编辑 ", ["label"]],
+  "0f8f5455c3cd666f": ["已创建 ", ["label"]],
+  "e33b2780c2056117": ["已编辑 ", ["label"]],
   "42f51f3ddf0d05fa": ["正在网上搜索 ", ["label"]],
   "d5e49858274cf431": ["正在搜索 ", ["label"]],
   "d68b45e475008816": [["text"], " 更多内容见会话。"],
@@ -10733,7 +10575,6 @@
   "5f22769ea6e0ca23": "移动客户端",
   "e3fdf96d0915cc82": "从你的环境接收通知的移动设备。",
   "fe4e834cd36123fe": "没有移动客户端",
-  "d354414e2b0d6dde": "在手机上安装 Refresh 并登录 T3 Connect，即可收到推送通知和实时活动。",
   "de111af2fe5653a6": "无法加载移动客户端",
   "789f6d23627d33da": "T3 Connect 设置",
   "095fd3460c161958": "它已不在你的 T3 Connect 账户中。",
@@ -11340,6 +11181,7 @@
   "56d3f4a265db57b9": "正在刷新…",
   "17b6d4a362afabc4": "刷新文件",
   "3e7ac644de5ef747": "搜索文件",
+  "fa7de5b27d4622aa": "在新标签页中打开",
   "c505637f45050dc1": "打开预览",
   "9b06e8601b5b3727": "复制提及",
   "b0e67819483ba238": "复制提及失败",
@@ -11481,33 +11323,6 @@
   "469b418f19575d8e": "上一张幻灯片",
   "7b5d16b083976c01": "下一个工作表",
   "134f15fef3d90829": "下一页",
-  "a959d634705a5dc5": "开始新对话",
-  "18cbbfcdac8c0c40": "Bot 设置",
-  "297f415036fbc412": "历史对话",
-  "fa67b48ad81cbea6": "后台运行",
-  "8a5e0264e3bbabe3": "还没有历史记录",
-  "522bcb1ef01e9818": "回到当前对话",
-  "82e3816ee5a25fc5": "正在查看历史对话",
-  "179ddc1f98ecdd39": "正在查看后台运行记录（只读）",
-  "49556439a551c11e": "继续这条对话",
-  "fa8b82a342f63f95": "当前",
-  "3c1b66a2c683daa3": "发送",
-  "00f565e7ee8d8cef": "未找到该 Bot。",
-  "c19c2ccb22a6e62a": "无法开启新对话。",
-  "157e22b08afc2efd": "已开启新对话，旧对话已收进历史。",
-  "57d5c00de984d548": "已恢复为当前对话。",
-  "9d142df08d21db07": "随时可以开始。直接发消息，或点下面快捷起步。",
-  "61a7a0bac94b08fb": "帮我总结一下最近动态",
-  "b8e81b60295e1b37": "看看有哪些需要我关注的事项",
-  "d7b53921e8269fdc": "帮我快速拟一个计划",
-  "dcea11bb1cc20fc1": "Bot 状态栏",
-  "fa30d9501e166245": "暂无运行中",
-  "43be1057c5d97b7d": "执行工具中",
-  "f908b637f2c5c295": "打开 Bot 名册",
-  "b31026f3a3f0de5f": "搜索 Bot…",
-  "e000613916a6a3ec": "无匹配 Bot",
-  "0527d2482ae9f701": "Bot 待办队列",
-  "4ca2baf7556ee2af": "等待确认",
   "67c16462cae72b42": "下一张幻灯片",
   "b4c3fbeba12067e8": "工作表",
   "574b6dbc53fdd351": ["第 ", ["page"], " 张幻灯片，共 ", ["count"], " 张"],
@@ -12402,7 +12217,6 @@
   "60abb7032bfcfda5": "在桌面应用中打开",
   "74da45ffb53c3ab1": "此提示词含有隐藏字符，可能是恶意内容",
   "2053d7c11214c657": "在此继续",
-  "fd98cfa901331555": "获取 Refresh",
   "d2e48075c05360e5": "记住我的选择",
   "f3498c9e655a4498": ["链接要求使用 ", ["provider"], "，但这里尚未设置，因此将使用你的默认模型。"],
   "b9cbbc45b37e385f": [
@@ -14149,6 +13963,7 @@
   "7b11edc242a29002": "我审查的",
   "5fdab46eb9ca236f": "我创建的",
   "bfe64d19a9ab2aa8": "合并就绪状态",
+  "414c9ade40857df8": "编号",
   "b6edb2d330721604": "等我处理",
   "331f9006b4859f9c": "最新在前",
   "982b7558f3bba684": "最早在前",
@@ -14364,7 +14179,6 @@
   "20f3cb39c1f669d7": "无法停用 ACP 提供方",
   "47d6ece51d3ebbb2": "无法退出 ACP 智能体登录",
   "d625821545e3ae43": "原生运行实例",
-  "8520a971f745b097": "将智能体的原生运行实例导入 Refresh 会话并继续。",
   "e516960215bf709e": "请先添加项目，再导入运行实例。",
   "8b3cdd5bc557db66": "正在退出登录",
   "5271f62a8c9e39ef": "退出登录",
@@ -15410,7 +15224,6 @@
   "d489f6ab9a0ef0cd": "资源历史",
   "2f19f17367b3ab23": "刷新资源历史",
   "cb4cf9fd738f6d4d": "CPU 时间",
-  "5f531e94482a1d00": "所选时段内，Refresh 服务器根进程及其后代进程实际使用 CPU 的估算时长。仅在采样进程使用 CPU 时累加，旧样本会随时段移动而移出。",
   "683c45c1912cd9de": "样本数",
   "c3b9d0afcb711282": "服务器保存在内存中的进程样本。仅在诊断页面打开时采样，服务器重启后清空。",
   "6fc1033f8bf7f4ed": "间隔",
@@ -16007,6 +15820,9 @@
   "7e162f5e585f704e": "会话：停止",
   "fc6b079f314157b8": "会话：上一个",
   "1c49865d3474a6fc": "会话：下一个",
+  "b81f5fc9003057ee": "会话：上一轮",
+  "173fd40dfa216f55": "会话：下一轮",
+  "30d79ff11cedf981": "会话：切换已读和未读",
   "f3d8f81de0f3f663": "会话：搞定",
   "81af34b9e2bb4ed7": "会话：置顶",
   "8298dd9ebe225f36": "会话：重新生成标题",
@@ -16076,7 +15892,6 @@
   "7649181bd2173f19": "自动",
   "a0027242afc82925": "智能体不会向 T3 团队发送反馈。",
   "a5660eb857f3a3e2": "当你要求时，智能体会向你展示一份关于 T3 Code 的简短报告，经你批准后发送给 T3 团队。",
-  "6624ade9cfb66a75": "智能体还会主动报告自己遇到的 Refresh 问题，例如 Refresh 工具运行失败。",
   "9d32746c0e493ffb": "测试版",
   "305873990baf4738": "按项目文件夹对侧边栏的会话分组。置顶会话保留在顶部，“稍后处理”和“已搞定”分组显示在文件夹下方。",
   "36cb362e5532a52c": "关闭简洁侧边栏",
@@ -16092,7 +15907,6 @@
   "0fe6e693462795bc": "测试版 线程 分组 着色 颜色 背景 高亮 侧边栏 tint colour background",
   "53d1365efb943e75": "与访客共享会话，访客可在浏览器中实时查看，并发送需要你批准的消息。登录 T3 Connect 后即可使用访客链接。",
   "8d64869059ad6f90": "访客链接",
-  "6d1c57990bcbac14": "从此服务器 Refresh 主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
   "1c1929d5704758d3": "关联环境",
   "b43641ed4dc3539a": "工作流",
   "1740c3938dd7faa9": "每个工作流在历史中保留的已跳过运行数量。较早的已跳过运行会被删除；执行过操作的运行始终保留。",
@@ -16104,7 +15918,6 @@
   "bfe8496c33b2169d": "后台压缩",
   "889c35cc22f62748": "MCP 网关",
   "a9a30551ce8c448f": "Simlock 设备主机",
-  "c10dfe473fc7f252": "在 Mac 上，从缓存在 Refresh 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
   "eaa192350a5a77de": "快速创建工作树",
   "c883c4e2a030429c": "所选机器使用的智能体反馈模式不同。",
   "81db114dcfa23e26": "智能体反馈",
@@ -16220,11 +16033,6 @@
     " 有响应，它们在那里的会话也会结束。"
   ],
   "0c2beb684fd0c722": [["label"], " 没有响应"],
-  "867a78b914015b5c": [
-    "在 ",
-    ["label"],
-    " 的“共享与访问”中撤销“Refresh · …”，以同时结束那里的连接。"
-  ],
   "135dc50eb50cd920": "无法移除关联",
   "130e51beb6cf5aad": "关联环境",
   "122c3e355699e69d": "这里的智能体随后就能在该环境中启动会话、发送消息并等待结果。此连接将显示在该环境“共享与访问”的“已授权客户端”中，可在那里撤销。",
@@ -16495,41 +16303,6 @@
   "107ff5d9c23c6c12": "置顶",
   "d2c450be66287f70": "置顶项目会优先显示在项目选择器中。",
   "3da73251e71a30f9": "归档",
-  "38cff4f1fa314e4a": "Restore",
-  "4cdd699ba17c3d8d": "This group room is archived. Restore it to send new messages.",
-  "272c9acf4db70687": "Could not archive group room.",
-  "cf3cbc6b6a5878b2": "Could not restore group room.",
-  "05586898ffb0ab8d": "Reset context",
-  "206fe5cb6345650b": "Group context reset. Each Bot will start a fresh session while keeping its personal MEMORY.md.",
-  "b5da406ddaab73b7": "Could not reset group context.",
-  "defaefdf27253d67": "Group room not found.",
-  "d927142604dfac5a": "Loading group room…",
-  "85b220228327eb2a": "Could not load group room.",
-  "30ca40d04c87e0aa": "Turn queue",
-  "5fd3e9d8430ef53c": "Queued",
-  "2e74e3d21a74bafc": "Stop queue",
-  "91ef642a77067471": "Could not stop turn queue.",
-  "fa430cfc18a7daed": "Could not send group message.",
-  "f17c32fd9f439091": "Message room… use @BotName or @all to queue ordered replies",
-  "73dcbeced27b5502": "Mention to queue reply:",
-  "5cd4ae6fe2657705": "Queue Bot replies in mention order",
-  "478366a0d6a4cd47": "Queue all enabled members serially",
-  "5038eaecd4a9351d": "Room is ready",
-  "d184f310ef877833": "No Bot threads are created until first mention. Use @BotName or @all to start ordered replies.",
-  "ec5f4f9885939b59": "Approval required on this Bot's group session",
-  "770f2d61ec42a5f1": "Review & approve",
-  "ad6a40f65f7c4e1c": "会话信息",
-  "32213dbfa1ad7df4": "返回群聊",
-  "10ad0b329a35114b": "原会话已不可用。",
-  "77f221b4b48649a8": "@ 群主后，它可以给成员分派任务并汇总结果。",
-  "46c16923695b6440": "将停止当前和排队中的回复，成员会从新上下文开始。群消息、个人记忆和已用轮次保留。",
-  "a7326a483e72117c": "归档这个群组？消息和历史记录会保留。",
-  "b398303b44ef119f": "Inspect session",
-  "04245d8e963c54af": "Archived groups",
-  "3f2a06efe261ab06": "Show more groups",
-  "b914289175a5ed48": "Show fewer groups",
-  "d0a2a754a9c7374e": "预检跳过",
-  "f9de86497dc1c655": "门控跳过",
   "cae1a7e34f4bb4f7": "已在项目选择器中隐藏。会话和文件会保留。",
   "ae211d5b43d0bd29": "在项目选择器中隐藏项目。会话和文件会保留。",
   "40149cfc72f02040": "无法归档项目",
@@ -16918,7 +16691,6 @@
   "5970e844f127f37f": "移除下载的运行环境",
   "b539d9ac22f1d10e": "重新获取设置状态",
   "47707c446d5d4f6b": "暂时跳过",
-  "661ca216f34efc8d": "欢迎使用 Refresh",
   "b745d481a18e6108": "关闭",
   "66767f7dc1521327": "读取 PR",
   "37db37a785bc7fb1": "读取并操作",
@@ -17108,7 +16880,6 @@
       }
     ]
   ],
-  "2f8257aa12a01391": [["label"], " 服务器"],
   "7c16da895b8f6c2a": "更新",
   "b0c86b3130480d20": ["关闭 ", ["label"]],
   "84cc62623bcaa084": ["开启 ", ["label"]],
@@ -17581,6 +17352,8 @@
   "b885cead8901c361": "屏幕阅读器窗口标题",
   "6e01051c277edcf0": "流式响应",
   "bcc780e6b128c078": "提供方更新检查",
+  "43ce31475247915b": "自动更新提供商 CLI",
+  "f1dda22dd1fee9bf": "在没有智能体工作时安装较新的提供商 CLI。需要启用提供商更新检查；固定版本或手动安装的 CLI 将保持不变。",
   "57f49234792f5ab8": "重启后继续会话",
   "786cf46a0c226dc5": "后台活动",
   "ed2b58aa84b4ca1c": "智能体工作时保持唤醒",
@@ -18604,7 +18377,6 @@
   "4d6851557ad60082": "未提交的更改",
   "768b9a26068535b1": "已编辑的跟踪文件",
   "80efb3b748eec039": ["每台机器均为 ", ["counts"]],
-  "113a1060436a4c16": "新工作树的创建位置，可选择任意磁盘，例如 D:\\worktrees 或 ~/worktrees。现有工作树的位置不变。留空时使用 Refresh 主目录。",
   "d8db23c37e3b4683": "重置工作树位置为默认值",
   "06488e13efb35ebc": "工作树位置",
   "95e2dbc011342486": ["减少 ", ["label"]],
@@ -19087,15 +18859,17 @@
   "c8d5543577ecec87": "重置会话标题说明为默认值",
   "4a1a459e284d0d3e": "标题保持简短，开头点明主题。",
   "66029954dc3532cb": "MCP 服务器",
-  "c5f83d20a9dc96d6": "MCP 服务器适用于整个环境。选择“所有项目”即可更改。",
+  "1ed037385c0ab77b": "此项目的服务器",
+  "c05d6d0dace18dc4": "只有在此项目中工作的智能体才会获取它们。",
+  "a9a28873cfcc18bd": "这些服务器适用于整个环境。选择“所有项目”即可更改。",
+  "87fb3f6be3f8e816": ["撤销对 ", ["tool"], " 的批准"],
   "f0636125267e255b": ["无法退出登录：", ["server"]],
   "7f29049c25857579": ["已退出登录：", ["server"]],
   "50c4ca8304c74866": ["无法移除 ", ["server"]],
   "e63d54d19bfab6c5": ["已移除 ", ["server"]],
-  "0a68c373fd018843": ["从 Refresh 中移除 ", ["server"]],
   "3945df5ce3096fc9": ["退出登录：", ["server"]],
   "ca1bdac0c5379462": ["重新检查 ", ["server"]],
-  "560b9e00c6447ea9": ["在 Refresh 中为智能体重新启用 ", ["server"]],
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
   "68175de4e6df4d1d": ["移除 ", ["server"], "？"],
   "88159ef0732ea254": [
     [
@@ -19118,8 +18892,10 @@
   "56f2dbd498ad43c7": "无法连接到它以检查是否需要登录。",
   "6e26e63dc5feafca": "使用标头",
   "f32721eb9465ffc3": "使用此处设置的标头。每个智能体都会获取它。",
+  "2c61b7165fa9c4bb": "使用此处设置的标头。此项目中的每个智能体都会获取它。",
   "599789f783e8fee1": "无需登录",
   "9eac33b5dfe37339": "无需登录。每个智能体都会获取它。",
+  "c81395b5770debd2": "无需登录。此项目中的每个智能体都会获取它。",
   "df44fd2648fe2216": "在本机运行，由智能体自行启动。",
   "87f474254f5564fe": "已在设置中关闭。",
   "d7bf7c4fdd617190": "正在检查你的 MCP 服务器…",
@@ -19136,9 +18912,6 @@
   "1513719fec2eab1c": "已登录",
   "09699211838572a5": "需要登录",
   "4cfc9c05b5b568d7": "其他服务器",
-  "ad92fe265fd7a34f": "Refresh 中的智能体将停止加载此服务器。原始配置会保留。你可以在“在你的智能体中找到”中重新启用它。",
-  "db8ebc1e9abe17a1": "如果没有其他配置使用此登录，Refresh 将退出登录。",
-  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
   "ce3e67b64d87bb9c": "正在退出登录…",
   "7d15dc75ec276b91": "正在读取智能体的配置…",
   "14f96c8b70800339": "无法读取智能体的配置",
@@ -19237,6 +19010,7 @@
   "635dac88b4f0e978": ["取消 ", ["name"], " 下载"],
   "0387aace40c65bee": ["停止使用你的 ", ["name"], " 文件；文件会保留在磁盘上"],
   "d810ec7c6078968a": ["删除 ", ["name"]],
+  "929573e3cfc82ae9": "一次只能下载或更改一个模型。请等待当前操作完成后重试。",
   "07eef13e9bd59a25": "添加词语，以逗号分隔",
   "79bd76f73cb78738": ["向 ", ["label"], " 添加词语或短语"],
   "77c7740b0f77268b": [["term"], " 的别名"],
@@ -19470,7 +19244,6 @@
   "29b296900c01419b": "webhook 设置无效",
   "8e946af2ec660847": "合并窗口必须是 10 到 3600 之间的整数秒。",
   "72dba8a6224b38cf": "运行失败",
-  "984721768c494778": "新产出已就绪",
   "a24cfa941c8517d5": "重复",
   "e41c3578557b5093": "已合并",
   "f8eddc4f38cb578f": "已过滤",
@@ -19486,7 +19259,6 @@
   "12036a935185b94f": "连接一个环境以保存此设置。",
   "a13bf104e9658b64": "请连接所选工作副本，或更新它们所在的环境，以重置此覆盖设置。",
   "ccbf9b85953438d9": "请连接这些环境以重置覆盖设置。",
-  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
   "bb07d11abf370eed": "后台策略详情",
   "0a8e9faa011e7f80": ["重置 ", ["title"], " 为默认值"],
   "c0b6755ebd063022": "重置覆盖设置为默认值",
@@ -19525,32 +19297,6 @@
   "b5833e5aa46f8faa": "共享与访问",
   "aba29d437ae25c42": "偏好设置",
   "6eefc4a4a2fea182": "代码",
-  "c70356b2723c37f0": "群主",
-  "d10d6a72bd72d745": "不指定",
-  "478e6a042b87217d": "自动轮次上限",
-  "7ae6fc2abbdecf44": "可设 1–20 轮。每次成功派单计一轮，群主收尾不另计。",
-  "e8740969c6a67fad": "管理权限",
-  "1dda972c142bfa0a": "Bot 权限",
-  "691cad515561d63c": "允许群主管理同群 Bot",
-  "e132dcd3938e8557": "对该 Bot 担任群主的所有群生效。可查看同群下属和运行记录、派单并修复已复核的超时任务。仍需遵守人工审批，仅用户可更改权限。",
-  "58d7fc72258b9450": "已授权",
-  "6d8506d2e4992e6b": "待授权",
-  "e33e95882d647fe8": "自动分派已关闭",
-  "83fac92c3b5c267f": "自动分派",
-  "3387b938eb8cfc63": "分派已暂停",
-  "2e5d4b649eda0e00": "接力已熔断，任务运行超时",
-  "f8d0f389b26640cd": "有 1 条结果待回收",
-  "543a2a60c2ff948e": "已达轮次上限",
-  "794e61560e298173": "暂停分派",
-  "c8924c34d29aebf2": "恢复分派",
-  "0775a57486293bb2": "重置轮次",
-  "171ffa06ce53f9d7": "清零并解除熔断，保留群消息和任务记录。旧任务的结果不会再唤醒群主，已暂停的群仍保持暂停。",
-  "69f00c2f17cf819d": "提高上限",
-  "10b219b73ba67cf8": "保留已用轮次，最多 20 轮。",
-  "e41e8b583f821ea6": "配置接力",
-  "4adb0aee4c7d95c6": "轮",
-  "3a601e93742e9ceb": "担任群主的群组",
-  "9de6b1983ee2670d": "仅响应手动点名",
   "b35682794f0edef1": "连接",
   "b9ffed6cd6a28aed": [["label"], " 账户和 token"],
   "867dca6444e71536": [["label"], " 凭据"],
@@ -19993,7 +19739,6 @@
   "f2b9f0ec0a0cdd88": "无法开始下载更新",
   "090e7070ddac5217": "正在检查更新…",
   "8c7ca771b5379228": "无法全部更新",
-  "f533879b60932c1c": ["请在这台设备上手动将 Refresh 更新到 ", ["version"], " 版本。"],
   "59872434619c8cae": [["tooltip"], "：", ["detail"]],
   "27800417c1db21cd": "更新说明",
   "9dd53d8800e2c835": "Apple Silicon 上的 Intel 版本",
@@ -20436,7 +20181,6 @@
       "v": "v"
     }
   ],
-  "31569acd194b7798": "Refresh 无法显示 ChatGPT 连接的限制。请在 ChatGPT 中查看用量，或改用 Codex CLI 订阅登录以在这里查看限制。",
   "8bd6f07136317c8f": "选中的环境上没有提供方报告订阅限制。",
   "d57eef71f53204b9": "费用",
   "794c799ae95f95cd": "未定价",
@@ -21253,9 +20997,7 @@
   "b71568956ab7ff02": ["置顶 ", ["label"]],
   "4b3c32488aeb6888": ["此设备在 ", ["host"], " 上的登录状态已过期"],
   "4f999b756625e3c9": ["此设备对 ", ["host"], " 的访问权限已被撤销"],
-  "60ef8fcd409cb272": [["host"], " 上的 Refresh 未收到此设备的登录信息"],
   "96b19540d3b0d48b": "T3 Connect 拒绝了此设备的登录证明",
-  "ae65d3c1c994b216": [["host"], " 上的 Refresh 拒绝了此设备的登录证明"],
   "99764ff16fb386f2": ["此设备没有访问 ", ["host"], " 的权限"],
   "f121312ffb55e385": [
     "此设备在 ",
@@ -21307,10 +21049,6 @@
     " 上的登录未授予所需的访问权限。请使用 ",
     ["host"],
     " 提供且包含所需权限的配对链接重新配对。"
-  ],
-  "c209d6b07190ed5e": [
-    ["host"],
-    " 上的 Refresh 未接受此设备的登录。请重试，或退出 T3 Connect 后重新登录。"
   ],
   "57b997ea239b01eb": "环境未收到此请求的凭据。",
   "4e35f20768655e8d": "环境的登录状态已过期。",
@@ -21481,7 +21219,6 @@
   "1ed563e1ec14a8ef": "配对此地址后，即使没有 T3 Connect 也能继续使用。主机会在“共享与访问”中列出此设备。",
   "621b9cb6cfa5b290": "直接配对",
   "4d46008614db6682": "请先通过 T3 Connect 连接到此环境，再进行直接配对。",
-  "ce1cf14fc9941e79": "请在此环境中更新 Refresh 以直接配对。",
   "392aee0f679754d8": "你在配对过程中退出了 T3 Connect。",
   "7277ba8fdbec9bf4": "已直接配对",
   "cae9a2562d292fb2": "退出 T3 Connect 或切换账号时会被移除。",
@@ -21603,8 +21340,6 @@
   "36f90da0385c22bf": ["正在连接到 ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " 尚未批准此设备。"],
   "9a0dec0467a9d35e": ["无法连接到 ", ["target"], "。"],
-  "1315c0cecbeb223e": [["target"], " 在 Refresh 中不在线。"],
-  "d9fb87f9588c8451": "请在那里启动 Refresh，然后重新连接，即可无需配对码直接关联。",
   "fa895ba7c209a3e5": [
     "你在 ",
     {
@@ -21709,6 +21444,393 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已撰写 T3 反馈",
+        "declined": "已拒绝撰写 T3 反馈",
+        "failed": "撰写 T3 反馈失败",
+        "inProgress": "正在撰写 T3 反馈",
+        "other": "正在撰写 T3 反馈",
+        "stopped": "已停止撰写 T3 反馈"
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已设置主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试设置主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已列出主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试列出主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已删除主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试删除主屏幕小组件 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "主屏幕小组件",
+  "f50e3d0a2b067ba7": "此平台不支持主屏幕小组件。下一版 T3 Code 手机应用可以添加此小组件。",
+  "a0a40e4f3b7652dd": [["label"], "条目"],
+  "6bfbb7478e35f0f6": "词典",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
+  "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
+  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
+  "67a20e92bc2f64d2": [
+    "当智能体使用 ",
+    ["providers"],
+    " 工作时准备上下文。对于 ",
+    ["openCode"],
+    "，更改将在 Refresh 下次启动服务器时生效。在 Codex 测试中，暂停时间从 7–8 秒缩短至约 20 毫秒。Codex 需要远程压缩 v2，更改从下一轮生效。"
+  ],
+  "5cee86587b8cd0dd": "macOS 可能会将本地智能体及其工具占用的内存计入 Refresh 的内存总量。",
+  "43ac6f7d192f0e93": [
+    "本地智能体及其工具约占用 ",
+    ["usage"],
+    " 内存。macOS 可能会将其计入 Refresh 的内存总量。"
+  ],
+  "cc362a9a5a436486": "此环境的 Refresh 服务器为自身及其 SSH 主机选择设备工具版本。更新该服务器才能获得更新的工具版本；仅更新浏览器或移动应用不会更新远程服务器。",
+  "b0fa4dc32e73ae76": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已创建 Refresh 会话",
+        "declined": "已拒绝创建 Refresh 会话",
+        "failed": "创建 Refresh 会话失败",
+        "inProgress": "正在创建 Refresh 会话",
+        "other": "正在创建 Refresh 会话",
+        "stopped": "已停止创建 Refresh 会话"
+      }
+    ]
+  ],
+  "15e5648c56c0cbb8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已启动 Refresh 会话",
+        "declined": "已拒绝启动 Refresh 会话",
+        "failed": "启动 Refresh 会话失败",
+        "inProgress": "正在启动 Refresh 会话",
+        "other": "正在启动 Refresh 会话",
+        "stopped": "已停止启动 Refresh 会话"
+      }
+    ]
+  ],
+  "9c20b3c5f99fc834": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已列出 Refresh 会话",
+        "declined": "已拒绝列出 Refresh 会话",
+        "failed": "列出 Refresh 会话失败",
+        "inProgress": "正在列出 Refresh 会话",
+        "other": "正在列出 Refresh 会话",
+        "stopped": "已停止列出 Refresh 会话"
+      }
+    ]
+  ],
+  "489b8dc33e098777": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已读取 Refresh 会话",
+        "declined": "已拒绝读取 Refresh 会话",
+        "failed": "读取 Refresh 会话失败",
+        "inProgress": "正在读取 Refresh 会话",
+        "other": "正在读取 Refresh 会话",
+        "stopped": "已停止读取 Refresh 会话"
+      }
+    ]
+  ],
+  "af5f6cac91647e39": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已发送到 Refresh 会话",
+        "declined": "已拒绝发送到 Refresh 会话",
+        "failed": "发送到 Refresh 会话失败",
+        "inProgress": "正在发送到 Refresh 会话",
+        "other": "正在发送到 Refresh 会话",
+        "stopped": "已停止发送到 Refresh 会话"
+      }
+    ]
+  ],
+  "02334f286df27005": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已等待 Refresh 会话",
+        "declined": "已拒绝等待 Refresh 会话",
+        "failed": "等待 Refresh 会话失败",
+        "inProgress": "正在等待 Refresh 会话",
+        "other": "正在等待 Refresh 会话",
+        "stopped": "已停止等待 Refresh 会话"
+      }
+    ]
+  ],
+  "72b80041689e0c24": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已请求中断 Refresh 会话",
+        "declined": "已拒绝中断 Refresh 会话",
+        "failed": "中断 Refresh 会话失败",
+        "inProgress": "正在中断 Refresh 会话",
+        "other": "正在中断 Refresh 会话",
+        "stopped": "已停止中断 Refresh 会话"
+      }
+    ]
+  ],
+  "6533594e04a836cd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已更新 Refresh 会话元数据",
+        "declined": "已拒绝更新 Refresh 会话元数据",
+        "failed": "更新 Refresh 会话元数据失败",
+        "inProgress": "正在更新 Refresh 会话元数据",
+        "other": "正在更新 Refresh 会话元数据",
+        "stopped": "已停止更新 Refresh 会话元数据"
+      }
+    ]
+  ],
+  "60161925426182f9": ["此提示词超过 ", ["maxLength"], " 个字符，因此 Refresh 未打开它。"],
+  "56be2f140c33d875": "此提示词只包含隐藏字符，可能是恶意内容。Refresh 未打开它。",
+  "7406dee58799bb92": "此链接指向 Refresh 无法读取的 pull request。",
+  "5ca267792b02b926": "此链接指向 Refresh 无法读取的仓库。",
+  "b03fcf0e01ad1ae9": "创建 Refresh 会话",
+  "519bd757564d1f5a": "启动 Refresh 会话",
+  "05c21714be04da21": "列出 Refresh 会话",
+  "9cd1be7ac0974e4f": "读取 Refresh 会话",
+  "3d6758b503f084a4": "发送到 Refresh 会话",
+  "577e1270e4912500": "等待 Refresh 会话",
+  "5605012900dda8a8": "中断 Refresh 会话",
+  "75dde363bd931945": "更新 Refresh 会话元数据",
+  "1d4b76afcda8935a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 项待处理"
+  ],
+  "04a4a9259d578087": "全部",
+  "713ea89654d13177": "会话",
+  "c231871b1d02bcb7": "Bot",
+  "4082eaf4fdfb8806": [
+    ["label"],
+    " 运行的是 Refresh ",
+    ["serverVersion"],
+    "，但此桌面应用为 ",
+    ["appVersion"],
+    "，该服务器无法接受其配对。请重启 ",
+    ["label"],
+    " 上的 Refresh 服务器使其运行 ",
+    ["appVersion"],
+    "，然后重试。"
+  ],
+  "66eec10f659072c6": ["在 Refresh 中为智能体停用 ", ["server"]],
+  "c2cb29128044e0d2": "New group",
+  "ba9987097b38295a": "Create Bot group",
+  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
+  "ae951ab0739a027b": "Manage Bot group",
+  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
+  "01bd63ff4f324cb5": "Room name",
+  "57a5ad503b5bb443": "e.g. Release War Room",
+  "7cbb077c92b90863": "Members",
+  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
+  "765cff869ed51b4e": "Create room",
+  "dd642adcf9122288": "Could not create group room.",
+  "11bdb4e324fa5561": "Could not update group room.",
+  "d354414e2b0d6dde": "在手机上安装 Refresh 并登录 T3 Connect，即可收到推送通知和实时活动。",
+  "a959d634705a5dc5": "开始新对话",
+  "18cbbfcdac8c0c40": "Bot 设置",
+  "297f415036fbc412": "历史对话",
+  "fa67b48ad81cbea6": "后台运行",
+  "8a5e0264e3bbabe3": "还没有历史记录",
+  "522bcb1ef01e9818": "回到当前对话",
+  "82e3816ee5a25fc5": "正在查看历史对话",
+  "179ddc1f98ecdd39": "正在查看后台运行记录（只读）",
+  "49556439a551c11e": "继续这条对话",
+  "fa8b82a342f63f95": "当前",
+  "3c1b66a2c683daa3": "发送",
+  "00f565e7ee8d8cef": "未找到该 Bot。",
+  "c19c2ccb22a6e62a": "无法开启新对话。",
+  "157e22b08afc2efd": "已开启新对话，旧对话已收进历史。",
+  "57d5c00de984d548": "已恢复为当前对话。",
+  "9d142df08d21db07": "随时可以开始。直接发消息，或点下面快捷起步。",
+  "61a7a0bac94b08fb": "帮我总结一下最近动态",
+  "b8e81b60295e1b37": "看看有哪些需要我关注的事项",
+  "d7b53921e8269fdc": "帮我快速拟一个计划",
+  "dcea11bb1cc20fc1": "Bot 状态栏",
+  "fa30d9501e166245": "暂无运行中",
+  "43be1057c5d97b7d": "执行工具中",
+  "f908b637f2c5c295": "打开 Bot 名册",
+  "b31026f3a3f0de5f": "搜索 Bot…",
+  "e000613916a6a3ec": "无匹配 Bot",
+  "0527d2482ae9f701": "Bot 待办队列",
+  "4ca2baf7556ee2af": "等待确认",
+  "fd98cfa901331555": "获取 Refresh",
+  "8520a971f745b097": "将智能体的原生运行实例导入 Refresh 会话并继续。",
+  "5f531e94482a1d00": "所选时段内，Refresh 服务器根进程及其后代进程实际使用 CPU 的估算时长。仅在采样进程使用 CPU 时累加，旧样本会随时段移动而移出。",
+  "6624ade9cfb66a75": "智能体还会主动报告自己遇到的 Refresh 问题，例如 Refresh 工具运行失败。",
+  "6d1c57990bcbac14": "从此服务器 Refresh 主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
+  "c10dfe473fc7f252": "在 Mac 上，从缓存在 Refresh 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
+  "867a78b914015b5c": [
+    "在 ",
+    ["label"],
+    " 的“共享与访问”中撤销“Refresh · …”，以同时结束那里的连接。"
+  ],
+  "38cff4f1fa314e4a": "Restore",
+  "4cdd699ba17c3d8d": "This group room is archived. Restore it to send new messages.",
+  "272c9acf4db70687": "Could not archive group room.",
+  "cf3cbc6b6a5878b2": "Could not restore group room.",
+  "05586898ffb0ab8d": "Reset context",
+  "206fe5cb6345650b": "Group context reset. Each Bot will start a fresh session while keeping its personal MEMORY.md.",
+  "b5da406ddaab73b7": "Could not reset group context.",
+  "defaefdf27253d67": "Group room not found.",
+  "d927142604dfac5a": "Loading group room…",
+  "85b220228327eb2a": "Could not load group room.",
+  "30ca40d04c87e0aa": "Turn queue",
+  "5fd3e9d8430ef53c": "Queued",
+  "2e74e3d21a74bafc": "Stop queue",
+  "91ef642a77067471": "Could not stop turn queue.",
+  "fa430cfc18a7daed": "Could not send group message.",
+  "f17c32fd9f439091": "Message room… use @BotName or @all to queue ordered replies",
+  "73dcbeced27b5502": "Mention to queue reply:",
+  "5cd4ae6fe2657705": "Queue Bot replies in mention order",
+  "478366a0d6a4cd47": "Queue all enabled members serially",
+  "5038eaecd4a9351d": "Room is ready",
+  "d184f310ef877833": "No Bot threads are created until first mention. Use @BotName or @all to start ordered replies.",
+  "ec5f4f9885939b59": "Approval required on this Bot's group session",
+  "770f2d61ec42a5f1": "Review & approve",
+  "ad6a40f65f7c4e1c": "会话信息",
+  "32213dbfa1ad7df4": "返回群聊",
+  "10ad0b329a35114b": "原会话已不可用。",
+  "77f221b4b48649a8": "@ 群主后，它可以给成员分派任务并汇总结果。",
+  "46c16923695b6440": "将停止当前和排队中的回复，成员会从新上下文开始。群消息、个人记忆和已用轮次保留。",
+  "a7326a483e72117c": "归档这个群组？消息和历史记录会保留。",
+  "b398303b44ef119f": "Inspect session",
+  "04245d8e963c54af": "Archived groups",
+  "3f2a06efe261ab06": "Show more groups",
+  "b914289175a5ed48": "Show fewer groups",
+  "d0a2a754a9c7374e": "预检跳过",
+  "f9de86497dc1c655": "门控跳过",
+  "661ca216f34efc8d": "欢迎使用 Refresh",
+  "2f8257aa12a01391": [["label"], " 服务器"],
+  "113a1060436a4c16": "新工作树的创建位置，可选择任意磁盘，例如 D:\\worktrees 或 ~/worktrees。现有工作树的位置不变。留空时使用 Refresh 主目录。",
+  "0a68c373fd018843": ["从 Refresh 中移除 ", ["server"]],
+  "560b9e00c6447ea9": ["在 Refresh 中为智能体重新启用 ", ["server"]],
+  "ad92fe265fd7a34f": "Refresh 中的智能体将停止加载此服务器。原始配置会保留。你可以在“在你的智能体中找到”中重新启用它。",
+  "db8ebc1e9abe17a1": "如果没有其他配置使用此登录，Refresh 将退出登录。",
+  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
+  "984721768c494778": "新产出已就绪",
+  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
+  "c70356b2723c37f0": "群主",
+  "d10d6a72bd72d745": "不指定",
+  "478e6a042b87217d": "自动轮次上限",
+  "7ae6fc2abbdecf44": "可设 1–20 轮。每次成功派单计一轮，群主收尾不另计。",
+  "e8740969c6a67fad": "管理权限",
+  "1dda972c142bfa0a": "Bot 权限",
+  "691cad515561d63c": "允许群主管理同群 Bot",
+  "e132dcd3938e8557": "对该 Bot 担任群主的所有群生效。可查看同群下属和运行记录、派单并修复已复核的超时任务。仍需遵守人工审批，仅用户可更改权限。",
+  "58d7fc72258b9450": "已授权",
+  "6d8506d2e4992e6b": "待授权",
+  "e33e95882d647fe8": "自动分派已关闭",
+  "83fac92c3b5c267f": "自动分派",
+  "3387b938eb8cfc63": "分派已暂停",
+  "2e5d4b649eda0e00": "接力已熔断，任务运行超时",
+  "f8d0f389b26640cd": "有 1 条结果待回收",
+  "543a2a60c2ff948e": "已达轮次上限",
+  "794e61560e298173": "暂停分派",
+  "c8924c34d29aebf2": "恢复分派",
+  "0775a57486293bb2": "重置轮次",
+  "171ffa06ce53f9d7": "清零并解除熔断，保留群消息和任务记录。旧任务的结果不会再唤醒群主，已暂停的群仍保持暂停。",
+  "69f00c2f17cf819d": "提高上限",
+  "10b219b73ba67cf8": "保留已用轮次，最多 20 轮。",
+  "e41e8b583f821ea6": "配置接力",
+  "4adb0aee4c7d95c6": "轮",
+  "3a601e93742e9ceb": "担任群主的群组",
+  "9de6b1983ee2670d": "仅响应手动点名",
+  "f533879b60932c1c": ["请在这台设备上手动将 Refresh 更新到 ", ["version"], " 版本。"],
+  "31569acd194b7798": "Refresh 无法显示 ChatGPT 连接的限制。请在 ChatGPT 中查看用量，或改用 Codex CLI 订阅登录以在这里查看限制。",
+  "60ef8fcd409cb272": [["host"], " 上的 Refresh 未收到此设备的登录信息"],
+  "ae65d3c1c994b216": [["host"], " 上的 Refresh 拒绝了此设备的登录证明"],
+  "c209d6b07190ed5e": [
+    ["host"],
+    " 上的 Refresh 未接受此设备的登录。请重试，或退出 T3 Connect 后重新登录。"
+  ],
+  "ce1cf14fc9941e79": "请在此环境中更新 Refresh 以直接配对。",
+  "1315c0cecbeb223e": [["target"], " 在 Refresh 中不在线。"],
+  "d9fb87f9588c8451": "请在那里启动 Refresh，然后重新连接，即可无需配对码直接关联。",
   "cc92e956f4278915": [
     [
       "count",
@@ -21724,20 +21846,6 @@
       "plural",
       {
         "other": ["尝试搜索 Refresh 工具 ", ["count"], " 次"]
-      }
-    ]
-  ],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已撰写 T3 反馈",
-        "declined": "已拒绝撰写 T3 反馈",
-        "failed": "撰写 T3 反馈失败",
-        "inProgress": "正在撰写 T3 反馈",
-        "other": "正在撰写 T3 反馈",
-        "stopped": "已停止撰写 T3 反馈"
       }
     ]
   ],

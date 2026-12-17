@@ -1,0 +1,7 @@
+{
+  "id": "refresh-cli-server-flags",
+  "upstreamPath": "apps/server/src/cli/serverFlags.ts",
+  "summary": "Document the Refresh data-directory override.",
+  "reason": "Upstream moved the base-dir flag out of cli/config.ts.",
+  "exitCondition": "Remove when upstream derives CLI copy from distribution identity."
+}

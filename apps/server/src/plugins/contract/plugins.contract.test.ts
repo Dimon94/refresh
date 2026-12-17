@@ -198,7 +198,7 @@ describe("C0 plugin host contracts", () => {
 
     it.effect("exposes plugin --help with add/remove/list/enable/disable", () =>
       Effect.gen(function* () {
-        const cli = makeCli({ cloudEnabled: false });
+        const cli = yield* makeCli({ cloudEnabled: false });
         yield* Command.runWith(cli, { version: "0.1.0" })(["plugin", "--help"]);
         const helpOutput = (yield* TestConsole.logLines).join("\n");
 

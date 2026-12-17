@@ -51,6 +51,7 @@ vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
   existsSync: () => false,
   statSync: () => undefined,
+  lstatSync: () => undefined,
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
@@ -121,12 +122,14 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                T3CODE_HOME: " /home/alice/.t3-desktop ",
               }),
             ),
           ),
         );
         const identity = yield* Effect.promise(() => portalIdentity);
         assert.equal(identity.desktopName, "app.refresh-agents.desktop.desktop");
+        assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
         assert.include(
           identity.desktopEntry ?? "",
           "Exec=/xdg/app.refresh-agents.desktop/open-url %U",

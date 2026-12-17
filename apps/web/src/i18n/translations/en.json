@@ -43,13 +43,6 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
-  "67a20e92bc2f64d2": [
-    "Prepare context while the agent works with ",
-    ["providers"],
-    ". For ",
-    ["openCode"],
-    ", changes apply the next time Refresh starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
-  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -204,12 +197,6 @@
   "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",
   "d507ee6caf81d7fd": "Closed",
-  "5cee86587b8cd0dd": "macOS can include local agents and their tools in Refresh’s memory total.",
-  "43ac6f7d192f0e93": [
-    "Local agents and their tools use about ",
-    ["usage"],
-    ". macOS can include this in Refresh’s memory total."
-  ],
   "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
   "1dde5015333c008e": "reopened this",
@@ -3056,7 +3043,6 @@
   "805d4132c9755233": "Versions have not been checked. Reconnect the host and check versions.",
   "ee8f10f9673d9aa2": "Update pending. Required tools will install automatically when next used. The host needs network access; an older install is not used as a fallback.",
   "97ecf466ac79272d": "Required tools are installed automatically when needed. Checking versions does not install or start anything.",
-  "cc362a9a5a436486": "This environment's Refresh server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "No DPoP signer is available to authorize the environment request.",
   "1cc3606699b32265": "Could not create the environment request authorization proof.",
   "80f2e896f90df81a": "The environment is not connected.",
@@ -3364,6 +3350,8 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "806f44c2bf6a1aa6": "T3 Code tools",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
     [
@@ -3552,6 +3540,7 @@
     ]
   ],
   "a413c99814db28ad": "Push hooks approval",
+  "c28f422543af48ca": "Always allow in this project",
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
@@ -3782,11 +3771,19 @@
   "9993eae2878cea04": "Compacting context",
   "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Context compacted",
+  "5ef0f0c490befdec": ["Declined · ", ["label"]],
+  "dd7a0e610bf902ea": ["Stopped · ", ["label"]],
+  "9853fc48123a72bc": ["Failed · ", ["label"]],
   "72161971be7a78f6": "Running command",
   "0ab0a23e9ef2d537": "Failed command",
   "f1a5c9265c6696b0": "Declined command",
   "0e2fac3a29f00795": "Stopped command",
   "88a050751d858e0e": "Ran command",
+  "07376fb60aafbb40": ["Declined · ", ["path"]],
+  "fab434b13ad60559": ["Stopped · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Failed to create ", ["label"]],
+  "ff98175d9ea0ed3b": ["Failed to edit ", ["label"]],
+  "2c35be7a859941f0": ["Creating ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -4327,90 +4324,6 @@
       }
     ]
   ],
-  "b0fa4dc32e73ae76": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Created Refresh threads",
-        "declined": "Declined to create Refresh threads",
-        "failed": "Failed to create Refresh threads",
-        "inProgress": "Creating Refresh threads",
-        "other": "Creating Refresh threads",
-        "stopped": "Stopped creating Refresh threads"
-      }
-    ]
-  ],
-  "15e5648c56c0cbb8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a Refresh thread",
-        "declined": "Declined to start a Refresh thread",
-        "failed": "Failed to start a Refresh thread",
-        "inProgress": "Starting a Refresh thread",
-        "other": "Starting a Refresh thread",
-        "stopped": "Stopped starting a Refresh thread"
-      }
-    ]
-  ],
-  "9c20b3c5f99fc834": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed Refresh threads",
-        "declined": "Declined to list Refresh threads",
-        "failed": "Failed to list Refresh threads",
-        "inProgress": "Listing Refresh threads",
-        "other": "Listing Refresh threads",
-        "stopped": "Stopped listing Refresh threads"
-      }
-    ]
-  ],
-  "489b8dc33e098777": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Read a Refresh thread",
-        "declined": "Declined to read a Refresh thread",
-        "failed": "Failed to read a Refresh thread",
-        "inProgress": "Reading a Refresh thread",
-        "other": "Reading a Refresh thread",
-        "stopped": "Stopped reading a Refresh thread"
-      }
-    ]
-  ],
-  "af5f6cac91647e39": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Sent to a Refresh thread",
-        "declined": "Declined to send to a Refresh thread",
-        "failed": "Failed to send to a Refresh thread",
-        "inProgress": "Sending to a Refresh thread",
-        "other": "Sending to a Refresh thread",
-        "stopped": "Stopped sending to a Refresh thread"
-      }
-    ]
-  ],
-  "02334f286df27005": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Waited for a Refresh thread",
-        "declined": "Declined to wait for a Refresh thread",
-        "failed": "Failed to wait for a Refresh thread",
-        "inProgress": "Waiting for a Refresh thread",
-        "other": "Waiting for a Refresh thread",
-        "stopped": "Stopped waiting for a Refresh thread"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -4436,20 +4349,6 @@
         "inProgress": "Updating background waits",
         "other": "Updating background waits",
         "stopped": "Stopped updating background waits"
-      }
-    ]
-  ],
-  "72b80041689e0c24": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Requested an interrupt of a Refresh thread",
-        "declined": "Declined to interrupt a Refresh thread",
-        "failed": "Failed to interrupt a Refresh thread",
-        "inProgress": "Interrupting a Refresh thread",
-        "other": "Interrupting a Refresh thread",
-        "stopped": "Stopped interrupting a Refresh thread"
       }
     ]
   ],
@@ -5097,20 +4996,6 @@
       }
     ]
   ],
-  "6533594e04a836cd": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Updated Refresh thread metadata",
-        "declined": "Declined to update Refresh thread metadata",
-        "failed": "Failed to update Refresh thread metadata",
-        "inProgress": "Updating Refresh thread metadata",
-        "other": "Updating Refresh thread metadata",
-        "stopped": "Stopped updating Refresh thread metadata"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -5600,15 +5485,7 @@
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "60161925426182f9": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so Refresh did not open it."
-  ],
-  "56be2f140c33d875": "This prompt had only hidden characters, so it may be malicious. Refresh did not open it.",
-  "7406dee58799bb92": "This link names a pull request Refresh cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "5ca267792b02b926": "This link names a repository Refresh cannot read.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -5657,15 +5534,8 @@
   "40c8e225eed10ca7": "Update a scheduled task",
   "0e50139ae52e8574": "Delete a scheduled task",
   "426e688beafeafb5": "Ask for a secret",
-  "b03fcf0e01ad1ae9": "Create Refresh threads",
-  "519bd757564d1f5a": "Start a Refresh thread",
-  "05c21714be04da21": "List Refresh threads",
-  "9cd1be7ac0974e4f": "Read a Refresh thread",
-  "3d6758b503f084a4": "Send to a Refresh thread",
-  "577e1270e4912500": "Wait for a Refresh thread",
   "6c0f36e93d8e8707": "Stop a workflow",
   "ad9eee7524568002": "Update background waits",
-  "5605012900dda8a8": "Interrupt a Refresh thread",
   "c2df5bdda884d8bc": "Hand off thread to a git worktree",
   "d27ed5407327d529": "Get thread worktree status",
   "fc504215ae399b8d": "Get preview browser status",
@@ -5712,7 +5582,6 @@
   "b8f026420851a65e": "Search thread content",
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
-  "75dde363bd931945": "Update Refresh thread metadata",
   "bfe15d7f26aa7012": "List workspace branches",
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",
@@ -6073,13 +5942,6 @@
   "a7bcc4ed3e4e3383": "That VS Code theme has no \"editor.background\" color, so there is nothing to build a palette from.",
   "d8c6ecae71665200": "This project sets up worktrees with its own command, which nobody has approved as it is written now. This connection cannot approve it: approve it from a client that can use the terminal.",
   "10daa080e8af2b4c": "Could not approve the worktree layout command.",
-  "1d4b76afcda8935a": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " more actionable"
-  ],
   "97b85134b9d73306": "Responsive",
   "03728d59d210ff9e": "Browser device toolbar",
   "1d68e640c7feba0c": "Browser device preset",
@@ -7757,9 +7619,6 @@
   "663f4b255cfd45d7": "Settled",
   "3fa8f2db539948b2": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
-  "04a4a9259d578087": "All",
-  "713ea89654d13177": "Threads",
-  "c231871b1d02bcb7": "Bot",
   "08ff4b5e32bc46b8": "No matching projects.",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
@@ -8248,6 +8107,8 @@
   "455a49ba1fb24aef": "New Terminal",
   "cbbd08753f9cc234": ["Close Terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Close Terminal",
+  "f438fadd0a448d3c": ["Hide Terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Hide Terminal",
   "9b1326a11cfe3308": "No terminal sessions for this thread yet.",
   "f49a87f1d9610d58": "Runs when a worktree thread starts, and when its folder is restored",
   "98afc858aabb8604": "Runs when a thread's worktree is removed",
@@ -8479,18 +8340,6 @@
     "That host reaches ",
     ["label"],
     ", a different machine. Add it as its own environment instead."
-  ],
-  "4082eaf4fdfb8806": [
-    ["label"],
-    " runs Refresh ",
-    ["serverVersion"],
-    ", but this desktop is ",
-    ["appVersion"],
-    ", and that server could not accept its pairing. Restart the Refresh server on ",
-    ["label"],
-    " so it runs ",
-    ["appVersion"],
-    ", then retry."
   ],
   "c491de1edb2de01a": "Sign in to T3 Connect to connect this environment.",
   "1ffd2114f5398807": "The T3 Connect session is unavailable.",
@@ -9829,7 +9678,6 @@
     },
     " app"
   ],
-  "66eec10f659072c6": ["Turn off ", ["server"], " for agents in Refresh"],
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
   "7833bb766b06f6d4": "Don't ask again",
@@ -10110,18 +9958,6 @@
   "d636ea8968d17cf4": "Edit queued message",
   "2dc9aa6d357cd5bd": "Remove queued message",
   "c40dd083ef2241c1": "Show fewer",
-  "c2cb29128044e0d2": "New group",
-  "ba9987097b38295a": "Create Bot group",
-  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
-  "ae951ab0739a027b": "Manage Bot group",
-  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
-  "01bd63ff4f324cb5": "Room name",
-  "57a5ad503b5bb443": "e.g. Release War Room",
-  "7cbb077c92b90863": "Members",
-  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
-  "765cff869ed51b4e": "Create room",
-  "dd642adcf9122288": "Could not create group room.",
-  "11bdb4e324fa5561": "Could not update group room.",
   "a65ef296dab81f1b": [
     [
       "count",
@@ -11120,6 +10956,8 @@
   "8adb8d5bf0dd8021": "Machine load",
   "65ffeb57c792abf4": "Lineage and side chats",
   "be81ceabbb653b72": ["Editing ", ["label"]],
+  "0f8f5455c3cd666f": ["Created ", ["label"]],
+  "e33b2780c2056117": ["Edited ", ["label"]],
   "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
   "d5e49858274cf431": ["Searching for ", ["label"]],
   "d68b45e475008816": [["text"], " More in the thread."],
@@ -11458,7 +11296,6 @@
   "5f22769ea6e0ca23": "Mobile clients",
   "e3fdf96d0915cc82": "Mobile devices that get notifications from your environments.",
   "fe4e834cd36123fe": "No mobile clients",
-  "d354414e2b0d6dde": "Install Refresh on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "Could not load mobile clients",
   "789f6d23627d33da": "T3 Connect settings",
   "095fd3460c161958": "It's no longer on your T3 Connect account.",
@@ -12086,6 +11923,7 @@
   "56d3f4a265db57b9": "Refreshing…",
   "17b6d4a362afabc4": "Refresh files",
   "3e7ac644de5ef747": "Search files",
+  "fa7de5b27d4622aa": "Open in new tab",
   "c505637f45050dc1": "Open preview",
   "9b06e8601b5b3727": "Copy mention",
   "b0e67819483ba238": "Failed to copy mention",
@@ -12233,33 +12071,6 @@
   "469b418f19575d8e": "Previous slide",
   "7b5d16b083976c01": "Next sheet",
   "134f15fef3d90829": "Next page",
-  "a959d634705a5dc5": "New chat",
-  "18cbbfcdac8c0c40": "Bot settings",
-  "297f415036fbc412": "History",
-  "fa67b48ad81cbea6": "Background runs",
-  "8a5e0264e3bbabe3": "No history yet",
-  "522bcb1ef01e9818": "Back to current",
-  "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
-  "49556439a551c11e": "Continue this conversation",
-  "fa8b82a342f63f95": "Current",
-  "3c1b66a2c683daa3": "Send",
-  "00f565e7ee8d8cef": "Bot not found.",
-  "c19c2ccb22a6e62a": "Could not start a new chat.",
-  "157e22b08afc2efd": "Started a new chat. Previous conversation saved to history.",
-  "57d5c00de984d548": "Conversation restored as current.",
-  "9d142df08d21db07": "Ready whenever you are. Send a message or pick a starter below.",
-  "61a7a0bac94b08fb": "Summarize what happened recently",
-  "b8e81b60295e1b37": "Check what needs my attention",
-  "d7b53921e8269fdc": "Help me draft a quick plan",
-  "dcea11bb1cc20fc1": "Bots status dock",
-  "fa30d9501e166245": "No bots running",
-  "43be1057c5d97b7d": "Running tool",
-  "f908b637f2c5c295": "Open Bot roster",
-  "b31026f3a3f0de5f": "Search bots…",
-  "e000613916a6a3ec": "No matching bots",
-  "0527d2482ae9f701": "Actionable Bot queue",
-  "4ca2baf7556ee2af": "Waiting for input",
   "67c16462cae72b42": "Next slide",
   "b4c3fbeba12067e8": "Sheet",
   "574b6dbc53fdd351": ["Slide ", ["page"], " of ", ["count"]],
@@ -13176,7 +12987,6 @@
   "60abb7032bfcfda5": "Open in desktop app",
   "74da45ffb53c3ab1": "This prompt had hidden characters, it may be malicious",
   "2053d7c11214c657": "Continue here",
-  "fd98cfa901331555": "Get Refresh",
   "d2e48075c05360e5": "Remember my choice",
   "f3498c9e655a4498": [
     "The link asked for ",
@@ -15059,6 +14869,7 @@
   "7b11edc242a29002": "Reviewing",
   "5fdab46eb9ca236f": "Authored",
   "bfe64d19a9ab2aa8": "Merge readiness",
+  "414c9ade40857df8": "Number",
   "b6edb2d330721604": "Blocked on me",
   "331f9006b4859f9c": "Newest shown",
   "982b7558f3bba684": "Oldest shown",
@@ -15319,7 +15130,6 @@
   "20f3cb39c1f669d7": "Could not disable ACP provider",
   "47d6ece51d3ebbb2": "Could not log out of ACP agent",
   "d625821545e3ae43": "Native sessions",
-  "8520a971f745b097": "Resume agent-owned conversations as Refresh threads.",
   "e516960215bf709e": "Add a project before importing sessions.",
   "8b3cdd5bc557db66": "Logging out",
   "5271f62a8c9e39ef": "Log out",
@@ -16387,7 +16197,6 @@
   "d489f6ab9a0ef0cd": "Resource History",
   "2f19f17367b3ab23": "Refresh resource history",
   "cb4cf9fd738f6d4d": "CPU Time",
-  "5f531e94482a1d00": "Approximate active CPU time for the Refresh server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
   "683c45c1912cd9de": "Samples",
   "c3b9d0afcb711282": "In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.",
   "6fc1033f8bf7f4ed": "Interval",
@@ -17021,6 +16830,9 @@
   "7e162f5e585f704e": "Thread: Stop",
   "fc6b079f314157b8": "Thread: Previous",
   "1c49865d3474a6fc": "Thread: Next",
+  "b81f5fc9003057ee": "Thread: Previous Turn",
+  "173fd40dfa216f55": "Thread: Next Turn",
+  "30d79ff11cedf981": "Thread: Toggle Read/Unread",
   "f3d8f81de0f3f663": "Thread: Settle",
   "81af34b9e2bb4ed7": "Thread: Pin",
   "8298dd9ebe225f36": "Thread: Regenerate Title",
@@ -17090,7 +16902,6 @@
   "7649181bd2173f19": "Automatic",
   "a0027242afc82925": "Agents send no feedback to the T3 team.",
   "a5660eb857f3a3e2": "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
-  "6624ade9cfb66a75": "Agents also report Refresh problems they hit on their own, such as a Refresh tool that failed.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "36cb362e5532a52c": "Turn off boring sidebar",
@@ -17106,7 +16917,6 @@
   "0fe6e693462795bc": "beta thread group tint colour background highlight sidebar",
   "53d1365efb943e75": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
   "8d64869059ad6f90": "Guest links",
-  "6d1c57990bcbac14": "Run multi-step workflows from files in the workflows folder of this server's Refresh home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "1c1929d5704758d3": "Linked environments",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
@@ -17118,7 +16928,6 @@
   "bfe8496c33b2169d": "Background compaction",
   "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
-  "c10dfe473fc7f252": "On a Mac, clone new worktrees from a checkout cached in the Refresh home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
   "81db114dcfa23e26": "Agent feedback",
@@ -17242,11 +17051,6 @@
     " ends too if it answers."
   ],
   "0c2beb684fd0c722": [["label"], " did not answer"],
-  "867a78b914015b5c": [
-    "Revoke \"Refresh · …\" in ",
-    ["label"],
-    "'s Sharing & access to end the session there too."
-  ],
   "135dc50eb50cd920": "Could not forget the link",
   "130e51beb6cf5aad": "Link an environment",
   "122c3e355699e69d": "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that environment's Sharing & access, where it can be revoked.",
@@ -17517,41 +17321,6 @@
   "107ff5d9c23c6c12": "Pin",
   "d2c450be66287f70": "Pinned projects come first in project pickers.",
   "3da73251e71a30f9": "Archive",
-  "38cff4f1fa314e4a": "Restore",
-  "4cdd699ba17c3d8d": "This group room is archived. Restore it to send new messages.",
-  "272c9acf4db70687": "Could not archive group room.",
-  "cf3cbc6b6a5878b2": "Could not restore group room.",
-  "05586898ffb0ab8d": "Reset context",
-  "206fe5cb6345650b": "Group context reset. Each Bot will start a fresh session while keeping its personal MEMORY.md.",
-  "b5da406ddaab73b7": "Could not reset group context.",
-  "defaefdf27253d67": "Group room not found.",
-  "d927142604dfac5a": "Loading group room…",
-  "85b220228327eb2a": "Could not load group room.",
-  "30ca40d04c87e0aa": "Turn queue",
-  "5fd3e9d8430ef53c": "Queued",
-  "2e74e3d21a74bafc": "Stop queue",
-  "91ef642a77067471": "Could not stop turn queue.",
-  "fa430cfc18a7daed": "Could not send group message.",
-  "f17c32fd9f439091": "Message room… use @BotName or @all to queue ordered replies",
-  "73dcbeced27b5502": "Mention to queue reply:",
-  "5cd4ae6fe2657705": "Queue Bot replies in mention order",
-  "478366a0d6a4cd47": "Queue all enabled members serially",
-  "5038eaecd4a9351d": "Room is ready",
-  "d184f310ef877833": "No Bot threads are created until first mention. Use @BotName or @all to start ordered replies.",
-  "ec5f4f9885939b59": "Approval required on this Bot's group session",
-  "770f2d61ec42a5f1": "Review & approve",
-  "ad6a40f65f7c4e1c": "Conversation info",
-  "32213dbfa1ad7df4": "Back to group",
-  "10ad0b329a35114b": "The original session is unavailable.",
-  "77f221b4b48649a8": "Mention the coordinator to have it assign work to members and summarize their results.",
-  "46c16923695b6440": "This stops current and queued replies. Members start fresh. Messages, personal memory and the round count are kept.",
-  "a7326a483e72117c": "Archive this group? Messages and history will be kept.",
-  "b398303b44ef119f": "Inspect session",
-  "04245d8e963c54af": "Archived groups",
-  "3f2a06efe261ab06": "Show more groups",
-  "b914289175a5ed48": "Show fewer groups",
-  "d0a2a754a9c7374e": "Skipped by precheck",
-  "f9de86497dc1c655": "Skipped by gate",
   "cae1a7e34f4bb4f7": "Hidden from project pickers. Threads and files are kept.",
   "ae211d5b43d0bd29": "Hides the project from project pickers. Threads and files are kept.",
   "40149cfc72f02040": "Failed to archive project",
@@ -17945,7 +17714,6 @@
   "5970e844f127f37f": "Remove downloaded runtime",
   "b539d9ac22f1d10e": "Retry setup status",
   "47707c446d5d4f6b": "Skip for now",
-  "661ca216f34efc8d": "Welcome to Refresh",
   "b745d481a18e6108": "Off",
   "66767f7dc1521327": "Read PRs",
   "37db37a785bc7fb1": "Read and act",
@@ -18158,7 +17926,6 @@
       }
     ]
   ],
-  "2f8257aa12a01391": [["label"], " server"],
   "7c16da895b8f6c2a": "Update",
   "b0c86b3130480d20": ["Switch off ", ["label"]],
   "84cc62623bcaa084": ["Switch on ", ["label"]],
@@ -18650,6 +18417,8 @@
   "b885cead8901c361": "Screen reader window title",
   "6e01051c277edcf0": "Response streaming",
   "bcc780e6b128c078": "Provider update checks",
+  "43ce31475247915b": "Automatically update provider CLIs",
+  "f1dda22dd1fee9bf": "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
   "57f49234792f5ab8": "Continue threads after restarts",
   "786cf46a0c226dc5": "Background activity",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",
@@ -19678,7 +19447,6 @@
   "4d6851557ad60082": "Uncommitted changes",
   "768b9a26068535b1": "Edited tracked files",
   "80efb3b748eec039": [["counts"], " on every machine"],
-  "113a1060436a4c16": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the Refresh home folder.",
   "d8db23c37e3b4683": "Reset worktree location to default",
   "06488e13efb35ebc": "Worktree location",
   "95e2dbc011342486": ["Decrease ", ["label"]],
@@ -20189,15 +19957,17 @@
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
   "66029954dc3532cb": "MCP servers",
-  "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
+  "1ed037385c0ab77b": "This project's servers",
+  "c05d6d0dace18dc4": "Only agents working in this project get these.",
+  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
   "7f29049c25857579": ["Signed out of ", ["server"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
-  "0a68c373fd018843": ["Remove ", ["server"], " from Refresh"],
   "3945df5ce3096fc9": ["Sign out of ", ["server"]],
   "ca1bdac0c5379462": ["Check ", ["server"], " again"],
-  "560b9e00c6447ea9": ["Turn ", ["server"], " back on for agents in Refresh"],
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
   "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
   "88159ef0732ea254": [
     [
@@ -20220,8 +19990,10 @@
   "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
   "6e26e63dc5feafca": "Uses headers",
   "f32721eb9465ffc3": "Uses the headers set here. Every agent gets it.",
+  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
   "599789f783e8fee1": "No sign-in",
   "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
+  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
   "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
   "87f474254f5564fe": "Turned off in settings.",
   "d7bf7c4fdd617190": "Checking your MCP servers…",
@@ -20238,9 +20010,6 @@
   "1513719fec2eab1c": "Signed in",
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
-  "ad92fe265fd7a34f": "Agents in Refresh will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
-  "db8ebc1e9abe17a1": "Refresh signs out unless another configuration uses this sign-in.",
-  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
   "ce3e67b64d87bb9c": "Signing out…",
   "7d15dc75ec276b91": "Reading your agents' configs…",
   "14f96c8b70800339": "Couldn't read your agents' configs",
@@ -20338,6 +20107,7 @@
   "635dac88b4f0e978": ["Cancel ", ["name"], " download"],
   "0387aace40c65bee": ["Stop using your ", ["name"], " file; the file stays on disk"],
   "d810ec7c6078968a": ["Delete ", ["name"]],
+  "929573e3cfc82ae9": "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
   "07eef13e9bd59a25": "Add words, separated by commas",
   "79bd76f73cb78738": ["Add a word or phrase to the ", ["label"]],
   "77c7740b0f77268b": ["Alias for ", ["term"]],
@@ -20575,7 +20345,6 @@
   "29b296900c01419b": "Invalid webhook settings",
   "8e946af2ec660847": "Coalesce window must be whole seconds from 10 to 3600.",
   "72dba8a6224b38cf": "Run failed",
-  "984721768c494778": "New output ready",
   "a24cfa941c8517d5": "Duplicate",
   "e41c3578557b5093": "Coalesced",
   "f8eddc4f38cb578f": "Filtered",
@@ -20591,7 +20360,6 @@
   "12036a935185b94f": "Connect an environment to save this setting.",
   "a13bf104e9658b64": "Connect the selected checkouts, or update their environments, to reset this override.",
   "ccbf9b85953438d9": "Connect the environments to reset these overrides.",
-  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
   "bb07d11abf370eed": "Background policy details",
   "0a8e9faa011e7f80": ["Reset ", ["title"], " to default"],
   "c0b6755ebd063022": "Reset override to default",
@@ -20630,32 +20398,6 @@
   "b5833e5aa46f8faa": "Sharing & access",
   "aba29d437ae25c42": "Preferences",
   "6eefc4a4a2fea182": "Code",
-  "c70356b2723c37f0": "Group coordinator",
-  "d10d6a72bd72d745": "No coordinator",
-  "478e6a042b87217d": "Automatic round limit",
-  "7ae6fc2abbdecf44": "Choose 1–20 rounds. Each accepted assignment costs one round. The final reply is included.",
-  "e8740969c6a67fad": "Manage permissions",
-  "1dda972c142bfa0a": "Bot permissions",
-  "691cad515561d63c": "Manage Bots in coordinated groups",
-  "e132dcd3938e8557": "Applies to every group this Bot coordinates. It can inspect members and runs, assign work and repair verified timeouts. Human approvals still apply. Only users can change this permission.",
-  "58d7fc72258b9450": "Authorized",
-  "6d8506d2e4992e6b": "Authorization required",
-  "e33e95882d647fe8": "Automatic relay off",
-  "83fac92c3b5c267f": "Automatic relay",
-  "3387b938eb8cfc63": "Relay paused",
-  "2e5d4b649eda0e00": "Relay stopped after a timeout",
-  "f8d0f389b26640cd": "One result waiting",
-  "543a2a60c2ff948e": "Round limit reached",
-  "794e61560e298173": "Pause relay",
-  "c8924c34d29aebf2": "Resume relay",
-  "0775a57486293bb2": "Reset rounds",
-  "171ffa06ce53f9d7": "Clear the count and timeout lock. Messages and run history stay. Previous results cannot restart the relay. A paused group stays paused.",
-  "69f00c2f17cf819d": "Raise limit",
-  "10b219b73ba67cf8": "Keep the rounds already used. The maximum is 20.",
-  "e41e8b583f821ea6": "Configure relay",
-  "4adb0aee4c7d95c6": "rounds",
-  "3a601e93742e9ceb": "Groups coordinated by this Bot",
-  "9de6b1983ee2670d": "Manual mentions only",
   "b35682794f0edef1": "Connections",
   "b9ffed6cd6a28aed": [["label"], " accounts and token"],
   "867dca6444e71536": [["label"], " credentials"],
@@ -21131,7 +20873,6 @@
   "f2b9f0ec0a0cdd88": "Could not start update download",
   "090e7070ddac5217": "Checking for updates…",
   "8c7ca771b5379228": "Could not update everything",
-  "f533879b60932c1c": ["Update Refresh to ", ["version"], " manually on this machine."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Update release notes",
   "9dd53d8800e2c835": "Intel build on Apple Silicon",
@@ -21615,7 +21356,6 @@
       "v": "v"
     }
   ],
-  "31569acd194b7798": "Refresh cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
@@ -22490,9 +22230,7 @@
   "b71568956ab7ff02": ["Pin ", ["label"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
-  "60ef8fcd409cb272": ["Refresh on ", ["host"], " did not receive this device's sign-in"],
   "96b19540d3b0d48b": "T3 Connect rejected this device's sign-in proof",
-  "ae65d3c1c994b216": ["Refresh on ", ["host"], " rejected this device's sign-in proof"],
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "f121312ffb55e385": [
     "This device's session on ",
@@ -22544,11 +22282,6 @@
     " does not grant the required access. Pair it again with a pairing link from ",
     ["host"],
     " that grants the needed permissions."
-  ],
-  "c209d6b07190ed5e": [
-    "Refresh on ",
-    ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
   ],
   "57b997ea239b01eb": "The environment did not receive credentials for this request.",
   "4e35f20768655e8d": "The environment session has expired.",
@@ -22743,7 +22476,6 @@
   "1ed563e1ec14a8ef": "Pair this address so it keeps working without T3 Connect. The host lists this device under Sharing & access.",
   "621b9cb6cfa5b290": "Pair directly",
   "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
-  "ce1cf14fc9941e79": "Update Refresh on this environment to pair directly.",
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "7277ba8fdbec9bf4": "paired directly",
   "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
@@ -22864,8 +22596,6 @@
   "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
-  "1315c0cecbeb223e": [["target"], " is not online in Refresh."],
-  "d9fb87f9588c8451": "Start Refresh there, then reconnect to link without a pairing code.",
   "fa895ba7c209a3e5": [
     "Your session on ",
     {
@@ -22972,6 +22702,405 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wrote T3 feedback",
+        "declined": "Declined to write T3 feedback",
+        "failed": "Failed to write T3 feedback",
+        "inProgress": "Writing T3 feedback",
+        "other": "Writing T3 feedback",
+        "stopped": "Stopped writing T3 feedback"
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "f50e3d0a2b067ba7": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
+  "a0a40e4f3b7652dd": [["label"], " entries"],
+  "6bfbb7478e35f0f6": "dictionary",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "67a20e92bc2f64d2": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Refresh starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
+  "5cee86587b8cd0dd": "macOS can include local agents and their tools in Refresh’s memory total.",
+  "43ac6f7d192f0e93": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Refresh’s memory total."
+  ],
+  "cc362a9a5a436486": "This environment's Refresh server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "b0fa4dc32e73ae76": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Created Refresh threads",
+        "declined": "Declined to create Refresh threads",
+        "failed": "Failed to create Refresh threads",
+        "inProgress": "Creating Refresh threads",
+        "other": "Creating Refresh threads",
+        "stopped": "Stopped creating Refresh threads"
+      }
+    ]
+  ],
+  "15e5648c56c0cbb8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a Refresh thread",
+        "declined": "Declined to start a Refresh thread",
+        "failed": "Failed to start a Refresh thread",
+        "inProgress": "Starting a Refresh thread",
+        "other": "Starting a Refresh thread",
+        "stopped": "Stopped starting a Refresh thread"
+      }
+    ]
+  ],
+  "9c20b3c5f99fc834": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed Refresh threads",
+        "declined": "Declined to list Refresh threads",
+        "failed": "Failed to list Refresh threads",
+        "inProgress": "Listing Refresh threads",
+        "other": "Listing Refresh threads",
+        "stopped": "Stopped listing Refresh threads"
+      }
+    ]
+  ],
+  "489b8dc33e098777": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a Refresh thread",
+        "declined": "Declined to read a Refresh thread",
+        "failed": "Failed to read a Refresh thread",
+        "inProgress": "Reading a Refresh thread",
+        "other": "Reading a Refresh thread",
+        "stopped": "Stopped reading a Refresh thread"
+      }
+    ]
+  ],
+  "af5f6cac91647e39": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent to a Refresh thread",
+        "declined": "Declined to send to a Refresh thread",
+        "failed": "Failed to send to a Refresh thread",
+        "inProgress": "Sending to a Refresh thread",
+        "other": "Sending to a Refresh thread",
+        "stopped": "Stopped sending to a Refresh thread"
+      }
+    ]
+  ],
+  "02334f286df27005": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for a Refresh thread",
+        "declined": "Declined to wait for a Refresh thread",
+        "failed": "Failed to wait for a Refresh thread",
+        "inProgress": "Waiting for a Refresh thread",
+        "other": "Waiting for a Refresh thread",
+        "stopped": "Stopped waiting for a Refresh thread"
+      }
+    ]
+  ],
+  "72b80041689e0c24": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Requested an interrupt of a Refresh thread",
+        "declined": "Declined to interrupt a Refresh thread",
+        "failed": "Failed to interrupt a Refresh thread",
+        "inProgress": "Interrupting a Refresh thread",
+        "other": "Interrupting a Refresh thread",
+        "stopped": "Stopped interrupting a Refresh thread"
+      }
+    ]
+  ],
+  "6533594e04a836cd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated Refresh thread metadata",
+        "declined": "Declined to update Refresh thread metadata",
+        "failed": "Failed to update Refresh thread metadata",
+        "inProgress": "Updating Refresh thread metadata",
+        "other": "Updating Refresh thread metadata",
+        "stopped": "Stopped updating Refresh thread metadata"
+      }
+    ]
+  ],
+  "60161925426182f9": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Refresh did not open it."
+  ],
+  "56be2f140c33d875": "This prompt had only hidden characters, so it may be malicious. Refresh did not open it.",
+  "7406dee58799bb92": "This link names a pull request Refresh cannot read.",
+  "5ca267792b02b926": "This link names a repository Refresh cannot read.",
+  "b03fcf0e01ad1ae9": "Create Refresh threads",
+  "519bd757564d1f5a": "Start a Refresh thread",
+  "05c21714be04da21": "List Refresh threads",
+  "9cd1be7ac0974e4f": "Read a Refresh thread",
+  "3d6758b503f084a4": "Send to a Refresh thread",
+  "577e1270e4912500": "Wait for a Refresh thread",
+  "5605012900dda8a8": "Interrupt a Refresh thread",
+  "75dde363bd931945": "Update Refresh thread metadata",
+  "1d4b76afcda8935a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more actionable"
+  ],
+  "04a4a9259d578087": "All",
+  "713ea89654d13177": "Threads",
+  "c231871b1d02bcb7": "Bot",
+  "4082eaf4fdfb8806": [
+    ["label"],
+    " runs Refresh ",
+    ["serverVersion"],
+    ", but this desktop is ",
+    ["appVersion"],
+    ", and that server could not accept its pairing. Restart the Refresh server on ",
+    ["label"],
+    " so it runs ",
+    ["appVersion"],
+    ", then retry."
+  ],
+  "66eec10f659072c6": ["Turn off ", ["server"], " for agents in Refresh"],
+  "c2cb29128044e0d2": "New group",
+  "ba9987097b38295a": "Create Bot group",
+  "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
+  "ae951ab0739a027b": "Manage Bot group",
+  "43e938a1f24a023b": "Rename the room or adjust members. Adding a Bot does not create an empty thread until mentioned.",
+  "01bd63ff4f324cb5": "Room name",
+  "57a5ad503b5bb443": "e.g. Release War Room",
+  "7cbb077c92b90863": "Members",
+  "f1df2c29d03f4d4e": "Enable at least one Bot before creating a group.",
+  "765cff869ed51b4e": "Create room",
+  "dd642adcf9122288": "Could not create group room.",
+  "11bdb4e324fa5561": "Could not update group room.",
+  "d354414e2b0d6dde": "Install Refresh on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
+  "a959d634705a5dc5": "New chat",
+  "18cbbfcdac8c0c40": "Bot settings",
+  "297f415036fbc412": "History",
+  "fa67b48ad81cbea6": "Background runs",
+  "8a5e0264e3bbabe3": "No history yet",
+  "522bcb1ef01e9818": "Back to current",
+  "82e3816ee5a25fc5": "Viewing a past conversation",
+  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
+  "49556439a551c11e": "Continue this conversation",
+  "fa8b82a342f63f95": "Current",
+  "3c1b66a2c683daa3": "Send",
+  "00f565e7ee8d8cef": "Bot not found.",
+  "c19c2ccb22a6e62a": "Could not start a new chat.",
+  "157e22b08afc2efd": "Started a new chat. Previous conversation saved to history.",
+  "57d5c00de984d548": "Conversation restored as current.",
+  "9d142df08d21db07": "Ready whenever you are. Send a message or pick a starter below.",
+  "61a7a0bac94b08fb": "Summarize what happened recently",
+  "b8e81b60295e1b37": "Check what needs my attention",
+  "d7b53921e8269fdc": "Help me draft a quick plan",
+  "dcea11bb1cc20fc1": "Bots status dock",
+  "fa30d9501e166245": "No bots running",
+  "43be1057c5d97b7d": "Running tool",
+  "f908b637f2c5c295": "Open Bot roster",
+  "b31026f3a3f0de5f": "Search bots…",
+  "e000613916a6a3ec": "No matching bots",
+  "0527d2482ae9f701": "Actionable Bot queue",
+  "4ca2baf7556ee2af": "Waiting for input",
+  "fd98cfa901331555": "Get Refresh",
+  "8520a971f745b097": "Resume agent-owned conversations as Refresh threads.",
+  "5f531e94482a1d00": "Approximate active CPU time for the Refresh server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
+  "6624ade9cfb66a75": "Agents also report Refresh problems they hit on their own, such as a Refresh tool that failed.",
+  "6d1c57990bcbac14": "Run multi-step workflows from files in the workflows folder of this server's Refresh home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
+  "c10dfe473fc7f252": "On a Mac, clone new worktrees from a checkout cached in the Refresh home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "867a78b914015b5c": [
+    "Revoke \"Refresh · …\" in ",
+    ["label"],
+    "'s Sharing & access to end the session there too."
+  ],
+  "38cff4f1fa314e4a": "Restore",
+  "4cdd699ba17c3d8d": "This group room is archived. Restore it to send new messages.",
+  "272c9acf4db70687": "Could not archive group room.",
+  "cf3cbc6b6a5878b2": "Could not restore group room.",
+  "05586898ffb0ab8d": "Reset context",
+  "206fe5cb6345650b": "Group context reset. Each Bot will start a fresh session while keeping its personal MEMORY.md.",
+  "b5da406ddaab73b7": "Could not reset group context.",
+  "defaefdf27253d67": "Group room not found.",
+  "d927142604dfac5a": "Loading group room…",
+  "85b220228327eb2a": "Could not load group room.",
+  "30ca40d04c87e0aa": "Turn queue",
+  "5fd3e9d8430ef53c": "Queued",
+  "2e74e3d21a74bafc": "Stop queue",
+  "91ef642a77067471": "Could not stop turn queue.",
+  "fa430cfc18a7daed": "Could not send group message.",
+  "f17c32fd9f439091": "Message room… use @BotName or @all to queue ordered replies",
+  "73dcbeced27b5502": "Mention to queue reply:",
+  "5cd4ae6fe2657705": "Queue Bot replies in mention order",
+  "478366a0d6a4cd47": "Queue all enabled members serially",
+  "5038eaecd4a9351d": "Room is ready",
+  "d184f310ef877833": "No Bot threads are created until first mention. Use @BotName or @all to start ordered replies.",
+  "ec5f4f9885939b59": "Approval required on this Bot's group session",
+  "770f2d61ec42a5f1": "Review & approve",
+  "ad6a40f65f7c4e1c": "Conversation info",
+  "32213dbfa1ad7df4": "Back to group",
+  "10ad0b329a35114b": "The original session is unavailable.",
+  "77f221b4b48649a8": "Mention the coordinator to have it assign work to members and summarize their results.",
+  "46c16923695b6440": "This stops current and queued replies. Members start fresh. Messages, personal memory and the round count are kept.",
+  "a7326a483e72117c": "Archive this group? Messages and history will be kept.",
+  "b398303b44ef119f": "Inspect session",
+  "04245d8e963c54af": "Archived groups",
+  "3f2a06efe261ab06": "Show more groups",
+  "b914289175a5ed48": "Show fewer groups",
+  "d0a2a754a9c7374e": "Skipped by precheck",
+  "f9de86497dc1c655": "Skipped by gate",
+  "661ca216f34efc8d": "Welcome to Refresh",
+  "2f8257aa12a01391": [["label"], " server"],
+  "113a1060436a4c16": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the Refresh home folder.",
+  "0a68c373fd018843": ["Remove ", ["server"], " from Refresh"],
+  "560b9e00c6447ea9": ["Turn ", ["server"], " back on for agents in Refresh"],
+  "ad92fe265fd7a34f": "Agents in Refresh will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+  "db8ebc1e9abe17a1": "Refresh signs out unless another configuration uses this sign-in.",
+  "c995dbb9c6e559dc": "Agents stop getting it from Refresh.",
+  "984721768c494778": "New output ready",
+  "5c56f34ca02c50c4": "This setting no longer exists in the Refresh version this environment runs.",
+  "c70356b2723c37f0": "Group coordinator",
+  "d10d6a72bd72d745": "No coordinator",
+  "478e6a042b87217d": "Automatic round limit",
+  "7ae6fc2abbdecf44": "Choose 1–20 rounds. Each accepted assignment costs one round. The final reply is included.",
+  "e8740969c6a67fad": "Manage permissions",
+  "1dda972c142bfa0a": "Bot permissions",
+  "691cad515561d63c": "Manage Bots in coordinated groups",
+  "e132dcd3938e8557": "Applies to every group this Bot coordinates. It can inspect members and runs, assign work and repair verified timeouts. Human approvals still apply. Only users can change this permission.",
+  "58d7fc72258b9450": "Authorized",
+  "6d8506d2e4992e6b": "Authorization required",
+  "e33e95882d647fe8": "Automatic relay off",
+  "83fac92c3b5c267f": "Automatic relay",
+  "3387b938eb8cfc63": "Relay paused",
+  "2e5d4b649eda0e00": "Relay stopped after a timeout",
+  "f8d0f389b26640cd": "One result waiting",
+  "543a2a60c2ff948e": "Round limit reached",
+  "794e61560e298173": "Pause relay",
+  "c8924c34d29aebf2": "Resume relay",
+  "0775a57486293bb2": "Reset rounds",
+  "171ffa06ce53f9d7": "Clear the count and timeout lock. Messages and run history stay. Previous results cannot restart the relay. A paused group stays paused.",
+  "69f00c2f17cf819d": "Raise limit",
+  "10b219b73ba67cf8": "Keep the rounds already used. The maximum is 20.",
+  "e41e8b583f821ea6": "Configure relay",
+  "4adb0aee4c7d95c6": "rounds",
+  "3a601e93742e9ceb": "Groups coordinated by this Bot",
+  "9de6b1983ee2670d": "Manual mentions only",
+  "f533879b60932c1c": ["Update Refresh to ", ["version"], " manually on this machine."],
+  "31569acd194b7798": "Refresh cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+  "60ef8fcd409cb272": ["Refresh on ", ["host"], " did not receive this device's sign-in"],
+  "ae65d3c1c994b216": ["Refresh on ", ["host"], " rejected this device's sign-in proof"],
+  "c209d6b07190ed5e": [
+    "Refresh on ",
+    ["host"],
+    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+  ],
+  "ce1cf14fc9941e79": "Update Refresh on this environment to pair directly.",
+  "1315c0cecbeb223e": [["target"], " is not online in Refresh."],
+  "d9fb87f9588c8451": "Start Refresh there, then reconnect to link without a pairing code.",
   "cc92e956f4278915": [
     [
       "count",
@@ -22989,20 +23118,6 @@
       {
         "one": ["Tried to search Refresh tools ", ["count"], " time"],
         "other": ["Tried to search Refresh tools ", ["count"], " times"]
-      }
-    ]
-  ],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wrote T3 feedback",
-        "declined": "Declined to write T3 feedback",
-        "failed": "Failed to write T3 feedback",
-        "inProgress": "Writing T3 feedback",
-        "other": "Writing T3 feedback",
-        "stopped": "Stopped writing T3 feedback"
       }
     ]
   ],
