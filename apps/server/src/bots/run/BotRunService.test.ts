@@ -872,3 +872,65 @@ it.effect("DD-921 upgrades legacy Run history and keeps the running uniqueness i
     }),
   ),
 );
+it.effect.each(["default", "auto", "antigravity-default"])(
+  "DD-921 rejects implicit gate model %s before generation",
+  (model) =>
+    beforeDue().pipe(
+      Effect.andThen(
+        withFixture(({ gate, launches }) =>
+          Effect.gen(function* () {
+            const { bot } = yield* dailySchedule({
+              gate: { ...smallGate, model: { instanceId: ProviderInstanceId.make("pi"), model } },
+            });
+            gate.text = '{"shouldWake":true,"focusedBrief":"Review #17"}';
+            const runs = yield* BotRunService;
+            yield* TestClock.adjust(0);
+            yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+            expect(gate.calls).toHaveLength(0);
+            expect(launches).toHaveLength(0);
+            expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("skipped_gate");
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect("DD-921 withholds quoted credentials from history, gate input and the main thread", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ gate, launches }) =>
+        Effect.gen(function* () {
+          const { bot } = yield* dailySchedule({
+            gate: smallGate,
+            precheck: { probeId: "demo:items" },
+          });
+          const runs = yield* BotRunService;
+          const credential = '{"password":"fixture-only"}';
+          let signal = "public";
+          yield* runs.registerProbe("demo", bot.id, "items", async () => ({
+            hasWork: true,
+            signal,
+          }));
+          gate.text = '{"shouldWake":false,"reason":"{\\"password\\":\\"fixture-only\\"}"}';
+          yield* TestClock.adjust(0);
+          const tick = (day: number) => TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+          yield* tick(9);
+          expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+            status: "skipped_gate",
+            reason: "No action needed.",
+          });
+          signal = credential;
+          yield* tick(10);
+          expect(gate.calls).toHaveLength(1);
+          expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("errored");
+          signal = "public";
+          gate.text =
+            '{"shouldWake":true,"focusedBrief":"{\\"access_token\\":\\"fixture-only\\"}"}';
+          yield* tick(11);
+          expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("skipped_gate");
+          expect(launches).toHaveLength(0);
+        }),
+      ),
+    ),
+  ),
+);

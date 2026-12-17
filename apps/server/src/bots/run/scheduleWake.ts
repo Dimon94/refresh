@@ -1,4 +1,5 @@
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   ScheduleChecks,
   type BotId,
   type BotRunTrigger,
@@ -41,7 +42,7 @@ function safeText(value: string, limit: number) {
   if (
     typeof value !== "string" ||
     value.length > limit ||
-    /(?:bearer\s+|\b(?:api[_-]?key|token|password|secret)\s*[:=]|sk-[\w-]{12,}|-----BEGIN .*PRIVATE KEY)/i.test(
+    /(?:bearer\s+|(?:api[_-]?key|token|password|secret|authorization|private[_-]?key)["']?\s*[:=]|sk-[\w-]{12,}|-----BEGIN .*PRIVATE KEY)/i.test(
       value,
     )
   )
@@ -123,8 +124,14 @@ export const makeScheduleWake = Effect.fn("BotRunService.makeScheduleWake")(func
         reason: `Gate unavailable. Backoff: ${row.gate_remaining} cycle(s) including this one.`,
       };
     }
+    const model = gate.model.model.trim().toLowerCase();
     const reply =
-      Option.isNone(text) || gate.model.model === main.model
+      Option.isNone(text) ||
+      !model ||
+      model === main.model.trim().toLowerCase() ||
+      model === "default" ||
+      model === "auto" ||
+      model === ANTIGRAVITY_DEFAULT_MODEL
         ? Option.none()
         : yield* text.value
             .generate("refresh.bot.schedule", {
