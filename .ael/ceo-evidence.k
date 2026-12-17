@@ -35,7 +35,7 @@ impl.Bind(ref.invariant("bot_followup_evidence_integrity")) {
         impl.file("apps/server/src/bots/run/BotRunService.test.ts", "DD-932 fails closed on forged, gapped and cancelled follow-up evidence"),
         impl.file("apps/server/src/bots/run/BotRunService.test.ts", "DD-932 reports a durable Inbox escalation as the terminal state"),
         impl.file("apps/server/src/bots/run/BotRunService.test.ts", "DD-932 reads cancellation when continuation authority is revoked, never as a rotation side effect"),
-        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "S7 dispatch history distinguishes truncation, missing identity and removed targets in incompleteness causes"),
+        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "S7 dispatch history distinguishes truncation, missing identity, removed and deleted targets in incompleteness causes"),
     ]
 }
 

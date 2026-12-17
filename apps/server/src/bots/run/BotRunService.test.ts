@@ -1830,6 +1830,29 @@ it.effect(
           yield* registry.update(revoked.id, { canManageBots: false });
           expect(yield* evidence.readCeoFollowUp(revoked.id, "finding", openedAt)).toBeUndefined();
 
+          // Evidence reads must not write: replaying every read leaves the durable tables untouched.
+          const tableCount = (table: string) =>
+            sql<{ count: number }>`SELECT count(*) AS count FROM ${sql(table)}`.pipe(
+              Effect.map((rows) => rows[0]!.count),
+            );
+          const snapshot = Effect.forEach(
+            [
+              "bot_runs",
+              "bot_group_dispatch",
+              "bot_commitment_coordinator_work",
+              "bot_group_messages",
+              "topic_messages",
+              "bot_thread_links",
+            ],
+            (table) => tableCount(table),
+          );
+          const before = yield* snapshot;
+          yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt);
+          yield* evidence.readCeoFollowUp(peer.id, "finding", openedAt);
+          yield* evidence.readCeoFollowUp(revoked.id, "finding", openedAt);
+          yield* evidence.readCeoActivity(chief.id);
+          expect(yield* snapshot).toEqual(before);
+
           const principal = yield* runs.trigger(chief.id, manual);
           yield* Queue.take(opened);
           const thread = principal.threadId!;
