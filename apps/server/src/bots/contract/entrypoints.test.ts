@@ -12,6 +12,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
+  botGroupThreadId,
   AuthOrchestrationReadScope,
   CommandId,
   IsoDateTime,
@@ -490,6 +491,11 @@ effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and us
         maxAutoRounds: 1,
       });
       const groupId = group.id;
+      const binding = bots.prepare(
+        "SELECT thread_id FROM bot_group_members WHERE group_id=? AND bot_id=?",
+      );
+      bots.exec("BEGIN");
+      expect(binding.get(groupId, botId)?.thread_id).toBeNull();
       yield* user[WS_METHODS.botGroupsSendMessage]({
         groupId,
         text: "Review the change.\n" + gatePrompt("group"),
@@ -504,6 +510,11 @@ effectIt.live("S20/S21 enforce Bot delegation through native threads, MCP and us
       const assign = { action: "trigger_bot", botId: target, dispatchId: "review", input: "Check" };
       const accepted = yield* manage(assign);
       expect(accepted.isError, JSON.stringify(accepted.content)).toBe(false);
+      expect(binding.get(groupId, botId)?.thread_id).toBeNull();
+      bots.exec("COMMIT");
+      expect(binding.get(groupId, botId)?.thread_id).toBe(
+        botGroupThreadId(groupId, botId, group.epoch),
+      );
       expect((yield* manage(assign)).content).toEqual(accepted.content);
       expect((yield* manage({ ...assign, dispatchId: "second" })).isError).toBe(true);
       expect((yield* manage({ action: "list_runs", botId: target })).isError).toBe(false);

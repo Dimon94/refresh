@@ -19,6 +19,8 @@ export class BotScheduleResults extends Context.Service<BotScheduleResults, PubS
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`PRAGMA busy_timeout = 500`;
+  yield* sql`PRAGMA journal_mode = WAL`;
   yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* sql`

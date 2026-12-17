@@ -32,6 +32,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -462,7 +463,13 @@ export const make = Effect.fn("BotGroups.make")(function* (
         AND EXISTS (SELECT 1 FROM bot_groups WHERE id = ${input.groupId} AND epoch = ${input.epoch})
         AND EXISTS (SELECT 1 FROM bot_group_turns WHERE id = ${input.turnId} AND status = 'running')
       RETURNING thread_id
-    `;
+    `.pipe(
+      Effect.retry({
+        while: (error) => error.reason._tag === "LockTimeoutError",
+        schedule: Schedule.exponential("25 millis"),
+        times: 3,
+      }),
+    );
 
     if (bound === undefined) {
       yield* threads
