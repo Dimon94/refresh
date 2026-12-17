@@ -26,6 +26,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import ChatView from "../components/ChatView";
 import { RelativeTime } from "../components/RelativeTime";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Label } from "../components/ui/label";
@@ -43,6 +44,7 @@ import { usePluginPulseCards } from "../plugins/PulseWidgetHost";
 import { useProjects, useQuietThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
+import { HomeDisclosureRow } from "./HomeDisclosureRow";
 import { ArchiveThreadAction, HomeInterrupts, useDeskInterruptCards } from "./HomeInterrupts";
 import { type HomePulseCardItem, sortHomePulseCards } from "./HomePulseCardShell";
 import { HomePulseSection, useRunningPulseCard } from "./HomeRunning";
@@ -134,218 +136,193 @@ function InboxRow({
   }
 
   return (
-    <article hidden={hidden} className="border-b border-border/70 last:border-b-0">
-      <Collapsible open={open} onOpenChange={setExpanded}>
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-accent/40">
-          <span
-            aria-hidden
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              item.decision ? "bg-muted-foreground/40" : "bg-warning",
-            )}
-          />
-          <CollapsibleTrigger className="flex min-w-0 flex-1 items-baseline gap-2 text-start">
-            <span className="truncate text-sm font-medium text-foreground">{payload.title}</span>
-            {item.decision && (
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {m(
-                  item.decision.kind === "adopted"
-                    ? botsMessages.inboxAdopted
-                    : item.decision.kind === "dismissed"
-                      ? botsMessages.inboxDismissed
-                      : botsMessages.inboxRejected,
-                )}
-              </span>
-            )}
-          </CollapsibleTrigger>
-          <div className="flex shrink-0 items-center gap-1">
-            {!item.decision && !open && (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canDecide}
-                onClick={() => void decide({ kind: "adopted" })}
-              >
-                {m(botsMessages.inboxAdopt)}
-              </Button>
-            )}
-            <CollapsibleTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={m(botsMessages.homeDetails)}
-                >
-                  <ChevronRightIcon
-                    aria-hidden
-                    className={cn("size-3.5 transition-transform", open && "rotate-90")}
-                  />
-                </Button>
-              }
-            />
-          </div>
-        </div>
-        <CollapsiblePanel animate={false}>
-          <div className="grid gap-3 border-t border-border/50 bg-muted/20 px-4 py-3 text-sm">
-            <p className="whitespace-pre-wrap wrap-anywhere text-foreground">{payload.detail}</p>
-            <dl className="grid gap-2 text-sm sm:grid-cols-[max-content_1fr]">
-              <dt className="font-medium">{m(botsMessages.inboxBasis)}</dt>
-              <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-                {payload.basis}
-              </dd>
-              <dt className="font-medium">{m(botsMessages.inboxProposedAction)}</dt>
-              <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-                {payload.proposedAction}
-              </dd>
-            </dl>
-            <div className="flex flex-wrap items-center gap-3">
-              {thread && (
-                <Link
-                  to="/$environmentId/$threadId"
-                  params={thread}
-                  className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                >
-                  {m(botsMessages.inboxOpenSource)}
-                  <ArrowUpRightIcon className="size-3.5" aria-hidden />
-                </Link>
+    <HomeDisclosureRow
+      hidden={hidden}
+      open={open}
+      onOpenChange={setExpanded}
+      indicatorClassName={item.decision ? "bg-muted-foreground/40" : "bg-warning"}
+      header={
+        <>
+          <span className="truncate text-sm font-medium text-foreground">{payload.title}</span>
+          {item.decision && (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {m(
+                item.decision.kind === "adopted"
+                  ? botsMessages.inboxAdopted
+                  : item.decision.kind === "dismissed"
+                    ? botsMessages.inboxDismissed
+                    : botsMessages.inboxRejected,
               )}
-              {shell && <ArchiveThreadAction thread={shell} source />}
-            </div>
-            {sourceMessage && <p className="text-xs text-muted-foreground">{m(sourceMessage)}</p>}
-            {item.decision ? (
-              <div className="grid gap-1 border-t border-border/60 pt-2.5 text-sm">
-                <p className="font-medium">
-                  {m(
-                    item.decision.kind === "adopted"
-                      ? botsMessages.inboxAdopted
-                      : item.decision.kind === "dismissed"
-                        ? botsMessages.inboxDismissed
-                        : botsMessages.inboxRejected,
-                  )}
-                </p>
-                {item.decision.kind === "rejected" && (
-                  <>
-                    {item.decision.reasonCode && (
-                      <strong className="block">{m(botsMessages[item.decision.reasonCode])}</strong>
-                    )}
-                    {(!item.decision.reasonCode ||
-                      (item.decision.reason !== presetDefaultReasons[item.decision.reasonCode] &&
-                        item.decision.reason !== m(botsMessages[item.decision.reasonCode]))) && (
-                      <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-                        {item.decision.reason}
-                      </p>
-                    )}
-                  </>
+            </span>
+          )}
+        </>
+      }
+      actions={
+        !item.decision && !open ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canDecide}
+            onClick={() => void decide({ kind: "adopted" })}
+          >
+            {m(botsMessages.inboxAdopt)}
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="grid gap-3 border-t border-border/50 bg-muted/20 px-4 py-3 text-sm">
+        <p className="whitespace-pre-wrap wrap-anywhere text-foreground">{payload.detail}</p>
+        <dl className="grid gap-2 text-sm sm:grid-cols-[max-content_1fr]">
+          <dt className="font-medium">{m(botsMessages.inboxBasis)}</dt>
+          <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+            {payload.basis}
+          </dd>
+          <dt className="font-medium">{m(botsMessages.inboxProposedAction)}</dt>
+          <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+            {payload.proposedAction}
+          </dd>
+        </dl>
+        <div className="flex flex-wrap items-center gap-3">
+          {thread && (
+            <Link
+              to="/$environmentId/$threadId"
+              params={thread}
+              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              {m(botsMessages.inboxOpenSource)}
+              <ArrowUpRightIcon className="size-3.5" aria-hidden />
+            </Link>
+          )}
+          {shell && <ArchiveThreadAction thread={shell} source />}
+        </div>
+        {sourceMessage && <p className="text-xs text-muted-foreground">{m(sourceMessage)}</p>}
+        {item.decision ? (
+          <div className="grid gap-1 border-t border-border/60 pt-2.5 text-sm">
+            <p className="font-medium">
+              {m(
+                item.decision.kind === "adopted"
+                  ? botsMessages.inboxAdopted
+                  : item.decision.kind === "dismissed"
+                    ? botsMessages.inboxDismissed
+                    : botsMessages.inboxRejected,
+              )}
+            </p>
+            {item.decision.kind === "rejected" && (
+              <>
+                {item.decision.reasonCode && (
+                  <strong className="block">{m(botsMessages[item.decision.reasonCode])}</strong>
                 )}
-              </div>
-            ) : (
-              <div className="grid gap-2 border-t border-border/60 pt-2.5">
-                {rejecting ? (
-                  <form
-                    className="grid gap-2"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void decide(
-                        reasonCode === undefined
-                          ? { kind: "rejected", reason: reason.trim() }
-                          : { kind: "rejected", reasonCode, reason: reason.trim() },
-                      );
-                    }}
-                  >
-                    <fieldset className="grid gap-2">
-                      <legend className="mb-2 text-sm font-medium">
-                        {m(botsMessages.inboxReason)}
-                      </legend>
-                      <div className="flex flex-wrap gap-2">
-                        {InboxRejectionCode.literals.map((code) => (
-                          <Button
-                            key={code}
-                            type="button"
-                            size="sm-pill"
-                            aria-pressed={reasonCode === code}
-                            variant={reasonCode === code ? "secondary" : "outline"}
-                            onClick={() => {
-                              setReasonCode((current) => (current === code ? undefined : code));
-                              setReasonRequired(false);
-                            }}
-                          >
-                            {m(botsMessages[code])}
-                          </Button>
-                        ))}
-                      </div>
-                    </fieldset>
-                    <Label htmlFor={reasonId}>{m(botsMessages.note)}</Label>
-                    <Textarea
-                      id={reasonId}
-                      rows={2}
-                      aria-required={reasonCode === undefined || reasonCode === "other"}
-                      aria-invalid={reasonRequired}
-                      value={reason}
-                      onChange={(event) => {
-                        setReason(event.target.value);
-                        setReasonRequired(false);
-                      }}
-                    />
-                    <div className="flex flex-wrap gap-2">
+                {(!item.decision.reasonCode ||
+                  (item.decision.reason !== presetDefaultReasons[item.decision.reasonCode] &&
+                    item.decision.reason !== m(botsMessages[item.decision.reasonCode]))) && (
+                  <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+                    {item.decision.reason}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="grid gap-2 border-t border-border/60 pt-2.5">
+            {rejecting ? (
+              <form
+                className="grid gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void decide(
+                    reasonCode === undefined
+                      ? { kind: "rejected", reason: reason.trim() }
+                      : { kind: "rejected", reasonCode, reason: reason.trim() },
+                  );
+                }}
+              >
+                <fieldset className="grid gap-2">
+                  <legend className="mb-2 text-sm font-medium">
+                    {m(botsMessages.inboxReason)}
+                  </legend>
+                  <div className="flex flex-wrap gap-2">
+                    {InboxRejectionCode.literals.map((code) => (
                       <Button
-                        type="submit"
-                        variant="destructive"
-                        size="sm-pill"
-                        disabled={!canDecide}
-                      >
-                        {m(botsMessages.inboxReject)}
-                      </Button>
-                      <Button
+                        key={code}
                         type="button"
-                        variant="ghost"
                         size="sm-pill"
+                        aria-pressed={reasonCode === code}
+                        variant={reasonCode === code ? "secondary" : "outline"}
                         onClick={() => {
-                          setRejecting(false);
+                          setReasonCode((current) => (current === code ? undefined : code));
                           setReasonRequired(false);
                         }}
                       >
-                        {m(botsMessages.cancel)}
+                        {m(botsMessages[code])}
                       </Button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm-pill"
-                      disabled={!canDecide}
-                      onClick={() => void decide({ kind: "adopted" })}
-                    >
-                      {m(botsMessages.inboxAdopt)}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm-pill"
-                      disabled={!canDecide}
-                      onClick={() => setRejecting(true)}
-                    >
-                      {m(botsMessages.inboxReject)}
-                    </Button>
-                    <Button
-                      variant="ghost-muted"
-                      size="sm-pill"
-                      disabled={!canDecide}
-                      onClick={() => void decide({ kind: "dismissed" })}
-                    >
-                      {m(botsMessages.inboxDismiss)}
-                    </Button>
+                    ))}
                   </div>
-                )}
-                {(reasonRequired || entry?.error) && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {reasonRequired ? m(botsMessages.inboxReasonRequired) : entry?.error}
-                  </p>
-                )}
+                </fieldset>
+                <Label htmlFor={reasonId}>{m(botsMessages.note)}</Label>
+                <Textarea
+                  id={reasonId}
+                  rows={2}
+                  aria-required={reasonCode === undefined || reasonCode === "other"}
+                  aria-invalid={reasonRequired}
+                  value={reason}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    setReasonRequired(false);
+                  }}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" variant="destructive" size="sm-pill" disabled={!canDecide}>
+                    {m(botsMessages.inboxReject)}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm-pill"
+                    onClick={() => {
+                      setRejecting(false);
+                      setReasonRequired(false);
+                    }}
+                  >
+                    {m(botsMessages.cancel)}
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm-pill"
+                  disabled={!canDecide}
+                  onClick={() => void decide({ kind: "adopted" })}
+                >
+                  {m(botsMessages.inboxAdopt)}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm-pill"
+                  disabled={!canDecide}
+                  onClick={() => setRejecting(true)}
+                >
+                  {m(botsMessages.inboxReject)}
+                </Button>
+                <Button
+                  variant="ghost-muted"
+                  size="sm-pill"
+                  disabled={!canDecide}
+                  onClick={() => void decide({ kind: "dismissed" })}
+                >
+                  {m(botsMessages.inboxDismiss)}
+                </Button>
               </div>
             )}
+            {(reasonRequired || entry?.error) && (
+              <p role="alert" className="text-sm text-destructive">
+                {reasonRequired ? m(botsMessages.inboxReasonRequired) : entry?.error}
+              </p>
+            )}
           </div>
-        </CollapsiblePanel>
-      </Collapsible>
-    </article>
+        )}
+      </div>
+    </HomeDisclosureRow>
   );
 }
 
@@ -380,9 +357,11 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
         </p>
       )}
       {AsyncResult.isFailure(data) && (
-        <p role="alert" className="px-4 py-3 text-sm text-destructive">
-          {m(botsMessages.inboxLoadFailed)}
-        </p>
+        <div className="p-3">
+          <Alert variant="error" size="compact">
+            <AlertDescription>{m(botsMessages.inboxLoadFailed)}</AlertDescription>
+          </Alert>
+        </div>
       )}
       {AsyncResult.isSuccess(data) && empty && state === "decided" && (
         <p className="px-4 py-4 text-sm text-muted-foreground">
@@ -425,70 +404,50 @@ function AlertPulseRow({
   card: HomePulseCardItem;
   actions: HomePulseCardActions;
 }) {
-  const m = useMessages();
   const [open, setOpen] = useState(false);
   const metrics = card.metrics?.slice(0, 4);
   return (
-    <article
-      aria-label={card.title}
-      data-tone={card.tone}
-      className="border-b border-border/70 last:border-b-0"
+    <HomeDisclosureRow
+      ariaLabel={card.title}
+      tone={card.tone}
+      open={open}
+      onOpenChange={setOpen}
+      indicatorClassName={card.tone === "critical" ? "bg-destructive" : "bg-warning"}
+      header={
+        <>
+          <span className="truncate text-sm font-medium text-foreground">{card.title}</span>
+          <span className="truncate text-xs text-muted-foreground">{card.summary}</span>
+        </>
+      }
     >
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-accent/40">
-          <span
-            aria-hidden
+      <div className="border-t border-border/50 bg-muted/20">
+        {metrics && metrics.length > 0 && (
+          <dl
             className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              card.tone === "critical" ? "bg-destructive" : "bg-warning",
+              "grid grid-cols-2 gap-px border-b border-border/60 bg-border/60",
+              metrics.length === 3 && "sm:grid-cols-3",
+              metrics.length === 4 && "sm:grid-cols-4",
             )}
-          />
-          <CollapsibleTrigger className="flex min-w-0 flex-1 items-baseline gap-2 text-start">
-            <span className="truncate text-sm font-medium text-foreground">{card.title}</span>
-            <span className="truncate text-xs text-muted-foreground">{card.summary}</span>
-          </CollapsibleTrigger>
-          <CollapsibleTrigger
-            render={
-              <Button size="icon-xs" variant="ghost-muted" aria-label={m(botsMessages.homeDetails)}>
-                <ChevronRightIcon
-                  aria-hidden
-                  className={cn("size-3.5 transition-transform", open && "rotate-90")}
-                />
-              </Button>
-            }
-          />
-        </div>
-        <CollapsiblePanel animate={false}>
-          <div className="border-t border-border/50 bg-muted/20">
-            {metrics && metrics.length > 0 && (
-              <dl
-                className={cn(
-                  "grid grid-cols-2 gap-px border-b border-border/60 bg-border/60",
-                  metrics.length === 3 && "sm:grid-cols-3",
-                  metrics.length === 4 && "sm:grid-cols-4",
-                )}
-              >
-                {metrics.map((metric) => (
-                  <div key={metric.label} className="min-w-0 bg-card px-3.5 py-2.5">
-                    <dt className="text-xs text-muted-foreground">{metric.label}</dt>
-                    <dd
-                      className={cn(
-                        "mt-0.5 wrap-anywhere text-base font-semibold tabular-nums",
-                        metric.tone === "critical" && "text-destructive",
-                        metric.tone === "attention" && "text-warning-foreground",
-                      )}
-                    >
-                      {metric.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            <div className="p-3.5">{open && card.render(actions)}</div>
-          </div>
-        </CollapsiblePanel>
-      </Collapsible>
-    </article>
+          >
+            {metrics.map((metric) => (
+              <div key={metric.label} className="min-w-0 bg-card px-3.5 py-2.5">
+                <dt className="text-xs text-muted-foreground">{metric.label}</dt>
+                <dd
+                  className={cn(
+                    "mt-0.5 wrap-anywhere text-base font-semibold tabular-nums",
+                    metric.tone === "critical" && "text-destructive",
+                    metric.tone === "attention" && "text-warning-foreground",
+                  )}
+                >
+                  {metric.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <div className="p-3.5">{open && card.render(actions)}</div>
+      </div>
+    </HomeDisclosureRow>
   );
 }
 
@@ -589,6 +548,7 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
     input: { state: "pending", page: { limit: pageSize + 1 } },
   });
   const pendingData = useAtomValue(pendingPage);
+  const pendingInboxFailed = AsyncResult.isFailure(pendingData);
   const pendingInboxCount = AsyncResult.getOrElse(pendingData, () => [])
     .slice(0, pageSize)
     .filter(
@@ -603,6 +563,7 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
   const allPulseCards = sortHomePulseCards([running, ...plugins.cards]);
   const alertCards = allPulseCards.filter((card) => card.tone !== "neutral");
   const triageCount = interruptCount + pendingInboxCount + alertCards.length;
+  const hasTriage = triageCount > 0 || pendingInboxFailed;
 
   const [selectedTab, setSelectedTab] = useState<HomePanelTab | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
@@ -612,7 +573,7 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
       ? "history"
       : selectedTab === "recent"
         ? "recent"
-        : triageCount > 0
+        : hasTriage
           ? "triage"
           : "recent";
 
@@ -620,7 +581,7 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
     (project) => project.environmentId === environmentId && !project.archivedAt,
   );
   const recentCount = threads.filter((thread) => !thread.lineage.sideChat).length;
-  const isColdStart = activeProjects.length === 0 && recentCount === 0 && triageCount === 0;
+  const isColdStart = activeProjects.length === 0 && recentCount === 0 && !hasTriage;
   const hasInFlightTriage = [...ledger.values()].some((entry) => entry.phase === "in_flight");
   const showPanel = !isColdStart || activeTab === "history" || hasInFlightTriage;
   const hasCritical = alertCards.some((card) => card.tone === "critical");
@@ -657,10 +618,12 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
                 size="sm"
                 className="flex w-full flex-wrap"
               >
-                {triageCount > 0 && (
+                {hasTriage && (
                   <TabsTab value="triage">
                     {m(botsMessages.homeTabTriage)}
-                    <span className="tabular-nums text-muted-foreground">{triageCount}</span>
+                    {triageCount > 0 && (
+                      <span className="tabular-nums text-muted-foreground">{triageCount}</span>
+                    )}
                   </TabsTab>
                 )}
                 <TabsTab value="recent">{m(botsMessages.homeTabRecent)}</TabsTab>
@@ -670,13 +633,15 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
               </TabsList>
             </header>
 
-            <TabsPanel value="triage" keepMounted={hasInFlightTriage} data-home-zone="triage">
-              <HomeInterrupts environmentId={environmentId} />
-              <InboxList environmentId={environmentId} state="pending" />
-              {alertCards.map((card) => (
-                <AlertPulseRow key={card.id} card={card} actions={actions} />
-              ))}
-            </TabsPanel>
+            {(hasTriage || hasInFlightTriage) && (
+              <TabsPanel value="triage" keepMounted={hasInFlightTriage} data-home-zone="triage">
+                <HomeInterrupts environmentId={environmentId} />
+                <InboxList environmentId={environmentId} state="pending" />
+                {alertCards.map((card) => (
+                  <AlertPulseRow key={card.id} card={card} actions={actions} />
+                ))}
+              </TabsPanel>
+            )}
 
             <TabsPanel value="recent">
               <RecentThreadsList environmentId={environmentId} />
