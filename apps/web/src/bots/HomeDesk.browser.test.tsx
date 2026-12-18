@@ -30,7 +30,7 @@ import {
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { makeThreadFixture } from "../test-fixtures";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -578,7 +578,7 @@ it("leaves rejection presets unselected initially, supports free-text or preset 
       decision: { kind: "rejected", reasonCode: "out_of_scope", reason: "" },
     },
   });
-  await screen.getByRole("button", { name: "History", exact: true }).click();
+  await screen.getByRole("tab", { name: "History", exact: true }).click();
   await act(() =>
     registry.set(
       decidedPage,
@@ -1161,4 +1161,222 @@ it("DD-921 keeps skip reasons in the sixth column without a conversation link", 
     );
     expect(row.querySelector("a,button")).toBeNull();
   }
+});
+
+it("Home Desk tablist supports arrow/Home/End navigation, roving tabIndex, tabpanel wiring, and keeps in-flight triage mounted", async () => {
+  const { ui } = setup({
+    items: [proposal],
+    threads: [shell("Recent work")],
+  });
+  await using screen = await render(ui);
+
+  const tablist = screen.getByRole("tablist", { name: "Home" });
+  await expect.element(tablist).toBeVisible();
+
+  const triageTab = tablist.getByRole("tab", { name: /Needs attention.*1/ });
+  const recentTab = tablist.getByRole("tab", { name: "Recent", exact: true });
+  const historyTab = tablist.getByRole("tab", { name: "History", exact: true });
+
+  const assertActiveTabAndPanel = async (
+    active: ReturnType<typeof tablist.getByRole>,
+    inactive: Array<ReturnType<typeof tablist.getByRole>>,
+  ) => {
+    await expect.element(active).toHaveAttribute("aria-selected", "true");
+    await expect.element(active).toHaveAttribute("tabindex", "0");
+    for (const tab of inactive) {
+      await expect.element(tab).toHaveAttribute("aria-selected", "false");
+      await expect.element(tab).toHaveAttribute("tabindex", "-1");
+    }
+    const activeEl = active.element();
+    const panelId = activeEl.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    const panelEl = document.getElementById(panelId!);
+    expect(panelEl).not.toBeNull();
+    expect(panelEl!.getAttribute("role")).toBe("tabpanel");
+    expect(panelEl!.getAttribute("aria-labelledby")).toBe(activeEl.id);
+    expect(panelEl!.hidden).toBe(false);
+  };
+
+  await assertActiveTabAndPanel(triageTab, [recentTab, historyTab]);
+
+  // Focus active tab and navigate with ArrowRight, End, Home, ArrowLeft
+  (triageTab.element() as HTMLElement).focus();
+  await expect.element(triageTab).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(recentTab).toHaveFocus();
+  await assertActiveTabAndPanel(recentTab, [triageTab, historyTab]);
+
+  await userEvent.keyboard("{End}");
+  await expect.element(historyTab).toHaveFocus();
+  await assertActiveTabAndPanel(historyTab, [triageTab, recentTab]);
+
+  await userEvent.keyboard("{Home}");
+  await expect.element(triageTab).toHaveFocus();
+  await assertActiveTabAndPanel(triageTab, [recentTab, historyTab]);
+
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(historyTab).toHaveFocus();
+  await assertActiveTabAndPanel(historyTab, [triageTab, recentTab]);
+
+  // Return to triage and start an in-flight triage decision, then switch tabs
+  await userEvent.keyboard("{Home}");
+  await expect.element(triageTab).toHaveFocus();
+  const pendingDecision = Promise.withResolvers<ReturnType<typeof failed>>();
+  channel.send.mockReturnValueOnce(pendingDecision.promise);
+  await screen.getByRole("button", { name: "Adopt", exact: true }).click();
+
+  // Triage count drops to 0 while the optimistic decision is still in flight;
+  // Recent becomes active, while the triage tabpanel stays mounted (hidden).
+  await expect.element(triageTab).not.toBeInTheDocument();
+  await assertActiveTabAndPanel(recentTab, [historyTab]);
+  const hiddenTriageZone = screen.container.querySelector<HTMLElement>('[data-home-zone="triage"]');
+  expect(hiddenTriageZone).not.toBeNull();
+  expect(hiddenTriageZone!.getAttribute("role")).toBe("tabpanel");
+  expect(hiddenTriageZone!.hidden).toBe(true);
+
+  await act(() => pendingDecision.resolve(AsyncResult.success(undefined) as never));
+});
+
+it("Bot Roster popover tablist has accessible name, roving tabIndex, keyboard navigation, and linked tabpanel without breaking search", async () => {
+  const registry = AtomRegistry.make();
+  const envId = EnvironmentId.make("local");
+  const bots: Array<Bot> = ["Alpha", "Beta", "Gamma"].map((name, idx) => {
+    const id = BotId.make(`roster-bot-${idx}`);
+    return {
+      id,
+      name,
+      avatar: { shape: "blob", color: "green", eyes: "dot" },
+      homeProjectId: ProjectId.make(`project:roster-bot-${idx}`),
+      conversationThreadId: botConversationThreadId(id, 1),
+      modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+      credentialRefs: [],
+      allowedTopics: [],
+      schedules: [],
+      source: { kind: "manual" },
+      status: "enabled",
+      createdBy: { kind: "user" },
+    };
+  });
+  const shells: Array<BotPresenceThreadShell> = bots.map((bot, idx) => ({
+    id: bot.conversationThreadId!,
+    projectId: bot.homeProjectId,
+    title: `${bot.name} work`,
+    deletedAt: null,
+    archivedAt: null,
+    settledOverride: null,
+    itemCount: 2,
+    visibleItemCount: 2,
+    latestUserMessageAt: now,
+    latestRun: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime:
+      idx === 0
+        ? {
+            status: "running",
+            activeRunId: RunId.make("run-alpha"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "Codex",
+            lastError: null,
+            updatedAt: now,
+          }
+        : null,
+    blockedOnThreadWait: false,
+    connectionPhase: undefined,
+    remoteWorking: false,
+    activityPhase: idx === 0 ? "tool" : null,
+    activityLabel: idx === 0 ? "Running checks" : null,
+    updatedAt: now,
+    lastVisitedAt: now,
+  }));
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <style>{appCss}</style>
+      <SidebarProvider>
+        <ul style={{ width: "236px", margin: 0, padding: 0 }}>
+          <SidebarBotsDock
+            bots={bots}
+            shells={shells}
+            environmentId={envId}
+            activeBotId={null}
+            activeThreadId={null}
+          />
+        </ul>
+      </SidebarProvider>
+    </RegistryContext.Provider>,
+  );
+
+  await screen.container.querySelector<HTMLButtonElement>("[data-bot-roster-trigger]")!.click();
+
+  const tablist = page.getByRole("tablist", { name: "Bots (3)" });
+  await expect.element(tablist).toBeVisible();
+
+  const allTab = tablist.getByRole("tab", { name: "All", exact: true });
+  const runningTab = tablist.getByRole("tab", { name: "Running", exact: true });
+  const idleTab = tablist.getByRole("tab", { name: "Idle", exact: true });
+
+  await expect.element(allTab).toHaveAttribute("data-bot-roster-filter", "all");
+  await expect.element(runningTab).toHaveAttribute("data-bot-roster-filter", "running");
+  await expect.element(idleTab).toHaveAttribute("data-bot-roster-filter", "idle");
+
+  const assertRosterTab = async (
+    active: ReturnType<typeof tablist.getByRole>,
+    inactive: Array<ReturnType<typeof tablist.getByRole>>,
+  ) => {
+    await expect.element(active).toHaveAttribute("aria-selected", "true");
+    await expect.element(active).toHaveAttribute("tabindex", "0");
+    for (const tab of inactive) {
+      await expect.element(tab).toHaveAttribute("aria-selected", "false");
+      await expect.element(tab).toHaveAttribute("tabindex", "-1");
+    }
+    const activeEl = active.element();
+    const panelId = activeEl.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    const panelEl = document.getElementById(panelId!);
+    expect(panelEl).not.toBeNull();
+    expect(panelEl!.getAttribute("role")).toBe("tabpanel");
+    expect(panelEl!.getAttribute("aria-labelledby")).toBe(activeEl.id);
+  };
+
+  await assertRosterTab(allTab, [runningTab, idleTab]);
+  await expect.element(page.getByText("Alpha")).toBeVisible();
+  await expect.element(page.getByText("Beta")).toBeVisible();
+
+  // Navigate tabs with ArrowRight, End, Home, ArrowLeft
+  (allTab.element() as HTMLElement).focus();
+  await expect.element(allTab).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(runningTab).toHaveFocus();
+  await assertRosterTab(runningTab, [allTab, idleTab]);
+  await expect.element(page.getByText("Alpha")).toBeVisible();
+  await expect.element(page.getByText("Beta")).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{End}");
+  await expect.element(idleTab).toHaveFocus();
+  await assertRosterTab(idleTab, [allTab, runningTab]);
+  await expect.element(page.getByText("Beta")).toBeVisible();
+  await expect.element(page.getByText("Alpha")).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Home}");
+  await expect.element(allTab).toHaveFocus();
+  await assertRosterTab(allTab, [runningTab, idleTab]);
+
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(idleTab).toHaveFocus();
+  await assertRosterTab(idleTab, [allTab, runningTab]);
+
+  await userEvent.keyboard("{Home}");
+  await expect.element(allTab).toHaveFocus();
+  await assertRosterTab(allTab, [runningTab, idleTab]);
+
+  // Verify search input between TabsList and TabsPanel still filters cleanly
+  const search = page.getByRole("searchbox", { name: "Search bots…" });
+  await search.fill("Gamma");
+  await expect.element(page.getByText("Gamma")).toBeVisible();
+  await expect.element(page.getByText("Alpha")).not.toBeInTheDocument();
 });

@@ -30,6 +30,7 @@ import { Button } from "../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Label } from "../components/ui/label";
 import { SidebarInset } from "../components/ui/sidebar";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "../components/ui/tabs";
 import { Textarea } from "../components/ui/textarea";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -622,7 +623,6 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
   const isColdStart = activeProjects.length === 0 && recentCount === 0 && triageCount === 0;
   const hasInFlightTriage = [...ledger.values()].some((entry) => entry.phase === "in_flight");
   const showPanel = !isColdStart || activeTab === "history" || hasInFlightTriage;
-  const triageMounted = activeTab === "triage" || hasInFlightTriage;
   const hasCritical = alertCards.some((card) => card.tone === "critical");
   const runningCount = running.badgeCount ?? 0;
   const pluginCount = plugins.cards.length;
@@ -643,61 +643,49 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
           aria-label={m(botsMessages.homeDesk)}
           className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xs"
         >
-          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
-            <div
-              role="tablist"
-              aria-label={m(botsMessages.homeDesk)}
-              className="flex items-center gap-1"
-            >
-              {triageCount > 0 && (
-                <Button
-                  role="tab"
-                  size="xs"
-                  variant={activeTab === "triage" ? "secondary" : "ghost-muted"}
-                  aria-selected={activeTab === "triage"}
-                  onClick={() => setSelectedTab("triage")}
-                >
-                  {m(botsMessages.homeTabTriage)}
-                  <span className="tabular-nums text-muted-foreground">{triageCount}</span>
-                </Button>
-              )}
-              <Button
-                role="tab"
-                size="xs"
-                variant={activeTab === "recent" ? "secondary" : "ghost-muted"}
-                aria-selected={activeTab === "recent"}
-                onClick={() => setSelectedTab("recent")}
-              >
-                {m(botsMessages.homeTabRecent)}
-              </Button>
-            </div>
-            <Button
-              size="xs"
-              variant={activeTab === "history" ? "secondary" : "ghost-muted"}
-              aria-pressed={activeTab === "history"}
-              onClick={() =>
-                setSelectedTab(
-                  activeTab === "history" ? (triageCount > 0 ? "triage" : "recent") : "history",
-                )
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => {
+              if (value === "triage" || value === "recent" || value === "history") {
+                setSelectedTab(value);
               }
-            >
-              {m(botsMessages.homeHistory)}
-            </Button>
-          </header>
+            }}
+          >
+            <header className="border-b border-border/70 px-3 py-2">
+              <TabsList
+                aria-label={m(botsMessages.homeDesk)}
+                size="sm"
+                className="flex w-full flex-wrap"
+              >
+                {triageCount > 0 && (
+                  <TabsTab value="triage">
+                    {m(botsMessages.homeTabTriage)}
+                    <span className="tabular-nums text-muted-foreground">{triageCount}</span>
+                  </TabsTab>
+                )}
+                <TabsTab value="recent">{m(botsMessages.homeTabRecent)}</TabsTab>
+                <TabsTab value="history" className="ml-auto">
+                  {m(botsMessages.homeHistory)}
+                </TabsTab>
+              </TabsList>
+            </header>
 
-          {triageMounted && (
-            <div data-home-zone="triage" hidden={activeTab !== "triage"}>
+            <TabsPanel value="triage" keepMounted={hasInFlightTriage} data-home-zone="triage">
               <HomeInterrupts environmentId={environmentId} />
               <InboxList environmentId={environmentId} state="pending" />
               {alertCards.map((card) => (
                 <AlertPulseRow key={card.id} card={card} actions={actions} />
               ))}
-            </div>
-          )}
+            </TabsPanel>
 
-          {activeTab === "recent" && <RecentThreadsList environmentId={environmentId} />}
+            <TabsPanel value="recent">
+              <RecentThreadsList environmentId={environmentId} />
+            </TabsPanel>
 
-          {activeTab === "history" && <InboxList environmentId={environmentId} state="decided" />}
+            <TabsPanel value="history">
+              <InboxList environmentId={environmentId} state="decided" />
+            </TabsPanel>
+          </Tabs>
         </section>
       )}
 
