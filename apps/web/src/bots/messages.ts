@@ -157,6 +157,8 @@ export const botsMessages = {
   inboxReject: msg("Reject"),
   inboxAdopted: msg("Adopted"),
   inboxRejected: msg("Rejected"),
+  inboxDismiss: msg("Dismiss"),
+  inboxDismissed: msg("Dismissed"),
   inboxReason: msg("Reason for rejection"),
   inboxReasonRequired: msg("Enter a reason to reject this item."),
   inboxOpenSource: msg("Open source conversation"),
