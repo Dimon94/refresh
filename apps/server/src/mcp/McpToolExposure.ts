@@ -44,10 +44,12 @@ export interface SearchOptions {
   /** Browse one plugin's mounted tools instead of keyword matching: `plugin:<id>`. */
   readonly scope?: string | undefined;
   /**
-   * Per-request mount gate: tools failing it are invisible to the search, so an
-   * unmounted plugin is undiscoverable as well as unlisted and uncallable.
+   * Per-request mount gate by exact plugin id: plugin tools whose id is absent are
+   * invisible to the search, so an unmounted plugin is undiscoverable as well as
+   * unlisted and uncallable. Exact ids, never name prefixes — `venture` mounting must
+   * not leak `venture-os` tools.
    */
-  readonly isVisible?: ((name: string) => boolean) | undefined;
+  readonly mountedPluginIds?: ReadonlySet<string> | undefined;
 }
 
 export class McpToolExposure extends Context.Service<
@@ -181,7 +183,9 @@ export const make = (
           tool.name !== TOOL_CALL &&
           !tool.name.startsWith(PLUGIN_CATALOG_PREFIX) &&
           (tool.isEnabled === undefined || tool.isEnabled()) &&
-          (options?.isVisible === undefined || options.isVisible(tool.name)),
+          (tool.pluginId === undefined ||
+            options?.mountedPluginIds === undefined ||
+            options.mountedPluginIds.has(tool.pluginId)),
       );
       const scopeId = options?.scope === undefined ? undefined : scopedPluginId(options.scope);
       let found: ReadonlyArray<SearchableTool>;

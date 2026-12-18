@@ -91,14 +91,39 @@ it.effect("the per-request mount gate drops unmounted plugin tools from every hi
     ]);
 
     const visible = yield* service.search("session-1", "kw_screen", {
-      isVisible: () => true,
+      mountedPluginIds: new Set(["venture-os"]),
     });
     assert.deepStrictEqual(visible.length, 1);
 
     const hidden = yield* service.search("session-1", "kw_screen", {
-      isVisible: (name) => !name.startsWith("plugin_"),
+      mountedPluginIds: new Set(),
     });
     assert.deepStrictEqual(hidden, []);
+  }),
+);
+
+it.effect("mounting a prefix sibling never leaks the unmounted plugin's tools", () =>
+  Effect.gen(function* () {
+    // `venture` normalized is a strict prefix of `venture_os`: name-prefix gates
+    // leak the unmounted plugin, exact plugin-id gates do not.
+    const service = exposure([
+      tool("plugin_venture_scan", "scan", { pluginId: "venture" }),
+      tool("plugin_venture_os_kw_screen", "执行每日找词初筛", { pluginId: "venture-os" }),
+    ]);
+
+    const hits = yield* service.search("session-1", "kw_screen scan", {
+      mountedPluginIds: new Set(["venture"]),
+    });
+    assert.deepStrictEqual(
+      hits.map((hit) => hit.name),
+      ["plugin_venture_scan"],
+    );
+
+    const scoped = yield* service.search("session-1", "", {
+      scope: "plugin:venture-os",
+      mountedPluginIds: new Set(["venture"]),
+    });
+    assert.deepStrictEqual(scoped, []);
   }),
 );
 

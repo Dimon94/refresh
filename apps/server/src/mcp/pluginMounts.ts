@@ -7,7 +7,6 @@ import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ServerSettingsService from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
-const PLUGIN_TOOL_PREFIX = "plugin_";
 export const PLUGIN_CATALOG_PREFIX = "plugin_catalog__";
 
 /** `plugin_<normalized id>_<tool>`: the id part of a plugin tool name, like PluginTools registers. */
@@ -16,11 +15,6 @@ export const normalizePluginId = (pluginId: string): string =>
 
 export const pluginCatalogName = (pluginId: string): string =>
   `${PLUGIN_CATALOG_PREFIX}${normalizePluginId(pluginId)}`;
-
-/** Which plugin a `plugin_*` tool or catalog entry belongs to, comparing normalized ids. */
-export const pluginNameMatches = (name: string, pluginId: string): boolean =>
-  name.startsWith(`${PLUGIN_TOOL_PREFIX}${normalizePluginId(pluginId)}_`) ||
-  name === pluginCatalogName(pluginId);
 
 /**
  * Resolves the plugins mounted for the MCP request's thread, fresh on each call: overrides can

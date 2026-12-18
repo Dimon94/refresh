@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import { parseBotGroupThreadId } from "@t3tools/contracts";
 import * as BotDatabase from "../BotDatabase.ts";
 
 type BotIdentity = BotThreadAttribution & Pick<Bot, "status">;
@@ -49,13 +50,29 @@ const settlingBot = (commandId: CommandId | null) =>
 const makeGuard = Effect.fn("BotThreadGuard.make")(function* (store: LinkStore) {
   const threads = yield* ThreadManagement.ThreadManagementService;
 
+  // Group member threads never appear in bot_thread_links or bot_runs: their id is
+  // deterministic, so the bot identity parses straight out of it.
+  const groupedStore: LinkStore = {
+    ...store,
+    actor: (threadId) => {
+      const groupThread = parseBotGroupThreadId(threadId);
+      return groupThread !== null ? Effect.succeed(groupThread.botId) : store.actor(threadId);
+    },
+    linked: (botId, threadId) => {
+      const groupThread = parseBotGroupThreadId(threadId);
+      return groupThread !== null && groupThread.botId === botId
+        ? Effect.succeed(true)
+        : store.linked(botId, threadId);
+    },
+  };
+
   const record = Effect.fn("BotThreadGuard.record")(function* (
     botId: BotId,
     threadId: ThreadId,
     relation: "launched" | "handed_to",
   ) {
     const at = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-    return yield* store.insert({ botId, threadId, relation, at });
+    return yield* groupedStore.insert({ botId, threadId, relation, at });
   });
 
   const check = Effect.fn("BotThreadGuard.check")(function* (
@@ -63,7 +80,7 @@ const makeGuard = Effect.fn("BotThreadGuard.make")(function* (store: LinkStore) 
     threadId: ThreadId,
     action: BotThreadAction,
   ) {
-    if (!(yield* store.linked(botId, threadId))) {
+    if (!(yield* groupedStore.linked(botId, threadId))) {
       return yield* new BotThreadNotLinkedError({ botId, threadId });
     }
     if (action === "end") {
@@ -77,7 +94,7 @@ const makeGuard = Effect.fn("BotThreadGuard.make")(function* (store: LinkStore) 
     threadId: ThreadId,
     _by: { kind: "user" },
   ) {
-    const bot = yield* store.bot(botId);
+    const bot = yield* groupedStore.bot(botId);
     if (bot === null) return yield* new BotNotFoundError({ botId });
     if (bot.status === "deleted") return yield* new BotDeletedError({ botId });
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orDie);
@@ -92,7 +109,7 @@ const makeGuard = Effect.fn("BotThreadGuard.make")(function* (store: LinkStore) 
   ) {
     const botId =
       input.kind === "sender"
-        ? yield* store.actor(input.threadId)
+        ? yield* groupedStore.actor(input.threadId)
         : yield* threads
             .streamStoredEventsFrom({
               threadId: input.threadId,
@@ -122,7 +139,7 @@ const makeGuard = Effect.fn("BotThreadGuard.make")(function* (store: LinkStore) 
   });
 
   return {
-    actingBot: store.actor,
+    actingBot: groupedStore.actor,
     check,
     recordLaunched: (botId: BotId, threadId: ThreadId) => record(botId, threadId, "launched"),
     handTo,

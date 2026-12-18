@@ -7,7 +7,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolExposure from "../../McpToolExposure.ts";
-import { pluginNameMatches, resolveThreadPluginMounts } from "../../pluginMounts.ts";
+import { resolveThreadPluginMounts } from "../../pluginMounts.ts";
 import { ToolSearchToolkit } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
@@ -41,14 +41,11 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
           : new Set<string>();
       // Plugin tools answer only to their mounts: an unmounted plugin is undiscoverable
       // here, invisible in tools/list, and uncallable in tools/call and tool_call alike.
-      const isVisible = (name: string) =>
-        !name.startsWith("plugin_") ||
-        [...mounted].some((pluginId) => pluginNameMatches(name, pluginId));
       return {
         tools: yield* exposure.search(caller.thread.providerSessionId, query, {
           mode: caller.toolExposure,
           ...(scope !== undefined ? { scope } : {}),
-          isVisible,
+          mountedPluginIds: mounted,
         }),
       };
     }),

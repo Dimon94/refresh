@@ -151,6 +151,9 @@ export function cursorMcpServers(
       url: session.endpoint,
       headers: {
         Authorization: session.authorizationHeader,
+        ...(session.botThread === true
+          ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy" }
+          : {}),
       },
     },
   };
