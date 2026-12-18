@@ -44,6 +44,7 @@ const STATUS_DOT_CLASS: Record<ReturnType<typeof reportedScheduledRunStatus>, st
   queued: "bg-amber-500",
   succeeded: "bg-emerald-500",
   failed: "bg-destructive",
+  skipped: "bg-muted-foreground/40",
 };
 
 function taskScheduleLine(

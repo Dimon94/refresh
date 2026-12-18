@@ -65,6 +65,11 @@ function scheduledTaskLookupLayer(tasks: ReadonlyMap<ScheduledTaskId, ScheduledT
       listWebhookDeliveries: unsupported,
       getWebhookDelivery: unsupported,
       triggerWebhook: unsupported,
+      upsertBotTask: unsupported,
+      deleteBotTasks: unsupported,
+      listBotTasks: unsupported,
+      setBotTaskEnabled: unsupported,
+      registerBotScheduleRunner: unsupported,
     }),
   );
 }

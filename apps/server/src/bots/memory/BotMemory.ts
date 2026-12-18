@@ -79,6 +79,8 @@ export function wakeScope(by: BotRunTrigger) {
       return "plugin:" + by.pluginId;
     case "schedule":
       return "schedule:" + by.scheduleId;
+    case "webhook":
+      return "webhook:" + by.taskId;
     case "manual":
       return "manual";
   }

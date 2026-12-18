@@ -725,14 +725,15 @@ impl.Bind(ref.invariant("bot_topic_delivery")) {
 }
 
 ael.Decision("schedule_wake_ownership") {
-    title = "Decide inside the reserved scheduled Run"
-    statement = "BotRunService owns the decision between a successful due-time claim with single-flight reservation and thread allocation. Only the owning environment evaluates the configured read-only probe and small model."
-    rationale = "A busy Bot spends nothing. Both skips use the existing terminal transition and become observable to history and schedule readers without a second execution ledger."
+    title = "One scheduler clock, decision inside the reserved Run"
+    statement = "ScheduledTaskService is the only persistent schedule clock; Bot due-times live as bot-owned rows in its task store. When a Bot row fires, ScheduledTaskService calls the runner BotRunService registered, which single-flight reserves a bot_runs row and evaluates the configured read-only probe and small model inside that reservation, before thread allocation."
+    rationale = "A busy Bot spends nothing, and one durable scheduler owns every due-time advance. Both skips use the existing terminal transition and become observable to history and schedule readers without a second execution ledger."
     governs = [ref.component("server"), ref.component("contracts"), ref.component("web")]
     rejected_alternatives = {
         before_claim = "The scheduler cannot know the reservation winner. Duplicated probes can charge twice and bypass Run history."
         after_launch = "A thread has already been allocated and the main model may have consumed tokens."
         domain_fallback = "Only plugins can interpret business signals. The host cannot infer authority to act from an unavailable classifier."
+        bot_owned_clock = "A second bot_schedules store with its own wake loop duplicates crash recovery, missed-run policy and pause semantics the shared scheduler already owns."
     }
 }
 
