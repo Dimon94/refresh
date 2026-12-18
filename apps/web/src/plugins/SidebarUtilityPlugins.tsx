@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { MoreHorizontalIcon, PaletteIcon, PinIcon, PuzzleIcon } from "lucide-react";
+import { BlocksIcon, MoreHorizontalIcon, PaletteIcon, PinIcon } from "lucide-react";
 import { lazy, Suspense, type RefObject, useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
@@ -194,7 +194,7 @@ export function SidebarUtilityPlugins({
                   size="icon"
                 >
                   {inlinePlugins.length === 0 ? (
-                    <PuzzleIcon aria-hidden className="size-4 shrink-0" />
+                    <BlocksIcon aria-hidden className="size-4 shrink-0" />
                   ) : (
                     <MoreHorizontalIcon aria-hidden className="size-4 shrink-0" />
                   )}

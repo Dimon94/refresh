@@ -4,6 +4,7 @@ import type { KubaiTrigger } from "kubai-icons";
 import {
   ActivityIcon,
   BarChart3Icon,
+  BlocksIcon,
   BookOpenIcon,
   BotIcon,
   BriefcaseIcon,
@@ -58,7 +59,7 @@ const LazyLucidePluginIcon = lazy(() =>
       readonly name: string;
       readonly className: string;
     }) {
-      return createElement(lucideIconByName(name) ?? PuzzleIcon, {
+      return createElement(lucideIconByName(name) ?? BlocksIcon, {
         "aria-hidden": true,
         className,
       });
@@ -105,7 +106,7 @@ export function PluginIcon({
 
   if (resolved?.kind === "kubai") {
     return (
-      <Suspense fallback={<PuzzleIcon aria-hidden className={className} />}>
+      <Suspense fallback={<BlocksIcon aria-hidden className={className} />}>
         <LazyKubaiPluginIcon
           style={resolved.style}
           name={resolved.name}
@@ -123,7 +124,7 @@ export function PluginIcon({
       return <Mapped aria-hidden className={className} />;
     }
     return (
-      <Suspense fallback={<PuzzleIcon aria-hidden className={className} />}>
+      <Suspense fallback={<BlocksIcon aria-hidden className={className} />}>
         <LazyLucidePluginIcon name={resolved.name} className={className} />
       </Suspense>
     );
@@ -152,5 +153,5 @@ export function PluginIcon({
     );
   }
 
-  return <PuzzleIcon aria-hidden className={className} />;
+  return <BlocksIcon aria-hidden className={className} />;
 }

@@ -1,6 +1,6 @@
 import type { KubaiPluginIconStyle } from "@t3tools/shared/pluginIcon";
 import { animate, toSvg, triggerHost, type KubaiIconData, type KubaiTrigger } from "kubai-icons";
-import { PuzzleIcon } from "lucide-react";
+import { BlocksIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -117,7 +117,7 @@ export function KubaiPluginIcon({
   }, [iconData, instanceId, animated, trigger, style]);
 
   if (!iconData) {
-    return <PuzzleIcon aria-hidden className={className} />;
+    return <BlocksIcon aria-hidden className={className} />;
   }
 
   return (
