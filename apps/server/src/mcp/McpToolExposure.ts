@@ -2,6 +2,8 @@ import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSessi
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+import { PLUGIN_CATALOG_PREFIX, normalizePluginId } from "./pluginMounts.ts";
+
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
 
@@ -16,6 +18,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
 const MAX_RESULTS = 10;
+const MAX_SCOPE_RESULTS = 25;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
 const MAX_PROXY_SCHEMA_BYTES = 8_000;
 // Sessions that ended are never reported here, so keep only the newest.
@@ -32,6 +35,19 @@ export interface SearchableTool {
   readonly description: string;
   readonly inputSchema: unknown;
   readonly isEnabled?: () => boolean;
+  readonly pluginId?: string;
+  readonly pluginTitle?: string;
+}
+
+export interface SearchOptions {
+  readonly mode?: McpToolExposureMode | undefined;
+  /** Browse one plugin's mounted tools instead of keyword matching: `plugin:<id>`. */
+  readonly scope?: string | undefined;
+  /**
+   * Per-request mount gate: tools failing it are invisible to the search, so an
+   * unmounted plugin is undiscoverable as well as unlisted and uncallable.
+   */
+  readonly isVisible?: ((name: string) => boolean) | undefined;
 }
 
 export class McpToolExposure extends Context.Service<
@@ -41,7 +57,7 @@ export class McpToolExposure extends Context.Service<
     readonly search: (
       providerSessionId: string,
       query: string,
-      options?: { readonly mode?: McpToolExposureMode | undefined },
+      options?: SearchOptions,
     ) => Effect.Effect<ReadonlyArray<ListedTool>>;
     readonly isListed: (
       providerSessionId: string,
@@ -51,19 +67,52 @@ export class McpToolExposure extends Context.Service<
   }
 >()("t3/mcp/McpToolExposure") {}
 
-const score = (
-  tool: Pick<SearchableTool, "name" | "description">,
-  terms: ReadonlyArray<string>,
-) => {
+const score = (tool: SearchableTool, terms: ReadonlyArray<string>) => {
   const name = tool.name.toLowerCase();
   const description = tool.description.toLowerCase();
+  const pluginId = tool.pluginId?.toLowerCase();
+  const normalizedPluginId =
+    tool.pluginId === undefined ? undefined : normalizePluginId(tool.pluginId);
+  const pluginTitle = tool.pluginTitle?.toLowerCase();
   let total = 0;
   for (const term of terms) {
     if (term === name) total += 100;
     else if (name.includes(term)) total += 3;
+    else if (pluginId !== undefined && (pluginId === term || normalizedPluginId === term)) {
+      total += 6;
+    } else if (
+      pluginId !== undefined &&
+      (pluginId.includes(term) || normalizedPluginId?.includes(term) === true)
+    ) {
+      total += 4;
+    } else if (pluginTitle !== undefined && pluginTitle.includes(term)) total += 2;
     else if (description.includes(term)) total += 1;
   }
   return total;
+};
+
+/**
+ * Search terms: ASCII word tokens plus contiguous CJK runs. Splitting per character
+ * drowned hits in noise; a run must appear verbatim, so "域名" matches "域名注册查询"
+ * while single characters alone never score.
+ */
+const tokenize = (query: string): Array<string> => {
+  const lower = query.toLowerCase();
+  const ascii = lower.split(/[^a-z0-9_㐀-䶿一-鿿豈-﫿]+/u).filter(Boolean);
+  const terms: Array<string> = [];
+  for (const token of ascii) {
+    if (/^[a-z0-9_]+$/u.test(token)) {
+      terms.push(token);
+      continue;
+    }
+    const runs = token.match(/[㐀-䶿一-鿿豈-﫿]+/gu) ?? [];
+    for (const run of runs) {
+      if (run.length >= 2) terms.push(run);
+    }
+    const remainder = token.replace(/[㐀-䶿一-鿿豈-﫿]+/gu, "");
+    if (/^[a-z0-9_]+$/u.test(remainder) && remainder.length > 0) terms.push(remainder);
+  }
+  return terms;
 };
 
 const utf8Bytes = (value: unknown): number => {
@@ -74,8 +123,43 @@ const utf8Bytes = (value: unknown): number => {
   }
 };
 
+const proxyResults = (found: ReadonlyArray<SearchableTool>): Array<ListedTool> => {
+  const results: Array<ListedTool> = [];
+  for (const tool of found) {
+    const withSchema: ListedTool = {
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+    };
+    if (utf8Bytes({ tools: [...results, withSchema] }) <= MAX_PROXY_SCHEMA_BYTES) {
+      results.push(withSchema);
+      continue;
+    }
+    const compact: ListedTool = { name: tool.name, description: tool.description };
+    if (utf8Bytes({ tools: [...results, compact] }) <= MAX_PROXY_SCHEMA_BYTES) {
+      results.push(compact);
+      continue;
+    }
+    if (results.length === 0) {
+      results.push({
+        name: tool.name,
+        description: `${tool.description.slice(0, 200)} (Truncated: exceeds response budget.)`,
+      });
+    }
+    break;
+  }
+  return results;
+};
+
+const scopedPluginId = (scope: string): string | undefined => {
+  const trimmed = scope.trim();
+  if (!trimmed.startsWith("plugin:")) return undefined;
+  const id = trimmed.slice("plugin:".length);
+  return id.length > 0 ? id : undefined;
+};
+
 export const make = (
-  tools: () => ReadonlyArray<SearchableTool>,
+  tools: Effect.Effect<ReadonlyArray<SearchableTool>>,
   announceListChanged: () => Effect.Effect<void>,
 ) => {
   const loaded = new Map<string, Set<string>>();
@@ -91,54 +175,35 @@ export const make = (
   };
   return McpToolExposure.of({
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
-      const terms = query
-        .toLowerCase()
-        .split(/[^a-z0-9_]+/u)
-        .filter(Boolean);
-      if (
-        options?.mode === "deferred-proxy" &&
-        terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")
-      ) {
-        terms.push("schedule_task");
-      }
-      const found = tools()
-        .filter(
-          (tool) =>
-            tool.name !== TOOL_SEARCH &&
-            tool.name !== TOOL_CALL &&
-            (tool.isEnabled === undefined || tool.isEnabled()),
-        )
-        .map((tool) => ({ tool, score: score(tool, terms) }))
-        .filter((match) => match.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, MAX_RESULTS)
-        .map((match) => match.tool);
-      if (options?.mode === "deferred-proxy") {
-        const results: Array<ListedTool> = [];
-        for (const tool of found) {
-          const withSchema: ListedTool = {
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-          };
-          if (utf8Bytes({ tools: [...results, withSchema] }) <= MAX_PROXY_SCHEMA_BYTES) {
-            results.push(withSchema);
-            continue;
-          }
-          const compact: ListedTool = { name: tool.name, description: tool.description };
-          if (utf8Bytes({ tools: [...results, compact] }) <= MAX_PROXY_SCHEMA_BYTES) {
-            results.push(compact);
-            continue;
-          }
-          if (results.length === 0) {
-            results.push({
-              name: tool.name,
-              description: `${tool.description.slice(0, 200)} (Truncated: exceeds response budget.)`,
-            });
-          }
-          break;
+      const visible = (yield* tools).filter(
+        (tool) =>
+          tool.name !== TOOL_SEARCH &&
+          tool.name !== TOOL_CALL &&
+          !tool.name.startsWith(PLUGIN_CATALOG_PREFIX) &&
+          (tool.isEnabled === undefined || tool.isEnabled()) &&
+          (options?.isVisible === undefined || options.isVisible(tool.name)),
+      );
+      const scopeId = options?.scope === undefined ? undefined : scopedPluginId(options.scope);
+      let found: ReadonlyArray<SearchableTool>;
+      if (scopeId !== undefined) {
+        found = visible.filter((tool) => tool.pluginId === scopeId).slice(0, MAX_SCOPE_RESULTS);
+      } else {
+        const terms = tokenize(query);
+        if (
+          options?.mode === "deferred-proxy" &&
+          terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")
+        ) {
+          terms.push("schedule_task");
         }
-        return results;
+        found = visible
+          .map((tool) => ({ tool, score: score(tool, terms) }))
+          .filter((match) => match.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, MAX_RESULTS)
+          .map((match) => match.tool);
+      }
+      if (options?.mode === "deferred-proxy") {
+        return proxyResults(found);
       }
       if (found.length > 0) {
         load(
@@ -150,8 +215,9 @@ export const make = (
       return found.map(({ name, description }) => ({ name, description }));
     }),
     isListed: (providerSessionId, tool, mode = "deferred") =>
-      mode === "deferred-proxy"
+      tool.startsWith(PLUGIN_CATALOG_PREFIX) ||
+      (mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
-        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true,
+        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true),
   });
 };

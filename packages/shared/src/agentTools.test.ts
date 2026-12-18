@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides } from "./agentTools.ts";
+import { applyThreadToolOverrides, resolveMountedPlugins } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -89,6 +89,32 @@ describe("project tools overrides", () => {
       "grill-me",
       "prepare-pr",
     ]);
+  });
+});
+
+describe("plugin mounts", () => {
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    projectSettingsOverrides: {
+      [projectId]: { plugins: { "venture-os": false, alpha: true } },
+    },
+  } satisfies ServerSettings;
+
+  it("mounts active plugins by default and unmounts through project or thread switches", () => {
+    const active = ["venture-os", "alpha"];
+    expect(resolveMountedPlugins(settings, null, undefined, active)).toEqual([
+      "venture-os",
+      "alpha",
+    ]);
+    expect(resolveMountedPlugins(settings, projectId, undefined, active)).toEqual(["alpha"]);
+    expect(
+      resolveMountedPlugins(settings, projectId, { plugins: { "venture-os": true } }, active),
+    ).toEqual(["venture-os", "alpha"]);
+    expect(
+      resolveMountedPlugins(settings, projectId, { plugins: { alpha: false } }, active),
+    ).toEqual([]);
+    // The active list is the input: plugins gone from the registry never resolve at all.
+    expect(resolveMountedPlugins(settings, projectId, undefined, [])).toEqual([]);
   });
 });
 

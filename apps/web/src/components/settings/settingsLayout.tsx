@@ -1,3 +1,5 @@
+import type { ProjectScopedServerSettingKey } from "@t3tools/contracts";
+import type { ProjectSettingSource } from "@t3tools/shared/projectSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
@@ -301,7 +303,7 @@ export function SettingsUnavailableGroup({
 
 function projectOverrides(
   context: ReturnType<typeof useOptionalSettingsScope>,
-  scopedKeys: ReadonlyArray<keyof ServerSettings>,
+  scopedKeys: readonly ProjectScopedServerSettingKey[],
   field: SettingField | undefined,
 ): SettingOverridingProject[] {
   if (context === null || scopedKeys.length === 0) return [];
@@ -400,14 +402,18 @@ export function SettingsRow({
             sources: Object.fromEntries(
               scopedKeys.map((key) => [
                 key,
-                target.sources[key] === "project" &&
+                (target.sources as Record<string, ProjectSettingSource>)[key] === "project" &&
                 !overrideChangesField(
-                  target.settings[key],
-                  environmentSettingsById.get(target.environmentId)?.[key],
+                  (target.settings as Record<string, unknown>)[key],
+                  (
+                    environmentSettingsById.get(target.environmentId) as
+                      | Record<string, unknown>
+                      | undefined
+                  )?.[key],
                   settingField,
                 )
                   ? "environment"
-                  : target.sources[key],
+                  : (target.sources as Record<string, ProjectSettingSource>)[key],
               ]),
             ) as ScopedSettingsTarget["sources"],
           })),
@@ -656,7 +662,7 @@ export function useSettingsControlLock({
     context,
     canWriteSettings,
     isProjectScope,
-    scopedKeys,
+    scopedKeys: scopedKeys as readonly ProjectScopedServerSettingKey[],
   };
 }
 

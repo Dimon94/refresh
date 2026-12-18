@@ -1,4 +1,4 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import type { ProjectId, ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -54,7 +54,26 @@ export function threadToolOverridesEqual(
   right: ThreadToolOverrides | undefined,
 ): boolean {
   return (
-    switchesEqual(left?.mcpServers, right?.mcpServers) && switchesEqual(left?.skills, right?.skills)
+    switchesEqual(left?.mcpServers, right?.mcpServers) &&
+    switchesEqual(left?.skills, right?.skills) &&
+    switchesEqual(left?.plugins, right?.plugins)
+  );
+}
+
+/**
+ * The plugins mounted for a thread: active plugins minus the ones a project or thread switch
+ * unmounts. An active plugin mounts everywhere by default, a project switch unmounts it for
+ * every thread of the project, and the thread's own switch wins over the project's either way.
+ */
+export function resolveMountedPlugins(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+  overrides: ThreadToolOverrides | undefined,
+  activePluginIds: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const project = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
+  return activePluginIds.filter(
+    (id) => (overrides?.plugins?.[id] ?? project?.plugins?.[id] ?? true) === true,
   );
 }
 

@@ -425,6 +425,36 @@ describe("serverSettings helpers", () => {
     });
   });
 
+  it("keeps a project's plugins override when a patch entry omits the key", () => {
+    const projectId = ProjectId.make("project-a");
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: {
+          plugins: { "venture-os": false },
+        },
+      },
+    };
+
+    const patched = applyServerSettingsPatch(current, {
+      projectSettingsOverrides: {
+        [projectId]: { newWorktreesStartFromOrigin: true },
+      },
+    });
+
+    expect(patched.projectSettingsOverrides[projectId]).toEqual({
+      newWorktreesStartFromOrigin: true,
+      plugins: { "venture-os": false },
+    });
+
+    const replaced = applyServerSettingsPatch(patched, {
+      projectSettingsOverrides: {
+        [projectId]: { plugins: {} },
+      },
+    });
+    expect(replaced.projectSettingsOverrides[projectId]).toEqual({ plugins: {} });
+  });
+
   // regression: #18334 a newer client must still see this server drop a key it does not know
   it("drops an override key this server does not know from a patch and keeps one it stored", () => {
     const projectId = ProjectId.make("project-a");

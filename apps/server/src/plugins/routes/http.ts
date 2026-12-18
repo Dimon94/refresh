@@ -10,8 +10,6 @@ import {
   pluginHostActionPath,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
-import * as Cache from "effect/Cache";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -47,11 +45,6 @@ const contentHeaders = {
 const conflict = (detail: string) =>
   HttpServerResponse.jsonUnsafe({ detail }, { status: 409, headers: contentHeaders });
 
-const gate0Go = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ decision: Schema.Literal("go") })),
-);
-const utf8 = new TextDecoder();
-
 const listPlugins = Effect.gen(function* () {
   yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
   const host = yield* PluginHost.PluginHost;
@@ -72,9 +65,7 @@ const streamPluginCatalog = Effect.gen(function* () {
   );
 });
 
-const dispatchPlugin = Effect.fn("PluginHttp.dispatchPlugin")(function* (
-  pendingGo: Cache.Cache<string, true>,
-) {
+const dispatchPlugin = Effect.fn("PluginHttp.dispatchPlugin")(function* () {
   const session = yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
   const { pluginId, "*": subPath = "" } = yield* HttpRouter.params;
   if (pluginId === undefined) return notFound;
@@ -83,33 +74,24 @@ const dispatchPlugin = Effect.fn("PluginHttp.dispatchPlugin")(function* (
   if (matched === undefined) return notFound;
   const request = yield* HttpServerRequest.HttpServerRequest;
   const webRequest = yield* HttpServerRequest.toWeb(request);
-  const opportunityId =
-    session.localApprovalSession && pluginId === "venture-os" ? matched.match.params.id : undefined;
-  let body: ArrayBuffer | undefined;
-  let hostContext: PluginRouteHostContext | undefined;
-  if (
-    opportunityId !== undefined &&
-    request.method === "POST" &&
-    matched.pattern === "opportunities/:id/decide"
-  ) {
-    const buffered = yield* request.arrayBuffer.pipe(
-      Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
-      Effect.option,
-    );
-    if (Option.isNone(buffered)) {
-      return HttpServerResponse.empty({ status: 413, headers: contentHeaders });
-    }
-    body = buffered.value;
-    const available = yield* Cache.invalidateWhen(
-      pendingGo,
-      `${session.sessionId}:${opportunityId}`,
-      () => true,
-    );
-    if (available && Option.isSome(gate0Go(utf8.decode(body)))) {
-      hostContext = { gate0Approval: { opportunityId, action: "gate0.go" } };
-    }
+  const body =
+    request.method === "GET" || request.method === "HEAD"
+      ? Option.none<ArrayBuffer>()
+      : yield* request.arrayBuffer.pipe(
+          Effect.provideService(
+            HttpIncomingMessage.MaxBodySize,
+            ByteSize.bytes(API_MAX_BODY_BYTES),
+          ),
+          Effect.option,
+        );
+  if (request.method !== "GET" && request.method !== "HEAD" && Option.isNone(body)) {
+    return HttpServerResponse.empty({ status: 413, headers: contentHeaders });
   }
-  const response = yield* Effect.tryPromise({
+  const hostContext: PluginRouteHostContext = {
+    sessionId: session.sessionId,
+    ...(session.localApprovalSession === true ? { localApprovalSession: true as const } : {}),
+  };
+  return yield* Effect.tryPromise({
     try: async () => {
       const headers = new Headers(webRequest.headers);
       headers.delete("authorization");
@@ -117,11 +99,9 @@ const dispatchPlugin = Effect.fn("PluginHttp.dispatchPlugin")(function* (
       headers.delete("dpop");
       const pluginRequest = new Request(webRequest, {
         headers,
-        ...(body !== undefined ? { body } : {}),
+        ...(Option.isSome(body) && body.value.byteLength > 0 ? { body: body.value } : {}),
       });
-      const response = await (hostContext
-        ? matched.handler(pluginRequest, matched.match, hostContext)
-        : matched.handler(pluginRequest, matched.match));
+      const response = await matched.handler(pluginRequest, matched.match, hostContext);
       return HttpServerResponse.setHeaders(HttpServerResponse.fromWeb(response), contentHeaders);
     },
     catch: (cause) => new PluginHandlerError({ cause }),
@@ -132,15 +112,6 @@ const dispatchPlugin = Effect.fn("PluginHttp.dispatchPlugin")(function* (
       ),
     ),
   );
-  if (
-    opportunityId !== undefined &&
-    request.method === "GET" &&
-    matched.pattern === "opportunities/:id" &&
-    response.status === 200
-  ) {
-    yield* Cache.set(pendingGo, `${session.sessionId}:${opportunityId}`, true);
-  }
-  return response;
 });
 
 const serveClientFile = Effect.gen(function* () {
@@ -225,19 +196,9 @@ const uninstall = Effect.gen(function* () {
   );
 });
 
-const dispatchLayer = Layer.unwrap(
-  Effect.gen(function* () {
-    const pendingGo = yield* Cache.make<string, true>({
-      capacity: 512,
-      timeToLive: Duration.infinity,
-      lookup: () => Effect.succeed(true),
-    });
-    const dispatch = dispatchPlugin(pendingGo);
-    return Layer.mergeAll(
-      HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatch),
-      HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/*`, dispatch),
-    );
-  }),
+const dispatchLayer = Layer.mergeAll(
+  HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId`, dispatchPlugin),
+  HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/*`, dispatchPlugin),
 );
 
 export const layer = Layer.mergeAll(

@@ -3065,6 +3065,11 @@ export function claudeMcpQueryOverrides(input: {
         url: session.endpoint,
         headers: {
           Authorization: session.authorizationHeader,
+          // Bot threads list progressively: the SDK auto-refreshes on
+          // notifications/tools/list_changed, so searches load tools live.
+          ...(session.botThread === true
+            ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred" }
+            : {}),
         },
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },

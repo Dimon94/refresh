@@ -6,7 +6,7 @@ import {
   verifyAcceptedRiskAtBoot,
   verifyCrossOriginClient,
   verifyHostUpgrade,
-  verifyLocalGate0Approval,
+  verifyPluginHostContext,
   verifyManagement,
   verifyPluginIsolation,
   verifyRenderFailure,
@@ -16,8 +16,8 @@ import { validateManifest } from "./manifest.ts";
 
 it("S1: confines context to the plugin and authenticates its API routes", verifyPluginIsolation);
 it(
-  "consumes the local owner's pending Gate 0 Go once for the reviewed opportunity",
-  verifyLocalGate0Approval,
+  "passes session identity without credentials so plugins gate their own local approvals",
+  verifyPluginHostContext,
 );
 it(
   "S4: persists safe mode for thrown, rejected and timed out activations without interrupting core HTTP",
