@@ -45,6 +45,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as PluginHost from "../plugins/host/PluginHost.ts";
 import * as PluginTools from "../plugins/tools/PluginTools.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -62,6 +63,7 @@ import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import * as pluginMounts from "./pluginMounts.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -1780,10 +1782,11 @@ export const layerTools = Layer.mergeAll(
 );
 
 const pluginToolDescriptors = (plugins: PluginTools.PluginTools["Service"]) =>
-  Array.from(Ref.getUnsafe(plugins.registry), ([name, { tool }]) => ({
+  Array.from(Ref.getUnsafe(plugins.registry), ([name, entry]) => ({
     name,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
+    pluginId: entry.pluginId,
+    description: entry.tool.description,
+    inputSchema: entry.tool.inputSchema,
   }));
 
 const pluginToolCaller = Effect.map(
@@ -1791,36 +1794,93 @@ const pluginToolCaller = Effect.map(
   ({ client, thread }) => (client === undefined ? thread : undefined),
 );
 
+/**
+ * One line per mounted plugin in `tools/list`: the summary agents browse before
+ * `tool_search` loads the plugin's real tools. Not callable — `plugin_catalog__`
+ * names never reach the registry, so a call fails unavailable like any unknown tool.
+ */
+const pluginCatalogDescriptors = (
+  titles: ReadonlyMap<string, string>,
+  mounted: ReadonlySet<string>,
+) =>
+  Array.from(mounted, (id) => {
+    const title = titles.get(id);
+    const summary = title === undefined ? id : `${title} (${id})`;
+    return new McpSchema.Tool({
+      name: pluginMounts.pluginCatalogName(id),
+      description: `Mounted plugin catalog entry. Browse its tools with tool_search scope "plugin:${id}". ${summary}`,
+      inputSchema: { type: "object", properties: {} },
+    });
+  });
+
 const layerPluginTools = Layer.effectDiscard(
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const plugins = yield* PluginTools.PluginTools;
+    const host = yield* PluginHost.PluginHost;
     const groups = yield* BotGroups;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
+    const activePluginIds = () => [
+      ...new Set(Array.from(Ref.getUnsafe(plugins.registry).values(), (entry) => entry.pluginId)),
+    ];
+    const resolveMounts = () =>
+      pluginMounts.resolveThreadPluginMounts({ settings, projections, activePluginIds });
     yield* plugins.connectMcp({
       isBuiltIn: (name) => server.tools.some(({ tool }) => tool.name === name),
       listChanged: server.notifications["notifications/tools/list_changed"]({}),
     });
     yield* McpServer.registerToolSource({
       owns: (name) => name.startsWith("plugin_"),
-      list: Effect.map(pluginToolCaller, (thread) =>
-        thread === undefined
-          ? []
-          : pluginToolDescriptors(plugins).map((tool) => new McpSchema.Tool(tool)),
+      list: Effect.flatMap(
+        Effect.map(
+          McpInvocationContext.McpInvocationContext,
+          ({ client, thread, toolExposure }) => ({
+            thread: client === undefined ? thread : undefined,
+            toolExposure,
+          }),
+        ),
+        ({ thread, toolExposure }) => {
+          if (thread === undefined) return Effect.succeed([]);
+          return Effect.map(
+            Effect.zip(
+              resolveMounts(),
+              Effect.orElseSucceed(host.list, () => undefined),
+            ),
+            ([{ mounted }, active]) => {
+              const titles = new Map(
+                (active?.plugins ?? []).map((plugin) => [plugin.pluginId, plugin.title]),
+              );
+              return [
+                ...pluginToolDescriptors(plugins)
+                  .filter((tool) => mounted.has(tool.pluginId))
+                  .map(
+                    ({ name, description, inputSchema }) =>
+                      new McpSchema.Tool({ name, description, inputSchema }),
+                  ),
+                // Catalog entries stand in for the hidden plugin tools only while
+                // exposure defers them; a fully listed thread already sees the tools.
+                ...(toolExposure === undefined ? [] : pluginCatalogDescriptors(titles, mounted)),
+              ];
+            },
+          );
+        },
       ),
       call: Effect.fn("McpHttpServer.callPluginTool")(function* (name, args) {
         const thread = yield* pluginToolCaller;
         if (thread === undefined) return yield* new Cause.NoSuchElementError();
+        const { mounted } = yield* resolveMounts();
+        const entry = Ref.getUnsafe(plugins.registry).get(name);
+        if (entry === undefined || !mounted.has(entry.pluginId)) {
+          return yield* new Cause.NoSuchElementError();
+        }
         return yield* plugins
           .call(name, args, {
             threadId: thread.threadId,
             dispatchReceipts: () => run(groups.dispatchReceipts(thread.threadId)),
-            ...(name === "plugin_venture_os_execute_next_action"
-              ? {
-                  executeCoordinatorAction: (request) =>
-                    run(groups.executeCoordinatorAction(thread.threadId, request)),
-                }
-              : {}),
+            executeCoordinatorAction: (request) =>
+              run(groups.executeCoordinatorAction(thread.threadId, request)),
           })
           .pipe(
             Effect.match({
@@ -1869,17 +1929,44 @@ const layerToolExposure = Layer.effect(
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const plugins = yield* Effect.serviceOption(PluginTools.PluginTools);
-    return McpToolExposure.make(
-      () => [
-        ...server.tools.map(({ tool, annotations }) => ({
-          name: tool.name,
-          description: tool.description ?? "",
-          inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
-        })),
-        ...Option.match(plugins, { onNone: () => [], onSome: pluginToolDescriptors }),
-      ],
-      () => server.notifications["notifications/tools/list_changed"]({}),
+    const host = yield* Effect.serviceOption(PluginHost.PluginHost);
+    // Plugin titles resolve per search so renames and catalog refreshes reach the scorer
+    // without rebuilding the exposure service.
+    const listTools = Option.isSome(host)
+      ? Effect.map(host.value.list.pipe(Effect.orElseSucceed(() => undefined)), (active) => {
+          const titles = new Map(
+            (active?.plugins ?? []).map((plugin) => [plugin.pluginId, plugin.title]),
+          );
+          return [
+            ...server.tools.map(({ tool, annotations }) => ({
+              name: tool.name,
+              description: tool.description ?? "",
+              inputSchema: tool.inputSchema,
+              isEnabled: () => isToolRegistrationEnabled(annotations),
+            })),
+            ...Option.match(plugins, {
+              onNone: () => [],
+              onSome: (service) =>
+                pluginToolDescriptors(service).map((descriptor) => ({
+                  ...descriptor,
+                  ...(titles.has(descriptor.pluginId)
+                    ? { pluginTitle: titles.get(descriptor.pluginId) }
+                    : {}),
+                })),
+            }),
+          ];
+        })
+      : Effect.succeed([
+          ...server.tools.map(({ tool, annotations }) => ({
+            name: tool.name,
+            description: tool.description ?? "",
+            inputSchema: tool.inputSchema,
+            isEnabled: () => isToolRegistrationEnabled(annotations),
+          })),
+          ...Option.match(plugins, { onNone: () => [], onSome: pluginToolDescriptors }),
+        ]);
+    return McpToolExposure.make(listTools, () =>
+      server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
 );

@@ -27,6 +27,12 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { BotDatabase } from "../../bots/BotDatabase.ts";
 import * as Bots from "../../bots/contract/services.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../../secrets/SecretRequests.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerConfig from "../../config.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -54,6 +60,8 @@ const withFixture = <A, E, R>(
     readonly baseDir: string;
     readonly completeThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly warnings: readonly unknown[];
+    readonly sql: SqlClient.SqlClient;
+    readonly scan: () => Effect.Effect<void>;
   }) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
@@ -64,6 +72,21 @@ const withFixture = <A, E, R>(
 
     const completions = new Map<ThreadId, Deferred.Deferred<OrchestrationV2Run>>();
     const runs = new Map<ThreadId, OrchestrationV2Run>();
+    const sql = yield* SqlClient.SqlClient;
+    const scanSources: Array<Effect.Effect<void>> = [];
+    const manualScheduler = Scheduler.Scheduler.of({
+      register: Effect.fnUntraced(function* <E, R>(
+        _name: string,
+        runDueWork: Effect.Effect<void, E, R>,
+      ) {
+        const context = yield* Effect.context<R>();
+        scanSources.push(runDueWork.pipe(Effect.ignoreCause, Effect.provideContext(context)));
+      }) as Scheduler.Scheduler["Service"]["register"],
+    });
+    const manualSchedulerLayer = Layer.succeed(Scheduler.Scheduler, manualScheduler);
+    const scan = Effect.fnUntraced(function* () {
+      for (const run of scanSources) yield* run;
+    });
     const dependencies = Layer.mergeAll(
       Layer.mock(ManagedProjectFolders)({
         namedProjectsRoot: baseDir,
@@ -134,6 +157,20 @@ const withFixture = <A, E, R>(
       ),
       Layer.provideMerge(Bots.layer.pipe(Layer.provide(dependencies))),
       Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+      Layer.provideMerge(
+        ScheduledTaskService.layer.pipe(
+          Layer.provideMerge(manualSchedulerLayer),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+          Layer.provide(Layer.mergeAll(dependencies, ManagedPolicy.layerTest())),
+          Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+          Layer.provide(
+            Layer.mock(PluginTextGeneration.PluginTextGeneration)({
+              generate: () => Effect.succeed({ text: '{"shouldWake":false}' }),
+            }),
+          ),
+        ),
+      ),
     );
 
     const warnings: unknown[] = [];
@@ -152,10 +189,14 @@ const withFixture = <A, E, R>(
         if (logLevel === "Warn" || logLevel === "Error") warnings.push(message);
       }),
     ]);
-    return yield* test({ baseDir, completeThread, warnings }).pipe(
+    return yield* test({ baseDir, completeThread, warnings, sql, scan: () => scan() }).pipe(
       Effect.provide(runtime.pipe(Layer.provideMerge(logger))),
     );
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SqlitePersistence.layerMemory),
+    ),
+  );
 
 const install = Effect.fnUntraced(function* (baseDir: string) {
   const host = yield* PluginHost.PluginHost;
@@ -252,7 +293,7 @@ it.effect("S10 reads deduplicated Run history and delivers only live commits to 
 );
 
 it.effect("S16 releases subscriptions through the M1a lifecycle and preserves Bot data", () =>
-  withFixture(({ baseDir, completeThread, warnings }) =>
+  withFixture(({ baseDir, completeThread, warnings, sql: mainSql }) =>
     Effect.gen(function* () {
       const host = yield* PluginHost.PluginHost;
       const bus = yield* Bots.TopicBus;
@@ -262,7 +303,10 @@ it.effect("S16 releases subscriptions through the M1a lifecycle and preserves Bo
       const snapshots = Effect.gen(function* () {
         return {
           bots: yield* sql`SELECT * FROM bots ORDER BY id`,
-          schedules: yield* sql`SELECT * FROM bot_schedules ORDER BY id`,
+          schedules:
+            yield* mainSql`SELECT * FROM scheduled_tasks WHERE bot_id IS NOT NULL ORDER BY task_id`.pipe(
+              Effect.orDie,
+            ),
           runs: yield* sql`SELECT * FROM bot_runs ORDER BY id`,
           messages: yield* bus.read(topic, page),
         };
@@ -366,7 +410,7 @@ it.effect("S16 releases subscriptions through the M1a lifecycle and preserves Bo
 );
 
 it.effect("DD-921 scopes a script probe to its plugin activation and Bot", () =>
-  withFixture(({ baseDir }) =>
+  withFixture(({ baseDir, scan }) =>
     Effect.gen(function* () {
       yield* install(baseDir);
       const registry = yield* Bots.BotRegistry;
@@ -383,6 +427,8 @@ it.effect("DD-921 scopes a script probe to its plugin activation and Bot", () =>
       yield* registry.setScheduleEnabled(bot.id, bot.schedules[0]!.id, true);
       yield* TestClock.adjust(0);
       yield* TestClock.adjust(60_000);
+      yield* scan();
+      yield* TestClock.adjust(0);
       expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
         status: "skipped_precheck",
         reason: "No work found.",
@@ -390,6 +436,8 @@ it.effect("DD-921 scopes a script probe to its plugin activation and Bot", () =>
       const host = yield* PluginHost.PluginHost;
       yield* host.setEnabled(pluginId, false);
       yield* TestClock.adjust(60_000);
+      yield* scan();
+      yield* TestClock.adjust(0);
       expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("errored");
     }),
   ),

@@ -870,7 +870,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ),
 ).pipe(
-  Layer.provideMerge(layerOrchestrationApplication),
+  Layer.provideMerge(
+    layerOrchestrationApplication.pipe(Layer.provideMerge(PluginTextGeneration.layer)),
+  ),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(MilestoneHub.layer),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
@@ -1459,7 +1461,6 @@ const layerMakeServer = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(Layer.mergeAll(BotDatabase.layer, BotServices.layer)),
-      Layer.provideMerge(PluginTextGeneration.layer),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
     );

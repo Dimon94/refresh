@@ -245,11 +245,15 @@ export type ScopedSettingSource = ProjectSettingSource | "mixed";
 
 export function scopedSettingsSource(
   targets: readonly Pick<ScopedSettingsTarget, "sources">[],
-  keys: readonly (keyof ServerSettings)[],
+  keys: readonly ProjectScopedServerSettingKey[] | readonly (keyof ServerSettings)[],
 ): ScopedSettingSource {
   const scoped = keys.filter(isProjectScopedSettingKey);
   if (scoped.length === 0 || targets.length === 0) return "environment";
-  const sources = new Set(targets.flatMap((target) => scoped.map((key) => target.sources[key])));
+  const sources = new Set(
+    targets.flatMap((target) =>
+      scoped.map((key) => (target.sources as Record<string, ProjectSettingSource>)[key]),
+    ),
+  );
   return sources.size > 1
     ? "mixed"
     : sources.has("project")
@@ -473,7 +477,7 @@ function clearProjectOverrideField(
   const next: Record<string, unknown> = { ...current };
   for (const key of keys) {
     const override = next[key];
-    const inherited: unknown = settings[key];
+    const inherited: unknown = (settings as unknown as Record<string, unknown>)[key];
     if (
       typeof override === "object" &&
       override !== null &&
@@ -537,7 +541,7 @@ export function overrideChangesField(
 
 export function listProjectOverrides(
   environments: readonly ScopedSettingsEnvironment[],
-  keys: readonly (keyof ServerSettings)[],
+  keys: readonly ProjectScopedServerSettingKey[],
   field?: SettingField,
 ): readonly ProjectOverrideEntry[] {
   const scoped = keys.filter(isProjectScopedSettingKey);
@@ -545,14 +549,17 @@ export function listProjectOverrides(
   return environments.flatMap((environment) => {
     const settings = environment.serverConfig?.settings;
     if (!settings) return [];
-    return Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, entry]) =>
-      scoped.some(
+    return Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, entry]) => {
+      const overridden = entry as Record<string, unknown>;
+      const environmentSettings = settings as unknown as Record<string, unknown>;
+      return scoped.some(
         (key) =>
-          Object.hasOwn(entry, key) && overrideChangesField(entry[key], settings[key], field),
+          Object.hasOwn(entry, key) &&
+          overrideChangesField(overridden[key], environmentSettings[key], field),
       )
         ? [{ environmentId: environment.environmentId, projectId: projectId as ProjectId }]
-        : [],
-    );
+        : [];
+    });
   });
 }
 

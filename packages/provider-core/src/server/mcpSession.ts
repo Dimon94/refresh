@@ -59,6 +59,8 @@ export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly subagent?: boolean;
+  /** True for threads a bot owns or acts in; adapters use it to switch tool exposure wiring. */
+  readonly botThread?: boolean;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
   readonly endpoint: string;

@@ -287,6 +287,7 @@ function mergeProjectSettingsOverridesPatch(
       continue;
     }
     const storedProviderInstances = current[projectId]?.providerInstances;
+    const storedPlugins = current[projectId]?.plugins;
     next.set(projectId, {
       // Preserve downgraded storage, but reject new unknown writes so clients can detect unsupported settings.
       ...pickOverrideKeys(current[projectId], false),
@@ -294,6 +295,10 @@ function mergeProjectSettingsOverridesPatch(
       ...(Object.hasOwn(entry, "providerInstances") || storedProviderInstances === undefined
         ? {}
         : { providerInstances: storedProviderInstances }),
+      // Older clients omit plugins during whole-entry replacement like providerInstances.
+      ...(Object.hasOwn(entry, "plugins") || storedPlugins === undefined
+        ? {}
+        : { plugins: storedPlugins }),
     });
   }
   return Object.fromEntries(next);

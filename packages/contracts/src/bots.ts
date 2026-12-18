@@ -12,7 +12,9 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import type { PluginMainNavigationTarget } from "./plugins.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import { ScheduleChecks } from "./scheduledTask.ts";
 
+export { ScheduleChecks };
 export const DEFAULT_BOT_RUNTIME_MODE: RuntimeMode = "approval-required";
 
 const UNSUPPORTED_BOT_PROVIDERS = new Set(["devReplay", "replay", "t3code_no_provider"]);
@@ -80,16 +82,6 @@ export const BotAvatar = Schema.Struct({
 });
 export type BotAvatar = typeof BotAvatar.Type;
 
-export const ScheduleChecks = Schema.Struct({
-  precheck: Schema.optionalKey(
-    Schema.Struct({
-      probeId: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$/)),
-      timeoutSeconds: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(600))),
-    }),
-  ),
-  gate: Schema.optionalKey(Schema.Struct({ model: ModelSelection, prompt: TrimmedNonEmptyString })),
-});
-export type ScheduleChecks = typeof ScheduleChecks.Type;
 const ScheduleDefinition = Schema.Struct({
   cron: Schema.String,
   prompt: Schema.String,
@@ -253,6 +245,11 @@ export const BotRunTrigger = Schema.Union([
     seq: PositiveInt,
   }),
   Schema.Struct({ kind: Schema.Literal("schedule"), scheduleId: ScheduleId, dueAt: IsoDateTime }),
+  Schema.Struct({
+    kind: Schema.Literal("webhook"),
+    taskId: TrimmedNonEmptyString,
+    deliveryId: TrimmedNonEmptyString,
+  }),
   Schema.Struct({ kind: Schema.Literal("manual"), by: Schema.Literal("user") }),
   Schema.Struct({ kind: Schema.Literal("plugin"), pluginId: Schema.String }),
   Schema.Struct({

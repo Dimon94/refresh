@@ -1,6 +1,6 @@
+import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
 import { isClaimToolApproved } from "../run/botRunEnv.ts";
-import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
 import * as DateTime from "effect/DateTime";
@@ -41,6 +41,11 @@ import * as Stream from "effect/Stream";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as ServerConfig from "../../config.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../../secrets/SecretRequests.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -131,6 +136,31 @@ describe("parseGroupMentions & formatGroupTurnInput", () => {
     );
   });
 });
+
+// Scheduled-task rows are never due in these tests, but BotRunService requires the
+// service at construction: wire it with a manual scheduler so nothing scans on its own.
+const unavailableSecretRequest = () =>
+  Effect.die("No secret requests are used in Bot group tests.");
+
+const stsWiring = (deps: Layer.Layer<never, never, never>) => {
+  const manualScheduler = Scheduler.Scheduler.of({ register: () => Effect.void });
+  return ScheduledTaskService.layer.pipe(
+    Layer.provideMerge(Layer.succeed(Scheduler.Scheduler, manualScheduler)),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provideMerge(ManagedPolicy.layerTest()),
+    Layer.provide(
+      Layer.succeed(SecretRequests.SecretRequests, {
+        answer: unavailableSecretRequest,
+        savedRef: unavailableSecretRequest,
+        consume: unavailableSecretRequest,
+        saveToFile: unavailableSecretRequest,
+        savePasted: unavailableSecretRequest,
+      }),
+    ),
+    Layer.provide(deps),
+    Layer.provide(SqlitePersistence.layerMemory),
+  );
+};
 
 interface MockThreadState {
   readonly projectId: Project["id"];
@@ -347,6 +377,7 @@ function makeTestHarness(
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
   const layer = Layer.mergeAll(Contract.layer, ConversationPrompt.layer, BotDatabase.layer).pipe(
+    Layer.provideMerge(stsWiring(Layer.mergeAll(launchLayer, managementLayer, projectsLayer))),
     Layer.provideMerge(infraLayer),
   );
 
@@ -790,6 +821,7 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
       managementLayer,
     ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
     const layer = Layer.mergeAll(Contract.layer, BotDatabase.layer).pipe(
+      Layer.provideMerge(stsWiring(Layer.mergeAll(launchLayer, managementLayer, projectsLayer))),
       Layer.provideMerge(infraLayer),
     );
 

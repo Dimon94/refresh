@@ -48,6 +48,12 @@ import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../../secrets/SecretRequests.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
@@ -75,6 +81,17 @@ const now = IsoDateTime.make("2026-07-01T12:00:00.000Z");
 const probe = { from: { kind: "template", templateId: "probe" } } as const;
 
 function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[]) {
+  const scanSources: Array<Effect.Effect<void>> = [];
+  const manualScheduler = Scheduler.Scheduler.of({
+    register: Effect.fnUntraced(function* <E, R2>(
+      _name: string,
+      runDueWork: Effect.Effect<void, E, R2>,
+    ) {
+      const context = yield* Effect.context<R2>();
+      scanSources.push(runDueWork.pipe(Effect.ignoreCause, Effect.provideContext(context)));
+    }) as Scheduler.Scheduler["Service"]["register"],
+  });
+  const manualSchedulerLayer = Layer.succeed(Scheduler.Scheduler, manualScheduler);
   const projects = new Map<string, Project>();
   const settled = new Set<ThreadId>();
   const receipts = new Set<CommandId>();
@@ -97,58 +114,72 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
         return { project, created: true };
       }),
   });
-  return Layer.merge(Contract.layer, ConversationPrompt.layer).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        Layer.mock(ThreadLaunch.ThreadLaunchService)({
-          launch: (input) =>
-            Effect.sync(() => {
-              launches.push(input);
-              return { threadId: input.threadId!, resumed: false, projection: undefined as never };
-            }),
-        }),
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          hasReceipt: (id) => Effect.sync(() => receipts.has(id)),
-          dispatch: (command) =>
-            Effect.sync(() => {
-              if (receipts.has(command.commandId)) {
-                return { sequence: receipts.size, storedEvents: [], replayed: true } as const;
-              }
-              receipts.add(command.commandId);
-              if (command.type === "thread.settle") settled.add(command.threadId);
-              if (command.type === "thread.unsettle") settled.delete(command.threadId);
-              return { sequence: receipts.size, storedEvents: [] };
-            }),
-          getThreadShell: (id) =>
-            Effect.sync(() => {
-              const input = launches.find((launch) => launch.threadId === id);
-              return input === undefined
-                ? null
-                : ({
-                    id,
-                    projectId: input.projectId,
-                    deletedAt: null,
-                    worktreePath: null,
-                    settledOverride: settled.has(id) ? "settled" : null,
-                  } as OrchestrationV2ThreadShell);
-            }),
-        }),
-      ),
+  const gitVcsDriverLayer = GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer));
+  const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir);
+  const managedFoldersLayer = ManagedProjectFolders.layer.pipe(
+    Layer.provide(projectsLayer),
+    Layer.provide(
+      Layer.mock(GitWorkflow.GitWorkflowService)({
+        repositoryRoot: () => Effect.succeed(null),
+      }),
     ),
+    Layer.provide(gitVcsDriverLayer),
+    Layer.provideMerge(serverConfigLayer),
+  );
+  const threadLaunchMock = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+    launch: (input) =>
+      Effect.sync(() => {
+        launches.push(input);
+        return { threadId: input.threadId!, resumed: false, projection: undefined as never };
+      }),
+  });
+  const threadManagementMock = Layer.mock(ThreadManagement.ThreadManagementService)({
+    hasReceipt: (id) => Effect.sync(() => receipts.has(id)),
+    dispatch: (command) =>
+      Effect.sync(() => {
+        if (receipts.has(command.commandId)) {
+          return { sequence: receipts.size, storedEvents: [], replayed: true } as const;
+        }
+        receipts.add(command.commandId);
+        if (command.type === "thread.settle") settled.add(command.threadId);
+        if (command.type === "thread.unsettle") settled.delete(command.threadId);
+        return { sequence: receipts.size, storedEvents: [] };
+      }),
+    getThreadShell: (id) =>
+      Effect.sync(() => {
+        const input = launches.find((launch) => launch.threadId === id);
+        return input === undefined
+          ? null
+          : ({
+              id,
+              projectId: input.projectId,
+              deletedAt: null,
+              worktreePath: null,
+              settledOverride: settled.has(id) ? "settled" : null,
+            } as OrchestrationV2ThreadShell);
+      }),
+  });
+  return Layer.merge(Contract.layer, ConversationPrompt.layer).pipe(
+    Layer.provideMerge(Layer.mergeAll(threadLaunchMock, threadManagementMock)),
+    Layer.provideMerge(managedFoldersLayer),
+    Layer.provide(gitVcsDriverLayer),
+    Layer.provide(Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined })),
+    Layer.provideMerge(serverConfigLayer),
+    Layer.provideMerge(ProcessRunner.layer),
     Layer.provideMerge(
-      ManagedProjectFolders.layer.pipe(
-        Layer.provide(projectsLayer),
+      ScheduledTaskService.layer.pipe(
+        Layer.provideMerge(manualSchedulerLayer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provideMerge(ManagedPolicy.layerTest()),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
         Layer.provide(
-          Layer.mock(GitWorkflow.GitWorkflowService)({
-            repositoryRoot: () => Effect.succeed(null),
+          Layer.mock(PluginTextGeneration)({
+            generate: () => Effect.succeed({ text: '{"shouldWake":false}' }),
           }),
         ),
+        Layer.provide(Layer.mergeAll(threadLaunchMock, threadManagementMock, managedFoldersLayer)),
       ),
     ),
-    Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
-    Layer.provide(Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined })),
-    Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
-    Layer.provideMerge(ProcessRunner.layer),
   );
 }
 
@@ -160,7 +191,12 @@ const withBotServices = <A, E, R>(
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "dd780-bots-" });
     return yield* body.pipe(Effect.provide(layerForBots(baseDir, launches)));
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SqlitePersistence.layerMemory),
+    ),
+  );
 
 it.effect(
   "S1 copies the probe schedule disabled, preserves its switch and shows the next cron time",

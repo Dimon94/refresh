@@ -51,6 +51,8 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
 };
 
 export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): ScheduleDraft {
+  // Bot-managed cron rows never enter the editor; the default draft keeps the form exhaustive.
+  if (task.schedule.type === "cron") return DEFAULT_SCHEDULE;
   switch (task.schedule.type) {
     case "fixed_time":
       return {
@@ -222,6 +224,7 @@ export function describeSchedule(
   }
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  if (task.schedule.type === "cron") return task.schedule.expression;
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));

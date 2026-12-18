@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   type BotRun,
   type ScheduleChecks,
   type BotRunId,
@@ -38,6 +39,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../../secrets/SecretRequests.ts";
+
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
@@ -47,6 +52,8 @@ import {
 } from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -202,6 +209,33 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
   );
   const gate = { calls: [] as string[], text: '{"shouldWake":false}' };
   const available = new Map<string, string[]>();
+  const sql = yield* SqlClient.SqlClient;
+  const serverConfigLayer = ServerConfig.layerTest(home, home);
+  // The real scheduler ticks every five seconds, which fires extra scans mid-evaluation
+  // under the test clock. Scanning is driven explicitly instead: `scan()` runs every
+  // registered source once and the test settles the forked occurrences itself.
+  const scanSources: Array<Effect.Effect<void>> = [];
+  const manualScheduler = Scheduler.Scheduler.of({
+    register: Effect.fnUntraced(function* <E, R>(
+      _name: string,
+      runDueWork: Effect.Effect<void, E, R>,
+    ) {
+      const context = yield* Effect.context<R>();
+      scanSources.push(runDueWork.pipe(Effect.ignoreCause, Effect.provideContext(context)));
+    }) as Scheduler.Scheduler["Service"]["register"],
+  });
+  const scan = Effect.fnUntraced(function* () {
+    for (const run of scanSources) yield* run;
+  });
+  const manualSchedulerLayer = Layer.succeed(Scheduler.Scheduler, manualScheduler);
+  const policyTestLayer = ManagedPolicy.layerTest();
+  const textGenerationMock = Layer.mock(PluginTextGeneration)({
+    generate: (_, input) =>
+      Effect.sync(() => {
+        gate.calls.push(input.prompt);
+        return { text: gate.text };
+      }),
+  });
   const services = Layer.mergeAll(
     botManagementLayer,
     botRunLayer,
@@ -248,7 +282,17 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
               } as unknown as import("@t3tools/provider-core/server/driver").ProviderInstance;
             }),
         }),
-        ServerConfig.layerTest(home, home),
+        serverConfigLayer,
+      ),
+    ),
+    Layer.provideMerge(
+      ScheduledTaskService.layer.pipe(
+        Layer.provideMerge(manualSchedulerLayer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+        Layer.provide(Layer.mergeAll(launchLayer, management, folders, policyTestLayer)),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+        Layer.provide(textGenerationMock),
       ),
     ),
   );
@@ -298,6 +342,8 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
     interrupted,
     opened,
     open,
+    scan,
+    sql,
     stop,
   };
 });
@@ -309,7 +355,11 @@ const withFixture = <A, E, R>(
   Effect.gen(function* () {
     const harness = yield* fixture(allowClaimed);
     return yield* test(harness).pipe(Effect.provide(harness.context));
-  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SqlitePersistence.layerMemory),
+    ),
+  );
 
 const terminal = (runs: BotRunService["Service"], id: BotRunId) =>
   runs.subscribe().pipe(
@@ -347,57 +397,62 @@ const scheduleDay = (day: number, hour: number) =>
 const beforeDue = () => TestClock.setTime(Date.parse(scheduleDay(9, 2)));
 
 it.effect("S7 restores the original 60-minute timeout after a restart at minute 59", () =>
-  withFixture(({ open, stop, interrupted }) =>
-    Effect.gen(function* () {
-      const registry = yield* BotRegistry;
-      const runs = yield* BotRunService;
-      const bot = yield* registry.create(
-        { name: "Timeout", from: { kind: "manual", prompt: "Check status" } },
-        { kind: "user" },
-      );
-      const run = yield* runs.trigger(bot.id, manual);
-      yield* TestClock.adjust("59 minutes");
-      expect((yield* runs.get(run.id)).outcome.status).toBe("running");
-      expect(interrupted).toEqual([]);
-      yield* stop;
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ open, stop, interrupted }) =>
+        Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const runs = yield* BotRunService;
+          const bot = yield* registry.create(
+            { name: "Timeout", from: { kind: "manual", prompt: "Check status" } },
+            { kind: "user" },
+          );
+          const run = yield* runs.trigger(bot.id, manual);
+          yield* TestClock.adjust("59 minutes");
+          expect((yield* runs.get(run.id)).outcome.status).toBe("running");
+          expect(interrupted).toEqual([]);
+          yield* stop;
 
-      const restarted = yield* open();
-      yield* Effect.gen(function* () {
-        const recovered = yield* BotRunService;
-        expect((yield* recovered.get(run.id)).startedAt).toBe(run.startedAt);
-        yield* TestClock.adjust("59 seconds");
-        expect((yield* recovered.get(run.id)).outcome.status).toBe("running");
-        expect(interrupted).toEqual([]);
-        yield* TestClock.adjust("1 second");
-        expect(yield* recovered.get(run.id)).toMatchObject({
-          endedAt: DateTime.formatIso(
-            DateTime.add(DateTime.makeUnsafe(run.startedAt), { minutes: 60 }),
-          ),
-          outcome: { status: "timed_out" },
-        });
-        expect(interrupted).toEqual([run.threadId]);
-      }).pipe(Effect.provide(restarted.context));
-    }),
+          const restarted = yield* open();
+          yield* Effect.gen(function* () {
+            const recovered = yield* BotRunService;
+            expect((yield* recovered.get(run.id)).startedAt).toBe(run.startedAt);
+            yield* TestClock.adjust("59 seconds");
+            expect((yield* recovered.get(run.id)).outcome.status).toBe("running");
+            expect(interrupted).toEqual([]);
+            yield* TestClock.adjust("1 second");
+            expect(yield* recovered.get(run.id)).toMatchObject({
+              endedAt: DateTime.formatIso(
+                DateTime.add(DateTime.makeUnsafe(run.startedAt), { minutes: 60 }),
+              ),
+              outcome: { status: "timed_out" },
+            });
+            expect(interrupted).toEqual([run.threadId]);
+          }).pipe(Effect.provide(restarted.context));
+        }),
+      ),
+    ),
   ),
 );
 
 it.effect("S8 catches up once after downtime, then follows the next cron occurrence", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ open, stop, launches, opened, endThread }) =>
+      withFixture(({ open, stop, launches, opened, endThread, scan, sql }) =>
         Effect.gen(function* () {
           const { bot, schedule } = yield* dailySchedule();
-          yield* TestClock.adjust(0);
-          const sql = yield* BotDatabase;
           expect(
-            yield* sql`SELECT next_due_at FROM bot_schedules WHERE id = ${schedule.id}`,
-          ).toEqual([{ next_due_at: scheduleDay(9, 3) }]);
+            yield* sql`SELECT next_run_at FROM scheduled_tasks WHERE task_id = ${schedule.id}`.pipe(
+              Effect.orDie,
+            ),
+          ).toEqual([{ next_run_at: scheduleDay(9, 3) }]);
           yield* stop;
           yield* TestClock.setTime(Date.parse(scheduleDay(9, 5)));
           const restarted = yield* open();
           yield* Effect.gen(function* () {
             const runs = yield* BotRunService;
             const registry = yield* BotRegistry;
+            yield* scan();
             yield* Queue.take(opened);
             const [run] = yield* runs.listForBot(bot.id, page);
             expect(run).toMatchObject({
@@ -425,6 +480,7 @@ it.effect("S8 catches up once after downtime, then follows the next cron occurre
               },
             ]);
             yield* TestClock.setTime(Date.parse(scheduleDay(10, 3)));
+            yield* scan();
             yield* Queue.take(opened);
             expect(launches).toHaveLength(2);
             expect(yield* runs.listForBot(bot.id, page)).toHaveLength(2);
@@ -435,10 +491,109 @@ it.effect("S8 catches up once after downtime, then follows the next cron occurre
   ),
 );
 
+it.effect("DD-939 imports a due legacy schedule once and retains its original slot", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ open, stop, scan, sql, launches, opened }) =>
+        Effect.gen(function* () {
+          const { bot, schedule } = yield* dailySchedule();
+          const legacy = yield* BotDatabase;
+          const dueAt = scheduleDay(9, 3);
+          yield* legacy`
+          CREATE TABLE bot_schedules (
+            id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, cron TEXT NOT NULL, prompt TEXT NOT NULL,
+            enabled INTEGER NOT NULL, next_due_at TEXT, gate_delay INTEGER, gate_remaining INTEGER
+          )
+        `;
+          yield* legacy`
+          INSERT INTO bot_schedules VALUES
+            (${schedule.id}, ${bot.id}, ${schedule.cron}, ${schedule.prompt}, 1, ${dueAt}, 4, 2)
+        `;
+          yield* sql`DELETE FROM scheduled_tasks WHERE task_id = ${schedule.id}`;
+          yield* stop;
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 5)));
+
+          const first = yield* open();
+          expect(
+            yield* sql`
+          SELECT next_run_at, gate_delay, gate_remaining FROM scheduled_tasks
+          WHERE task_id = ${schedule.id}
+        `,
+          ).toEqual([{ next_run_at: dueAt, gate_delay: 4, gate_remaining: 2 }]);
+          yield* first.stop;
+          const restarted = yield* open();
+          yield* Effect.gen(function* () {
+            const runs = yield* BotRunService;
+            const database = yield* BotDatabase;
+            yield* scan();
+            yield* Queue.take(opened);
+            yield* scan();
+            expect(
+              yield* database`
+            SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bot_schedules'
+          `,
+            ).toEqual([]);
+            expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
+              { trigger: { kind: "schedule", scheduleId: schedule.id, dueAt } },
+            ]);
+            expect(launches).toHaveLength(1);
+          }).pipe(Effect.provide(restarted.context));
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("DD-939 uses the shared webhook entry point and records the Bot Run", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ opened, launches, gate }) =>
+        Effect.gen(function* () {
+          const { bot, schedule } = yield* dailySchedule();
+          const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+          const runs = yield* BotRunService;
+          const { task } = yield* tasks.upsert({
+            id: ScheduledTaskId.make(schedule.id),
+            enabled: true,
+            title: "Bot webhook",
+            prompt: "Handle {{ body.action }}",
+            projectId: bot.homeProjectId,
+            schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: null },
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection: bot.modelSelection,
+            runtimeMode: "auto",
+            interactionMode: "default",
+          });
+          const bodyText = '{"action":"refresh"}';
+          const accepted = yield* tasks.triggerWebhook({
+            hookId: task.id,
+            token: task.webhook!.path.split("/").at(-1)!,
+            method: "POST",
+            path: task.webhook!.path,
+            query: "",
+            headers: { "content-type": "application/json" },
+            body: new TextEncoder().encode(bodyText),
+            bodyText,
+          });
+          expect(accepted._tag).toBe("accepted");
+          yield* Queue.take(opened);
+          expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
+            { trigger: { kind: "webhook", taskId: task.id } },
+          ]);
+          expect(launches).toHaveLength(1);
+          expect(gate.calls).toEqual([]);
+          expect((yield* tasks.list()).tasks).toMatchObject([{ id: task.id }]);
+        }),
+      ),
+    ),
+  ),
+);
+
 it.effect("pausing a Bot skips due times and resumes only its enabled Schedule", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ opened }) =>
+      withFixture(({ opened, scan }) =>
         Effect.gen(function* () {
           const registry = yield* BotRegistry;
           const runs = yield* BotRunService;
@@ -456,9 +611,10 @@ it.effect("pausing a Bot skips due times and resumes only its enabled Schedule",
           const [active, inactive] = bot.schedules;
           yield* registry.setScheduleEnabled(bot.id, active!.id, true);
           yield* registry.setEnabled(bot.id, true);
-          yield* TestClock.adjust(0);
           yield* registry.setEnabled(bot.id, false);
           yield* TestClock.setTime(Date.parse(scheduleDay(9, 5)));
+          yield* scan();
+          yield* TestClock.adjust(0);
           expect(yield* runs.listForBot(bot.id, page)).toEqual([]);
           expect(yield* registry.list()).toMatchObject([
             {
@@ -471,6 +627,7 @@ it.effect("pausing a Bot skips due times and resumes only its enabled Schedule",
           ]);
 
           yield* registry.setEnabled(bot.id, true);
+          yield* scan();
           yield* TestClock.adjust(0);
           expect(yield* runs.listForBot(bot.id, page)).toEqual([]);
           const nextDueAt = scheduleDay(10, 3);
@@ -484,6 +641,7 @@ it.effect("pausing a Bot skips due times and resumes only its enabled Schedule",
             },
           ]);
           yield* TestClock.setTime(Date.parse(nextDueAt));
+          yield* scan();
           yield* Queue.take(opened);
           expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
             { trigger: { kind: "schedule", scheduleId: active!.id, dueAt: nextDueAt } },
@@ -498,12 +656,11 @@ it.effect("pausing a Bot skips due times and resumes only its enabled Schedule",
 it.effect("S9 rejects manual triggers and records skipped scheduled triggers while busy", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ launches }) =>
+      withFixture(({ launches, scan, sql }) =>
         Effect.gen(function* () {
           const { bot, schedule } = yield* dailySchedule();
           const runs = yield* BotRunService;
           const registry = yield* BotRegistry;
-          const sql = yield* BotDatabase;
           yield* TestClock.setTime(Date.parse(scheduleDay(9, 2)) + 59 * 60_000);
           const run = yield* runs.trigger(bot.id, manual);
           const [busy] = yield* Effect.all(
@@ -511,11 +668,18 @@ it.effect("S9 rejects manual triggers and records skipped scheduled triggers whi
             { concurrency: 2 },
           );
           expect(busy).toMatchObject({ _tag: "BotBusyError", message: "上一轮仍在运行" });
+          yield* scan();
           const skipped = { status: "skipped", dueAt: scheduleDay(9, 3), reason: "上一轮仍在运行" };
-          const [row] = yield* sql<{ last_result_json: string }>`
-        SELECT last_result_json FROM bot_schedules WHERE id = ${schedule.id}
-      `;
-          expect(JSON.parse(row!.last_result_json)).toEqual(skipped);
+          const [row] = yield* sql<{
+            last_run_status: string | null;
+            last_run_error: string | null;
+          }>`
+        SELECT last_run_status, last_run_error FROM scheduled_tasks WHERE task_id = ${schedule.id}
+      `.pipe(Effect.orDie);
+          expect(row).toMatchObject({
+            last_run_status: "skipped",
+            last_run_error: "上一轮仍在运行",
+          });
           expect(yield* registry.list()).toMatchObject([{ schedules: [{ lastResult: skipped }] }]);
           expect(yield* runs.listForBot(bot.id, page)).toEqual([run]);
           expect(launches).toHaveLength(1);
@@ -609,11 +773,11 @@ it.effect(
         expect(fact).toContain("Use the UTC clock");
         threads.get(threadId)!.deleted = true;
         const dueAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-        const second = yield* runs.trigger(
-          bot.id,
-          { kind: "schedule", scheduleId: bot.schedules[0]!.id, dueAt },
-          "Scheduled input",
-        );
+        const second = yield* runs.trigger(bot.id, {
+          kind: "schedule",
+          scheduleId: bot.schedules[0]!.id,
+          dueAt,
+        });
         const updated = yield* templates.load("probe");
         expect(updated.version).not.toEqual(template.version);
         expect(second.templateVersion).toEqual(updated.version);
@@ -624,7 +788,6 @@ it.effect(
             "Updated template prompt.",
             bot.schedules[0]!.prompt,
             fact,
-            "Scheduled input",
           ].join("\n\n"),
         );
         expect(yield* runs.listForBot(bot.id, page)).toContainEqual({
@@ -998,7 +1161,7 @@ const smallGate = {
 it.effect("DD-921 reserves a Run before probing and launches only with a focused brief", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ gate, launches, opened }) =>
+      withFixture(({ gate, launches, opened, scan }) =>
         Effect.gen(function* () {
           const runs = yield* BotRunService;
           const registry = yield* BotRegistry;
@@ -1010,8 +1173,11 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
           yield* runs.registerProbe("demo", bot.id, "pending", async () =>
             work ? { hasWork: true, signal: "item 17" } : { hasWork: false, reason: "empty" },
           );
-          yield* TestClock.adjust(0);
-          const tick = (day: number) => TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+          const tick = Effect.fnUntraced(function* (day: number) {
+            yield* TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+            yield* scan();
+            yield* TestClock.adjust(0);
+          });
           yield* tick(9);
           const [first] = yield* runs.listForBot(bot.id, page);
           expect(first).toMatchObject({
@@ -1058,16 +1224,17 @@ it.effect(
   () =>
     beforeDue().pipe(
       Effect.andThen(
-        withFixture(({ gate, launches }) =>
+        withFixture(({ gate, launches, scan }) =>
           Effect.gen(function* () {
             const { bot } = yield* dailySchedule({ gate: smallGate });
             const runs = yield* BotRunService;
             gate.text = '{"shouldWake":true,"focusedBrief":" "}';
-            yield* TestClock.adjust(0);
             for (const [offset, expected] of [1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 5, 5, 6].entries()) {
               if (offset === 10) gate.text = '{"shouldWake":false}';
               if (offset === 11) gate.text = "not JSON";
               yield* TestClock.setTime(Date.parse(scheduleDay(9 + offset, 3)));
+              yield* scan();
+              yield* TestClock.adjust(0);
               expect(gate.calls).toHaveLength(expected);
               expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe(
                 "skipped_gate",
@@ -1083,7 +1250,7 @@ it.effect(
 it.effect("DD-921 aborts a slow probe, never launches late and keeps manual runs independent", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ gate, launches }) =>
+      withFixture(({ gate, launches, scan }) =>
         Effect.gen(function* () {
           const { bot } = yield* dailySchedule({
             precheck: { probeId: "demo:slow", timeoutSeconds: 1 },
@@ -1098,8 +1265,9 @@ it.effect("DD-921 aborts a slow probe, never launches late and keeps manual runs
             });
             return late.promise;
           });
-          yield* TestClock.adjust(0);
           yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+          yield* scan();
+          yield* TestClock.adjust(0);
           expect(yield* runs.listRunning()).toHaveLength(1);
           yield* TestClock.adjust(1000);
           late.resolve({ hasWork: true, signal: "late" });
@@ -1152,15 +1320,16 @@ it.effect.each(["default", "auto", "antigravity-default"])(
   (model) =>
     beforeDue().pipe(
       Effect.andThen(
-        withFixture(({ gate, launches }) =>
+        withFixture(({ gate, launches, scan }) =>
           Effect.gen(function* () {
             const { bot } = yield* dailySchedule({
               gate: { ...smallGate, model: { instanceId: ProviderInstanceId.make("pi"), model } },
             });
             gate.text = '{"shouldWake":true,"focusedBrief":"Review #17"}';
             const runs = yield* BotRunService;
-            yield* TestClock.adjust(0);
             yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+            yield* scan();
+            yield* TestClock.adjust(0);
             expect(gate.calls).toHaveLength(0);
             expect(launches).toHaveLength(0);
             expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("skipped_gate");
@@ -1173,7 +1342,7 @@ it.effect.each(["default", "auto", "antigravity-default"])(
 it.effect("DD-921 withholds quoted credentials from history, gate input and the main thread", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ gate, launches }) =>
+      withFixture(({ gate, launches, scan }) =>
         Effect.gen(function* () {
           const { bot } = yield* dailySchedule({
             gate: smallGate,
@@ -1187,8 +1356,11 @@ it.effect("DD-921 withholds quoted credentials from history, gate input and the 
             signal,
           }));
           gate.text = '{"shouldWake":false,"reason":"{\\"password\\":\\"fixture-only\\"}"}';
-          yield* TestClock.adjust(0);
-          const tick = (day: number) => TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+          const tick = Effect.fnUntraced(function* (day: number) {
+            yield* TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+            yield* scan();
+            yield* TestClock.adjust(0);
+          });
           yield* tick(9);
           expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
             status: "skipped_gate",
@@ -1213,6 +1385,7 @@ it.effect("DD-921 withholds quoted credentials from history, gate input and the 
 const tickPool = Effect.fnUntraced(function* (
   runs: BotRunService["Service"],
   bot: { id: BotRun["botId"] },
+  scan: () => Effect.Effect<void>,
 ) {
   const settled = yield* runs.subscribe(bot.id).pipe(
     Stream.filter(
@@ -1224,8 +1397,9 @@ const tickPool = Effect.fnUntraced(function* (
     Stream.runHead,
     Effect.forkChild({ startImmediately: true }),
   );
-  yield* TestClock.adjust(0);
   yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+  yield* scan();
+  yield* TestClock.adjust(0);
   yield* Fiber.join(settled);
 });
 
@@ -1234,7 +1408,7 @@ it.effect(
   () =>
     beforeDue().pipe(
       Effect.andThen(
-        withFixture(({ available, gate, launches }) =>
+        withFixture(({ available, gate, launches, scan }) =>
           Effect.gen(function* () {
             const registry = yield* BotRegistry;
             const runs = yield* BotRunService;
@@ -1267,7 +1441,7 @@ it.effect(
               ).toBe("Failure");
             }
             gate.text = '{"shouldWake":true,"focusedBrief":"due"}';
-            yield* tickPool(runs, bot);
+            yield* tickPool(runs, bot, scan);
             expect(gate.calls).toHaveLength(1);
             expect(launches).toHaveLength(1);
             expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
@@ -1289,7 +1463,7 @@ it.effect(
 it.effect("keeps worker gates explicit and never replays an ambiguous launch failure", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ available, gate, launches, failLaunch }) =>
+      withFixture(({ available, gate, launches, failLaunch, scan }) =>
         Effect.gen(function* () {
           const registry = yield* BotRegistry;
           const runs = yield* BotRunService;
@@ -1318,7 +1492,7 @@ it.effect("keeps worker gates explicit and never replays an ambiguous launch fai
           ).toBe("Failure");
           gate.text = '{"shouldWake":true,"focusedBrief":"due"}';
           failLaunch.value = true;
-          yield* tickPool(runs, bot);
+          yield* tickPool(runs, bot, scan);
           expect(gate.calls).toHaveLength(1);
           expect(launches).toHaveLength(1);
           expect(yield* runs.listForBot(bot.id, page)).toMatchObject([
@@ -1337,7 +1511,7 @@ it.effect("keeps worker gates explicit and never replays an ambiguous launch fai
 it.effect("exhausted gate skips once without an ended event or a Run launch", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ available, gate, launches }) =>
+      withFixture(({ available, gate, launches, scan }) =>
         Effect.gen(function* () {
           const registry = yield* BotRegistry;
           const runs = yield* BotRunService;
@@ -1351,7 +1525,7 @@ it.effect("exhausted gate skips once without an ended event or a Run launch", ()
               small: [row],
             },
           });
-          yield* tickPool(runs, bot);
+          yield* tickPool(runs, bot, scan);
           const [run] = yield* runs.listForBot(bot.id, page);
           expect(run).toMatchObject({
             outcome: { status: "skipped_gate" },

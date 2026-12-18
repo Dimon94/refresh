@@ -10,7 +10,6 @@ import {
   type BotConversationClearResult,
   type BotConversationResetError,
   type BotDeletedError,
-  type BotHandoffThreadNotFoundError,
   type BotId,
   type BotNotFoundError,
   type BotPatch,
@@ -23,12 +22,7 @@ import {
   type BotRunTrigger,
   type BotScheduleProbe,
   type BotStillEnabledError,
-  type BotThreadAction,
-  type BotThreadAttribution,
-  type BotThreadAttributionInput,
   type BotThreadLink,
-  type BotThreadNotLinkedError,
-  type BotThreadRunningError,
   type BotValidationError,
   type CreateBotInput,
   type DecideInboxInput,
@@ -223,30 +217,11 @@ export class BotGroups extends Context.Service<
   Effect.Success<ReturnType<typeof Groups.make>>
 >()("t3/bots/contract/services/BotGroups") {}
 
-// DD-785
-export class BotThreadGuard extends Context.Service<
-  BotThreadGuard,
-  {
-    readonly actingBot: (callerThreadId: ThreadId) => Effect.Effect<BotId | null>;
-    readonly check: (
-      botId: BotId,
-      threadId: ThreadId,
-      action: BotThreadAction,
-    ) => Effect.Effect<void, BotThreadNotLinkedError | BotThreadRunningError>;
-    readonly recordLaunched: (botId: BotId, threadId: ThreadId) => Effect.Effect<BotThreadLink>;
-    readonly handTo: (
-      botId: BotId,
-      threadId: ThreadId,
-      by: { kind: "user" },
-    ) => Effect.Effect<
-      BotThreadLink,
-      BotNotFoundError | BotDeletedError | BotHandoffThreadNotFoundError
-    >;
-    readonly attribution: (
-      input: BotThreadAttributionInput,
-    ) => Effect.Effect<BotThreadAttribution | null>;
-  }
->()("t3/bots/contract/services/BotThreadGuard") {}
+// DD-785 — the tag lives in BotThreadGuard.ts so orchestration services can import it
+// without loading the bot implementation graph.
+export { BotThreadGuard } from "./BotThreadGuard.ts";
+
+import { BotThreadGuard } from "./BotThreadGuard.ts";
 
 export const botThreadGuardLayer = Layer.effect(BotThreadGuard, ThreadGuard.make).pipe(
   Layer.provide(BotDatabase.layer),

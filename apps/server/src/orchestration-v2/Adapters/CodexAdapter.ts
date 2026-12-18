@@ -1865,6 +1865,14 @@ function codexThreadRuntimeParams(input: {
           ...codexUserMcpServers(tools.servers, input.threadId),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
             ...t3Server,
+            // Bot threads freeze their toolbox per turn without a list_changed reload,
+            // so they search and call through the gateway's deferred-proxy.
+            http_headers: {
+              ...t3Server.http_headers,
+              ...(mcpSession?.botThread === true
+                ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy" }
+                : {}),
+            },
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
           },
           // Code Mode runs a blocking wait or delegate wait as a nested call, and the model

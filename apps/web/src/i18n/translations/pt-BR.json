@@ -18317,6 +18317,7 @@
   "1f2255cd761b5a11": ["em ", ["days"], " d"],
   "c234d189cb320d47": "Nunca executada",
   "fc52382a95ac165d": "Em execução",
+  "3621b68bdaed7854": "Ignorado",
   "5ff891d376a6312e": "Concluída com sucesso",
   "3151fa577f0a6433": "Falhou",
   "dd23ffb4bc888868": "A API da área de transferência não está disponível ao copiar a URL do webhook.",
