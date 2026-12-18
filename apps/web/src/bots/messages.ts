@@ -297,6 +297,7 @@ export const botsMessages = {
   groupQueueStop: msg("Stop queue"),
   groupQueueCancelFailed: msg("Could not stop turn queue."),
   groupSendFailed: msg("Could not send group message."),
+  groupComposerLabel: msg("Message room"),
   groupComposerPlaceholder: msg("Message room… use @BotName or @all to queue ordered replies"),
   groupMentionHint: msg("Mention to queue reply:"),
   groupMentionPickerTitle: msg("Queue Bot replies in mention order"),
@@ -308,6 +309,7 @@ export const botsMessages = {
   groupApprovalRequired: msg("Approval required on this Bot's group session"),
   groupReviewApproval: msg("Review & approve"),
   groupDetails: msg("Conversation info"),
+  groupDetailsClose: msg("Close conversation info"),
   backToGroup: msg("Back to group"),
   sourceUnavailable: msg("The original session is unavailable."),
   ownerHint: msg(
