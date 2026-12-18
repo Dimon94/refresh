@@ -333,7 +333,7 @@ export function SidebarBotsDock({
                 <button
                   type="button"
                   data-bot-running-overflow
-                  aria-label={m(botsMessages.dockOpenRoster)}
+                  aria-label={`+${projection.running.overflowCount} · ${m(botsMessages.dockOpenRoster)}`}
                   onClick={() => openRosterWithFilter("running")}
                   className="inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-0.5 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
@@ -380,7 +380,7 @@ export function SidebarBotsDock({
               type="button"
               data-bot-idle-overflow
               data-bot-roster-trigger
-              aria-label={m(botsMessages.dockOpenRoster)}
+              aria-label={`+${projection.idle.overflowCount} · ${m(botsMessages.dockOpenRoster)}`}
               onClick={() => openRosterWithFilter("idle")}
               className="relative z-25 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-0.5 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >

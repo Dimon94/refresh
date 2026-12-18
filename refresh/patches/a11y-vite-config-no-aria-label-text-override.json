@@ -1,0 +1,7 @@
+{
+  "id": "a11y-vite-config-no-aria-label-text-override",
+  "upstreamPath": "vite.config.ts",
+  "summary": "Enable the t3code/no-aria-label-text-override oxlint rule as an error.",
+  "reason": "Enforce WCAG 2.2 SC 2.5.3 (Label in Name) across interactive controls during lint checks.",
+  "exitCondition": "Remove if upstream enables t3code/no-aria-label-text-override or an equivalent oxlint accessibility rule."
+}

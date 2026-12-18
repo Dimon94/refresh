@@ -1,0 +1,7 @@
+{
+  "id": "a11y-oxlint-plugin-t3code-index",
+  "upstreamPath": "oxlint-plugin-t3code/index.ts",
+  "summary": "Register the t3code/no-aria-label-text-override accessibility lint rule.",
+  "reason": "Prevent interactive JSX controls from overriding visible text labels with static or generic aria-label attributes (WCAG 2.2 SC 2.5.3).",
+  "exitCondition": "Remove if upstream adopts t3code/no-aria-label-text-override or an equivalent oxlint accessibility rule."
+}
