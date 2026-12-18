@@ -1,11 +1,5 @@
 import { KUBAI_PLUGIN_ICONS, type KubaiPluginIconEntry } from "./pluginIconIndex.generated.ts";
 
-export {
-  KUBAI_PLUGIN_ICON_CATEGORIES,
-  KUBAI_PLUGIN_ICONS,
-  type KubaiPluginIconEntry,
-} from "./pluginIconIndex.generated.ts";
-
 export type KubaiPluginIconStyle = "duotone" | "line" | "layered";
 
 export const DEFAULT_KUBAI_ICON_STYLE: KubaiPluginIconStyle = "duotone";
@@ -33,11 +27,11 @@ const KUBAI_ICON_NAME_SET: ReadonlySet<string> = new Set(
   KUBAI_PLUGIN_ICONS.map((entry) => entry.name),
 );
 
-export function isKubaiPluginIconStyle(value: string): value is KubaiPluginIconStyle {
+function isKubaiPluginIconStyle(value: string): value is KubaiPluginIconStyle {
   return KUBAI_STYLE_SET.has(value);
 }
 
-export function hasKubaiPluginIcon(name: string): boolean {
+function hasKubaiPluginIcon(name: string): boolean {
   return KUBAI_ICON_NAME_SET.has(name);
 }
 

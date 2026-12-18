@@ -6,30 +6,6 @@ export interface KubaiPluginIconEntry {
   readonly tags: ReadonlyArray<string>;
 }
 
-export const KUBAI_PLUGIN_ICON_CATEGORIES = [
-  "charts",
-  "commerce",
-  "communication",
-  "development",
-  "devices",
-  "education",
-  "files",
-  "home",
-  "interface",
-  "layout",
-  "media",
-  "nature",
-  "people",
-  "science",
-  "security",
-  "text",
-  "time",
-  "tools",
-  "transport",
-  "travel",
-  "weather",
-] as const;
-
 export const KUBAI_PLUGIN_ICONS: ReadonlyArray<KubaiPluginIconEntry> = [
   {
     name: "accessibility",
