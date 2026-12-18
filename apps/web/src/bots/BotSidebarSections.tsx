@@ -32,7 +32,7 @@ import {
   Settings2Icon,
   TerminalIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import {
   CircleAlertFilledIcon,
@@ -48,6 +48,7 @@ import {
   SidebarMenuItem,
   useSidebarMobile,
 } from "../components/ui/sidebar";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "../components/ui/tabs";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "~/lib/utils";
 import { BotAvatar } from "./BotAvatar";
@@ -151,6 +152,7 @@ export function SidebarBotsDock({
   const [rosterOpen, setRosterOpen] = useState(false);
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>("all");
   const [rosterQuery, setRosterQuery] = useState("");
+  const rosterHeadingId = useId();
   const [todosExpanded, setTodosExpanded] = useState(false);
   const [menuId, setMenuId] = useState<BotGroup["id"] | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<BotGroup | null>(null);
@@ -256,13 +258,13 @@ export function SidebarBotsDock({
     <li
       ref={containerRef}
       data-sidebar-bots
-      className="mt-1.5 flex min-w-0 list-none flex-col gap-1 px-1.5 pb-1"
+      className="mt-1.5 flex min-w-0 list-none flex-col gap-1 px-1 pb-1"
     >
       <div
         ref={dockAnchorRef}
         data-sidebar-bots-dock
         aria-label={m(botsMessages.dockAriaLabel)}
-        className="flex min-h-9 min-w-0 items-center justify-between gap-1 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-row-hover/60 px-1 py-1"
+        className="flex min-h-9 min-w-0 items-center justify-between gap-1 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-row-hover/60 px-0.5 py-1"
       >
         <div data-bot-running-stage className="flex min-w-0 flex-nowrap items-center gap-0.5">
           {projection.running.total === 0 ? (
@@ -331,9 +333,9 @@ export function SidebarBotsDock({
                 <button
                   type="button"
                   data-bot-running-overflow
-                  aria-label={m(botsMessages.dockOpenRoster)}
+                  aria-label={`+${projection.running.overflowCount} · ${m(botsMessages.dockOpenRoster)}`}
                   onClick={() => openRosterWithFilter("running")}
-                  className="inline-flex h-6 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-1 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-0.5 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   +{projection.running.overflowCount}
                 </button>
@@ -344,7 +346,7 @@ export function SidebarBotsDock({
 
         <div
           data-bot-idle-stack
-          className="group/idle-stack flex shrink-0 items-center justify-end"
+          className="group/idle-stack flex shrink-0 items-center justify-end gap-0.5"
         >
           {projection.idle.visible.map((entry, index) => {
             const selected = isBotSelected(entry.bot);
@@ -361,8 +363,7 @@ export function SidebarBotsDock({
                       style={{ zIndex: projection.idle.visible.length - index }}
                       onClick={() => openBot(entry.bot)}
                       className={cn(
-                        "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-[margin,transform] duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        index > 0 && "-ml-2.5 group-hover/idle-stack:-ml-1.5",
+                        "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-transform duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         selected && "border-primary",
                       )}
                     />
@@ -379,9 +380,9 @@ export function SidebarBotsDock({
               type="button"
               data-bot-idle-overflow
               data-bot-roster-trigger
-              aria-label={m(botsMessages.dockOpenRoster)}
+              aria-label={`+${projection.idle.overflowCount} · ${m(botsMessages.dockOpenRoster)}`}
               onClick={() => openRosterWithFilter("idle")}
-              className="relative z-25 -ml-1.5 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-1 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="relative z-25 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-0.5 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               +{projection.idle.overflowCount}
             </button>
@@ -394,10 +395,7 @@ export function SidebarBotsDock({
                     data-bot-roster-trigger
                     aria-label={m(botsMessages.dockOpenRoster)}
                     onClick={() => openRosterWithFilter("all")}
-                    className={cn(
-                      "relative z-25 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover text-sidebar-muted-foreground hover:bg-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      projection.idle.visible.length > 0 && "-ml-1.5",
-                    )}
+                    className="relative z-25 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover text-sidebar-muted-foreground hover:bg-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
               >
@@ -418,119 +416,117 @@ export function SidebarBotsDock({
           width="sm"
           data-bot-roster-popover
         >
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {m(botsMessages.name)} ({bots.length})
-              </span>
-              <div className="flex items-center gap-1" role="tablist">
-                {(
-                  [
-                    ["all", botsMessages.rosterFilterAll],
-                    ["running", botsMessages.rosterFilterRunning],
-                    ["idle", botsMessages.rosterFilterIdle],
-                  ] as const
-                ).map(([filterKey, label]) => (
-                  <button
-                    key={filterKey}
-                    type="button"
-                    role="tab"
-                    aria-selected={rosterFilter === filterKey}
-                    data-bot-roster-filter={filterKey}
-                    onClick={() => setRosterFilter(filterKey)}
-                    className={cn(
-                      "cursor-pointer rounded-md px-1.5 py-0.5 text-2xs transition-colors",
-                      rosterFilter === filterKey
-                        ? "bg-accent font-medium text-accent-foreground"
-                        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                    )}
-                  >
-                    {m(label)}
-                  </button>
-                ))}
+          <Tabs
+            value={rosterFilter}
+            onValueChange={(value) => {
+              if (value === "all" || value === "running" || value === "idle") {
+                setRosterFilter(value);
+              }
+            }}
+          >
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-1">
+                <span id={rosterHeadingId} className="text-xs font-medium text-muted-foreground">
+                  {m(botsMessages.name)} ({bots.length})
+                </span>
+                <TabsList aria-labelledby={rosterHeadingId} variant="compact" size="compact">
+                  {(
+                    [
+                      ["all", botsMessages.rosterFilterAll],
+                      ["running", botsMessages.rosterFilterRunning],
+                      ["idle", botsMessages.rosterFilterIdle],
+                    ] as const
+                  ).map(([filterKey, label]) => (
+                    <TabsTab key={filterKey} value={filterKey} data-bot-roster-filter={filterKey}>
+                      {m(label)}
+                    </TabsTab>
+                  ))}
+                </TabsList>
               </div>
-            </div>
-            <input
-              type="search"
-              data-bot-roster-search
-              value={rosterQuery}
-              onChange={(event) => setRosterQuery(event.target.value)}
-              placeholder={m(botsMessages.rosterSearchPlaceholder)}
-              aria-label={m(botsMessages.rosterSearchPlaceholder)}
-              autoFocus
-              className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-            />
-            <div className="grid max-h-56 grid-cols-2 gap-1 overflow-y-auto">
-              {rosterEntries.length === 0 ? (
-                <p className="col-span-2 py-3 text-center text-xs text-muted-foreground">
-                  {m(botsMessages.rosterNoMatches)}
-                </p>
-              ) : (
-                rosterEntries.map((entry) => {
-                  const selected = isBotSelected(entry.bot);
-                  return (
-                    <button
-                      key={entry.bot.id}
-                      type="button"
-                      data-bot-roster-item={entry.bot.id}
-                      onClick={() => openBot(entry.bot, entry.threadId)}
-                      className={cn(
-                        "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent",
-                        selected && "bg-accent font-medium",
-                      )}
-                    >
-                      <BotAvatar
-                        avatar={entry.bot.avatar}
-                        activityState={presenceToAvatarState(entry)}
-                        small
-                      />
-                      <span className="min-w-0 flex-1 truncate">{entry.bot.name}</span>
-                      {entry.bucket === "todo" ? (
-                        renderTodoStatusIcon(entry.todoKind)
-                      ) : entry.bucket === "running" ? (
-                        <span
-                          aria-hidden="true"
+              <input
+                type="search"
+                data-bot-roster-search
+                value={rosterQuery}
+                onChange={(event) => setRosterQuery(event.target.value)}
+                placeholder={m(botsMessages.rosterSearchPlaceholder)}
+                aria-label={m(botsMessages.rosterSearchPlaceholder)}
+                autoFocus
+                className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+              <TabsPanel value={rosterFilter}>
+                <div className="grid max-h-56 grid-cols-2 gap-1 overflow-y-auto">
+                  {rosterEntries.length === 0 ? (
+                    <p className="col-span-2 py-3 text-center text-xs text-muted-foreground">
+                      {m(botsMessages.rosterNoMatches)}
+                    </p>
+                  ) : (
+                    rosterEntries.map((entry) => {
+                      const selected = isBotSelected(entry.bot);
+                      return (
+                        <button
+                          key={entry.bot.id}
+                          type="button"
+                          data-bot-roster-item={entry.bot.id}
+                          onClick={() => openBot(entry.bot, entry.threadId)}
                           className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            entry.activityPhase === "tool" ? "bg-success" : "bg-info",
+                            "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent",
+                            selected && "bg-accent font-medium",
                           )}
-                        />
-                      ) : null}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-1.5 border-t border-border/60 pt-2">
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  setRosterOpen(false);
-                  if (isMobile) setOpenMobile(false);
-                  openBotGroupDialog({ mode: "create", environmentId });
-                }}
-              >
-                <PlusIcon className="size-3" />
-                <span>{m(botsMessages.newGroup)}</span>
-              </Button>
-              {(groups ?? []).some((group) => group.status === "archived") ? (
+                        >
+                          <BotAvatar
+                            avatar={entry.bot.avatar}
+                            activityState={presenceToAvatarState(entry)}
+                            small
+                          />
+                          <span className="min-w-0 flex-1 truncate">{entry.bot.name}</span>
+                          {entry.bucket === "todo" ? (
+                            renderTodoStatusIcon(entry.todoKind)
+                          ) : entry.bucket === "running" ? (
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                entry.activityPhase === "tool" ? "bg-success" : "bg-info",
+                              )}
+                            />
+                          ) : null}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </TabsPanel>
+              <div className="flex items-center justify-between gap-1.5 border-t border-border/60 pt-2">
                 <Button
                   type="button"
                   size="xs"
-                  variant="ghost"
+                  variant="outline"
                   onClick={() => {
                     setRosterOpen(false);
                     if (isMobile) setOpenMobile(false);
-                    openBotGroupDialog({ mode: "archived", environmentId });
+                    openBotGroupDialog({ mode: "create", environmentId });
                   }}
                 >
-                  <span>{m(botsMessages.groupArchivedRoomsLabel)}</span>
+                  <PlusIcon className="size-3" />
+                  <span>{m(botsMessages.newGroup)}</span>
                 </Button>
-              ) : null}
+                {(groups ?? []).some((group) => group.status === "archived") ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      setRosterOpen(false);
+                      if (isMobile) setOpenMobile(false);
+                      openBotGroupDialog({ mode: "archived", environmentId });
+                    }}
+                  >
+                    <span>{m(botsMessages.groupArchivedRoomsLabel)}</span>
+                  </Button>
+                ) : null}
+              </div>
             </div>
-          </div>
+          </Tabs>
         </PopoverPopup>
       </Popover>
 
@@ -624,7 +620,11 @@ export function SidebarBotsDock({
                       <MenuItem
                         onClick={() => {
                           closeMobile();
-                          openBotDialog("manage", { botId: entry.bot.id, environmentId });
+                          openBotDialog("manage", {
+                            botId: entry.bot.id,
+                            environmentId,
+                            tab: "settings",
+                          });
                         }}
                       >
                         <Settings2Icon />

@@ -1,0 +1,7 @@
+{
+  "id": "plugin-icons-apps-web-package-json",
+  "upstreamPath": "apps/web/package.json",
+  "summary": "Add MIT-licensed kubai-icons dependency for configurable animated plugin icons.",
+  "reason": "Refresh supports customizable plugin icons with optional hover motion powered by kubai-icons.",
+  "exitCondition": "Remove if upstream bundles kubai-icons or replaces the plugin icon runtime."
+}

@@ -43,7 +43,7 @@ import {
   SquareIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -165,6 +165,9 @@ function BotGroupWorkbenchView({
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const detailsToggleRef = useRef<HTMLButtonElement | null>(null);
+  const mentionListboxId = useId();
+  const detailsPanelId = useId();
 
   const botById = new Map(bots.map((bot) => [bot.id, bot]));
   const memberBots = group.memberBotIds
@@ -186,6 +189,17 @@ function BotGroupWorkbenchView({
 
   const safeMentionIndex =
     mentionOptions.length === 0 ? 0 : Math.min(mentionIndex, mentionOptions.length - 1);
+  const isMentionListOpen = mentionOpen && mentionOptions.length > 0;
+  const activeMentionOptionId = isMentionListOpen
+    ? `${mentionListboxId}-option-${safeMentionIndex}`
+    : undefined;
+
+  const closeDetails = (restoreFocus = false) => {
+    setShowDetails(false);
+    if (restoreFocus) {
+      detailsToggleRef.current?.focus();
+    }
+  };
 
   const insertMentionToken = (token: string) => {
     const el = textareaRef.current;
@@ -415,9 +429,11 @@ function BotGroupWorkbenchView({
         </Menu>
         {group.status === "active" && (
           <Button
+            ref={detailsToggleRef}
             size="sm"
             variant="ghost"
             aria-expanded={showDetails}
+            aria-controls={showDetails ? detailsPanelId : undefined}
             onClick={() => setShowDetails(!showDetails)}
           >
             <PanelRightIcon />
@@ -454,6 +470,8 @@ function BotGroupWorkbenchView({
       {/* Live Ordered @mention Turn Queue Banner */}
       {hasQueue && (
         <div
+          role="status"
+          aria-live="polite"
           className="flex flex-wrap items-center gap-2 border-b border-primary/25 bg-primary/5 px-4 py-2 text-xs"
           data-group-turn-queue
         >
@@ -490,7 +508,10 @@ function BotGroupWorkbenchView({
 
       {/* Inline Approval Alert when any Member Bot is Waiting on its Group Session */}
       {waitingMembers.length > 0 && (
-        <div className="space-y-1.5 border-b border-warning/30 bg-warning/10 px-4 py-2">
+        <div
+          role="alert"
+          className="space-y-1.5 border-b border-warning/30 bg-warning/10 px-4 py-2"
+        >
           {waitingMembers.map(({ bot, threadId }) => (
             <div key={bot.id} className="flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 text-foreground">
@@ -610,8 +631,9 @@ function BotGroupWorkbenchView({
           </section>
           {/* Composer with @mention Autocomplete */}
           <footer className="relative border-t border-border/70 px-4 py-3">
-            {mentionOpen && mentionOptions.length > 0 && (
+            {isMentionListOpen && (
               <div
+                id={mentionListboxId}
                 role="listbox"
                 aria-label={m(botsMessages.groupMentionPickerTitle)}
                 className="absolute bottom-full left-4 z-20 mb-2 w-72 rounded-lg border border-border bg-popover p-1.5 shadow-lg"
@@ -623,11 +645,15 @@ function BotGroupWorkbenchView({
                   {mentionOptions.map((option, idx) => (
                     <button
                       key={option.kind === "all" ? "@all" : option.bot.id}
+                      id={`${mentionListboxId}-option-${idx}`}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={idx === safeMentionIndex}
                       onMouseDown={(event) => {
                         event.preventDefault();
+                      }}
+                      onClick={() => {
                         insertMentionToken(option.token);
                       }}
                       className={cn(
@@ -665,6 +691,12 @@ function BotGroupWorkbenchView({
                 rows={2}
                 value={draft}
                 disabled={group.status === "archived" || sending}
+                aria-label={m(botsMessages.groupComposerLabel)}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={isMentionListOpen}
+                aria-controls={isMentionListOpen ? mentionListboxId : undefined}
+                aria-activedescendant={activeMentionOptionId}
                 onChange={(event) =>
                   handleDraftChange(event.target.value, event.target.selectionStart)
                 }
@@ -683,14 +715,31 @@ function BotGroupWorkbenchView({
           </footer>
         </div>
         {showDetails && group.status === "active" && (
-          <aside className="w-76 shrink-0 overflow-y-auto border-l bg-background p-3 text-sm max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:max-w-full max-md:shadow-lg">
+          <aside
+            id={detailsPanelId}
+            aria-label={m(botsMessages.groupDetails)}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Escape" &&
+                !event.defaultPrevented &&
+                !member &&
+                event.target instanceof Node &&
+                event.currentTarget.contains(event.target)
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeDetails(true);
+              }
+            }}
+            className="w-76 shrink-0 overflow-y-auto border-l bg-background p-3 text-sm max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:max-w-full max-md:shadow-lg"
+          >
             <div className="flex items-center justify-between px-2">
               <strong className="text-sm font-medium">{m(botsMessages.groupDetails)}</strong>
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={m(botsMessages.groupDetails)}
-                onClick={() => setShowDetails(false)}
+                aria-label={m(botsMessages.groupDetailsClose)}
+                onClick={() => closeDetails(true)}
               >
                 <XIcon />
               </Button>

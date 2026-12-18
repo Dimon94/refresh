@@ -11,9 +11,16 @@ import {
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import type { PluginMainNavigationTarget } from "./plugins.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 
-export const isBotProviderDriver = (driver: string) =>
-  driver === "claudeAgent" || driver === "codex";
+export const DEFAULT_BOT_RUNTIME_MODE: RuntimeMode = "approval-required";
+
+const UNSUPPORTED_BOT_PROVIDERS = new Set(["devReplay", "replay", "t3code_no_provider"]);
+
+export const isBotProviderDriver = (driver: string) => {
+  const trimmed = driver.trim();
+  return trimmed.length > 0 && !UNSUPPORTED_BOT_PROVIDERS.has(trimmed);
+};
 
 export const isBuiltInBotTemplateId = (id: string) => id === "probe" || id === "upstream-sync";
 
@@ -164,6 +171,7 @@ export const Bot = Schema.Struct({
   modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   canManageBots: Schema.optionalKey(Schema.Boolean),
+  runtimeMode: Schema.optionalKey(RuntimeMode),
   id: BotId,
   name: Schema.String,
   avatar: BotAvatar,
@@ -192,6 +200,7 @@ const BotSettings = Schema.Struct({
 export const BotPatch = Schema.Struct({
   ...BotSettings.fields,
   canManageBots: Schema.optionalKey(Schema.Boolean),
+  runtimeMode: Schema.optionalKey(RuntimeMode),
 });
 export type BotPatch = typeof BotPatch.Type;
 export const CreateBotInput = Schema.Struct({
@@ -330,6 +339,9 @@ export const EmitInput = Schema.Struct({
   payload: Schema.Unknown,
   dedupeKey: Schema.optionalKey(Schema.String),
   dedupeScope: Schema.optionalKey(Schema.Literal("bot")),
+  supersede: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  ),
 });
 export type EmitInput = typeof EmitInput.Type;
 export const TopicEmitResult = Schema.Struct({ message: TopicMessage, duplicate: Schema.Boolean });
@@ -389,6 +401,7 @@ export const BotProbeReport = Schema.Struct({
 export type BotProbeReport = typeof BotProbeReport.Type;
 
 const AdoptInbox = Schema.Struct({ kind: Schema.Literal("adopted") });
+const DismissInbox = Schema.Struct({ kind: Schema.Literal("dismissed") });
 export const InboxRejectionCode = Schema.Literals([
   "wrong_timing",
   "insufficient_basis",
@@ -402,11 +415,12 @@ const RejectInbox = Schema.Struct({
   reason: Schema.String,
   reasonCode: Schema.optionalKey(InboxRejectionCode),
 });
-export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox]);
+export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox, DismissInbox]);
 export type DecideInboxInput = typeof DecideInboxInput.Type;
 const InboxDecision = Schema.Union([
   Schema.Struct({ ...AdoptInbox.fields, at: IsoDateTime }),
   Schema.Struct({ ...RejectInbox.fields, at: IsoDateTime }),
+  Schema.Struct({ ...DismissInbox.fields, at: IsoDateTime }),
 ]);
 export const InboxItem = Schema.Struct({
   message: TopicMessage,
@@ -509,7 +523,11 @@ export function parseBotConversationThreadId(
 }
 
 export interface PluginBotBus {
-  publish(topic: string, payload: unknown, opts?: { dedupeKey?: string }): Promise<TopicMessage>;
+  publish(
+    topic: string,
+    payload: unknown,
+    opts?: { dedupeKey?: string; supersede?: readonly string[] },
+  ): Promise<TopicMessage>;
   subscribe(topic: string, handler: (message: TopicMessage) => void | Promise<void>): () => void;
   read(
     topic: string,

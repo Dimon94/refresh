@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { PuzzleIcon, SettingsIcon } from "lucide-react";
+import { SettingsIcon } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
 import { Badge } from "../components/ui/badge";
@@ -15,6 +15,7 @@ import {
   PluginMainSlotContent,
 } from "./keepAlive";
 import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
+import { PluginIcon } from "./PluginIcon";
 import { isPluginUnhealthy, useLoadPluginHost, usePluginHostSnapshot } from "./pluginHostStore";
 
 export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
@@ -54,7 +55,13 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <PuzzleIcon className="size-4 shrink-0 text-muted-foreground" />
+          <PluginIcon
+            {...(plugin?.icon === undefined ? {} : { icon: plugin.icon })}
+            pluginId={pluginId}
+            {...(plugin?.title === undefined ? {} : { title: plugin.title })}
+            className="size-4 shrink-0 text-muted-foreground"
+            trigger="hover"
+          />
           <h1 className="truncate text-sm font-medium">{plugin?.title ?? pluginId}</h1>
           <span className="truncate font-mono text-2xs text-muted-foreground">{pluginId}</span>
           {plugin?.status === "safe_disabled" && plugin.renderError === undefined ? (

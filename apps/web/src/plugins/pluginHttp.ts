@@ -6,7 +6,10 @@ import {
   pluginApiRoutePath,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { REFRESH_DESKTOP_PLUGIN_MODULE_PATH } from "@t3tools/shared/refreshBrand";
+import {
+  REFRESH_DESKTOP_PLUGIN_MODULE_HEADER,
+  REFRESH_DESKTOP_PLUGIN_MODULE_PATH,
+} from "@t3tools/shared/refreshBrand";
 import * as Effect from "effect/Effect";
 import * as Sse from "effect/encoding/Sse";
 import * as Option from "effect/Option";
@@ -153,8 +156,17 @@ export async function importPluginModule(
     // The desktop CSP allows only same-origin scripts, so the desktop protocol serves the module.
     const response = await fetch(REFRESH_DESKTOP_PLUGIN_MODULE_PATH, {
       method: "POST",
+      headers: {
+        "Content-Type": "text/javascript",
+        [REFRESH_DESKTOP_PLUGIN_MODULE_HEADER]: "1",
+      },
       body: contents,
     });
+    if (!response.ok) {
+      throw new Error(
+        `Failed to stage desktop plugin module (${response.status} ${response.statusText})`,
+      );
+    }
     return import(/* @vite-ignore */ new URL(await response.text(), window.location.href).href);
   }
   // Native module requests cannot carry the paired environment's authorization headers.

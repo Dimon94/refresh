@@ -1,13 +1,33 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { Bot, BotRun, BotRunOutcome, EnvironmentId } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import type { Bot, BotRun, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useLocale, useMessages } from "gt-react";
+import { HistoryIcon } from "lucide-react";
 
+import { SettingsGroup } from "../components/settings/SettingsGroup";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
 import { useQuietThreadShell } from "../state/entities";
-import { botEnvironment, closeBotDialog } from "./state";
 import { botsMessages, runStatusMessages } from "./messages";
+import { botEnvironment, closeBotDialog } from "./state";
+
+function outcomeBadgeVariant(status: BotRunOutcome["status"]) {
+  if (status === "succeeded") return "success" as const;
+  if (status === "running") return "info" as const;
+  if (status === "errored" || status === "timed_out") return "error" as const;
+  if (status === "silent_failure") return "warning" as const;
+  return "secondary" as const;
+}
 
 export function BotRunList({
   bot,
@@ -23,23 +43,30 @@ export function BotRunList({
   );
   if (runs._tag !== "Success" || runs.value.length === 0) {
     return (
-      <p className="text-sm text-muted-foreground">
-        {m(
-          runs._tag === "Failure"
-            ? botsMessages.loadRunsFailed
-            : runs._tag === "Initial"
-              ? botsMessages.loading
-              : botsMessages.noRuns,
-        )}
-      </p>
+      <Empty size="compact">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <HistoryIcon />
+          </EmptyMedia>
+          <EmptyTitle>
+            {m(
+              runs._tag === "Failure"
+                ? botsMessages.loadRunsFailed
+                : runs._tag === "Initial"
+                  ? botsMessages.loading
+                  : botsMessages.noRuns,
+            )}
+          </EmptyTitle>
+        </EmptyHeader>
+      </Empty>
     );
   }
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   return (
-    <div className="min-w-0 overflow-x-auto">
-      <table className="w-full text-start text-xs">
-        <thead className="text-muted-foreground">
-          <tr className="border-b border-border">
+    <SettingsGroup divided={false} className="overflow-hidden">
+      <Table>
+        <TableHeader>
+          <TableRow>
             {[
               botsMessages.runStartedAt,
               botsMessages.runStatus,
@@ -48,19 +75,17 @@ export function BotRunList({
               botsMessages.runThread,
               botsMessages.runDetails,
             ].map((heading) => (
-              <th key={heading} scope="col" className="p-2 text-start font-medium">
-                {m(heading)}
-              </th>
+              <TableHead key={heading}>{m(heading)}</TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border">
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {runs.value.map((run) => (
             <RunRow key={run.id} run={run} environmentId={environmentId} formatter={formatter} />
           ))}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </Table>
+    </SettingsGroup>
   );
 }
 
@@ -81,31 +106,41 @@ function RunRow({
   const details =
     "reason" in outcome ? outcome.reason : outcome.status === "succeeded" ? outcome.summary : null;
   return (
-    <tr data-bot-run={run.id}>
-      <td className="p-2">
+    <TableRow data-bot-run={run.id}>
+      <TableCell className="whitespace-nowrap">
         <time dateTime={run.startedAt}>{formatter.format(new Date(run.startedAt))}</time>
-      </td>
-      <td className="p-2">{m(runStatusMessages[outcome.status])}</td>
-      <td className="p-2 tabular-nums">
-        {run.endedAt === null
-          ? null
-          : formatDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt), m)}
-      </td>
-      <td className="p-2 tabular-nums">{run.outputCount}</td>
-      <td className="p-2">
+      </TableCell>
+      <TableCell>
+        <Badge variant={outcomeBadgeVariant(outcome.status)} size="sm">
+          {m(runStatusMessages[outcome.status])}
+        </Badge>
+      </TableCell>
+      <TableCell className="whitespace-nowrap">
+        <span className="tabular-nums">
+          {run.endedAt === null
+            ? null
+            : formatDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt), m)}
+        </span>
+      </TableCell>
+      <TableCell>
+        <span className="tabular-nums">{run.outputCount}</span>
+      </TableCell>
+      <TableCell>
         {thread ? (
-          <>
-            {shell?.title && <p className="mb-1 wrap-anywhere">{shell.title}</p>}
-            <Button
-              size="xs"
-              variant="outline"
-              render={
-                <Link to="/$environmentId/$threadId" params={thread} onClick={closeBotDialog} />
-              }
-            >
-              {m(botsMessages.openRunThread)}
-            </Button>
-          </>
+          <div className="grid gap-1">
+            {shell?.title ? <p className="wrap-anywhere">{shell.title}</p> : null}
+            <div>
+              <Button
+                size="xs"
+                variant="outline"
+                render={
+                  <Link to="/$environmentId/$threadId" params={thread} onClick={closeBotDialog} />
+                }
+              >
+                {m(botsMessages.openRunThread)}
+              </Button>
+            </div>
+          </div>
         ) : (
           <span className="text-muted-foreground">
             {m(
@@ -115,8 +150,10 @@ function RunRow({
             )}
           </span>
         )}
-      </td>
-      <td className="max-w-48 p-2 wrap-anywhere text-muted-foreground">{details}</td>
-    </tr>
+      </TableCell>
+      <TableCell className="max-w-48 wrap-anywhere">
+        <span className="text-muted-foreground">{details}</span>
+      </TableCell>
+    </TableRow>
   );
 }

@@ -19,8 +19,10 @@ import {
   BotNotFoundError,
   BotValidationError,
   CommandId,
+  DEFAULT_BOT_RUNTIME_MODE,
   IsoDateTime,
   MessageId,
+  RuntimeMode,
   ThreadId,
   botGroupThreadId,
   type BotGroupMember,
@@ -105,6 +107,7 @@ interface BotInfoRow {
   readonly status: "disabled" | "enabled" | "deleted";
   readonly model_selection_json: string;
   readonly can_manage_bots: number;
+  readonly runtime_mode: string | null;
 }
 
 const decodeMentions = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(BotId)));
@@ -112,6 +115,7 @@ const encodeMentions = Schema.encodeSync(Schema.fromJsonString(Schema.Array(BotI
 const decodeModelSelection = Schema.decodeUnknownSync(
   Schema.fromJsonString(Bot.fields.modelSelection),
 );
+const decodeRuntimeMode = Schema.decodeUnknownSync(Schema.NullOr(RuntimeMode));
 
 export interface GroupMentionCandidate {
   readonly botId: BotId;
@@ -501,6 +505,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     readonly botId: BotId;
     readonly botName: string;
     readonly modelSelection: ModelSelection;
+    readonly runtimeMode: RuntimeMode;
     readonly existingThreadId: ThreadId | null;
     readonly promptText: string;
     readonly turnId: BotGroupTurnId;
@@ -532,7 +537,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
         title: `${input.groupName} · ${input.botName}`,
         titleRenamed: true,
         modelSelection: input.modelSelection,
-        runtimeMode: "approval-required",
+        runtimeMode: input.runtimeMode,
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
         initialMessage: {
@@ -649,7 +654,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     }
 
     const [botRow] = yield* sql<BotInfoRow>`
-      SELECT id, name, status, model_selection_json, can_manage_bots
+      SELECT id, name, status, model_selection_json, can_manage_bots, runtime_mode
       FROM bots WHERE id = ${botId}
     `.pipe(Effect.orDie);
     if (botRow === undefined || botRow.status !== "enabled") {
@@ -704,6 +709,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
       botId,
       botName: botRow.name,
       modelSelection: decodeModelSelection(botRow.model_selection_json),
+      runtimeMode: decodeRuntimeMode(botRow.runtime_mode) ?? DEFAULT_BOT_RUNTIME_MODE,
       existingThreadId: memberRow.thread_id === null ? null : ThreadId.make(memberRow.thread_id),
       promptText,
       turnId,

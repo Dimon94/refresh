@@ -235,6 +235,73 @@ function scanApprovalText(shown: string, namedRuns: number) {
   return { parts, starts, stop };
 }
 
+const APPROVAL_PRIMARY_FIELDS = [
+  "command",
+  "cmd",
+  "script",
+  "path",
+  "file_path",
+  "filename",
+  "fileName",
+] as const;
+
+function formatApprovalJsonValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * Turns a structured JSON tool-input approval payload (such as `{"command": "..."}`) into
+ * readable text while keeping every extra parameter visible. Non-JSON text passes through intact.
+ */
+export function formatApprovalDetail(detail: string | undefined): string {
+  if (!detail) return "";
+  const trimmed = detail.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return detail;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return detail;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return detail;
+  const entries = Object.entries(parsed as Record<string, unknown>).filter(
+    ([, value]) => value !== undefined,
+  );
+  if (entries.length === 0) return detail;
+  const primaryKey = APPROVAL_PRIMARY_FIELDS.find((key) => {
+    const value = (parsed as Record<string, unknown>)[key];
+    return typeof value === "string" && value.trim().length > 0;
+  });
+  if (primaryKey !== undefined) {
+    const primaryValue = (parsed as Record<string, unknown>)[primaryKey] as string;
+    const extras = entries
+      .filter(([key]) => key !== primaryKey)
+      .map(([key, value]) => `${key}: ${formatApprovalJsonValue(value)}`);
+    return extras.length === 0 ? primaryValue : `${primaryValue}\n${extras.join("\n")}`;
+  }
+  return entries.map(([key, value]) => `${key}: ${formatApprovalJsonValue(value)}`).join("\n");
+}
+
+/** Single-line summary of an approval detail for compact rows and toasts. */
+export function formatApprovalSummary(detail: string | undefined, maxLength = 160): string {
+  const formatted = formatApprovalDetail(detail);
+  if (!formatted) return "";
+  const firstLine =
+    formatted
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .find((line) => line.length > 0) ?? "";
+  if (firstLine.length <= maxLength) return firstLine;
+  let cut = Math.max(1, maxLength - 1);
+  if (splitsCodePoint(firstLine, cut)) cut -= 1;
+  return `${firstLine.slice(0, cut)}…`;
+}
+
 /**
  * Approval text in parts, each character a screen would not draw replaced by its name. Text that
  * passes `limit` is cut in the middle: `parts` is its beginning and `tail` its end, so what the

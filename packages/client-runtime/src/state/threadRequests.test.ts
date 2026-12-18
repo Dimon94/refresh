@@ -26,6 +26,8 @@ import {
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
+  formatApprovalDetail,
+  formatApprovalSummary,
   declinePendingApprovals,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
@@ -568,4 +570,31 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+describe("approval detail and summary formatting", () => {
+  it("extracts readable command text from structured JSON while preserving extra fields", () => {
+    expect(formatApprovalDetail(JSON.stringify({ command: "git status" }, null, 2))).toBe(
+      "git status",
+    );
+    expect(
+      formatApprovalDetail(JSON.stringify({ command: "npm test", timeout: 30 }, null, 2)),
+    ).toBe("npm test\ntimeout: 30");
+    expect(formatApprovalDetail(JSON.stringify({ path: "src/app.ts", lines: 12 }, null, 2))).toBe(
+      "src/app.ts\nlines: 12",
+    );
+    expect(formatApprovalDetail(JSON.stringify({ action: "emit", topic: "a.b" }))).toBe(
+      "action: emit\ntopic: a.b",
+    );
+    expect(formatApprovalDetail("plain shell command")).toBe("plain shell command");
+  });
+
+  it("produces a single-line bounded summary without raw JSON", () => {
+    expect(
+      formatApprovalSummary(
+        JSON.stringify({ command: "git   status\n--short", timeout: 30 }, null, 2),
+      ),
+    ).toBe("git status");
+    expect(formatApprovalSummary("a".repeat(20), 10)).toBe(`${"a".repeat(9)}…`);
+  });
 });

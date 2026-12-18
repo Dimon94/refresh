@@ -46,6 +46,7 @@ export const make = Effect.gen(function* () {
                 topic,
                 payload,
                 ...(opts?.dedupeKey === undefined ? {} : { dedupeKey: opts.dedupeKey }),
+                ...(opts?.supersede === undefined ? {} : { supersede: opts.supersede }),
               })
               .pipe(Effect.map(({ message }) => message)),
           ),

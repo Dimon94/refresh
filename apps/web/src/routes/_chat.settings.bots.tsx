@@ -8,10 +8,19 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages } from "gt-react";
+import {
+  BotIcon,
+  FolderInputIcon,
+  PaletteIcon,
+  PlusIcon,
+  Settings2Icon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { BotAvatar } from "../bots/BotAvatar";
 import { LiveBotAvatarCustomizer } from "../bots/BotAvatarCustomizer";
+import { BotModelSummary } from "../bots/BotModelField";
 import { botsMessages } from "../bots/messages";
 import { botEnvironment, openBotDialog } from "../bots/state";
 import {
@@ -19,6 +28,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "../components/settings/settingsLayout";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -28,8 +38,11 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { Switch } from "../components/ui/switch";
+import { toastManager } from "../components/ui/toast";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -39,9 +52,11 @@ const emptyBots: readonly Bot[] = [];
 function TemplateDetails({
   templateId,
   environmentId,
+  onClose,
 }: {
   templateId: string;
   environmentId: EnvironmentId;
+  onClose: () => void;
 }) {
   const m = useMessages();
   const result = useAtomValue(botEnvironment.template({ environmentId, input: { templateId } }));
@@ -63,36 +78,53 @@ function TemplateDetails({
   return (
     <SettingsSection
       title={manifest.displayName}
-      titleAction={
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canCreate}
-          onClick={() => openBotDialog("new", { templateId })}
-        >
-          {m(botsMessages.createFromTemplate)}
-        </Button>
+      headerAction={
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canCreate}
+            onClick={() => openBotDialog("new", { templateId, environmentId })}
+          >
+            <PlusIcon />
+            {m(botsMessages.createFromTemplate)}
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={m(botsMessages.close)}
+            onClick={onClose}
+          >
+            <XIcon />
+          </Button>
+        </div>
       }
     >
       <SettingsRow
         title={m(botsMessages.templateSource)}
-        description={m(source === "built-in" ? botsMessages.builtIn : botsMessages.imported)}
+        control={
+          <Badge variant="secondary" size="sm">
+            {m(source === "built-in" ? botsMessages.builtIn : botsMessages.imported)}
+          </Badge>
+        }
       />
       <SettingsRow
         title={m(botsMessages.templateVersion)}
         description={
-          <code className="break-all">{version.kind === "git" ? version.sha : version.sha256}</code>
+          <code className="break-all font-mono">
+            {version.kind === "git" ? version.sha : version.sha256}
+          </code>
         }
       />
       <SettingsRow
         title={m(botsMessages.defaultSchedules)}
         description={
           manifest.defaultSchedules.length ? (
-            <p className="whitespace-pre-line">
+            <span className="whitespace-pre-line">
               {manifest.defaultSchedules
                 .map(({ cron, prompt }) => `${cron} · ${prompt}`)
                 .join("\n")}
-            </p>
+            </span>
           ) : (
             m(botsMessages.none)
           )
@@ -163,11 +195,11 @@ function ImportTemplateDialog({
                 onChange={(event) => setDir(event.target.value)}
               />
             </div>
-            {failed && (
+            {failed ? (
               <p role="alert" className="text-sm text-destructive">
                 {m(botsMessages.importFailed)}
               </p>
-            )}
+            ) : null}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
@@ -195,45 +227,65 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
     <>
       <SettingsSection
         title={m(botsMessages.templates)}
-        titleAction={
+        headerAction={
           <Button
-            size="sm"
+            size="xs"
             variant="outline"
             disabled={!canImport || !canReadDirectory}
             onClick={() => setImportOpen(true)}
           >
+            <FolderInputIcon />
             {m(botsMessages.importTemplate)}
           </Button>
         }
       >
         {templates._tag === "Success" ? (
-          templates.value.map((template) => (
-            <SettingsRow
-              key={template.id}
-              title={template.displayName}
-              description={[template.id, ...template.defaultSchedules.map(({ cron }) => cron)].join(
-                " · ",
-              )}
-              status={m(
-                isBuiltInBotTemplateId(template.id) ? botsMessages.builtIn : botsMessages.imported,
-              )}
-              control={
-                <div className="flex flex-wrap gap-1">
-                  <Button size="sm" variant="ghost" onClick={() => setSelectedId(template.id)}>
-                    {m(botsMessages.viewTemplate)}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!canCreate}
-                    onClick={() => openBotDialog("new", { templateId: template.id })}
-                  >
-                    {m(botsMessages.newBot)}
-                  </Button>
-                </div>
-              }
-            />
-          ))
+          templates.value.map((template) => {
+            const isSelected = selectedId === template.id;
+            return (
+              <SettingsRow
+                key={template.id}
+                title={
+                  <span className="inline-flex items-center gap-2">
+                    <span>{template.displayName}</span>
+                    <Badge variant="secondary" size="sm">
+                      {m(
+                        isBuiltInBotTemplateId(template.id)
+                          ? botsMessages.builtIn
+                          : botsMessages.imported,
+                      )}
+                    </Badge>
+                  </span>
+                }
+                description={[
+                  template.id,
+                  ...template.defaultSchedules.map(({ cron }) => cron),
+                ].join(" · ")}
+                control={
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="xs"
+                      variant={isSelected ? "secondary" : "ghost"}
+                      onClick={() => setSelectedId(isSelected ? null : template.id)}
+                    >
+                      {m(botsMessages.viewTemplate)}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canCreate}
+                      onClick={() =>
+                        openBotDialog("new", { templateId: template.id, environmentId })
+                      }
+                    >
+                      <PlusIcon />
+                      {m(botsMessages.newBot)}
+                    </Button>
+                  </div>
+                }
+              />
+            );
+          })
         ) : (
           <SettingsRow
             title={m(
@@ -242,10 +294,15 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
           />
         )}
       </SettingsSection>
-      {selectedId && (
-        <TemplateDetails key={selectedId} templateId={selectedId} environmentId={environmentId} />
-      )}
-      {importOpen && (
+      {selectedId ? (
+        <TemplateDetails
+          key={selectedId}
+          templateId={selectedId}
+          environmentId={environmentId}
+          onClose={() => setSelectedId(null)}
+        />
+      ) : null}
+      {importOpen ? (
         <ImportTemplateDialog
           environmentId={environmentId}
           onClose={() => setImportOpen(false)}
@@ -254,8 +311,81 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
             setSelectedId(id);
           }}
         />
-      )}
+      ) : null}
     </>
+  );
+}
+
+function BotSettingsRowItem({
+  bot,
+  environmentId,
+  isExpanded,
+  onToggleExpand,
+}: {
+  bot: Bot;
+  environmentId: EnvironmentId;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
+}) {
+  const m = useMessages();
+  const canToggle = useAtomValue(botEnvironment.setEnabled.permissionAtom(environmentId));
+  const setEnabled = useAtomCommand(botEnvironment.setEnabled, { reportFailure: false });
+  const [busy, setBusy] = useState(false);
+  const enabled = bot.status === "enabled";
+
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    const result = await setEnabled({ environmentId, input: { botId: bot.id, enabled: next } });
+    setBusy(false);
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: m(botsMessages.saveFailed) });
+    }
+  };
+
+  return (
+    <SettingsRow
+      data-settings-bot-row={bot.id}
+      title={
+        <span className="inline-flex min-w-0 items-center gap-2.5">
+          <BotAvatar avatar={bot.avatar} />
+          <span className="truncate">{bot.name}</span>
+          <Badge variant={enabled ? "success" : "secondary"} size="sm">
+            {m(enabled ? botsMessages.enabled : botsMessages.disabled)}
+          </Badge>
+        </span>
+      }
+      description={<BotModelSummary bot={bot} environmentId={environmentId} />}
+      control={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="xs" variant={isExpanded ? "secondary" : "ghost"} onClick={onToggleExpand}>
+            <PaletteIcon />
+            {m(isExpanded ? botsMessages.avatarHide : botsMessages.avatarCustomize)}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              openBotDialog("manage", { botId: bot.id, environmentId, tab: "settings" })
+            }
+          >
+            <Settings2Icon />
+            {m(botsMessages.settings)}
+          </Button>
+          <Switch
+            aria-label={m(botsMessages.enabled)}
+            checked={enabled}
+            disabled={!canToggle || busy}
+            onCheckedChange={(next) => void toggle(next)}
+          />
+        </div>
+      }
+    >
+      {isExpanded ? (
+        <div className="mt-3 mb-2 rounded-lg border border-border/60 bg-muted/20 p-3">
+          <LiveBotAvatarCustomizer bot={bot} environmentId={environmentId} />
+        </div>
+      ) : null}
+    </SettingsRow>
   );
 }
 
@@ -269,13 +399,14 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
   return (
     <SettingsSection
       title={m(botsMessages.name)}
-      titleAction={
+      headerAction={
         <Button
-          size="sm"
+          size="xs"
           variant="outline"
           disabled={!canCreate}
-          onClick={() => openBotDialog("new")}
+          onClick={() => openBotDialog("new", { environmentId })}
         >
+          <PlusIcon />
           {m(botsMessages.newBot)}
         </Button>
       }
@@ -285,47 +416,24 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
           title={m(botsResult._tag === "Failure" ? botsMessages.loadFailed : botsMessages.loading)}
         />
       ) : bots.length === 0 ? (
-        <SettingsRow title={m(botsMessages.empty)} />
+        <Empty size="compact">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <BotIcon />
+            </EmptyMedia>
+            <EmptyTitle>{m(botsMessages.empty)}</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
       ) : (
-        bots.map((bot) => {
-          const isExpanded = expandedBotId === bot.id;
-          return (
-            <div key={bot.id} data-settings-bot-row={bot.id}>
-              <SettingsRow
-                title={
-                  <span className="inline-flex items-center gap-2.5">
-                    <BotAvatar avatar={bot.avatar} />
-                    <span>{bot.name}</span>
-                  </span>
-                }
-                description={`${bot.modelSelection.model} · ${m(bot.status === "enabled" ? botsMessages.enabled : botsMessages.disabled)}`}
-                control={
-                  <div className="flex flex-wrap gap-1.5">
-                    <Button
-                      size="sm"
-                      variant={isExpanded ? "secondary" : "outline"}
-                      onClick={() => setExpandedBotId(isExpanded ? null : bot.id)}
-                    >
-                      {m(isExpanded ? botsMessages.avatarHide : botsMessages.avatarCustomize)}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => openBotDialog("manage", { botId: bot.id, environmentId })}
-                    >
-                      {m(botsMessages.settings)}
-                    </Button>
-                  </div>
-                }
-              />
-              {isExpanded ? (
-                <div className="border-t border-border bg-muted/20 px-4 py-3">
-                  <LiveBotAvatarCustomizer bot={bot} environmentId={environmentId} />
-                </div>
-              ) : null}
-            </div>
-          );
-        })
+        bots.map((bot) => (
+          <BotSettingsRowItem
+            key={bot.id}
+            bot={bot}
+            environmentId={environmentId}
+            isExpanded={expandedBotId === bot.id}
+            onToggleExpand={() => setExpandedBotId(expandedBotId === bot.id ? null : bot.id)}
+          />
+        ))
       )}
     </SettingsSection>
   );
@@ -335,12 +443,12 @@ function BotSettings() {
   const environmentId = usePrimaryEnvironmentId();
   return (
     <SettingsPageContainer>
-      {environmentId && (
+      {environmentId ? (
         <>
           <BotsAppearanceSettings key={`bots-${environmentId}`} environmentId={environmentId} />
           <TemplateSettings key={environmentId} environmentId={environmentId} />
         </>
-      )}
+      ) : null}
     </SettingsPageContainer>
   );
 }

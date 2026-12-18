@@ -80,17 +80,23 @@ const primaryInboxPendingCountAtom = Atom.make((get) => {
 });
 
 type DialogView = "manage" | "activity" | "conversation" | "new";
+export type BotDialogTab = "runs" | "schedule" | "home" | "settings";
 export const botDialog = Atom.make<{
   view: DialogView;
   botId: BotId | undefined;
   templateId: string | undefined;
   environmentId?: EnvironmentId;
-  tab?: "home";
+  tab?: BotDialogTab;
 } | null>(null).pipe(Atom.keepAlive, Atom.withLabel("bots:dialog"));
 
 export function openBotDialog(
   view: DialogView,
-  options?: { botId?: BotId; templateId?: string; environmentId?: EnvironmentId; tab?: "home" },
+  options?: {
+    botId?: BotId;
+    templateId?: string;
+    environmentId?: EnvironmentId;
+    tab?: BotDialogTab;
+  },
 ) {
   appAtomRegistry.set(botDialog, {
     view,

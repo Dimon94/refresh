@@ -16,6 +16,7 @@ import {
   IsoDateTime,
   MessageId,
   RunStartReceipt,
+  RuntimeMode,
   TemplateVersion,
   ThreadId,
   isBotProviderDriver,
@@ -82,6 +83,7 @@ const decodeBot = Schema.decodeUnknownSync(
     model_selection_json: Schema.fromJsonString(Bot.fields.modelSelection),
     credential_refs_json: Schema.fromJsonString(Bot.fields.credentialRefs),
     allowed_topics_json: Schema.fromJsonString(Bot.fields.allowedTopics),
+    runtime_mode: Schema.NullOr(RuntimeMode),
     manual_prompt: Schema.NullOr(Schema.String),
     schedule_prompt: Schema.NullOr(Schema.String),
   }),
@@ -344,7 +346,7 @@ export const make = Effect.gen(function* () {
   ) {
     const [source] = yield* sql`
       SELECT name, source_json, auto_approved_tools_json, model_pools_json, model_selection_json, credential_refs_json, allowed_topics_json,
-        manual_prompt, (SELECT prompt FROM bot_schedules WHERE bot_id = bots.id
+        runtime_mode, manual_prompt, (SELECT prompt FROM bot_schedules WHERE bot_id = bots.id
           AND id = ${by.kind === "schedule" ? by.scheduleId : null}) AS schedule_prompt
       FROM bots WHERE id = ${botId} AND status <> 'deleted'
     `.pipe(Effect.orDie);
@@ -478,7 +480,7 @@ export const make = Effect.gen(function* () {
       if (!selection) return yield* failLaunch("Run model pool exhausted.");
       const driver =
         (yield* providers.getInstance(selection.instanceId))?.driverKind ?? selection.instanceId;
-      if (!isBotProviderDriver(driver)) {
+      if (!isBotProviderDriver(selection.instanceId) || !isBotProviderDriver(driver)) {
         yield* failLaunch("这个模型暂不支持 Bot");
         return;
       }
@@ -552,7 +554,7 @@ export const make = Effect.gen(function* () {
           title: bot.name,
           generateTitle: true,
           modelSelection: selection,
-          runtimeMode: claim ? "approval-required" : "auto",
+          runtimeMode: bot.runtime_mode ?? (claim ? "approval-required" : "auto"),
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
           initialMessage: { messageId, text, attachments: [] },

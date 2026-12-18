@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./refreshBrand": "./src/refreshBrand.ts",
+    "./pluginIcon": {
+      "types": "./src/pluginIcon.ts",
+      "import": "./src/pluginIcon.ts"
+    },
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {

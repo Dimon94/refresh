@@ -1,16 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import {
   isBotCredentialReferenceName,
   type Bot,
   type BotAvatar as BotAvatarContract,
-  type EnvironmentId,
   type BotModelPools,
+  type EnvironmentId,
+  type ProviderInstanceId,
   type TemplateManifest,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { useState } from "react";
 
+import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Button } from "../components/ui/button";
 import { DialogFooter, DialogPanel } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
@@ -23,12 +26,17 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Textarea } from "../components/ui/textarea";
+import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useAtomCommand } from "../state/use-atom-command";
-import { BotAvatar } from "./BotAvatar";
-import { BotAvatarCustomizer } from "./BotAvatarCustomizer";
-import { BotModelField, poolIssue, singleModel } from "./BotModelField";
+import { BotAvatarField } from "./BotAvatarCustomizer";
+import {
+  BotModelField,
+  poolIssue,
+  singleModel,
+  useDefaultBotModelSelection,
+} from "./BotModelField";
 import { botsMessages } from "./messages";
-import { botEnvironment } from "./state";
+import { botEnvironment, closeBotDialog } from "./state";
 
 const emptyTemplates: readonly TemplateManifest[] = [];
 const defaultNewBotAvatar: BotAvatarContract = {
@@ -49,10 +57,12 @@ export function NewBotForm({
   onCancel: () => void;
 }) {
   const m = useMessages();
+  const navigate = useNavigate();
   const result = useAtomValue(botEnvironment.templates({ environmentId, input: {} }));
   const templates = AsyncResult.getOrElse(result, () => emptyTemplates);
   const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   const create = useAtomCommand(botEnvironment.create, { reportFailure: false });
+  const defaultModelSelection = useDefaultBotModelSelection(environmentId);
   const [blank, setBlank] = useState(false);
   const [templateId, setTemplateId] = useState(initialTemplateId ?? "");
   const [name, setName] = useState<string>();
@@ -69,13 +79,24 @@ export function NewBotForm({
   const displayAvatar =
     customAvatar ??
     (blank ? defaultNewBotAvatar : (template?.defaultAvatar ?? defaultNewBotAvatar));
-  const model = draftPools ?? (!blank ? template?.defaultModelPools : undefined) ?? singleModel();
+  const model =
+    draftPools ??
+    (!blank ? template?.defaultModelPools : undefined) ??
+    singleModel(defaultModelSelection);
   const issue = poolIssue(model, blank ? [] : (template?.defaultSchedules ?? []));
   const ready =
     !issue &&
     displayName.trim() !== "" &&
     (blank ? soul.trim() !== "" && prompt.trim() !== "" : !!template);
   const choices = templates.map((item) => ({ value: item.id, label: item.displayName }));
+
+  const openProviderSetup = (instanceId: ProviderInstanceId) => {
+    closeBotDialog();
+    void navigate({
+      to: "/settings/providers",
+      search: { environmentId, instanceId },
+    });
+  };
 
   return (
     <form
@@ -98,7 +119,9 @@ export function NewBotForm({
           input: {
             name: displayName,
             ...(customAvatar ? { avatar: customAvatar } : {}),
-            ...(draftPools ? { modelPools: draftPools } : {}),
+            ...(draftPools || !template?.defaultModelPools
+              ? { modelPools: draftPools ?? model }
+              : {}),
             credentialRefs,
             from: blank
               ? { kind: "manual", prompt: [soul.trim(), prompt.trim()].join("\n\n") }
@@ -111,143 +134,168 @@ export function NewBotForm({
       }}
     >
       <DialogPanel>
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant={blank ? "outline" : "secondary"}
-            aria-pressed={!blank}
-            onClick={() => {
-              setPools(undefined);
-              setBlank(false);
-              setName(undefined);
-              setRefs(undefined);
-            }}
-          >
-            {m(botsMessages.fromTemplate)}
-          </Button>
-          <Button
-            type="button"
-            variant={blank ? "secondary" : "outline"}
-            aria-pressed={blank}
-            onClick={() => {
-              setPools(undefined);
-              setBlank(true);
-              setName(undefined);
-              setRefs(undefined);
-            }}
-          >
-            {m(botsMessages.blankBot)}
-          </Button>
-        </div>
-        {!blank ? (
-          <div className="grid gap-1.5">
-            <Label htmlFor="bot-template">{m(botsMessages.templates)}</Label>
-            <Select
-              items={choices}
-              value={templateId || null}
-              onValueChange={(id) => {
+        <div className="grid gap-5">
+          <div className="flex items-center justify-between gap-2">
+            <ToggleGroup
+              aria-label={m(botsMessages.settingsSourceSection)}
+              value={[blank ? "blank" : "template"]}
+              onValueChange={(next) => {
+                const mode = next[0];
+                if (mode !== "template" && mode !== "blank") return;
                 setPools(undefined);
-                setTemplateId(id ?? "");
+                setBlank(mode === "blank");
                 setName(undefined);
                 setRefs(undefined);
               }}
             >
-              <SelectTrigger id="bot-template">
-                <SelectValue placeholder={m(botsMessages.chooseTemplate)} />
-              </SelectTrigger>
-              <SelectPopup>
-                {choices.map((choice) => (
-                  <SelectItem key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            {result._tag === "Failure" && <p role="alert">{m(botsMessages.templateFailed)}</p>}
-            {template && (
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-                <dt className="text-muted-foreground">{m(botsMessages.schedule)}</dt>
-                <dd>
-                  {template.defaultSchedules
-                    .map(({ cron, prompt }) => `${cron} · ${prompt}`)
-                    .join(", ") || m(botsMessages.none)}
-                </dd>
-                <dt className="text-muted-foreground">{m(botsMessages.topics)}</dt>
-                <dd>{template.allowedTopics.join(", ") || m(botsMessages.none)}</dd>
-              </dl>
-            )}
+              <Toggle value="template">{m(botsMessages.fromTemplate)}</Toggle>
+              <Toggle value="blank">{m(botsMessages.blankBot)}</Toggle>
+            </ToggleGroup>
           </div>
-        ) : null}
-        <div className="grid gap-1.5">
-          <Label htmlFor="new-bot-name">{m(botsMessages.botName)}</Label>
-          <Input
-            id="new-bot-name"
-            value={displayName}
-            onChange={(event) => setName(event.target.value)}
-            required
-          />
-        </div>
-        <div className="grid gap-1.5">
-          <div className="flex items-center justify-between">
-            <Label>{m(botsMessages.avatar)}</Label>
-            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-              <span>{m(botsMessages.avatarPreview)}</span>
-              <BotAvatar avatar={displayAvatar} />
-            </span>
-          </div>
-          <div className="rounded-lg border border-border bg-muted/20 p-3">
-            <BotAvatarCustomizer
+
+          {!blank ? (
+            <SettingsSection title={m(botsMessages.settingsTemplateSection)}>
+              <SettingsRow
+                title={m(botsMessages.templates)}
+                control={
+                  <Select
+                    items={choices}
+                    value={templateId || null}
+                    onValueChange={(id) => {
+                      setPools(undefined);
+                      setTemplateId(id ?? "");
+                      setName(undefined);
+                      setRefs(undefined);
+                    }}
+                  >
+                    <SelectTrigger id="bot-template" className="w-full sm:w-64">
+                      <SelectValue placeholder={m(botsMessages.chooseTemplate)} />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {choices.map((choice) => (
+                        <SelectItem key={choice.value} value={choice.value}>
+                          {choice.label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                }
+              />
+              {result._tag === "Failure" ? (
+                <SettingsRow
+                  title={
+                    <span role="alert" className="text-destructive">
+                      {m(botsMessages.templateFailed)}
+                    </span>
+                  }
+                />
+              ) : null}
+              {template ? (
+                <>
+                  <SettingsRow
+                    title={m(botsMessages.schedule)}
+                    description={
+                      template.defaultSchedules
+                        .map(({ cron, prompt: schedulePrompt }) => `${cron} · ${schedulePrompt}`)
+                        .join("\n") || m(botsMessages.none)
+                    }
+                  />
+                  <SettingsRow
+                    title={m(botsMessages.topics)}
+                    description={template.allowedTopics.join(", ") || m(botsMessages.none)}
+                  />
+                </>
+              ) : null}
+            </SettingsSection>
+          ) : null}
+
+          <SettingsSection title={m(botsMessages.settingsIdentitySection)}>
+            <SettingsRow
+              title={m(botsMessages.botName)}
+              control={
+                <Input
+                  id="new-bot-name"
+                  aria-label={m(botsMessages.botName)}
+                  value={displayName}
+                  disabled={!canCreate || busy}
+                  onChange={(event) => setName(event.target.value)}
+                  className="w-full sm:w-64"
+                  required
+                />
+              }
+            />
+            <BotAvatarField
               value={displayAvatar}
               onChange={setCustomAvatar}
               disabled={!canCreate || busy}
             />
-          </div>
+          </SettingsSection>
+
+          {blank ? (
+            <SettingsSection title={m(botsMessages.settingsInstructionsSection)} variant="plain">
+              <div className="grid gap-3">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="bot-persona">{m(botsMessages.soul)}</Label>
+                  <Textarea
+                    id="bot-persona"
+                    value={soul}
+                    placeholder={m(botsMessages.soulPlaceholder)}
+                    onChange={(event) => setSoul(event.target.value)}
+                    required
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="bot-prompt">{m(botsMessages.prompt)}</Label>
+                  <Textarea
+                    id="bot-prompt"
+                    value={prompt}
+                    placeholder={m(botsMessages.promptPlaceholder)}
+                    onChange={(event) => setPrompt(event.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+            </SettingsSection>
+          ) : null}
+
+          <SettingsSection title={m(botsMessages.settingsModelsSection)} variant="plain">
+            <BotModelField
+              value={model}
+              onChange={setPools}
+              reset={() => setPools(undefined)}
+              isDirty={draftPools !== undefined}
+              issue={issue}
+              environmentId={environmentId}
+              disabled={busy || !canCreate}
+              onOpenProviderSetup={openProviderSetup}
+            />
+          </SettingsSection>
+
+          <SettingsSection title={m(botsMessages.settingsAccessSection)}>
+            <SettingsRow
+              title={m(botsMessages.credentials)}
+              description={m(botsMessages.credentialsHint)}
+              control={
+                <Input
+                  id="new-bot-credentials"
+                  aria-label={m(botsMessages.credentials)}
+                  value={displayRefs}
+                  disabled={!canCreate || busy}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setRefs(event.target.value)}
+                  className="w-full sm:w-64"
+                />
+              }
+            />
+          </SettingsSection>
+
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {m(error === "credentials" ? botsMessages.credentialError : botsMessages.saveFailed)}
+            </p>
+          ) : null}
         </div>
-        {blank && (
-          <>
-            <div className="grid gap-1.5">
-              <Label htmlFor="bot-persona">{m(botsMessages.soul)}</Label>
-              <Textarea
-                id="bot-persona"
-                value={soul}
-                onChange={(event) => setSoul(event.target.value)}
-                required
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="bot-prompt">{m(botsMessages.prompt)}</Label>
-              <Textarea
-                id="bot-prompt"
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
-                required
-              />
-            </div>
-          </>
-        )}
-        <BotModelField
-          value={model}
-          onChange={setPools}
-          reset={() => setPools(undefined)}
-          issue={issue}
-          environmentId={environmentId}
-          disabled={busy || !canCreate}
-        />
-        <div className="grid gap-1.5">
-          <Label htmlFor="new-bot-credentials">{m(botsMessages.credentials)}</Label>
-          <Input
-            id="new-bot-credentials"
-            value={displayRefs}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setRefs(event.target.value)}
-          />
-        </div>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {m(error === "credentials" ? botsMessages.credentialError : botsMessages.saveFailed)}
-          </p>
-        )}
       </DialogPanel>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel}>

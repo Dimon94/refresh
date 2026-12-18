@@ -1,14 +1,37 @@
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   type EnvironmentThreadShell,
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  formatApprovalSummary,
+  PUSH_HOOKS_APPROVAL_QUESTION,
+  type PendingThreadRequests,
+  type ThreadPendingApproval,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  isBotConversationThread,
+  isBotGroupThread,
+  isBotHomeProject,
+  type EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  type ProviderApprovalDecision,
+  type RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -23,8 +46,13 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
+import { readEnvironmentScope } from "../state/session";
 import { environmentShell } from "../state/shell";
-import { environmentThreadShells } from "../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../state/threads";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -46,6 +74,7 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { stackedThreadToast } from "./ui/toastHelpers";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
@@ -93,6 +122,12 @@ export function startThreadNotifications(
   let scopedProjectKeys: ReadonlySet<string> | null = null;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
     scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+  const isBotThread = (thread: EnvironmentThreadShell) =>
+    isBotHomeProject(thread.projectId) ||
+    isBotConversationThread(thread.id) ||
+    isBotGroupThread(thread.id);
+  const bypassesProjectScope = (status: ThreadListStatus, thread: EnvironmentThreadShell) =>
+    status === "approval" && isBotThread(thread);
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
@@ -122,7 +157,13 @@ export function startThreadNotifications(
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<ToastId>>();
+  const toastCleanups = new Map<ToastId, () => void>();
+  const cleanupToast = (toastId: ToastId) => {
+    toastCleanups.get(toastId)?.();
+    toastCleanups.delete(toastId);
+  };
   const forgetToast = (key: string, toastId: ToastId) => {
+    cleanupToast(toastId);
     const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
     if (remaining.length === 0) openToasts.delete(key);
     else openToasts.set(key, remaining);
@@ -130,7 +171,10 @@ export function startThreadNotifications(
   const closeToasts = (shouldClose: (key: string) => boolean) => {
     for (const [key, toastIds] of openToasts) {
       if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
+      for (const toastId of toastIds) {
+        cleanupToast(toastId);
+        toastManager.close(toastId);
+      }
       openToasts.delete(key);
     }
   };
@@ -158,7 +202,10 @@ export function startThreadNotifications(
       return (
         hidden.has(key) ||
         (live !== null && !live.has(key)) ||
-        (scopedProjectKeys !== null && (!state || !inProjectScope(ref.environmentId, state.thread)))
+        (scopedProjectKeys !== null &&
+          (!state ||
+            (!bypassesProjectScope(state.status, state.thread) &&
+              !inProjectScope(ref.environmentId, state.thread))))
       );
     };
     closeToasts(shouldClose);
@@ -176,6 +223,36 @@ export function startThreadNotifications(
     setNotificationBadge(0);
   };
 
+  const respondToApproval = async (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) => {
+    const result = await runAtomCommand(
+      registry,
+      threadEnvironment.respondToApproval,
+      {
+        environmentId,
+        input: { threadId, requestId, decision },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    const resolver = await getMessages();
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title:
+          decision === "decline"
+            ? resolver(msg("Could not deny the request"))
+            : resolver(msg("Could not approve the request")),
+        description: thrownErrorMessage(error, resolver) ?? resolver(msg("An error occurred.")),
+      }),
+    );
+  };
+
   const present = (
     environmentId: EnvironmentId,
     state: NotificationState,
@@ -184,7 +261,7 @@ export function startThreadNotifications(
   ) => {
     const { thread, status } = state;
     if (
-      !inProjectScope(environmentId, thread) ||
+      (!bypassesProjectScope(status, thread) && !inProjectScope(environmentId, thread)) ||
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
         .has(threadKey({ environmentId, threadId: thread.id }))
@@ -222,6 +299,125 @@ export function startThreadNotifications(
         isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
+      const openThread = () => {
+        if (revealThreadPopout(threadRef)) return;
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId, threadId: thread.id },
+        });
+      };
+      if (status === "approval") {
+        const requestId = state.requestId !== null ? (state.requestId as RuntimeRequestId) : null;
+        const canOperate = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+        const matchApproval = (requests: PendingThreadRequests | null) =>
+          requests?.approvals.find((candidate) => candidate.requestId === requestId) ??
+          requests?.approvals[0] ??
+          null;
+        const buildApprovalOptions = (
+          approval: ThreadPendingApproval | null,
+          close: () => void,
+        ) => {
+          const summary = approval?.pushHooks
+            ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+            : formatApprovalSummary(approval?.detail);
+          const resolvedRequestId = approval?.requestId ?? requestId;
+          const canRespond =
+            canOperate &&
+            resolvedRequestId !== null &&
+            (approval === null || approval.responseCapability === "live");
+          const description = summary ? (
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="truncate font-medium text-foreground">{thread.title}</span>
+              <code className="block truncate font-mono text-xs text-muted-foreground">
+                {summary}
+              </code>
+            </div>
+          ) : (
+            thread.title
+          );
+          return stackedThreadToast({
+            type: "warning",
+            title,
+            description,
+            timeout: 0,
+            actionProps: canRespond
+              ? {
+                  children: m(msg({ context: "verb, response to an approval request" })`Approve`),
+                  onClick: () => {
+                    close();
+                    void respondToApproval(environmentId, thread.id, resolvedRequestId, "accept");
+                  },
+                }
+              : {
+                  children: m(msg("Open thread")),
+                  onClick: () => {
+                    close();
+                    openThread();
+                  },
+                },
+            data: {
+              hideCopyButton: true,
+              leadingIcon: (
+                <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
+              ),
+              ...(canRespond
+                ? {
+                    secondaryActionProps: {
+                      children: m(msg("Deny")),
+                      onClick: () => {
+                        close();
+                        void respondToApproval(
+                          environmentId,
+                          thread.id,
+                          resolvedRequestId,
+                          "decline",
+                        );
+                      },
+                    },
+                    additionalActions: [
+                      {
+                        id: "open-thread",
+                        props: {
+                          children: m(msg("Open thread")),
+                          onClick: () => {
+                            close();
+                            openThread();
+                          },
+                        },
+                      },
+                    ],
+                  }
+                : {}),
+            },
+          });
+        };
+        const pendingRequestsAtom =
+          requestId !== null
+            ? environmentThreadDetails.pendingRequestsAtom(scopeThreadRef(environmentId, thread.id))
+            : null;
+        const initialApproval =
+          pendingRequestsAtom !== null ? matchApproval(registry.get(pendingRequestsAtom)) : null;
+        let toastId: ToastId;
+        const close = () => toastManager.close(toastId);
+        toastId = toastManager.add({
+          ...buildApprovalOptions(initialApproval, close),
+          onRemove: (): void => forgetToast(toastKey, toastId),
+        });
+        openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+        if (pendingRequestsAtom !== null) {
+          const unsubscribePending = registry.subscribe(pendingRequestsAtom, (requests) => {
+            if (requests === null) return;
+            const nextApproval = matchApproval(requests);
+            if (nextApproval === null) {
+              close();
+              return;
+            }
+            toastManager.update(toastId, buildApprovalOptions(nextApproval, close));
+          });
+          toastCleanups.set(toastId, unsubscribePending);
+        }
+        return;
+      }
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
@@ -232,8 +428,6 @@ export function startThreadNotifications(
           leadingIcon:
             kind === "completion" ? (
               <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
-            ) : status === "approval" ? (
-              <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
             ) : status === "limited" ? (
               <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
             ) : status === "failed" ? (
@@ -246,11 +440,7 @@ export function startThreadNotifications(
           children: m(msg("Open thread")),
           onClick: () => {
             toastManager.close(toastId);
-            if (revealThreadPopout(threadRef)) return;
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: { environmentId, threadId: thread.id },
-            });
+            openThread();
           },
         },
       });
@@ -372,7 +562,8 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
-          !inProjectScope(environmentId, state.thread),
+          (!bypassesProjectScope(state.status, state.thread) &&
+            !inProjectScope(environmentId, state.thread)),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }

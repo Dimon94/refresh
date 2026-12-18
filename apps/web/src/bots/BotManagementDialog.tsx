@@ -1,13 +1,27 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { Bot, BotId, BotSchedule, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
-import { useLocale, useMessages } from "gt-react";
-import { EllipsisIcon } from "lucide-react";
-import { useId, useState } from "react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import { useLocale, useMessages } from "gt-react";
+import {
+  ActivityIcon,
+  BotIcon,
+  CalendarClockIcon,
+  EllipsisIcon,
+  FolderIcon,
+  HistoryIcon,
+  LayoutTemplateIcon,
+  MessageSquareIcon,
+  PlayIcon,
+  PlusIcon,
+  Settings2Icon,
+} from "lucide-react";
+import { useId, useState } from "react";
 
+import { SettingsGroup } from "../components/settings/SettingsGroup";
+import { SettingsRow } from "../components/settings/settingsLayout";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -17,6 +31,8 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -25,14 +41,17 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Button } from "../components/ui/button";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
+import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotActivityView } from "./BotActivityView";
 import { BotAvatar } from "./BotAvatar";
 import { BotHome } from "./BotHome";
+import { BotModelSummary } from "./BotModelField";
 import { BotRunList } from "./BotRunList";
 import { BotSettingsForm } from "./BotSettingsForm";
 import { NewBotForm } from "./NewBotForm";
@@ -43,6 +62,7 @@ import {
   closeBotDialog,
   openBotDialog,
   useOpenBotConversation,
+  type BotDialogTab,
 } from "./state";
 
 export { openBotDialog } from "./state";
@@ -50,10 +70,10 @@ export { openBotDialog } from "./state";
 const emptyBots: readonly Bot[] = [];
 
 const tabs = [
-  ["runs", botsMessages.runs],
-  ["schedule", botsMessages.schedule],
-  ["home", botsMessages.home],
-  ["settings", botsMessages.settings],
+  ["runs", botsMessages.runs, HistoryIcon],
+  ["schedule", botsMessages.schedule, CalendarClockIcon],
+  ["home", botsMessages.home, FolderIcon],
+  ["settings", botsMessages.settings, Settings2Icon],
 ] as const;
 
 export function BotManagementDialog() {
@@ -70,6 +90,14 @@ export function BotManagementDialog() {
         : view === "new"
           ? botsMessages.newBot
           : botsMessages.name;
+  const popupClassName =
+    view === "manage" || view === "conversation"
+      ? "sm:max-w-4xl"
+      : view === "activity"
+        ? "sm:max-w-3xl"
+        : view === "new"
+          ? "sm:max-w-2xl"
+          : undefined;
   return (
     <Dialog
       open={state !== null}
@@ -77,21 +105,15 @@ export function BotManagementDialog() {
         if (!open) closeBotDialog();
       }}
     >
-      <DialogPopup
-        className={
-          view === "manage" || view === "conversation" || view === "activity"
-            ? "sm:max-w-3xl"
-            : undefined
-        }
-      >
+      <DialogPopup className={popupClassName}>
         <DialogHeader>
           <DialogTitle>{m(title)}</DialogTitle>
-          {view === "activity" && (
+          {view === "activity" ? (
             <DialogDescription>{m(botsMessages.activityDescription)}</DialogDescription>
-          )}
+          ) : null}
         </DialogHeader>
-        {environmentId && state && (state.view === "manage" || state.view === "conversation") && (
-          <DialogPanel>
+        {environmentId && state && (state.view === "manage" || state.view === "conversation") ? (
+          <DialogPanel className="min-h-0">
             <ManageBots
               key={`${state.botId}:${state.tab}:${environmentId}`}
               environmentId={environmentId}
@@ -99,21 +121,21 @@ export function BotManagementDialog() {
               initialTab={state.tab}
             />
           </DialogPanel>
-        )}
-        {environmentId && state?.view === "new" && (
+        ) : null}
+        {environmentId && state?.view === "new" ? (
           <NewBotForm
             key={state.templateId}
             environmentId={environmentId}
             initialTemplateId={state.templateId}
-            onCancel={() => openBotDialog("manage")}
-            onCreate={(bot) => openBotDialog("manage", { botId: bot.id })}
+            onCancel={closeBotDialog}
+            onCreate={(bot) => openBotDialog("manage", { botId: bot.id, tab: "settings" })}
           />
-        )}
-        {environmentId && view === "activity" && (
+        ) : null}
+        {environmentId && view === "activity" ? (
           <DialogPanel>
             <BotActivityView key={environmentId} environmentId={environmentId} />
           </DialogPanel>
-        )}
+        ) : null}
       </DialogPopup>
     </Dialog>
   );
@@ -126,7 +148,7 @@ function ManageBots({
 }: {
   environmentId: EnvironmentId;
   initialBotId: BotId | undefined;
-  initialTab: "home" | undefined;
+  initialTab: BotDialogTab | undefined;
 }) {
   const m = useMessages();
   const query = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
@@ -135,45 +157,62 @@ function ManageBots({
   const selected = bots.find((bot) => bot.id === botId) ?? bots[0];
   const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   return (
-    <div className="grid min-w-0 gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
+    <div className="grid min-h-0 min-w-0 gap-5 sm:grid-cols-[12.5rem_minmax(0,1fr)]">
       <aside
-        className="flex min-w-0 flex-col items-stretch gap-1 sm:border-e sm:pe-3"
+        className="flex min-w-0 flex-col items-stretch gap-1 sm:border-e sm:border-border/60 sm:pe-3"
         aria-label={m(botsMessages.name)}
       >
-        {bots.map((bot) => (
+        <div className="grid gap-0.5">
+          {bots.map((bot) => (
+            <Button
+              key={bot.id}
+              size="sm"
+              variant={bot.id === selected?.id ? "secondary" : "ghost"}
+              className="w-full justify-start"
+              onClick={() => setBotId(bot.id)}
+            >
+              <BotAvatar avatar={bot.avatar} small />
+              <span className="min-w-0 flex-1 truncate text-start">{bot.name}</span>
+              <span
+                aria-hidden="true"
+                className={`size-1.5 shrink-0 rounded-full ${
+                  bot.status === "enabled" ? "bg-success" : "bg-muted-foreground/40"
+                }`}
+              />
+            </Button>
+          ))}
+        </div>
+        <Separator className="my-2" />
+        <div className="grid gap-0.5">
           <Button
-            key={bot.id}
             size="sm"
-            variant={bot.id === selected?.id ? "secondary" : "ghost"}
+            variant="ghost"
             className="w-full justify-start"
-            onClick={() => setBotId(bot.id)}
+            disabled={!canCreate}
+            onClick={() => openBotDialog("new", { environmentId })}
           >
-            <BotAvatar avatar={bot.avatar} />
-            <span className="truncate">{bot.name}</span>
+            <PlusIcon />
+            {m(botsMessages.newBot)}
           </Button>
-        ))}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canCreate}
-          onClick={() => openBotDialog("new")}
-        >
-          {m(botsMessages.newBot)}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => openBotDialog("activity", { environmentId })}
-        >
-          {m(botsMessages.activity)}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          render={<Link to="/settings/bots" onClick={closeBotDialog} />}
-        >
-          {m(botsMessages.templates)}
-        </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full justify-start"
+            onClick={() => openBotDialog("activity", { environmentId })}
+          >
+            <ActivityIcon />
+            {m(botsMessages.activity)}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full justify-start"
+            render={<Link to="/settings/bots" onClick={closeBotDialog} />}
+          >
+            <LayoutTemplateIcon />
+            {m(botsMessages.templates)}
+          </Button>
+        </div>
       </aside>
       {selected ? (
         <BotDetails
@@ -183,15 +222,22 @@ function ManageBots({
           initialTab={initialTab}
         />
       ) : (
-        <p className="text-sm text-muted-foreground">
-          {m(
-            query._tag === "Failure"
-              ? botsMessages.loadFailed
-              : query._tag === "Initial"
-                ? botsMessages.loading
-                : botsMessages.empty,
-          )}
-        </p>
+        <Empty size="compact">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <BotIcon />
+            </EmptyMedia>
+            <EmptyTitle>
+              {m(
+                query._tag === "Failure"
+                  ? botsMessages.loadFailed
+                  : query._tag === "Initial"
+                    ? botsMessages.loading
+                    : botsMessages.empty,
+              )}
+            </EmptyTitle>
+          </EmptyHeader>
+        </Empty>
       )}
     </div>
   );
@@ -204,7 +250,7 @@ function BotDetails({
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
-  initialTab: "home" | undefined;
+  initialTab: BotDialogTab | undefined;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -214,7 +260,7 @@ function BotDetails({
   const remove = useAtomCommand(botEnvironment.remove, { reportFailure: false });
   const canRun = useAtomValue(botEnvironment.runNow.permissionAtom(environmentId));
   const runNow = useAtomCommand(botEnvironment.runNow, { reportFailure: false });
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>(initialTab ?? "runs");
+  const [tab, setTab] = useState<BotDialogTab>(initialTab ?? "runs");
   const [runPending, setRunPending] = useState(false);
   const [runError, setRunError] = useState<"busy" | "failed" | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -223,6 +269,7 @@ function BotDetails({
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<"enabled" | "failed" | null>(null);
   const enabled = bot.status === "enabled";
+  const statusLabelId = useId();
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
 
   const toggle = async (next: boolean) => {
@@ -235,99 +282,115 @@ function BotDetails({
 
   return (
     <section className="grid min-w-0 content-start gap-4">
-      <header className="flex flex-wrap items-center gap-3">
+      <header className="flex flex-wrap items-center gap-3 border-b border-border/60 pb-3.5">
         <BotAvatar avatar={bot.avatar} />
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate font-medium">{bot.name}</h3>
-          <p className="truncate text-xs text-muted-foreground">{bot.modelSelection.model}</p>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="truncate text-base font-semibold text-foreground">{bot.name}</h3>
+            <Badge id={statusLabelId} variant={enabled ? "success" : "secondary"} size="sm">
+              {m(enabled ? botsMessages.enabled : botsMessages.disabled)}
+            </Badge>
+          </div>
+          <div className="truncate text-xs text-muted-foreground">
+            <BotModelSummary bot={bot} environmentId={environmentId} />
+          </div>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!conversation.canOpen || opening}
-          onClick={async () => {
-            setOpening(true);
-            await conversation.open(bot.id, closeBotDialog);
-            setOpening(false);
-          }}
-        >
-          {m(botsMessages.openConversationButton)}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!canRun || runPending}
-          onClick={async () => {
-            setRunPending(true);
-            setRunError(null);
-            const result = await runNow({ environmentId, input: { botId: bot.id } });
-            setRunPending(false);
-            setTab("runs");
-            if (result._tag === "Failure") {
-              const failure = Cause.findErrorOption(result.cause);
-              setRunError(
-                Option.isSome(failure) && failure.value._tag === "BotBusyError" ? "busy" : "failed",
-              );
-            }
-          }}
-        >
-          {m(botsMessages.runNow)}
-        </Button>
-        <label className="flex items-center gap-2 text-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!conversation.canOpen || opening}
+            onClick={async () => {
+              setOpening(true);
+              await conversation.open(bot.id, closeBotDialog);
+              setOpening(false);
+            }}
+          >
+            <MessageSquareIcon />
+            {m(botsMessages.openConversationButton)}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canRun || runPending}
+            onClick={async () => {
+              setRunPending(true);
+              setRunError(null);
+              const result = await runNow({ environmentId, input: { botId: bot.id } });
+              setRunPending(false);
+              setTab("runs");
+              if (result._tag === "Failure") {
+                const failure = Cause.findErrorOption(result.cause);
+                setRunError(
+                  Option.isSome(failure) && failure.value._tag === "BotBusyError"
+                    ? "busy"
+                    : "failed",
+                );
+              }
+            }}
+          >
+            <PlayIcon />
+            {m(botsMessages.runNow)}
+          </Button>
           <Switch
-            aria-label={m(botsMessages.enabled)}
+            aria-labelledby={statusLabelId}
             checked={enabled}
             disabled={!canToggle || busy}
             onCheckedChange={(next) => void toggle(next)}
           />
-          {m(enabled ? botsMessages.enabled : botsMessages.disabled)}
-        </label>
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button variant="ghost" size="icon-xs" aria-label={m(botsMessages.botActions)} />
-            }
-          >
-            <EllipsisIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem
-              variant="destructive"
-              disabled={!canRemove || busy}
-              onClick={() => {
-                setError(enabled ? "enabled" : null);
-                if (!enabled) setConfirm(true);
-              }}
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button variant="ghost" size="icon-xs" aria-label={m(botsMessages.botActions)} />
+              }
             >
-              {m(botsMessages.deleteBot)}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                variant="destructive"
+                disabled={!canRemove || busy}
+                onClick={() => {
+                  setError(enabled ? "enabled" : null);
+                  if (!enabled) setConfirm(true);
+                }}
+              >
+                {m(botsMessages.deleteBot)}
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
       </header>
-      <div data-bot-management-tabs className="flex flex-wrap gap-1">
-        {tabs.map(([id, label]) => (
-          <Button
-            key={id}
-            data-bot-tab={id}
-            size="xs"
-            variant={id === tab ? "secondary" : "ghost"}
-            aria-pressed={id === tab}
-            onClick={() => setTab(id)}
-          >
-            {m(label)}
-          </Button>
-        ))}
+
+      <div data-bot-management-tabs>
+        <ToggleGroup
+          aria-label={m(botsMessages.manageBot)}
+          value={[tab]}
+          onValueChange={(next) => {
+            const selected = next[0] as BotDialogTab | undefined;
+            if (selected) setTab(selected);
+          }}
+        >
+          {tabs.map(([id, label, Icon]) => (
+            <Toggle key={id} value={id} data-bot-tab={id}>
+              <Icon className="size-3.5" aria-hidden="true" />
+              {m(label)}
+            </Toggle>
+          ))}
+        </ToggleGroup>
       </div>
-      {runError && (
+
+      {runError ? (
         <p role="alert" className="text-sm text-destructive">
           {m(runError === "busy" ? botsMessages.runBusy : botsMessages.runFailed)}
         </p>
-      )}
+      ) : null}
+
       {tab === "runs" ? (
         <BotRunList bot={bot} environmentId={environmentId} />
       ) : tab === "schedule" ? (
         bot.schedules.length > 0 ? (
-          <ul className="divide-y divide-border">
+          <SettingsGroup>
             {bot.schedules.map((schedule) => (
               <ScheduleRow
                 key={schedule.id}
@@ -338,20 +401,29 @@ function BotDetails({
                 schedule={schedule}
               />
             ))}
-          </ul>
+          </SettingsGroup>
         ) : (
-          <p className="text-sm text-muted-foreground">{m(botsMessages.none)}</p>
+          <Empty size="compact">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CalendarClockIcon />
+              </EmptyMedia>
+              <EmptyTitle>{m(botsMessages.none)}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
         )
       ) : tab === "home" ? (
         <BotHome bot={bot} environmentId={environmentId} />
       ) : (
         <BotSettingsForm bot={bot} environmentId={environmentId} onNavigate={closeBotDialog} />
       )}
-      {error && (
+
+      {error ? (
         <p role="alert" className="text-sm text-destructive">
           {m(error === "enabled" ? botsMessages.disableBeforeDelete : botsMessages.saveFailed)}
         </p>
-      )}
+      ) : null}
+
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogPopup>
           <AlertDialogHeader>
@@ -418,47 +490,73 @@ function ScheduleRow({
   };
 
   return (
-    <li className="grid gap-1 py-2 text-sm">
-      <div className="flex items-start justify-between gap-3">
-        <span id={promptId} className="min-w-0 wrap-break-word">
+    <SettingsRow
+      title={
+        <span id={promptId} className="wrap-break-word">
           {schedule.prompt}
         </span>
+      }
+      description={
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <Badge variant="outline" size="sm">
+            <span className="font-mono">{schedule.cron}</span>
+          </Badge>
+          {botEnabled && schedule.enabled && schedule.nextDueAt ? (
+            <span>
+              {m(botsMessages.nextDue)} ·{" "}
+              <time dateTime={schedule.nextDueAt}>
+                {formatter.format(new Date(schedule.nextDueAt))}
+              </time>
+            </span>
+          ) : null}
+        </span>
+      }
+      status={
+        <div className="grid gap-1">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>{m(botsMessages.scheduleLastResult)}:</span>
+            {schedule.lastResult == null ? (
+              <span>{m(botsMessages.none)}</span>
+            ) : (
+              <Badge
+                variant={
+                  schedule.lastResult.status === "succeeded"
+                    ? "success"
+                    : schedule.lastResult.status === "running"
+                      ? "info"
+                      : schedule.lastResult.status === "errored" ||
+                          schedule.lastResult.status === "timed_out"
+                        ? "error"
+                        : "secondary"
+                }
+                size="sm"
+              >
+                {schedule.lastResult.status === "skipped"
+                  ? m(botsMessages.scheduleSkippedBusy)
+                  : m(runStatusMessages[schedule.lastResult.status])}
+              </Badge>
+            )}
+            {schedule.lastResult &&
+            "runId" in schedule.lastResult &&
+            "reason" in schedule.lastResult ? (
+              <span className="wrap-anywhere">{schedule.lastResult.reason}</span>
+            ) : null}
+          </span>
+          {failed ? (
+            <p role="alert" className="text-xs text-destructive">
+              {m(botsMessages.scheduleSaveFailed)}
+            </p>
+          ) : null}
+        </div>
+      }
+      control={
         <Switch
           aria-labelledby={promptId}
           checked={schedule.enabled}
           disabled={!canToggle || pending}
           onCheckedChange={(enabled) => void toggle(enabled)}
         />
-      </div>
-      <span className="font-mono text-xs text-muted-foreground">
-        {schedule.cron} · {m(schedule.enabled ? botsMessages.enabled : botsMessages.disabled)}
-      </span>
-      {botEnabled && schedule.enabled && schedule.nextDueAt && (
-        <span className="text-xs">
-          {m(botsMessages.nextDue)} ·{" "}
-          <time dateTime={schedule.nextDueAt}>
-            {formatter.format(new Date(schedule.nextDueAt))}
-          </time>
-        </span>
-      )}
-      <span className="text-xs">
-        {m(botsMessages.scheduleLastResult)} ·{" "}
-        {schedule.lastResult == null
-          ? m(botsMessages.none)
-          : schedule.lastResult.status === "skipped"
-            ? m(botsMessages.scheduleSkippedBusy)
-            : m(runStatusMessages[schedule.lastResult.status])}
-        {schedule.lastResult &&
-          "runId" in schedule.lastResult &&
-          "reason" in schedule.lastResult && (
-            <span className="wrap-anywhere"> · {schedule.lastResult.reason}</span>
-          )}
-      </span>
-      {failed && (
-        <p role="alert" className="text-xs text-destructive">
-          {m(botsMessages.scheduleSaveFailed)}
-        </p>
-      )}
-    </li>
+      }
+    />
   );
 }

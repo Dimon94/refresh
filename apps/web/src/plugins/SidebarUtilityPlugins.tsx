@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { MoreHorizontalIcon, PinIcon, PuzzleIcon } from "lucide-react";
-import { type RefObject, useEffect, useState } from "react";
+import { BlocksIcon, MoreHorizontalIcon, PaletteIcon, PinIcon } from "lucide-react";
+import { lazy, Suspense, type RefObject, useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup } from "../components/ui/menu";
@@ -21,6 +21,10 @@ import {
   recordPluginRenderError,
   usePluginHostSnapshot,
 } from "./pluginHostStore";
+
+const LazyPluginIconPickerDialog = lazy(() =>
+  import("./PluginIconPickerDialog").then((mod) => ({ default: mod.PluginIconPickerDialog })),
+);
 
 const UTILITY_ICON_SLOT_WIDTH_PX = 32;
 const UTILITY_DIVIDER_WIDTH_PX = 9;
@@ -72,6 +76,11 @@ export function SidebarUtilityPlugins({
     readonly title: string;
     readonly anchor: HTMLElement;
   } | null>(null);
+  const [editingIconPluginId, setEditingIconPluginId] = useState<string | null>(null);
+  const editingPlugin =
+    editingIconPluginId === null
+      ? undefined
+      : plugins.find((plugin) => plugin.pluginId === editingIconPluginId);
 
   const unpinnedPlugins = plugins.filter(
     (plugin) =>
@@ -121,6 +130,17 @@ export function SidebarUtilityPlugins({
     setPinOverrides((current) => ({ ...current, [pluginId]: true }));
   };
 
+  const openContextMenu = (
+    plugin: { readonly pluginId: string; readonly title: string },
+    anchor: HTMLElement,
+  ) => {
+    setContextMenuState({
+      pluginId: plugin.pluginId,
+      title: plugin.title,
+      anchor,
+    });
+  };
+
   const isPluginActive = (pluginId: string) =>
     pathname === `/plugins/${encodeURIComponent(pluginId)}` || pathname === `/plugins/${pluginId}`;
 
@@ -137,7 +157,7 @@ export function SidebarUtilityPlugins({
           <SidebarMenuItem
             key={plugin.pluginId}
             data-plugin-utility-item="true"
-            className="shrink-0"
+            className="group/utility-plugin relative shrink-0"
           >
             <Tooltip>
               <TooltipTrigger
@@ -146,27 +166,51 @@ export function SidebarUtilityPlugins({
                     data-plugin-sidebar-entry={plugin.pluginId}
                     aria-label={gt`Open plugin ${{ title: plugin.title }}`}
                     aria-current={isActive ? "page" : undefined}
+                    aria-keyshortcuts="Shift+F10 ContextMenu"
                     isActive={isActive}
                     size="icon"
                     onClick={() => openPlugin(plugin.pluginId)}
                     onContextMenu={(event) => {
                       event.preventDefault();
-                      setContextMenuState({
-                        pluginId: plugin.pluginId,
-                        title: plugin.title,
-                        anchor: event.currentTarget,
-                      });
+                      openContextMenu(plugin, event.currentTarget);
+                    }}
+                    onKeyDown={(event) => {
+                      const isContextMenuKey =
+                        event.key === "ContextMenu" ||
+                        (event.shiftKey &&
+                          event.key === "F10" &&
+                          !event.altKey &&
+                          !event.ctrlKey &&
+                          !event.metaKey);
+                      if (!isContextMenuKey) return;
+                      event.preventDefault();
+                      openContextMenu(plugin, event.currentTarget);
                     }}
                   >
                     <PluginIcon
                       {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
+                      pluginId={plugin.pluginId}
+                      title={plugin.title}
                       className="size-4 shrink-0"
+                      trigger="parent"
                     />
                   </SidebarMenuButton>
                 }
               />
               <TooltipPopup side="top">{plugin.title}</TooltipPopup>
             </Tooltip>
+            <div className="pointer-events-none absolute -top-3 -right-3 z-10 opacity-0 transition-opacity group-hover/utility-plugin:pointer-events-auto group-hover/utility-plugin:opacity-100 group-focus-within/utility-plugin:pointer-events-auto group-focus-within/utility-plugin:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-tiny"
+                data-plugin-pin={plugin.pluginId}
+                aria-label={gt`Pin plugin ${{ title: plugin.title }}`}
+                onClick={() => pinPlugin(plugin.pluginId)}
+              >
+                <PinIcon aria-hidden />
+              </Button>
+            </div>
           </SidebarMenuItem>
         );
       })}
@@ -182,7 +226,7 @@ export function SidebarUtilityPlugins({
                   size="icon"
                 >
                   {inlinePlugins.length === 0 ? (
-                    <PuzzleIcon aria-hidden className="size-4 shrink-0" />
+                    <BlocksIcon aria-hidden className="size-4 shrink-0" />
                   ) : (
                     <MoreHorizontalIcon aria-hidden className="size-4 shrink-0" />
                   )}
@@ -218,7 +262,10 @@ export function SidebarUtilityPlugins({
                       >
                         <PluginIcon
                           {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
+                          pluginId={plugin.pluginId}
+                          title={plugin.title}
                           className="size-4 shrink-0 text-muted-foreground"
+                          trigger="parent"
                         />
                         <span className="min-w-0 flex-1 truncate">{plugin.title}</span>
                         {SidebarSlot !== undefined ? (
@@ -254,20 +301,57 @@ export function SidebarUtilityPlugins({
       {contextMenuState !== null ? (
         <Menu
           open
-          onOpenChange={(open) => {
-            if (!open) setContextMenuState(null);
+          onOpenChange={(open, eventDetails) => {
+            if (!open) {
+              const anchor = contextMenuState.anchor;
+              setContextMenuState(null);
+              if (eventDetails.reason === "escape-key" && anchor.isConnected) {
+                anchor.focus();
+              }
+            }
           }}
         >
-          <MenuPopup side="top" align="start" anchor={contextMenuState.anchor}>
+          <MenuPopup
+            side="top"
+            align="start"
+            anchor={contextMenuState.anchor}
+            finalFocus={() =>
+              contextMenuState.anchor.isConnected ? contextMenuState.anchor : false
+            }
+          >
             <MenuItem
+              ref={(node) => {
+                if (node === null) return;
+                queueMicrotask(() => {
+                  if (node.isConnected) node.focus();
+                });
+              }}
               data-plugin-context-pin={contextMenuState.pluginId}
               onClick={() => pinPlugin(contextMenuState.pluginId)}
             >
               <PinIcon className="size-3.5" />
               <T>Pin to top</T>
             </MenuItem>
+            <MenuItem
+              data-plugin-context-icon={contextMenuState.pluginId}
+              onClick={() => {
+                setEditingIconPluginId(contextMenuState.pluginId);
+                setContextMenuState(null);
+              }}
+            >
+              <PaletteIcon className="size-3.5" />
+              <T>Change icon</T>
+            </MenuItem>
           </MenuPopup>
         </Menu>
+      ) : null}
+      {editingPlugin !== undefined ? (
+        <Suspense fallback={null}>
+          <LazyPluginIconPickerDialog
+            plugin={editingPlugin}
+            onClose={() => setEditingIconPluginId(null)}
+          />
+        </Suspense>
       ) : null}
     </>
   );

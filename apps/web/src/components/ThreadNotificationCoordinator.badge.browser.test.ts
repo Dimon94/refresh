@@ -11,8 +11,14 @@ import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.lo
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
-  toast: vi.fn(),
+  canOperate: true,
+  toast: vi.fn((_options: unknown) => "toast-1"),
+  updateToast: vi.fn(),
   closeToast: vi.fn(),
+  respondApproval: vi.fn(async (_input: unknown) => ({
+    _tag: "Success" as const,
+    value: undefined,
+  })),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
   navigate: vi.fn(),
   sound: vi.fn(),
@@ -27,10 +33,23 @@ vi.mock(import("./ui/toast"), async (original) => {
     toastManager: {
       ...actual.toastManager,
       add: state.toast as never,
+      update: state.updateToast as never,
       close: state.closeToast as never,
     },
   };
 });
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    runAtomCommand: ((_registry: unknown, _command: unknown, input: unknown) =>
+      state.respondApproval(input)) as never,
+  };
+});
+vi.mock(import("../state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: (() => state.canOperate) as never,
+}));
 vi.mock(import("../state/shell"), async (original) => {
   const actual = await original();
   return {
@@ -58,6 +77,11 @@ vi.mock(import("../state/threads"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    environmentThreadDetails: {
+      ...actual.environmentThreadDetails,
+      pendingRequestsAtom: ((ref: { environmentId: string; threadId: string }) =>
+        pendingRequestsAtom(`${ref.environmentId}:${ref.threadId}`)) as never,
+    },
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
@@ -104,6 +128,7 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
+const pendingRequestsAtom = Atom.family((_key: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
@@ -140,6 +165,7 @@ class TestNotification extends EventTarget {
 
 const thread = {
   id: "thread",
+  projectId: "project",
   title: "Test thread",
   archivedAt: null as string | null,
   hasPendingApprovals: false,
@@ -157,7 +183,7 @@ function toV2ThreadShell(input: typeof thread) {
   const latestTurn = input.latestTurn;
   return {
     id: input.id,
-    projectId: "project",
+    projectId: input.projectId,
     title: input.title,
     providerInstanceId: "codex",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
@@ -227,6 +253,7 @@ function setup() {
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
+  state.canOperate = true;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
@@ -514,4 +541,91 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("shows a stacked approval toast with formatted summary and inline Approve/Deny/Open actions, bypassing project scope for Bot threads", async () => {
+  await using app = setup();
+  state.inApp = true;
+  focused = true;
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  state.shells.set(
+    "one",
+    shell({
+      id: "bot-thread",
+      projectId: "bot-home:bot-1",
+      title: "Ops Bot",
+      hasPendingApprovals: false,
+    }),
+  );
+
+  app.start();
+
+  registry.set(pendingRequestsAtom("one:bot-thread"), {
+    approvals: [
+      {
+        requestId: "req-bot-1",
+        requestKind: "command",
+        createdAt: "2026-09-13T07:00:00.000Z",
+        detail: JSON.stringify({ command: "git status --short" }, null, 2),
+        responseCapability: "live",
+      },
+    ],
+    userInputs: [],
+  });
+
+  state.shells.set(
+    "one",
+    shell({
+      id: "bot-thread",
+      projectId: "bot-home:bot-1",
+      title: "Ops Bot",
+      hasPendingApprovals: true,
+      pendingRequestId: "req-bot-1",
+    }),
+  );
+
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+  const toastOptions = state.toast.mock.calls[0]![0] as {
+    type: string;
+    title: string;
+    timeout?: number;
+    actionProps?: { children: string; onClick: () => void };
+    data?: {
+      actionLayout?: string;
+      secondaryActionProps?: { children: string; onClick: () => void };
+      additionalActions?: ReadonlyArray<{
+        id: string;
+        props: { children: string; onClick: () => void };
+      }>;
+    };
+  };
+  expect(toastOptions.type).toBe("warning");
+  expect(toastOptions.title).toBe("Approval needed");
+  expect(toastOptions.timeout).toBe(0);
+  expect(toastOptions.data?.actionLayout).toBe("stacked-end");
+  expect(toastOptions.actionProps?.children).toBe("Approve");
+  expect(toastOptions.data?.secondaryActionProps?.children).toBe("Deny");
+  expect(toastOptions.data?.additionalActions?.[0]?.props.children).toBe("Open thread");
+
+  // Approve triggers respondToApproval with decision: "accept" and closes the toast.
+  toastOptions.actionProps!.onClick();
+  expect(state.closeToast).toHaveBeenCalledWith("toast-1");
+  expect(state.respondApproval).toHaveBeenCalledWith({
+    environmentId: "one",
+    input: { threadId: "bot-thread", requestId: "req-bot-1", decision: "accept" },
+  });
+
+  // Deny triggers respondToApproval with decision: "decline".
+  toastOptions.data!.secondaryActionProps!.onClick();
+  expect(state.respondApproval).toHaveBeenCalledWith({
+    environmentId: "one",
+    input: { threadId: "bot-thread", requestId: "req-bot-1", decision: "decline" },
+  });
+
+  // Open thread navigates to the thread.
+  toastOptions.data!.additionalActions![0]!.props.onClick();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "bot-thread" },
+  });
 });

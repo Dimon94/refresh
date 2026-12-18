@@ -29,8 +29,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import { useRef } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { makeThreadFixture } from "../test-fixtures";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -39,16 +40,19 @@ import {
   usePendingUserInputQuestionIndex,
 } from "../questionAttachments";
 import { toastManager } from "../components/ui/toast";
-import { SidebarProvider } from "../components/ui/sidebar";
+import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
+import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
 import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
+import { BotWorkbench } from "./BotWorkbench";
+import { SidebarUtilityPlugins } from "../plugins/SidebarUtilityPlugins";
 
 import {
   environmentThreadShells,
   environmentThreadDetails,
   threadEnvironment,
 } from "../state/threads";
-import { botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
+import { botDialog, botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
 import { HomeDesk } from "./InboxPage";
 import { readThreadShell } from "../state/entities";
 import {
@@ -71,7 +75,25 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 
-const channel = vi.hoisted(() => ({ send: vi.fn(), allowed: true }));
+const defaultTestProjects = [
+  {
+    id: "project-test",
+    environmentId: "local",
+    title: "Workspace",
+    archivedAt: null,
+    workspaceRoot: "/workspace",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-12-01T12:00:00.000Z",
+    updatedAt: "2026-12-01T12:00:00.000Z",
+    scripts: [],
+  },
+];
+const channel = vi.hoisted(() => ({
+  send: vi.fn(),
+  allowed: true,
+  projects: null as ReadonlyArray<Record<string, unknown>> | null,
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: { label: string }) => (value: unknown) =>
     channel.send(command.label, value),
@@ -95,20 +117,7 @@ vi.mock("../state/threads", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readThreadShell: vi.fn(),
-  useProjects: () => [
-    {
-      id: "project-test",
-      environmentId: "local",
-      title: "Workspace",
-      archivedAt: null,
-      workspaceRoot: "/workspace",
-      repositoryIdentity: null,
-      defaultModelSelection: null,
-      createdAt: now,
-      updatedAt: now,
-      scripts: [],
-    },
-  ],
+  useProjects: () => channel.projects ?? defaultTestProjects,
 }));
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
@@ -184,12 +193,15 @@ function setup(
     threads?: EnvironmentThreadShell[];
     requests?: PendingThreadRequests;
     items?: InboxItem[];
+    pendingResult?: AsyncResult.AsyncResult<readonly InboxItem[], Error>;
+    projects?: ReadonlyArray<Record<string, unknown>>;
     runs?: BotRun[];
     sourceThread?: EnvironmentThreadShell;
   } = {},
 ) {
   vi.restoreAllMocks();
   channel.allowed = true;
+  channel.projects = options.projects ?? null;
   channel.send.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   usePendingUserInputAnswers.setState({}, true);
   usePendingUserInputQuestionIndex.setState({}, true);
@@ -199,7 +211,9 @@ function setup(
   const details = vi
     .spyOn(environmentThreadDetails, "pendingRequestsAtom")
     .mockReturnValue(requests);
-  const pendingPage = Atom.make(AsyncResult.success<readonly InboxItem[]>(options.items ?? []));
+  const pendingPage = Atom.make(
+    options.pendingResult ?? AsyncResult.success<readonly InboxItem[]>(options.items ?? []),
+  );
   const decidedPage = Atom.make(AsyncResult.success<readonly InboxItem[]>([]));
   vi.spyOn(inboxEnvironment, "list").mockImplementation(({ input }) =>
     input.state === "pending" ? pendingPage : decidedPage,
@@ -211,8 +225,14 @@ function setup(
         : { kind: "none" as const },
     ),
   );
-  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(
-    Atom.make(options.sourceThread ?? null),
+  const sourceShellAtom = Atom.make(options.sourceThread ?? null);
+  const nullShellAtom = Atom.make<EnvironmentThreadShell | null>(null);
+  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockImplementation((ref) =>
+    options.sourceThread &&
+    ref.environmentId === options.sourceThread.environmentId &&
+    ref.threadId === options.sourceThread.id
+      ? sourceShellAtom
+      : nullShellAtom,
   );
   vi.spyOn(inboxEnvironment, "source").mockReturnValue(source);
   const count = Atom.make(AsyncResult.success(options.items?.length ?? 0));
@@ -459,7 +479,7 @@ it("archives an Inbox source independently of its decision", async () => {
   const thread = shell("Source");
   const { ui } = setup({ items: [proposal], threads: [thread], sourceThread: thread });
   await using screen = await render(ui);
-  await screen.getByRole("button", { name: "Details" }).click();
+  await screen.getByRole("button", { name: "Ship update" }).click();
   const archive = screen.getByRole("button", { name: "Archive source conversation" });
   await expect
     .element(screen.getByRole("link", { name: "Open source conversation" }))
@@ -502,7 +522,7 @@ it("counts a decision once when the count stream updates before its list", async
 it("leaves rejection presets unselected initially, supports free-text or preset rejection, retains input on rollback and displays recorded decisions", async () => {
   const { ui, registry, decidedPage } = setup({ items: [proposal] });
   await using screen = await render(ui);
-  await screen.getByRole("button", { name: "Details" }).click();
+  await screen.getByRole("button", { name: "Ship update" }).click();
   const reject = screen.getByRole("button", { name: "Reject", exact: true });
   await reject.click();
   for (const label of [
@@ -572,7 +592,7 @@ it("leaves rejection presets unselected initially, supports free-text or preset 
       decision: { kind: "rejected", reasonCode: "out_of_scope", reason: "" },
     },
   });
-  await screen.getByRole("button", { name: "History", exact: true }).click();
+  await screen.getByRole("tab", { name: "History", exact: true }).click();
   await act(() =>
     registry.set(
       decidedPage,
@@ -599,9 +619,8 @@ it("leaves rejection presets unselected initially, supports free-text or preset 
       ]),
     ),
   );
-  for (const details of screen.getByRole("button", { name: "Details" }).all()) {
-    await details.click();
-  }
+  await screen.getByRole("button", { name: /Ship update/ }).click();
+  await screen.getByRole("button", { name: /Deferred rollout/ }).click();
   await expect.element(screen.getByText("Another reason")).toBeVisible();
   await expect.element(screen.getByText("Other", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Not right now", { exact: true })).toBeVisible();
@@ -1139,4 +1158,533 @@ it("DD-921 keeps skip reasons in the sixth column without a conversation link", 
     );
     expect(row.querySelector("a,button")).toBeNull();
   }
+});
+
+it("keeps Home out of cold start and surfaces an error Alert when pending inbox fails to load", async () => {
+  const { ui } = setup({
+    projects: [],
+    pendingResult: AsyncResult.failure(Cause.fail(new Error("Inbox RPC failed"))),
+  });
+  await using screen = await render(ui);
+  await expect.element(screen.getByText("What should we work on?")).not.toBeInTheDocument();
+  const triageTab = screen.getByRole("tab", { name: "Needs attention" });
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+  const alert = screen.getByRole("alert");
+  await expect.element(alert).toHaveTextContent("Could not load Inbox items.");
+  expect(alert.element().getAttribute("data-slot")).toBe("alert");
+  expect(alert.element().getAttribute("data-variant")).toBe("error");
+  await screen.getByRole("tab", { name: "Recent" }).click();
+  await expect.element(screen.getByText("No recent conversations yet.")).toBeVisible();
+  await triageTab.click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Could not load Inbox items.");
+});
+
+it("exposes accessible Home Tabs with aria-controls, roving tabIndex, and arrow-key switching", async () => {
+  const { ui } = setup({
+    items: [proposal],
+    threads: [shell("Recent chat")],
+  });
+  await using screen = await render(ui);
+  const tablist = screen.getByRole("tablist", { name: "Home" });
+  await expect.element(tablist).toBeVisible();
+
+  const triageTab = screen.getByRole("tab", { name: /Needs attention/ });
+  const recentTab = screen.getByRole("tab", { name: "Recent" });
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(triageTab).toHaveAttribute("tabindex", "0");
+  await expect.element(recentTab).toHaveAttribute("aria-selected", "false");
+  await expect.element(recentTab).toHaveAttribute("tabindex", "-1");
+
+  const triageControlsId = triageTab.element().getAttribute("aria-controls");
+  expect(triageControlsId).toBeTruthy();
+  const triagePanel = document.getElementById(triageControlsId!);
+  expect(triagePanel?.getAttribute("role")).toBe("tabpanel");
+  expect(triagePanel?.getAttribute("aria-labelledby")).toBe(triageTab.element().id);
+  expect(triagePanel?.getAttribute("data-home-zone")).toBe("triage");
+
+  (triageTab.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(recentTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(recentTab).toHaveAttribute("tabindex", "0");
+  await expect.element(triageTab).toHaveAttribute("tabindex", "-1");
+  await expect.element(screen.getByText("Recent chat")).toBeVisible();
+
+  const recentControlsId = recentTab.element().getAttribute("aria-controls");
+  expect(recentControlsId).toBeTruthy();
+  const recentPanel = document.getElementById(recentControlsId!);
+  expect(recentPanel?.getAttribute("role")).toBe("tabpanel");
+  expect(recentPanel?.getAttribute("aria-labelledby")).toBe(recentTab.element().id);
+
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Ship update")).toBeVisible();
+
+  const historyTab = screen.getByRole("tab", { name: "History", exact: true });
+  await historyTab.click();
+  await expect.element(historyTab).toHaveAttribute("aria-selected", "true");
+  expect(screen.container.querySelector('[data-home-zone="inbox-history"]')).not.toBeNull();
+  await triageTab.click();
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+});
+
+it("renders single-stop focusable disclosure rows, truncates long interrupt titles without crushing summary, and defines 16px touch prompt font size", async () => {
+  const longTitle = "Very long thread title ".repeat(8).trim();
+  const { registry } = setup({
+    projects: [],
+    threads: [shell(longTitle, { hasPendingApprovals: true })],
+    requests: { approvals: [approval], userInputs: [] },
+    items: [proposal],
+  });
+  const widgets: PluginHomeWidgetDefinition[] = [
+    {
+      id: "alert-widget",
+      title: "Deploy Watch",
+      load: () => ({ tone: "attention", summary: "1 warning" }),
+      render: () => <span>Deploy details</span>,
+    },
+  ];
+  onTestFinished(resetPluginHostForTests);
+  setPluginHostOverridesForTests({
+    environmentId: env,
+    importModule: async () => ({
+      slots: { homeWidgets: { contractVersion: HOME_WIDGETS_CONTRACT_VERSION, widgets } },
+    }),
+  });
+  await reloadPlugins({
+    hostVersion: "1",
+    plugins: [
+      {
+        pluginId: "fixture.deploy",
+        title: "Deploy",
+        slots: ["homeWidgets"],
+        clientUrl: "/api/plugins/fixture.deploy/client/client.mjs",
+        status: "enabled",
+      },
+    ],
+  });
+
+  await using screen = await render(
+    <div style={{ width: "480px" }}>
+      <style>{appCss}</style>
+      <RegistryContext value={registry}>
+        <SidebarProvider>
+          <HomeDesk />
+        </SidebarProvider>
+      </RegistryContext>
+    </div>,
+  );
+
+  await expect.element(screen.getByText("Deploy Watch")).toBeVisible();
+  const triageZone = screen.container.querySelector('[data-home-zone="triage"]')!;
+  const articles = [...triageZone.querySelectorAll("article")];
+  expect(articles.length).toBe(3);
+  for (const article of articles) {
+    const triggers = article.querySelectorAll('[data-slot="collapsible-trigger"]');
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]!.className).toContain("focus-visible:ring-inset");
+    expect(triggers[0]!.className).toContain("focus-visible:ring-ring");
+  }
+
+  const summaryEl = screen.getByText("Build sources").element();
+  const titleEl = screen.getByText(longTitle).element();
+  expect(summaryEl.getBoundingClientRect().width).toBeGreaterThanOrEqual(80);
+  expect(titleEl.getBoundingClientRect().width).toBeLessThanOrEqual(160);
+
+  const probe = document.createElement("div");
+  probe.style.fontSize = "var(--font-size-prompt-touch)";
+  screen.container.appendChild(probe);
+  expect(Number.parseFloat(getComputedStyle(probe).fontSize)).toBeGreaterThanOrEqual(16);
+});
+
+it("pins inline SidebarUtilityPlugins items via keyboard button and Shift+F10 without right-clicking", async () => {
+  localStorage.removeItem("t3code.pluginSidebarPinOverrides");
+  onTestFinished(() => {
+    localStorage.removeItem("t3code.pluginSidebarPinOverrides");
+    resetPluginHostForTests();
+  });
+  setPluginHostOverridesForTests({
+    environmentId: env,
+    importModule: async () => ({ slots: {} }),
+  });
+  await reloadPlugins({
+    hostVersion: "1",
+    plugins: [
+      {
+        pluginId: "fixture.notes",
+        title: "Notes",
+        slots: ["sidebar"],
+        clientUrl: "/api/plugins/fixture.notes/client/client.mjs",
+        status: "enabled",
+      },
+    ],
+  });
+
+  function Harness() {
+    const utilityMenuRef = useRef<HTMLUListElement | null>(null);
+    return (
+      <SidebarProvider>
+        <style>{appCss}</style>
+        <div style={{ width: "240px" }}>
+          <SidebarMenu ref={utilityMenuRef} className="flex-row items-center">
+            <li className="size-8 shrink-0" />
+            <SidebarUtilityPlugins containerRef={utilityMenuRef} />
+          </SidebarMenu>
+        </div>
+      </SidebarProvider>
+    );
+  }
+
+  await using screen = await render(<Harness />);
+  const pinButton = screen.getByRole("button", { name: "Pin plugin Notes" });
+  expect(pinButton.element().getAttribute("data-plugin-pin")).toBe("fixture.notes");
+  (pinButton.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(pinButton).not.toBeInTheDocument();
+  expect(JSON.parse(localStorage.getItem("t3code.pluginSidebarPinOverrides") ?? "{}")).toEqual({
+    "fixture.notes": true,
+  });
+
+  localStorage.removeItem("t3code.pluginSidebarPinOverrides");
+  await using secondScreen = await render(<Harness />);
+  const pluginButton = secondScreen.getByRole("button", { name: "Open plugin Notes" });
+  (pluginButton.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  const menuPin = page.getByRole("menuitem", { name: "Pin to top" });
+  await expect.element(menuPin).toBeVisible();
+  await menuPin.click();
+  await expect.element(pluginButton).not.toBeInTheDocument();
+});
+
+it("Home Desk tablist supports arrow/Home/End navigation, roving tabIndex, tabpanel wiring, and keeps in-flight triage mounted", async () => {
+  const { ui } = setup({
+    items: [proposal],
+    threads: [shell("Recent work")],
+  });
+  await using screen = await render(ui);
+
+  const tablist = screen.getByRole("tablist", { name: "Home" });
+  await expect.element(tablist).toBeVisible();
+
+  const triageTab = tablist.getByRole("tab", { name: /Needs attention.*1/ });
+  const recentTab = tablist.getByRole("tab", { name: "Recent", exact: true });
+  const historyTab = tablist.getByRole("tab", { name: "History", exact: true });
+
+  const assertActiveTabAndPanel = async (
+    active: ReturnType<typeof tablist.getByRole>,
+    inactive: Array<ReturnType<typeof tablist.getByRole>>,
+  ) => {
+    await expect.element(active).toHaveAttribute("aria-selected", "true");
+    await expect.element(active).toHaveAttribute("tabindex", "0");
+    for (const tab of inactive) {
+      await expect.element(tab).toHaveAttribute("aria-selected", "false");
+      await expect.element(tab).toHaveAttribute("tabindex", "-1");
+    }
+    const activeEl = active.element();
+    const panelId = activeEl.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    const panelEl = document.getElementById(panelId!);
+    expect(panelEl).not.toBeNull();
+    expect(panelEl!.getAttribute("role")).toBe("tabpanel");
+    expect(panelEl!.getAttribute("aria-labelledby")).toBe(activeEl.id);
+    expect(panelEl!.hidden).toBe(false);
+  };
+
+  await assertActiveTabAndPanel(triageTab, [recentTab, historyTab]);
+
+  // Focus active tab and navigate with ArrowRight, End, Home, ArrowLeft
+  (triageTab.element() as HTMLElement).focus();
+  await expect.element(triageTab).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(recentTab).toHaveFocus();
+  await assertActiveTabAndPanel(recentTab, [triageTab, historyTab]);
+
+  await userEvent.keyboard("{End}");
+  await expect.element(historyTab).toHaveFocus();
+  await assertActiveTabAndPanel(historyTab, [triageTab, recentTab]);
+
+  await userEvent.keyboard("{Home}");
+  await expect.element(triageTab).toHaveFocus();
+  await assertActiveTabAndPanel(triageTab, [recentTab, historyTab]);
+
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(historyTab).toHaveFocus();
+  await assertActiveTabAndPanel(historyTab, [triageTab, recentTab]);
+
+  // Return to triage and start an in-flight triage decision, then switch tabs
+  await userEvent.keyboard("{Home}");
+  await expect.element(triageTab).toHaveFocus();
+  const pendingDecision = Promise.withResolvers<ReturnType<typeof failed>>();
+  channel.send.mockReturnValueOnce(pendingDecision.promise);
+  await screen.getByRole("button", { name: "Adopt", exact: true }).click();
+
+  // Triage count drops to 0 while the optimistic decision is still in flight;
+  // Recent becomes active, while the triage tabpanel stays mounted (hidden).
+  await expect.element(triageTab).not.toBeInTheDocument();
+  await assertActiveTabAndPanel(recentTab, [historyTab]);
+  const hiddenTriageZone = screen.container.querySelector<HTMLElement>('[data-home-zone="triage"]');
+  expect(hiddenTriageZone).not.toBeNull();
+  expect(hiddenTriageZone!.getAttribute("role")).toBe("tabpanel");
+  expect(hiddenTriageZone!.hidden).toBe(true);
+
+  await act(() => pendingDecision.resolve(AsyncResult.success(undefined) as never));
+});
+
+it("Bot Roster popover tablist has accessible name, roving tabIndex, keyboard navigation, and linked tabpanel without breaking search", async () => {
+  const registry = AtomRegistry.make();
+  const envId = EnvironmentId.make("local");
+  const bots: Array<Bot> = ["Alpha", "Beta", "Gamma"].map((name, idx) => {
+    const id = BotId.make(`roster-bot-${idx}`);
+    return {
+      id,
+      name,
+      avatar: { shape: "blob", color: "green", eyes: "dot" },
+      homeProjectId: ProjectId.make(`project:roster-bot-${idx}`),
+      conversationThreadId: botConversationThreadId(id, 1),
+      modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+      credentialRefs: [],
+      allowedTopics: [],
+      schedules: [],
+      source: { kind: "manual" },
+      status: "enabled",
+      createdBy: { kind: "user" },
+    };
+  });
+  const shells: Array<BotPresenceThreadShell> = bots.map((bot, idx) => ({
+    id: bot.conversationThreadId!,
+    projectId: bot.homeProjectId,
+    title: `${bot.name} work`,
+    deletedAt: null,
+    archivedAt: null,
+    settledOverride: null,
+    itemCount: 2,
+    visibleItemCount: 2,
+    latestUserMessageAt: now,
+    latestRun: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime:
+      idx === 0
+        ? {
+            status: "running",
+            activeRunId: RunId.make("run-alpha"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "Codex",
+            lastError: null,
+            updatedAt: now,
+          }
+        : null,
+    blockedOnThreadWait: false,
+    connectionPhase: undefined,
+    remoteWorking: false,
+    activityPhase: idx === 0 ? "tool" : null,
+    activityLabel: idx === 0 ? "Running checks" : null,
+    updatedAt: now,
+    lastVisitedAt: now,
+  }));
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <style>{appCss}</style>
+      <SidebarProvider>
+        <ul style={{ width: "236px", margin: 0, padding: 0 }}>
+          <SidebarBotsDock
+            bots={bots}
+            shells={shells}
+            environmentId={envId}
+            activeBotId={null}
+            activeThreadId={null}
+          />
+        </ul>
+      </SidebarProvider>
+    </RegistryContext.Provider>,
+  );
+
+  await screen.container.querySelector<HTMLButtonElement>("[data-bot-roster-trigger]")!.click();
+
+  const tablist = page.getByRole("tablist", { name: "Bots (3)" });
+  await expect.element(tablist).toBeVisible();
+
+  const allTab = tablist.getByRole("tab", { name: "All", exact: true });
+  const runningTab = tablist.getByRole("tab", { name: "Running", exact: true });
+  const idleTab = tablist.getByRole("tab", { name: "Idle", exact: true });
+
+  await expect.element(allTab).toHaveAttribute("data-bot-roster-filter", "all");
+  await expect.element(runningTab).toHaveAttribute("data-bot-roster-filter", "running");
+  await expect.element(idleTab).toHaveAttribute("data-bot-roster-filter", "idle");
+
+  const assertRosterTab = async (
+    active: ReturnType<typeof tablist.getByRole>,
+    inactive: Array<ReturnType<typeof tablist.getByRole>>,
+  ) => {
+    await expect.element(active).toHaveAttribute("aria-selected", "true");
+    await expect.element(active).toHaveAttribute("tabindex", "0");
+    for (const tab of inactive) {
+      await expect.element(tab).toHaveAttribute("aria-selected", "false");
+      await expect.element(tab).toHaveAttribute("tabindex", "-1");
+    }
+    const activeEl = active.element();
+    const panelId = activeEl.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    const panelEl = document.getElementById(panelId!);
+    expect(panelEl).not.toBeNull();
+    expect(panelEl!.getAttribute("role")).toBe("tabpanel");
+    expect(panelEl!.getAttribute("aria-labelledby")).toBe(activeEl.id);
+  };
+
+  await assertRosterTab(allTab, [runningTab, idleTab]);
+  await expect.element(page.getByText("Alpha")).toBeVisible();
+  await expect.element(page.getByText("Beta")).toBeVisible();
+
+  // Navigate tabs with ArrowRight, End, Home, ArrowLeft
+  (allTab.element() as HTMLElement).focus();
+  await expect.element(allTab).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(runningTab).toHaveFocus();
+  await assertRosterTab(runningTab, [allTab, idleTab]);
+  await expect.element(page.getByText("Alpha")).toBeVisible();
+  await expect.element(page.getByText("Beta")).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{End}");
+  await expect.element(idleTab).toHaveFocus();
+  await assertRosterTab(idleTab, [allTab, runningTab]);
+  await expect.element(page.getByText("Beta")).toBeVisible();
+  await expect.element(page.getByText("Alpha")).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Home}");
+  await expect.element(allTab).toHaveFocus();
+  await assertRosterTab(allTab, [runningTab, idleTab]);
+
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(idleTab).toHaveFocus();
+  await assertRosterTab(idleTab, [allTab, runningTab]);
+
+  await userEvent.keyboard("{Home}");
+  await expect.element(allTab).toHaveFocus();
+  await assertRosterTab(allTab, [runningTab, idleTab]);
+
+  // Verify search input between TabsList and TabsPanel still filters cleanly
+  const search = page.getByRole("searchbox", { name: "Search bots…" });
+  await search.fill("Gamma");
+  await expect.element(page.getByText("Gamma")).toBeVisible();
+  await expect.element(page.getByText("Alpha")).not.toBeInTheDocument();
+});
+
+it("BotWorkbench header menu trigger accessible name starts with visible bot name", async () => {
+  const envId = EnvironmentId.make("env-workbench-a11y");
+  const botId = BotId.make("bot-research");
+  const bot: Bot = {
+    id: botId,
+    name: "Research Bot",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("project:bot-research"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  using _listSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([bot])));
+  const registry = AtomRegistry.make();
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <SidebarProvider>
+          <BotWorkbench environmentId={envId} botId={botId} selectedThreadId={null} />
+        </SidebarProvider>
+      </RegistryContext.Provider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using _screen = await render(<RouterProvider router={router} />);
+  const trigger = page.getByRole("button", { name: "Research Bot · Bot actions" });
+  await expect.element(trigger).toBeVisible();
+  expect(document.querySelector("[data-bot-header-menu-trigger]")?.textContent).toContain(
+    "Research Bot",
+  );
+});
+
+it("BotManagementDialog status switch announces Enabled or Disabled matching visible label", async () => {
+  const envId = EnvironmentId.make("env-manage-a11y");
+  const enabledBot: Bot = {
+    id: BotId.make("bot-enabled"),
+    name: "Alpha Bot",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("project:bot-enabled"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const disabledBot: Bot = {
+    ...enabledBot,
+    id: BotId.make("bot-disabled"),
+    name: "Beta Bot",
+    homeProjectId: ProjectId.make("project:bot-disabled"),
+    status: "disabled",
+  };
+  using _listSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([enabledBot, disabledBot])));
+  using _runsSpy = vi
+    .spyOn(botEnvironment, "runs")
+    .mockReturnValue(Atom.make(AsyncResult.success([])));
+  const registry = AtomRegistry.make();
+  registry.set(botDialog, {
+    view: "manage",
+    botId: enabledBot.id,
+    templateId: undefined,
+    environmentId: envId,
+  });
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <style>{appCss}</style>
+        <BotManagementDialog />
+      </RegistryContext.Provider>
+    ),
+  });
+  const settingsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings/bots",
+    component: () => null,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, settingsRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using _screen = await render(<RouterProvider router={router} />);
+  const enabledSwitch = page.getByRole("switch", { name: "Enabled" });
+  await expect.element(enabledSwitch).toBeVisible();
+  await expect.element(enabledSwitch).toHaveAttribute("aria-checked", "true");
+
+  await page.getByRole("button", { name: "Beta Bot" }).click();
+  const disabledSwitch = page.getByRole("switch", { name: "Disabled" });
+  await expect.element(disabledSwitch).toBeVisible();
+  await expect.element(disabledSwitch).toHaveAttribute("aria-checked", "false");
 });

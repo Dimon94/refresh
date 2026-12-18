@@ -11,8 +11,10 @@ import {
   BotValidationError,
   TopicSubscriptions,
   isBotProviderDriver,
+  DEFAULT_BOT_RUNTIME_MODE,
   DEFAULT_TEXT_GENERATION_MODEL,
   ProviderInstanceId,
+  RuntimeMode,
   ScheduleId,
   ScheduleChecks,
   type BotAvatar,
@@ -83,6 +85,7 @@ const decodeRow = Schema.decodeUnknownSync(
     schedules: schedulesCodec,
     source_json: sourceCodec,
     status: Bot.fields.status,
+    runtime_mode: Schema.NullOr(RuntimeMode),
     created_by_json: creatorCodec,
   }),
 );
@@ -98,6 +101,7 @@ const avatars = AvatarEyes.literals.flatMap((eyes) =>
 
 interface BotRow {
   can_manage_bots: number;
+  runtime_mode: RuntimeMode | null;
   id: string;
   name: string;
   avatar_json: string;
@@ -184,7 +188,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const selection = member.selection;
         const driver =
           (yield* providers.getInstance(selection.instanceId))?.driverKind ?? selection.instanceId;
-        if (!isBotProviderDriver(driver)) return yield* invalid("Unsupported Bot provider.");
+        if (!isBotProviderDriver(selection.instanceId) || !isBotProviderDriver(driver))
+          return yield* invalid("Unsupported Bot provider.");
         if (["auto", "default"].includes(selection.model.toLowerCase()))
           return yield* invalid("Choose an explicit model.");
         if (choices.some((other) => modelSelectionsEqual(other, selection)))
@@ -227,7 +232,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     if (patch.modelSelection !== undefined) {
       const { instanceId } = patch.modelSelection;
       const driver = (yield* providers.getInstance(instanceId))?.driverKind ?? instanceId;
-      if (!isBotProviderDriver(driver)) {
+      if (!isBotProviderDriver(instanceId) || !isBotProviderDriver(driver)) {
         return yield* invalid("This model is not supported for Bots.");
       }
     }
@@ -403,7 +408,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             ? yield* projectPool(pools, patch.schedules ?? bot.schedules)
             : (patch.modelSelection ?? bot.modelSelection);
         yield* sql`
-        UPDATE bots SET can_manage_bots = ${(patch.canManageBots ?? bot.canManageBots) ? 1 : 0}, name = ${patch.name?.trim() ?? bot.name},
+        UPDATE bots SET can_manage_bots = ${(patch.canManageBots ?? bot.canManageBots) ? 1 : 0},
+          runtime_mode = COALESCE(${patch.runtimeMode ?? null}, runtime_mode),
+          name = ${patch.name?.trim() ?? bot.name},
           avatar_json = ${encodeAvatar(patch.avatar ?? bot.avatar)},
           model_selection_json = ${encodeModel(selection)},model_pools_json=${pools ? encodePools(pools) : null},
           credential_refs_json = ${encodeCredentials(patch.credentialRefs ?? bot.credentialRefs)},
@@ -522,6 +529,7 @@ function botFromRow(row: BotRow): Bot {
     ...(decoded.model_pools_json ? { modelPools: decoded.model_pools_json } : {}),
     credentialRefs: decoded.credential_refs_json,
     canManageBots: row.can_manage_bots === 1,
+    runtimeMode: decoded.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE,
     allowedTopics: decoded.allowed_topics_json,
     topicSubscriptions: decodeSubscriptions(row.subscriptions),
     schedules: decoded.schedules,

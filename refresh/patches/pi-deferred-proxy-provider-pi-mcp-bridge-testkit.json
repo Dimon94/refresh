@@ -1,0 +1,7 @@
+{
+  "id": "pi-deferred-proxy-provider-pi-mcp-bridge-testkit",
+  "upstreamPath": "packages/provider-pi/src/server/mcpBridge.testkit.ts",
+  "summary": "Support deferred-proxy tool_search/tool_call in the Pi MCP bridge testkit.",
+  "reason": "Commit e23f887c79 extended mcpBridge.testkit.ts to exercise Refresh's deferred-proxy T3 tool declaration on OpenAI-compatible Pi gateways.",
+  "exitCondition": "Remove when upstream adopts deferred-proxy tool discovery for Pi completion gateways or merges this change."
+}

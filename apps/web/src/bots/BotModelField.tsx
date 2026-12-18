@@ -1,32 +1,56 @@
-import { randomUUID } from "../lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_TEXT_GENERATION_MODEL,
   isBotProviderDriver,
   ProviderInstanceId,
+  type Bot,
   type BotModelPools,
-  type ModelSelection,
   type EnvironmentId,
+  type ModelSelection,
   type ScheduleChecks,
 } from "@t3tools/contracts";
-import { createModelSelection, modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  modelSelectionsEqual,
+  pickModelSelection,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
 import { msg, useMessages } from "gt-react";
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+
+import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { ProviderModelPicker } from "../components/chat/ProviderModelPicker";
 import { TraitsPicker } from "../components/chat/TraitsPicker";
+import { getTriggerDisplayModelName } from "../components/chat/providerIconUtils";
+import { SettingsGroup } from "../components/settings/SettingsGroup";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../components/settings/settingsLayout";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Switch } from "../components/ui/switch";
+import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useEnvironmentSettings } from "../hooks/useSettings";
+import { randomUUID } from "../lib/utils";
 import { getCustomModelOptionsByInstance } from "../modelSelection";
-import { providerInstanceEntriesFor } from "../providerInstances";
+import {
+  providerInstanceEntriesFor,
+  resolveDefaultProviderModelSelection,
+  type ProviderInstanceEntry,
+} from "../providerInstances";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../state/server";
+import { botsMessages } from "./messages";
 
-const fallback = {
+const fallbackSelection: ModelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: DEFAULT_TEXT_GENERATION_MODEL,
 };
-export function singleModel(selection: ModelSelection = fallback): BotModelPools {
+
+const roleLabels = { brain: msg("Brain"), small: msg("Small brain") } as const;
+const roles = ["brain", "small"] as const;
+
+export function singleModel(selection: ModelSelection = fallbackSelection): BotModelPools {
   return { runRole: "brain", brain: [{ id: "primary", enabled: true, selection }], small: [] };
 }
-const labels = { brain: msg("Brain"), small: msg("Small brain") };
+
 export function poolIssue(pools: BotModelPools, schedules: readonly ScheduleChecks[]) {
   const active = pools[pools.runRole].filter((row) => row.enabled);
   const gates =
@@ -57,197 +81,342 @@ export function poolIssue(pools: BotModelPools, schedules: readonly ScheduleChec
   return null;
 }
 
+function useBotProviders(environmentId: EnvironmentId) {
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  return providers.filter(
+    (p) => isBotProviderDriver(p.instanceId) && isBotProviderDriver(p.driver),
+  );
+}
+
+export function useDefaultBotModelSelection(environmentId: EnvironmentId): ModelSelection {
+  const settings = useEnvironmentSettings(environmentId);
+  const providers = useBotProviders(environmentId);
+  return (
+    resolveDefaultProviderModelSelection(providers, settings.defaultModelSelection) ??
+    settings.defaultModelSelection ??
+    fallbackSelection
+  );
+}
+
+export function BotModelSummary({
+  bot,
+  environmentId,
+}: {
+  bot: Pick<Bot, "modelSelection" | "modelPools">;
+  environmentId: EnvironmentId;
+}) {
+  const settings = useEnvironmentSettings(environmentId);
+  const providers = useBotProviders(environmentId);
+  const entries = providerInstanceEntriesFor(providers, settings, null);
+  const activePool = bot.modelPools
+    ? bot.modelPools[bot.modelPools.runRole].filter((r) => r.enabled)
+    : [];
+  const primary = activePool[0]?.selection ?? bot.modelSelection;
+  const extraCount = Math.max(0, activePool.length - 1);
+  const entry = entries.find((p) => p.instanceId === primary.instanceId);
+  const resolvedSlug = entry
+    ? resolveSelectableModel(entry.driverKind, primary.model, entry.models)
+    : null;
+  const matchedModel = entry?.models.find((item) => item.slug === (resolvedSlug ?? primary.model));
+  const label = matchedModel
+    ? getTriggerDisplayModelName(matchedModel, entry?.driverKind)
+    : primary.model;
+
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      {entry ? (
+        <ProviderInstanceIcon
+          driverKind={entry.driverKind}
+          displayName={entry.displayName}
+          accentColor={entry.accentColor}
+          acpRegistryAgentId={entry.acpRegistryAgentId}
+          acpRegistryIconUrl={entry.acpRegistryIconUrl}
+          size="compact"
+        />
+      ) : null}
+      <span className="truncate">{label}</span>
+      {extraCount > 0 ? (
+        <span className="shrink-0 text-muted-foreground tabular-nums">+{extraCount}</span>
+      ) : null}
+    </span>
+  );
+}
+
+function nextCandidateSelection(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+  existing: ReadonlyArray<ModelSelection>,
+  requireTextGeneration: boolean,
+  fallback: ModelSelection,
+): ModelSelection {
+  const ordered = [...entries].sort((a, b) => Number(b.enabled) - Number(a.enabled));
+  for (const entry of ordered) {
+    if (!entry.enabled) continue;
+    for (const model of entry.models) {
+      if (model.isLegacy) continue;
+      if (requireTextGeneration && model.supportsTextGeneration === false) continue;
+      const slug = model.slug.toLowerCase();
+      if (slug === "auto" || slug === "default") continue;
+      const candidate = createModelSelection(entry.instanceId, model.slug);
+      if (!existing.some((item) => modelSelectionsEqual(item, candidate))) {
+        return candidate;
+      }
+    }
+  }
+  return fallback;
+}
+
 export function BotModelField({
   value,
   onChange,
   environmentId,
   issue,
   reset,
+  isDirty = true,
   disabled,
+  onOpenProviderSetup,
 }: {
   value: BotModelPools;
   onChange: (value: BotModelPools) => void;
   environmentId: EnvironmentId;
   issue: ReturnType<typeof poolIssue>;
   reset: () => void;
+  isDirty?: boolean;
   disabled: boolean;
+  onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
 }) {
   const m = useMessages();
   const settings = useEnvironmentSettings(environmentId);
-  const providers = (
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS
-  ).filter((p) => isBotProviderDriver(p.driver));
+  const providers = useBotProviders(environmentId);
   const entries = providerInstanceEntriesFor(providers, settings, null);
-  const roles = ["brain", "small"] as const;
+  const defaultSelection =
+    resolveDefaultProviderModelSelection(providers, settings.defaultModelSelection) ??
+    settings.defaultModelSelection ??
+    fallbackSelection;
+
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-3 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong>{m(msg("Model priority"))}</strong>
-        <label>
-          {m(msg("Main Run"))}{" "}
-          <select
-            className="rounded border bg-background p-1"
-            value={value.runRole}
-            onChange={(e) =>
-              onChange({ ...value, runRole: e.target.value === "small" ? "small" : "brain" })
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-foreground">{m(msg("Main Run"))}</div>
+          <p className="text-xs text-muted-foreground">{m(botsMessages.mainRunHint)}</p>
+        </div>
+        <ToggleGroup
+          aria-label={m(msg("Main Run"))}
+          value={[value.runRole]}
+          onValueChange={(next) => {
+            const selected = next[0];
+            if (selected === "brain" || selected === "small") {
+              onChange({ ...value, runRole: selected });
             }
-          >
-            {roles.map((k) => (
-              <option key={k} value={k}>
-                {m(labels[k])}
-              </option>
-            ))}
-          </select>
-        </label>
+          }}
+        >
+          {roles.map((k) => (
+            <Toggle key={k} value={k}>
+              {m(roleLabels[k])}
+            </Toggle>
+          ))}
+        </ToggleGroup>
       </div>
+
       {roles.map((k) => {
         const rows = value[k];
+        const enabledCount = rows.filter((r) => r.enabled).length;
+        const isGatePool = k === "small" && value.runRole === "brain";
+        const hint =
+          k === "brain"
+            ? botsMessages.brainPoolHint
+            : value.runRole === "small"
+              ? botsMessages.smallPoolMainHint
+              : botsMessages.smallPoolHint;
         const update = (members: typeof rows) => onChange({ ...value, [k]: members });
         const move = (i: number, j: number) => {
           const copy = [...rows];
           copy.splice(j, 0, ...copy.splice(i, 1));
           update(copy);
         };
-        return (
-          <section key={k} className="min-w-0 overflow-hidden rounded-xl border">
-            <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <strong>{m(labels[k])}</strong>
-              <span className="text-xs text-muted-foreground">
-                {m(msg("In order"))} · {rows.filter((r) => r.enabled).length}/{rows.length}{" "}
-                {m(msg("Enabled"))}
-              </span>
-            </div>
-            {rows.map((row, i) => {
-              const { instanceId, model, options } = row.selection;
+        const gateDisabledReason = isGatePool
+          ? (instanceId: ProviderInstanceId, slug: string) => {
               const entry = entries.find((p) => p.instanceId === instanceId);
-              const select = (selection: ModelSelection) =>
-                update(rows.map((r) => (r === row ? { ...r, selection } : r)));
-              return (
-                <div
-                  key={row.id}
-                  className="flex flex-wrap items-center gap-1 border-t bg-muted/30 px-2 py-2"
-                >
-                  <span className="px-1 text-xs tabular-nums">
-                    {m(msg("Member"))} {i + 1}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      update(rows.map((r) => (r === row ? { ...r, enabled: !r.enabled } : r)))
-                    }
-                  >
-                    {row.enabled ? m(msg("Disable")) : m(msg("Enable"))}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-label={m(msg("Move up"))}
-                    disabled={!i}
-                    onClick={() => move(i, i - 1)}
-                  >
-                    ↑
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-label={m(msg("Move down"))}
-                    disabled={i === rows.length - 1}
-                    onClick={() => move(i, i + 1)}
-                  >
-                    ↓
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => update(rows.filter((r) => r !== row))}
-                  >
-                    {m(msg("Delete"))}
-                  </Button>
+              const model = entry?.models.find((item) => item.slug === slug);
+              return model?.supportsTextGeneration === false
+                ? m(botsMessages.gateModelUnsupported)
+                : null;
+            }
+          : undefined;
+
+        return (
+          <SettingsGroup key={k} data-bot-model-pool={k} className="min-w-0">
+            <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">{m(roleLabels[k])}</div>
+                <p className="text-xs text-muted-foreground">{m(hint)}</p>
+              </div>
+              <Badge variant={enabledCount > 0 ? "secondary" : "outline"} size="sm">
+                <span className="tabular-nums">
+                  {enabledCount}/{rows.length}
+                </span>
+              </Badge>
+            </div>
+
+            {rows.length === 0 ? (
+              <div className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+                {m(botsMessages.noModelsInPool)}
+              </div>
+            ) : (
+              rows.map((row, i) => {
+                const { instanceId, model, options } = row.selection;
+                const entry = entries.find((p) => p.instanceId === instanceId);
+                const select = (selection: ModelSelection) =>
+                  update(rows.map((r) => (r === row ? { ...r, selection } : r)));
+                return (
                   <div
-                    className={`flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-1 rounded-lg bg-muted p-1 ${row.enabled ? "" : "opacity-60"}`}
+                    key={row.id}
+                    data-bot-model-member={row.id}
+                    className="flex flex-wrap items-center gap-2 px-3 py-2 sm:px-4"
                   >
-                    {(!entry || !entry.enabled) && (
-                      <span className="break-all text-xs text-destructive">
-                        {instanceId} · {model}
-                      </span>
-                    )}
-                    <ProviderModelPicker
-                      environmentId={environmentId}
-                      disabled={disabled}
-                      activeInstanceId={instanceId}
-                      model={model}
-                      lockedProvider={null}
-                      instanceEntries={entries}
-                      modelOptionsByInstance={getCustomModelOptionsByInstance(
-                        settings,
-                        providers,
-                        instanceId,
-                        model,
-                      )}
-                      isComposerOwned={false}
-                      onInstanceModelChange={(id, slug) => {
-                        if (id !== instanceId || slug !== model)
-                          select(createModelSelection(id, slug));
-                      }}
-                    />
-                    {entry && (
-                      <TraitsPicker
-                        provider={entry.driverKind}
-                        models={entry.models}
-                        model={model}
-                        modelOptions={options ?? []}
-                        allowPromptInjectedEffort={false}
-                        includePlanAgent={false}
+                    <span className="w-5 shrink-0 text-center text-xs font-medium text-muted-foreground tabular-nums">
+                      {i + 1}
+                    </span>
+                    <div
+                      className={`flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-1.5 ${row.enabled ? "" : "opacity-55"}`}
+                    >
+                      <ProviderModelPicker
+                        environmentId={environmentId}
                         disabled={disabled}
-                        onModelOptionsChange={(next) =>
-                          select(createModelSelection(instanceId, model, next))
+                        activeInstanceId={instanceId}
+                        model={model}
+                        lockedProvider={null}
+                        instanceEntries={entries}
+                        modelOptionsByInstance={getCustomModelOptionsByInstance(
+                          settings,
+                          providers,
+                          instanceId,
+                          model,
+                        )}
+                        isComposerOwned={false}
+                        triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                        {...(gateDisabledReason
+                          ? { getModelDisabledReason: gateDisabledReason }
+                          : {})}
+                        {...(onOpenProviderSetup ? { onOpenProviderSetup } : {})}
+                        onInstanceModelChange={(id, slug) =>
+                          select(pickModelSelection(row.selection, id, slug))
                         }
                       />
-                    )}
+                      {entry ? (
+                        <TraitsPicker
+                          provider={entry.driverKind}
+                          models={entry.models}
+                          model={model}
+                          modelOptions={options ?? []}
+                          allowPromptInjectedEffort={false}
+                          includePlanAgent={false}
+                          disabled={disabled}
+                          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                          onModelOptionsChange={(next) =>
+                            select(createModelSelection(instanceId, model, next))
+                          }
+                        />
+                      ) : null}
+                      {!entry || !entry.enabled ? (
+                        <Badge variant="error" size="sm">
+                          {m(botsMessages.providerUnavailable)}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <Switch
+                        aria-label={m(botsMessages.toggleModelEnabled)}
+                        checked={row.enabled}
+                        disabled={disabled}
+                        onCheckedChange={(checked) =>
+                          update(rows.map((r) => (r === row ? { ...r, enabled: checked } : r)))
+                        }
+                      />
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={m(msg("Move up"))}
+                        disabled={disabled || i === 0}
+                        onClick={() => move(i, i - 1)}
+                      >
+                        <ArrowUpIcon />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={m(msg("Move down"))}
+                        disabled={disabled || i === rows.length - 1}
+                        onClick={() => move(i, i + 1)}
+                      >
+                        <ArrowDownIcon />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={m(botsMessages.removeModel)}
+                        disabled={disabled}
+                        onClick={() => update(rows.filter((r) => r !== row))}
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="m-1"
-              onClick={() =>
-                update([
-                  ...rows,
-                  {
-                    id: randomUUID(),
-                    enabled: true,
-                    selection: rows.at(-1)?.selection ?? value.brain[0]?.selection ?? fallback,
-                  },
-                ])
-              }
-            >
-              ＋ {m(msg("Add member"))}
-            </Button>
-          </section>
+                );
+              })
+            )}
+
+            <div className="px-2 py-1.5 sm:px-3">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() =>
+                  update([
+                    ...rows,
+                    {
+                      id: randomUUID(),
+                      enabled: true,
+                      selection: nextCandidateSelection(
+                        entries,
+                        rows.map((r) => r.selection),
+                        isGatePool,
+                        rows.at(-1)?.selection ?? value.brain[0]?.selection ?? defaultSelection,
+                      ),
+                    },
+                  ])
+                }
+              >
+                <PlusIcon />
+                {m(botsMessages.addModel)}
+              </Button>
+            </div>
+          </SettingsGroup>
         );
       })}
-      {issue && (
-        <p role="alert" className="text-destructive">
+
+      {issue ? (
+        <p role="alert" className="px-1 text-xs text-destructive">
           {m(issue)}
         </p>
-      )}
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
         <span>
           {value.runRole === "brain"
             ? m(msg("Existing gates use the small brain for this Bot only."))
             : m(msg("Existing gates keep their own models for this Bot."))}
         </span>
-        <Button type="button" size="sm" variant="outline" onClick={reset}>
-          {m(msg("Undo changes"))}
-        </Button>
+        {isDirty ? (
+          <Button type="button" size="xs" variant="ghost" onClick={reset}>
+            <RotateCcwIcon />
+            {m(msg("Undo changes"))}
+          </Button>
+        ) : null}
       </div>
     </fieldset>
   );

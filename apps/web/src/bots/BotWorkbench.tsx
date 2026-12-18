@@ -326,7 +326,7 @@ function BotWorkbenchHeader({
               ref={triggerRef}
               type="button"
               data-bot-header-menu-trigger
-              aria-label={m(botsMessages.botActions)}
+              aria-label={`${bot.name} · ${m(botsMessages.botActions)}`}
               className="group inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
             />
           }
@@ -359,7 +359,11 @@ function BotWorkbenchHeader({
               </span>
             ) : null}
           </MenuItem>
-          <MenuItem onClick={() => openBotDialog("manage", { botId: bot.id, environmentId })}>
+          <MenuItem
+            onClick={() =>
+              openBotDialog("manage", { botId: bot.id, environmentId, tab: "settings" })
+            }
+          >
             <Settings2Icon />
             <span>{m(botsMessages.botSettings)}</span>
           </MenuItem>
