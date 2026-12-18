@@ -1148,18 +1148,28 @@ export const make = Effect.fn("BotGroups.make")(function* (
   });
 
   const subscribe = () =>
-    Stream.concat(
-      Stream.fromEffect(list()),
-      Stream.fromPubSub(changes).pipe(Stream.mapEffect(() => list())),
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        return Stream.concat(
+          Stream.fromEffect(list()),
+          Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => list())),
+        );
+      }),
     );
 
   const subscribeRoom = (groupId: BotGroupId) =>
-    Stream.concat(
-      Stream.fromEffect(getRoom(groupId)),
-      Stream.fromPubSub(changes).pipe(
-        Stream.filter((changedId) => changedId === null || changedId === groupId),
-        Stream.mapEffect(() => getRoom(groupId)),
-      ),
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        return Stream.concat(
+          Stream.fromEffect(getRoom(groupId)),
+          Stream.fromSubscription(subscription).pipe(
+            Stream.filter((changedId) => changedId === null || changedId === groupId),
+            Stream.mapEffect(() => getRoom(groupId)),
+          ),
+        );
+      }),
     );
 
   return {
