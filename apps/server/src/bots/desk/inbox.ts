@@ -48,7 +48,7 @@ interface MessageRow {
 }
 
 type DecisionRow = { readonly reason_code: InboxRejectionCode | null } & (
-  | { readonly kind: "adopted"; readonly at: string; readonly reason: null }
+  | { readonly kind: "adopted" | "dismissed"; readonly at: string; readonly reason: null }
   | { readonly kind: "rejected"; readonly at: string; readonly reason: string }
   | { readonly kind: null; readonly at: null; readonly reason: null }
 );
@@ -125,14 +125,16 @@ export const make = Effect.gen(function* () {
 
           const at = DateTime.formatIso(yield* DateTime.now);
           const decision =
-            reason === null
-              ? ({ kind: "adopted", at } as const)
-              : ({
-                  kind: "rejected",
-                  at,
-                  reason,
-                  ...(reasonCode === undefined ? {} : { reasonCode }),
-                } as const);
+            input.kind === "dismissed"
+              ? ({ kind: "dismissed", at } as const)
+              : input.kind === "adopted"
+                ? ({ kind: "adopted", at } as const)
+                : ({
+                    kind: "rejected",
+                    at,
+                    reason: reason ?? "",
+                    ...(reasonCode === undefined ? {} : { reasonCode }),
+                  } as const);
           yield* sql`
           INSERT INTO desk_decisions (message_id, kind, at, reason, reason_code)
           VALUES (${messageId}, ${decision.kind}, ${at}, ${reason}, ${reasonCode ?? null})

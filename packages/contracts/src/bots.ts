@@ -334,6 +334,9 @@ export const EmitInput = Schema.Struct({
   payload: Schema.Unknown,
   dedupeKey: Schema.optionalKey(Schema.String),
   dedupeScope: Schema.optionalKey(Schema.Literal("bot")),
+  supersede: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  ),
 });
 export type EmitInput = typeof EmitInput.Type;
 export const TopicEmitResult = Schema.Struct({ message: TopicMessage, duplicate: Schema.Boolean });
@@ -393,6 +396,7 @@ export const BotProbeReport = Schema.Struct({
 export type BotProbeReport = typeof BotProbeReport.Type;
 
 const AdoptInbox = Schema.Struct({ kind: Schema.Literal("adopted") });
+const DismissInbox = Schema.Struct({ kind: Schema.Literal("dismissed") });
 export const InboxRejectionCode = Schema.Literals([
   "wrong_timing",
   "insufficient_basis",
@@ -406,11 +410,12 @@ const RejectInbox = Schema.Struct({
   reason: Schema.String,
   reasonCode: Schema.optionalKey(InboxRejectionCode),
 });
-export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox]);
+export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox, DismissInbox]);
 export type DecideInboxInput = typeof DecideInboxInput.Type;
 const InboxDecision = Schema.Union([
   Schema.Struct({ ...AdoptInbox.fields, at: IsoDateTime }),
   Schema.Struct({ ...RejectInbox.fields, at: IsoDateTime }),
+  Schema.Struct({ ...DismissInbox.fields, at: IsoDateTime }),
 ]);
 export const InboxItem = Schema.Struct({
   message: TopicMessage,
@@ -513,7 +518,11 @@ export function parseBotConversationThreadId(
 }
 
 export interface PluginBotBus {
-  publish(topic: string, payload: unknown, opts?: { dedupeKey?: string }): Promise<TopicMessage>;
+  publish(
+    topic: string,
+    payload: unknown,
+    opts?: { dedupeKey?: string; supersede?: readonly string[] },
+  ): Promise<TopicMessage>;
   subscribe(topic: string, handler: (message: TopicMessage) => void | Promise<void>): () => void;
   read(
     topic: string,

@@ -333,3 +333,191 @@ it.effect(
     );
   },
 );
+it.effect("S5 records dismissals without a reason and notifies subscribers", () => {
+  const triggerRun = trigger();
+  return withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const sql = yield* BotDatabase;
+      const item = yield* publish(bus, "Noise");
+      const dismissed = yield* desk.decide(item.id, { kind: "dismissed" });
+      expect(dismissed).toEqual({
+        message: item,
+        decision: { kind: "dismissed", at: "1970-01-01T00:00:00.000Z" },
+      });
+      expect(yield* sql`SELECT kind, reason, reason_code FROM desk_decisions`).toEqual([
+        { kind: "dismissed", reason: null, reason_code: null },
+      ]);
+      expect(yield* desk.listInbox("pending", page)).toEqual([]);
+      expect(yield* desk.listInbox("decided", page)).toEqual([dismissed]);
+      expect(yield* Effect.flip(desk.decide(item.id, { kind: "adopted" }))).toMatchObject({
+        _tag: "AlreadyDecidedError",
+        messageId: item.id,
+      });
+      expect(yield* bus.read(decidedTopic, page)).toMatchObject([
+        { source: { kind: "host" }, dedupeKey: item.id, payload: dismissed },
+      ]);
+      expect(triggerRun).not.toHaveBeenCalled();
+    }),
+    triggerRun,
+  );
+});
+
+it.effect(
+  "S5 supersedes only the publisher's own pending Inbox items and notifies each dismissal",
+  () => {
+    const triggerRun = trigger();
+    return withInbox(
+      Effect.gen(function* () {
+        const desk = yield* BuiltInDesk;
+        const bus = yield* TopicBus;
+        const sql = yield* BotDatabase;
+        const plugin = { kind: "plugin", pluginId: "venture-os" } as const;
+        const otherPlugin = { kind: "plugin", pluginId: "other-plugin" } as const;
+
+        const staleOne = yield* bus
+          .emit(plugin, {
+            topic: inbox,
+            dedupeKey: "vos.domain_launch:launch-1:purchase",
+            payload: { title: "First", detail: "d", basis: "b", proposedAction: "p" },
+          })
+          .pipe(Effect.map(({ message }) => message));
+        const staleTwo = yield* bus
+          .emit(plugin, {
+            topic: inbox,
+            dedupeKey: "vos.domain_launch:launch-2:purchase",
+            payload: { title: "Second", detail: "d", basis: "b", proposedAction: "p" },
+          })
+          .pipe(Effect.map(({ message }) => message));
+        const foreign = yield* bus
+          .emit(otherPlugin, {
+            topic: inbox,
+            dedupeKey: "vos.domain_launch:launch-foreign:purchase",
+            payload: { title: "Foreign", detail: "d", basis: "b", proposedAction: "p" },
+          })
+          .pipe(Effect.map(({ message }) => message));
+        const alreadyDecided = yield* bus
+          .emit(plugin, {
+            topic: inbox,
+            dedupeKey: "vos.domain_launch:launch-decided:purchase",
+            payload: { title: "Decided", detail: "d", basis: "b", proposedAction: "p" },
+          })
+          .pipe(Effect.map(({ message }) => message));
+        yield* desk.decide(alreadyDecided.id, { kind: "adopted" });
+        expect(
+          yield* Effect.flip(
+            bus.emit(plugin, {
+              topic: "refresh.activity",
+              supersede: ["x"],
+              payload: { summary: "s", detail: "d", basis: "b" },
+            }),
+          ),
+        ).toMatchObject({ _tag: "PayloadInvalidError" });
+
+        const subscriber = yield* bus
+          .subscribe(decidedTopic)
+          .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+        const replacement = yield* bus.emit(plugin, {
+          topic: inbox,
+          dedupeKey: "vos.domain_launch:launch-3:purchase",
+          supersede: ["vos.domain_launch:"],
+          payload: { title: "Replacement", detail: "d", basis: "b", proposedAction: "p" },
+        });
+        expect(replacement.duplicate).toBe(false);
+
+        const decisions = yield* sql<{ message_id: string; kind: string }>`
+          SELECT message_id, kind FROM desk_decisions ORDER BY message_id
+        `;
+
+        expect(new Set(decisions.map(({ message_id }) => message_id))).toEqual(
+          new Set([staleOne.id, staleTwo.id, alreadyDecided.id]),
+        );
+        expect(new Set(decisions.map(({ kind }) => kind))).toEqual(
+          new Set(["dismissed", "adopted"]),
+        );
+
+        const received = yield* Fiber.join(subscriber);
+        const supersededIds = new Set(
+          received
+            .map(
+              (notice) => notice.payload as { message: { id: string }; decision: { kind: string } },
+            )
+            .filter((payload) => payload.decision?.kind === "dismissed")
+            .map((payload) => payload.message.id),
+        );
+        expect(supersededIds).toEqual(new Set([staleOne.id, staleTwo.id]));
+
+        const pending = yield* desk.listInbox("pending", page);
+        expect(pending.map(({ message }) => message.id)).toEqual([
+          replacement.message.id,
+          foreign.id,
+        ]);
+        const decided = yield* desk.listInbox("decided", page);
+        expect(
+          decided
+            .filter(({ decision }) => decision?.kind === "dismissed")
+            .map(({ message }) => message.id)
+            .sort(),
+        ).toEqual([staleOne.id, staleTwo.id].sort());
+        expect(triggerRun).not.toHaveBeenCalled();
+      }),
+      triggerRun,
+    );
+  },
+);
+
+it.effect("S5 rebuilds pre-dismissal decision tables and keeps their rows", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const sql = yield* BotDatabase;
+      const legacy = yield* publish(bus, "Legacy decision");
+      yield* desk.decide(legacy.id, { kind: "adopted" });
+      yield* sql`ALTER TABLE desk_decisions RENAME TO desk_decisions_rebuilt`;
+      yield* sql`
+        CREATE TABLE desk_decisions (
+          message_id TEXT PRIMARY KEY NOT NULL REFERENCES topic_messages(id),
+          kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected')),
+          at TEXT NOT NULL,
+          reason TEXT,
+          reason_code TEXT,
+          CHECK (
+            (kind = 'rejected' AND reason IS NOT NULL AND length(trim(reason)) > 0)
+            OR (kind <> 'rejected' AND reason IS NULL)
+          )
+        )
+      `;
+      yield* sql`
+        INSERT INTO desk_decisions (message_id, kind, at, reason, reason_code)
+        SELECT message_id, kind, at, reason, reason_code FROM desk_decisions_rebuilt
+      `;
+      yield* sql`DROP TABLE desk_decisions_rebuilt`;
+
+      const readMigrated = Effect.gen(function* () {
+        const reopened = yield* BotDatabase;
+        const [schema] = yield* reopened<{ sql: string }>`
+          SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'desk_decisions'
+        `;
+        expect(schema!.sql).toContain("'dismissed'");
+        expect(yield* listInbox("decided", page)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              message: expect.objectContaining({ id: legacy.id }),
+              decision: expect.objectContaining({ kind: "adopted" }),
+            }),
+          ]),
+        );
+      }).pipe(Effect.provide(botDatabaseLayer, { local: true }));
+
+      yield* readMigrated;
+      yield* readMigrated;
+      const fresh = yield* publish(bus, "Fresh noise");
+      expect(yield* desk.decide(fresh.id, { kind: "dismissed" })).toMatchObject({
+        decision: { kind: "dismissed" },
+      });
+    }),
+    trigger(),
+  ),
+);

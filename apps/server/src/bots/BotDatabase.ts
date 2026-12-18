@@ -185,7 +185,7 @@ const make = Effect.gen(function* () {
       yield* sql`
       CREATE TABLE IF NOT EXISTS desk_decisions (
         message_id TEXT PRIMARY KEY NOT NULL REFERENCES topic_messages(id),
-        kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected')),
+        kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected', 'dismissed')),
         at TEXT NOT NULL,
         reason TEXT,
         CHECK (
@@ -195,8 +195,40 @@ const make = Effect.gen(function* () {
       )
     `;
       const decisionColumns = yield* sql<{ name: string }>`PRAGMA table_info(desk_decisions)`;
-      if (!decisionColumns.some(({ name }) => name === "reason_code")) {
+      const legacyHadReasonCode = decisionColumns.some(({ name }) => name === "reason_code");
+      if (!legacyHadReasonCode) {
         yield* sql`ALTER TABLE desk_decisions ADD COLUMN reason_code TEXT`;
+      }
+      const [decisionSchema] = yield* sql<{ sql: string }>`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'desk_decisions'
+      `;
+      if (decisionSchema !== undefined && !decisionSchema.sql.includes("'dismissed'")) {
+        yield* sql`ALTER TABLE desk_decisions RENAME TO desk_decisions_legacy`;
+        yield* sql`
+          CREATE TABLE desk_decisions (
+            message_id TEXT PRIMARY KEY NOT NULL REFERENCES topic_messages(id),
+            kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected', 'dismissed')),
+            at TEXT NOT NULL,
+            reason TEXT,
+            reason_code TEXT,
+            CHECK (
+              (kind = 'rejected' AND reason IS NOT NULL AND length(trim(reason)) > 0)
+              OR (kind <> 'rejected' AND reason IS NULL)
+            )
+          )
+        `;
+        if (legacyHadReasonCode) {
+          yield* sql`
+            INSERT INTO desk_decisions (message_id, kind, at, reason, reason_code)
+            SELECT message_id, kind, at, reason, reason_code FROM desk_decisions_legacy
+          `;
+        } else {
+          yield* sql`
+            INSERT INTO desk_decisions (message_id, kind, at, reason)
+            SELECT message_id, kind, at, reason FROM desk_decisions_legacy
+          `;
+        }
+        yield* sql`DROP TABLE desk_decisions_legacy`;
       }
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_thread_links (
