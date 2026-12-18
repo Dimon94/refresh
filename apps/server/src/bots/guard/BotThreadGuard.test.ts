@@ -1,4 +1,4 @@
-import { BotId, IsoDateTime, ThreadId } from "@t3tools/contracts";
+import { BotGroupId, BotId, IsoDateTime, ThreadId, botGroupThreadId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -25,5 +25,14 @@ it.effect("S21 a Bot Run can stop its active worker but cannot settle it", () =>
       _tag: "BotThreadRunningError",
       threadId: worker,
     });
+  }).pipe(Effect.provide(McpToolAccessTestkit.liveThreadsLayer)),
+);
+
+it.effect("group member threads resolve their bot from the deterministic thread id", () =>
+  Effect.gen(function* () {
+    const botId = BotId.make("fixture-bot");
+    const groupThread = botGroupThreadId(BotGroupId.make("fixture-group"), botId, 1);
+    const guard = yield* makeMemory({ bots: [], links: [] });
+    expect(yield* guard.actingBot(groupThread)).toBe(botId);
   }).pipe(Effect.provide(McpToolAccessTestkit.liveThreadsLayer)),
 );

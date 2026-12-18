@@ -489,7 +489,7 @@ export const verifyPluginIsolation = () =>
     expect((await post(clientUrl)).status).toBe(404);
   });
 
-export const verifyLocalGate0Approval = () =>
+export const verifyPluginHostContext = () =>
   withHost(
     "0.1.0",
     [
@@ -498,18 +498,41 @@ export const verifyLocalGate0Approval = () =>
         ...valid,
         id: "venture-os",
         activateSource: `
+          const primed = new Map();
+          const key = (sessionId, opportunityId) => sessionId + ":" + opportunityId;
+          const primes = () => {
+            const cutoff = Date.now() - 10 * 60 * 1000;
+            for (const [entry, at] of primed) if (at < cutoff) primed.delete(entry);
+          };
+          const spend = (sessionId, opportunityId) => {
+            primes();
+            const entry = key(sessionId, opportunityId);
+            if (!primed.has(entry)) return false;
+            primed.delete(entry);
+            return true;
+          };
           export function activate(ctx) {
             const decide = async (request, match, host) => {
               const body = await request.json();
-              const approval = host?.gate0Approval ?? null;
+              const confirmed = body.decision === "go"
+                && host?.localApprovalSession === true
+                && spend(host.sessionId, match.params.id);
               const credentials = ["authorization", "cookie", "dpop"].filter(name => request.headers.has(name));
-              return Response.json({ body, approval, credentials }, {
-                status: body.decision === "go" && !approval ? 403 : 200,
+              return Response.json({ body, confirmed, sessionId: host?.sessionId ?? null, credentials }, {
+                status: body.decision === "go" && !confirmed ? 403 : 200,
               });
             };
-            ctx.registerHttpRoute("opportunities/:id", (_request, match) => Response.json(match.params));
+            const inspect = async (request, match, host) => {
+              const body = await request.json().catch(() => ({}));
+              return Response.json({ body, sessionId: host?.sessionId ?? null }, { status: 200 });
+            };
+            const detail = (request, match, host) => {
+              if (host?.localApprovalSession === true) primed.set(key(host.sessionId, match.params.id), Date.now());
+              return Response.json(match.params);
+            };
+            ctx.registerHttpRoute("opportunities/:id", detail);
             ctx.registerHttpRoute("opportunities/:id/decide", decide);
-            ctx.registerHttpRoute("opportunities/:id/inspect", decide);
+            ctx.registerHttpRoute("opportunities/:id/inspect", inspect);
           }
         `,
       },
@@ -566,10 +589,17 @@ export const verifyLocalGate0Approval = () =>
       ).trim();
       const impersonator = { authorization: `Bearer ${forgedSubject}` };
       const path = "/api/plugins/venture-os/opportunities/fixture-7";
-      const go = { decision: "go", actor: "dimon", gate0Approval: { opportunityId: "forged" } };
+      const go = {
+        decision: "go",
+        actor: "dimon",
+        sessionId: "forged",
+        localApprovalSession: true,
+      };
       const read = (headers: Record<string, string>) => fetch(origin + path, { headers });
       const decide = (headers: Record<string, string>) => post(path + "/decide", go, headers);
 
+      // Only the bootstrapped local owner's session is an approval session, and a forged
+      // body or subject cannot mint one: everyone else confirms nothing.
       expect((await decide(owner)).status).toBe(403);
       expect((await read(owner)).status).toBe(200);
       expect((await decide(desktop)).status).toBe(403);
@@ -583,21 +613,38 @@ export const verifyLocalGate0Approval = () =>
       expect(
         (await post(path.replace("fixture-7", "fixture-8") + "/decide", go, owner)).status,
       ).toBe(403);
-      expect((await post(path + "/inspect", go, owner)).status).toBe(403);
+      // The decide confirm is single-use: concurrent posts race for one confirmation.
       const results = await Promise.all([decide(owner), decide(owner)]);
       expect(results.map((response) => response.status).sort()).toEqual([200, 403]);
-      expect(await results.find((response) => response.ok)!.json()).toEqual({
+      expect(await results.find((response) => response.ok)!.json()).toMatchObject({
         body: go,
-        approval: { opportunityId: "fixture-7", action: "gate0.go" },
+        confirmed: true,
+        // The plugin sees the calling session's identity, never its credentials.
         credentials: [],
       });
 
-      expect((await read(desktop)).status).toBe(200);
-      const cancelled = await post(path + "/decide", { decision: "cancel" }, desktop);
-      expect(await cancelled.json()).toMatchObject({ approval: null });
-      expect((await decide(desktop)).status).toBe(403);
+      // Handlers get the session id verbatim, so a plugin binds work to the caller.
+      const inspected = await post(path + "/inspect", { probe: true }, owner);
+      expect(((await inspected.json()) as { readonly sessionId: unknown }).sessionId).toEqual(
+        expect.any(String),
+      );
+
+      // The confirmation is single-use: consumed by the first go, the next one needs
+      // the user looking at the detail again.
+      expect((await read(owner)).status).toBe(200);
+      expect((await decide(owner)).status).toBe(200);
+      expect((await decide(owner)).status).toBe(403);
+      expect((await read(owner)).status).toBe(200);
+      expect((await decide(owner)).status).toBe(200);
+      // The bootstrapped desktop bearer token is a local approval session too:
+      // the desktop app runs on the same machine the owner bootstrapped.
       expect((await read(desktop)).status).toBe(200);
       expect((await decide(desktop)).status).toBe(200);
+      // Non-go decisions never spend the confirmation, but they never mint one either.
+      const cancelled = await post(path + "/decide", { decision: "cancel" }, ordinary);
+      expect(await cancelled.json()).toMatchObject({ confirmed: false });
+      expect((await read(ordinary)).status).toBe(200);
+      expect((await decide(ordinary)).status).toBe(403);
     },
     { ownerBootstrap: true },
   );

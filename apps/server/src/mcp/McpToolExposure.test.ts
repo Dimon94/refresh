@@ -1,0 +1,190 @@
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import * as McpToolExposure from "./McpToolExposure.ts";
+
+const tool = (
+  name: string,
+  description: string,
+  extra?: Partial<McpToolExposure.SearchableTool>,
+): McpToolExposure.SearchableTool => ({
+  name,
+  description,
+  inputSchema: { type: "object", properties: {} },
+  ...extra,
+});
+
+const exposure = (tools: ReadonlyArray<McpToolExposure.SearchableTool>) =>
+  McpToolExposure.make(Effect.succeed(tools), () => Effect.void);
+
+it.effect("finds tools through contiguous Chinese keywords", () =>
+  Effect.gen(function* () {
+    const service = exposure([
+      tool("plugin_venture_os_propose_domain_launch", "提交站点候选域名短名单与域名注册查询"),
+      tool("t3_thread_list", "List threads newest first."),
+    ]);
+
+    const hits = yield* service.search("session-1", "域名注册");
+    assert.deepStrictEqual(
+      hits.map(({ name }) => name),
+      ["plugin_venture_os_propose_domain_launch"],
+    );
+
+    const misses = yield* service.search("session-1", "不存在的需求词");
+    assert.deepStrictEqual(misses, []);
+  }),
+);
+
+it.effect("single Chinese characters and pure noise never score", () =>
+  Effect.gen(function* () {
+    const service = exposure([
+      tool("plugin_venture_os_record_ledger_entry", "向公司账本记录一笔收支"),
+    ]);
+    const hits = yield* service.search("session-1", "账");
+    assert.deepStrictEqual(hits, []);
+  }),
+);
+
+it.effect("matches plugin ids by exact name and by keyword", () =>
+  Effect.gen(function* () {
+    const service = exposure([
+      tool("plugin_venture_os_kw_screen", "执行每日找词初筛", {
+        pluginId: "venture-os",
+        pluginTitle: "Venture OS",
+      }),
+      tool("t3_project_list", "List projects."),
+    ]);
+
+    const byId = yield* service.search("session-1", "venture-os");
+    assert.isTrue(byId.some(({ name }) => name === "plugin_venture_os_kw_screen"));
+
+    const byKeyword = yield* service.search("session-1", "kw_screen");
+    assert.deepStrictEqual(
+      byKeyword.map(({ name }) => name),
+      ["plugin_venture_os_kw_screen"],
+    );
+  }),
+);
+
+it.effect("scope browsing lists one plugin's mounted tools only", () =>
+  Effect.gen(function* () {
+    const service = exposure([
+      tool("plugin_venture_os_a", "first", { pluginId: "venture-os" }),
+      tool("plugin_venture_os_b", "second", { pluginId: "venture-os" }),
+      tool("plugin_other_c", "third", { pluginId: "other" }),
+      tool("t3_project_list", "List projects."),
+    ]);
+
+    const hits = yield* service.search("session-1", "ignored", { scope: "plugin:venture-os" });
+    assert.deepStrictEqual(
+      hits.map(({ name }) => name),
+      ["plugin_venture_os_a", "plugin_venture_os_b"],
+    );
+  }),
+);
+
+it.effect("the per-request mount gate drops unmounted plugin tools from every hit set", () =>
+  Effect.gen(function* () {
+    const service = exposure([
+      tool("plugin_venture_os_kw_screen", "执行每日找词初筛", { pluginId: "venture-os" }),
+      tool("t3_project_list", "List projects."),
+    ]);
+
+    const visible = yield* service.search("session-1", "kw_screen", {
+      mountedPluginIds: new Set(["venture-os"]),
+    });
+    assert.deepStrictEqual(visible.length, 1);
+
+    const hidden = yield* service.search("session-1", "kw_screen", {
+      mountedPluginIds: new Set(),
+    });
+    assert.deepStrictEqual(hidden, []);
+  }),
+);
+
+it.effect("mounting a prefix sibling never leaks the unmounted plugin's tools", () =>
+  Effect.gen(function* () {
+    // `venture` normalized is a strict prefix of `venture_os`: name-prefix gates
+    // leak the unmounted plugin, exact plugin-id gates do not.
+    const service = exposure([
+      tool("plugin_venture_scan", "scan", { pluginId: "venture" }),
+      tool("plugin_venture_os_kw_screen", "执行每日找词初筛", { pluginId: "venture-os" }),
+    ]);
+
+    const hits = yield* service.search("session-1", "kw_screen scan", {
+      mountedPluginIds: new Set(["venture"]),
+    });
+    assert.deepStrictEqual(
+      hits.map((hit) => hit.name),
+      ["plugin_venture_scan"],
+    );
+
+    const scoped = yield* service.search("session-1", "", {
+      scope: "plugin:venture-os",
+      mountedPluginIds: new Set(["venture"]),
+    });
+    assert.deepStrictEqual(scoped, []);
+  }),
+);
+
+it.effect("catalog entries and the disclosure tools themselves never search", () =>
+  Effect.gen(function* () {
+    const service = exposure([
+      tool("plugin_catalog__venture_os", "Mounted plugin catalog entry.", {
+        pluginId: "venture-os",
+      }),
+      tool("tool_search", "Find tools."),
+      tool("tool_call", "Call a tool."),
+      tool("t3_project_list", "List projects."),
+    ]);
+    const hits = yield* service.search("session-1", "catalog tool", {});
+    assert.deepStrictEqual(hits, []);
+  }),
+);
+
+it.effect("deferred-proxy inlines schemas inside the byte budget without truncation", () =>
+  Effect.gen(function* () {
+    const bigSchema = {
+      type: "object",
+      properties: Object.fromEntries(
+        Array.from({ length: 60 }, (_, index) => [
+          `field_${index}_with_a_long_descriptive_name`,
+          { type: "string", description: "A long description padding the schema. ".repeat(4) },
+        ]),
+      ),
+    };
+    const service = exposure([
+      tool("match_big", "big schema match", { inputSchema: bigSchema }),
+      tool("match_small", "small schema match"),
+    ]);
+
+    const hits = yield* service.search("session-1", "match", { mode: "deferred-proxy" });
+    const encoded = Buffer.byteLength(JSON.stringify({ tools: hits }), "utf8");
+    assert.isAtMost(encoded, 8_000);
+    for (const hit of hits) {
+      const schema = hit.inputSchema as { properties?: Record<string, unknown> } | undefined;
+      if (hit.name === "match_big" && schema !== undefined) {
+        assert.isTrue(
+          Object.keys(schema.properties ?? {}).length === 60,
+          "a schema that fits the budget survives intact",
+        );
+      }
+    }
+    assert.isTrue(hits.length >= 1);
+  }),
+);
+
+it.effect("isListed exposes catalog entries in every mode but tools only as loaded", () =>
+  Effect.gen(function* () {
+    const service = exposure([]);
+    assert.isTrue(service.isListed("session-1", "plugin_catalog__venture_os", "deferred-proxy"));
+    assert.isTrue(service.isListed("session-1", "plugin_catalog__venture_os", "deferred"));
+    assert.isFalse(service.isListed("session-1", "tool_call", "deferred"));
+    assert.isTrue(service.isListed("session-1", "tool_call", "deferred-proxy"));
+
+    const loading = exposure([tool("plugin_x_y", "x y plugin tool")]);
+    yield* loading.search("session-1", "plugin_x_y");
+    assert.isTrue(loading.isListed("session-1", "plugin_x_y", "deferred"));
+    assert.isFalse(loading.isListed("session-1", "plugin_x_y", "deferred-proxy"));
+  }),
+);

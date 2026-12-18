@@ -1200,9 +1200,11 @@ interface AcpMcpContext {
 
 function mcpToolExposureMode(
   deferMcpTools: boolean | "proxy" | undefined,
+  botThread?: boolean,
 ): McpProviderSession.McpToolExposureMode | undefined {
   if (deferMcpTools === "proxy") return "deferred-proxy";
-  return deferMcpTools === true ? "deferred" : undefined;
+  if (deferMcpTools === true) return "deferred";
+  return botThread === true ? "deferred-proxy" : undefined;
 }
 
 // A GUI-subsystem executable (packaged Windows desktop) does not hold the console, so PowerShell
@@ -1283,7 +1285,7 @@ export function acpMcpContext(
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
-  const exposure = mcpToolExposureMode(deferMcpTools);
+  const exposure = mcpToolExposureMode(deferMcpTools, session.botThread);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
   // Both lists carry them: an agent that takes Refresh's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
@@ -12147,7 +12149,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           sessionId: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
+          const toolExposure = mcpToolExposureMode(flavor.deferMcpTools, mcpSession?.botThread);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: mcpSession !== undefined,

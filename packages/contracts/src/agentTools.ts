@@ -153,6 +153,12 @@ export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride
 export const ThreadToolOverrides = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
   skills: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+  /**
+   * Plugin mounts by plugin id: `true` mounts the plugin's tools for the thread even where
+   * the project unmounts it, `false` unmounts it, and absent follows the project. An active
+   * plugin mounts everywhere until a project or thread switches it off.
+   */
+  plugins: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 

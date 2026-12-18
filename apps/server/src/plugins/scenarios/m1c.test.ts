@@ -64,19 +64,20 @@ const createReplayProject = async ({
   expect(project.status).toBe(200);
 };
 
-async function replayMcpConnection({
-  post,
-  cli,
-  home,
-}: Parameters<Parameters<typeof withHost>[2]>[0]) {
+async function replayThreadInProject(
+  { post, cli, home }: Parameters<Parameters<typeof withHost>[2]>[0],
+  projectId: string,
+) {
   expect(
     (
       await post("/api/projects/mutate", {
         type: "project.create",
-        commandId: "mcp-fixture-project-create",
-        projectId: "mcp-fixture-project",
+        commandId: `${projectId}-create`,
+        projectId,
         title: "MCP fixture project",
-        workspaceRoot: home,
+        workspaceRoot: `${home}/${projectId}`,
+        createWorkspaceRootIfMissing: true,
+        defaultModelSelection: replayModel,
       })
     ).status,
   ).toBe(200);
@@ -84,7 +85,7 @@ async function replayMcpConnection({
     await cli(
       "thread",
       "start",
-      "mcp-fixture-project",
+      projectId,
       "Test plugin tools",
       "--provider",
       "fixtureReplay",
@@ -94,11 +95,15 @@ async function replayMcpConnection({
       "--json",
     ),
   );
+  // The capture import lands the connection details in the agent's cwd, the project's root.
   const { endpoint, authorization } = JSON.parse(
-    await NodeFSP.readFile(NodePath.join(home, "replay-mcp.json"), "utf8"),
+    await NodeFSP.readFile(NodePath.join(home, projectId, "replay-mcp.json"), "utf8"),
   );
   return { threadId, endpoint, authorization };
 }
+
+const replayMcpConnection = (host: Parameters<Parameters<typeof withHost>[2]>[0]) =>
+  replayThreadInProject(host, "mcp-fixture-project");
 
 describe("M1c scenarios index", () => {
   it("exposes the capability facades during activation and passes exact route matches", () =>
@@ -827,8 +832,9 @@ describe("M1c scenarios index", () => {
         });
         expect(await call()).toMatchObject(expected);
 
+        // A tool gone from the mounts answers exactly like one never exposed: not found.
         const unavailable = {
-          result: { isError: true, content: [{ type: "text", text: `工具不可用: ${name}` }] },
+          error: { message: `Tool '${name}' not found` },
         };
         expect(await (await post(route("dispose-tool"), { name })).json()).toEqual({
           result: true,
@@ -919,6 +925,121 @@ describe("M1c scenarios index", () => {
         }
       },
       { captureReplayMcp: true },
+    ));
+
+  it("S10: a plugin unmounted for the thread's project is invisible and uncallable on every surface", async () =>
+    withHost(
+      "0.1.0",
+      [fixture],
+      async (host) => {
+        const { post } = host;
+
+        const name = "plugin_fixture_m1c_add_entry";
+        expect(
+          await post(route("register"), toolDefinition).then((response) => response.json()),
+        ).toEqual({
+          result: { exposedName: name },
+        });
+
+        const args = { amount: 3 };
+        const notFound = { error: { message: `Tool '${name}' not found` } };
+        const { endpoint, authorization } = await replayThreadInProject(
+          host,
+          "mcp-mounted-project",
+        );
+        const plain = await mcpClient(endpoint, authorization);
+        const proxy = await mcpClient(endpoint, authorization, "deferred-proxy");
+        expect((await plain("tools/list")).result!.tools!.some((tool) => tool.name === name)).toBe(
+          true,
+        );
+        expect(await plain("tools/call", { name, arguments: args })).toMatchObject({ result: {} });
+        // Mounted control: the proxy session finds and reaches the same tool, and the
+        // compact catalog entry stands in for the hidden tools in its initial listing.
+        const found = await proxy("tools/call", {
+          name: "tool_search",
+          arguments: { query: name },
+        });
+        expect(found.result).toMatchObject({
+          structuredContent: { tools: [{ name }] },
+        });
+        const proxied = (await proxy("tools/list")).result!.tools!;
+        expect(proxied.some((tool) => tool.name === name)).toBe(false);
+        expect(proxied.some((tool) => tool.name === "plugin_catalog__fixture_m1c")).toBe(true);
+
+        // The override goes into the live settings file after the project exists: a boot seed
+        // for a not-yet-created project is swept as an orphan, and a create carrying
+        // defaultModelSelection would race the watcher's reload with its own write.
+        const settingsPath = NodePath.join(host.stateDir, "settings.json");
+        const written = JSON.parse(await NodeFSP.readFile(settingsPath, "utf8"));
+        written.projectSettingsOverrides = {
+          ...written.projectSettingsOverrides,
+          "mcp-unmounted-project": {
+            ...written.projectSettingsOverrides?.["mcp-unmounted-project"],
+            plugins: { "fixture.m1c": false },
+          },
+        };
+        await NodeFSP.writeFile(settingsPath, JSON.stringify(written));
+        expect(
+          (
+            await post("/api/projects/mutate", {
+              type: "project.create",
+              commandId: "mcp-unmounted-project-create",
+              projectId: "mcp-unmounted-project",
+              title: "MCP fixture project",
+              workspaceRoot: `${host.home}/mcp-unmounted-project`,
+              createWorkspaceRootIfMissing: true,
+            })
+          ).status,
+        ).toBe(200);
+        const { threadId: offThreadId } = JSON.parse(
+          await host.cli(
+            "thread",
+            "start",
+            "mcp-unmounted-project",
+            "Test plugin tools",
+            "--provider",
+            "fixtureReplay",
+            "--model",
+            "multi-turn",
+            "--wait",
+            "--json",
+          ),
+        );
+        void offThreadId;
+        const off = JSON.parse(
+          await NodeFSP.readFile(
+            NodePath.join(host.home, "mcp-unmounted-project", "replay-mcp.json"),
+            "utf8",
+          ),
+        );
+        const offPlain = await mcpClient(off.endpoint, off.authorization);
+        const offProxy = await mcpClient(off.endpoint, off.authorization, "deferred-proxy");
+        const listed = (await offPlain("tools/list")).result!.tools!;
+        expect(listed.some((tool) => tool.name === name)).toBe(false);
+        expect(listed.some((tool) => tool.name.startsWith("plugin_catalog__"))).toBe(false);
+        expect(await offPlain("tools/call", { name, arguments: args })).toMatchObject(notFound);
+
+        const searched = await offProxy("tools/call", {
+          name: "tool_search",
+          arguments: { query: name },
+        });
+        expect(searched.result).not.toMatchObject({
+          structuredContent: { tools: [{ name }] },
+        });
+        const scoped = await offProxy("tools/call", {
+          name: "tool_search",
+          arguments: { query: "", scope: "plugin:fixture.m1c" },
+        });
+        expect(scoped.result).not.toMatchObject({
+          structuredContent: { tools: [{ name }] },
+        });
+        expect(
+          await offProxy("tools/call", { name: "tool_call", arguments: { name, arguments: args } }),
+        ).toMatchObject(notFound);
+      },
+      {
+        captureReplayMcp: true,
+      },
     ));
 });
 

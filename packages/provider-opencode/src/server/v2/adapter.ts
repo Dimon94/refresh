@@ -4950,7 +4950,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             config: new Mcp.RemoteConfig({
               type: "remote",
               url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
+              headers: {
+                Authorization: wanted.credential,
+                ...(mcpSession!.botThread === true
+                  ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy" }
+                  : {}),
+              },
               oauth: false,
             }),
           })

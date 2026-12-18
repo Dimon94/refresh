@@ -1894,7 +1894,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                     transport: "streamableHttp",
                     mode: "optional",
                     url: mcpSession.endpoint,
-                    headers: { Authorization: mcpSession.authorizationHeader },
+                    headers: {
+                      Authorization: mcpSession.authorizationHeader,
+                      ...(mcpSession.botThread === true
+                        ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy" }
+                        : {}),
+                    },
                   },
                 },
               }

@@ -34,11 +34,14 @@ export interface PluginServerContext {
   readonly bots: PluginBots;
 }
 
+/**
+ * The host's generic, business-agnostic context for a plugin HTTP call: which session asked,
+ * and whether it is a locally bootstrapped approval session. Plugins implement their own
+ * confirmation flows from these two facts; the host never knows what they confirm.
+ */
 export interface PluginRouteHostContext {
-  readonly gate0Approval: {
-    readonly opportunityId: string;
-    readonly action: "gate0.go";
-  };
+  readonly sessionId: string;
+  readonly localApprovalSession?: true;
 }
 
 export type PluginRouteHandler = (
