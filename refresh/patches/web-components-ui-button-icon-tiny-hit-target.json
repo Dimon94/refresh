@@ -1,0 +1,7 @@
+{
+  "id": "web-components-ui-button-icon-tiny-hit-target",
+  "upstreamPath": "apps/web/src/components/ui/button.tsx",
+  "summary": "Enforce a 24x24px minimum hit target on the icon-tiny Button size variant.",
+  "reason": "Sidebar plugin pin/unpin controls use the icon-tiny variant and need 24x24 CSS px pointer targets to satisfy WCAG 2.2 Level AA SC 2.5.8 without violating shadcn/no-restyle.",
+  "exitCondition": "Remove when upstream Button icon-tiny enforces at least a 24x24 CSS px target size on fine pointers."
+}

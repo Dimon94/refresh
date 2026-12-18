@@ -63,51 +63,55 @@ export function SidebarPluginsSection({ showHeading = true }: { showHeading?: bo
                 pathname === targetPath || pathname === `/plugins/${plugin.pluginId}`;
               const SidebarSlot = plugin.module?.slots?.sidebar;
               return (
-                <SidebarMenuItem key={plugin.pluginId} className="group/plugin-row relative">
-                  <SidebarMenuButton
-                    data-plugin-sidebar-entry={plugin.pluginId}
-                    aria-label={gt`Open plugin ${{ title: plugin.title }}`}
-                    aria-current={isActive ? "page" : undefined}
-                    isActive={isActive}
-                    onClick={() => {
-                      if (isMobile) setOpenMobile(false);
-                      void navigate({
-                        to: "/plugins/$pluginId",
-                        params: { pluginId: plugin.pluginId },
-                      });
-                    }}
-                  >
-                    <PluginIcon
-                      {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
-                      pluginId={plugin.pluginId}
-                      title={plugin.title}
-                      className="size-4 shrink-0 text-(--sidebar-icon-color)"
-                      trigger="parent"
-                    />
-                    <span className="min-w-0 flex-1 truncate">{plugin.title}</span>
-                    {SidebarSlot !== undefined ? (
-                      <PluginErrorBoundary
-                        pluginId={plugin.pluginId}
-                        slot="sidebar"
-                        fallback={null}
-                        onError={(error) => recordPluginRenderError(plugin, error)}
+                <SidebarMenuItem key={plugin.pluginId} className="group/plugin-row">
+                  <div className="flex items-center gap-1">
+                    <div className="min-w-0 flex-1">
+                      <SidebarMenuButton
+                        data-plugin-sidebar-entry={plugin.pluginId}
+                        aria-label={gt`Open plugin ${{ title: plugin.title }}`}
+                        aria-current={isActive ? "page" : undefined}
+                        isActive={isActive}
+                        onClick={() => {
+                          if (isMobile) setOpenMobile(false);
+                          void navigate({
+                            to: "/plugins/$pluginId",
+                            params: { pluginId: plugin.pluginId },
+                          });
+                        }}
                       >
-                        <SidebarSlot {...pluginSlotProps(plugin)} />
-                      </PluginErrorBoundary>
-                    ) : null}
-                  </SidebarMenuButton>
-                  <span className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-focus-within/plugin-row:opacity-100 group-hover/plugin-row:opacity-100">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-tiny"
-                      data-plugin-unpin={plugin.pluginId}
-                      aria-label={gt`Unpin plugin ${{ title: plugin.title }}`}
-                      onClick={() => unpinPlugin(plugin.pluginId)}
-                    >
-                      <PinOffIcon className="size-3" />
-                    </Button>
-                  </span>
+                        <PluginIcon
+                          {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
+                          pluginId={plugin.pluginId}
+                          title={plugin.title}
+                          className="size-4 shrink-0 text-(--sidebar-icon-color)"
+                          trigger="parent"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{plugin.title}</span>
+                        {SidebarSlot !== undefined ? (
+                          <PluginErrorBoundary
+                            pluginId={plugin.pluginId}
+                            slot="sidebar"
+                            fallback={null}
+                            onError={(error) => recordPluginRenderError(plugin, error)}
+                          >
+                            <SidebarSlot {...pluginSlotProps(plugin)} />
+                          </PluginErrorBoundary>
+                        ) : null}
+                      </SidebarMenuButton>
+                    </div>
+                    <span className="shrink-0 opacity-0 transition-opacity group-focus-within/plugin-row:opacity-100 group-hover/plugin-row:opacity-100">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-tiny"
+                        data-plugin-unpin={plugin.pluginId}
+                        aria-label={gt`Unpin plugin ${{ title: plugin.title }}`}
+                        onClick={() => unpinPlugin(plugin.pluginId)}
+                      >
+                        <PinOffIcon className="size-3" />
+                      </Button>
+                    </span>
+                  </div>
                 </SidebarMenuItem>
               );
             })}

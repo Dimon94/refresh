@@ -211,8 +211,14 @@ function setup(
         : { kind: "none" as const },
     ),
   );
-  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(
-    Atom.make(options.sourceThread ?? null),
+  const sourceThreadAtom = Atom.make(options.sourceThread ?? null);
+  const nullThreadAtom = Atom.make<EnvironmentThreadShell | null>(null);
+  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockImplementation((ref) =>
+    options.sourceThread &&
+    ref.threadId === options.sourceThread.id &&
+    ref.environmentId === options.sourceThread.environmentId
+      ? sourceThreadAtom
+      : nullThreadAtom,
   );
   vi.spyOn(inboxEnvironment, "source").mockReturnValue(source);
   const count = Atom.make(AsyncResult.success(options.items?.length ?? 0));
@@ -963,6 +969,22 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
     expect(runningStage!.getBoundingClientRect().right).toBeLessThanOrEqual(
       idleStack!.getBoundingClientRect().left + 0.5,
     );
+    const dockButtons = [
+      ...runningStage!.querySelectorAll<HTMLButtonElement>("button"),
+      ...idleStack!.querySelectorAll<HTMLButtonElement>("button"),
+    ];
+    for (let i = 0; i < dockButtons.length; i++) {
+      const btn = dockButtons[i]!;
+      const rect = btn.getBoundingClientRect();
+      expect(rect.width).toBeGreaterThanOrEqual(24);
+      expect(rect.height).toBeGreaterThanOrEqual(24);
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      expect(btn.contains(hit)).toBe(true);
+      if (i > 0) {
+        const prevRect = dockButtons[i - 1]!.getBoundingClientRect();
+        expect(prevRect.right).toBeLessThanOrEqual(rect.left + 0.5);
+      }
+    }
     expect(document.querySelector("[data-sidebar-bots] h3")).toBeNull();
     expect(document.querySelector("[data-bot-roster-trigger]")).not.toBeNull();
 

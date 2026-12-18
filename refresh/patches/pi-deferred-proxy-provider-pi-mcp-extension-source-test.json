@@ -1,0 +1,7 @@
+{
+  "id": "pi-deferred-proxy-provider-pi-mcp-extension-source-test",
+  "upstreamPath": "packages/provider-pi/src/server/mcpExtensionSource.test.ts",
+  "summary": "Test deferred-proxy tool_search/tool_call declaration and eager fallback for Pi completion gateways.",
+  "reason": "Commit e23f887c79 added coverage in mcpExtensionSource.test.ts verifying that OpenAI-compatible Pi gateways declare deferred-proxy tools instead of the full T3 catalog.",
+  "exitCondition": "Remove when upstream adopts deferred-proxy tool discovery for Pi completion gateways or merges this change."
+}
