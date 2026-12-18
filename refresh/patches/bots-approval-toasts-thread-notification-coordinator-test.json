@@ -1,0 +1,7 @@
+{
+  "id": "bots-approval-toasts-thread-notification-coordinator-test",
+  "upstreamPath": "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
+  "summary": "Add browser test coverage for inline approval toast actions and Bot thread approval notifications.",
+  "reason": "Verify the Refresh inline approval toast actions and Bot thread notification behavior in ThreadNotificationCoordinator.",
+  "exitCondition": "Remove when the corresponding ThreadNotificationCoordinator.tsx patch is upstreamed or removed."
+}
