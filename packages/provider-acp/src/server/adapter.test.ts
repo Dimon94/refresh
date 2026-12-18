@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 
 import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
 
@@ -48,6 +49,59 @@ describe("acpMcpContext", () => {
     expect(context.httpServers.find((server) => server.name === "notes")).toMatchObject({
       type: "http",
       url: `${endpoint}/up/notes`,
+    });
+  });
+
+  it("defaults bot threads to deferred-proxy when deferMcpTools is unset and leaves non-bot threads unchanged", () => {
+    const baseSession = {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      providerSessionId: "session",
+      providerInstanceId: ProviderInstanceId.make("claude-acp"),
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session",
+      browserToolsAvailable: false,
+    };
+    const self = { command: "/usr/bin/t3", entrypoint: undefined };
+
+    const botContext = acpMcpContext(
+      { ...baseSession, botThread: true },
+      self,
+      true,
+      undefined,
+      undefined,
+    );
+    expect(botContext.bridgeToolExposure).toBe("deferred-proxy");
+    expect(botContext.servers[0]).toMatchObject({
+      name: "t3-code",
+      env: expect.arrayContaining([{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }]),
+    });
+    expect(botContext.httpServers[0]).toMatchObject({
+      type: "http",
+      name: "t3-code",
+      headers: expect.arrayContaining([
+        { name: MCP_TOOL_EXPOSURE_HEADER, value: "deferred-proxy" },
+      ]),
+    });
+
+    const userContext = acpMcpContext(
+      { ...baseSession, botThread: false },
+      self,
+      true,
+      undefined,
+      undefined,
+    );
+    expect(userContext.bridgeToolExposure).toBeUndefined();
+    expect(userContext.servers[0]).toMatchObject({
+      name: "t3-code",
+      env: expect.not.arrayContaining([
+        expect.objectContaining({ name: "T3_ACP_MCP_TOOL_EXPOSURE" }),
+      ]),
+    });
+    expect(userContext.httpServers[0]).toMatchObject({
+      type: "http",
+      name: "t3-code",
+      headers: [{ name: "Authorization", value: "Bearer session" }],
     });
   });
 });
