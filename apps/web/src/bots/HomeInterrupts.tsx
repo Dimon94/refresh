@@ -24,7 +24,6 @@ import {
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
-import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ApprovalText } from "../components/chat/ApprovalText";
@@ -32,9 +31,7 @@ import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendi
 import { PushHooksApprovalDetails } from "../components/chat/PushHooksApprovalDetails";
 import { usePendingUserInputDraft } from "../components/chat/usePendingThreadRequests";
 import { Button } from "../components/ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Textarea } from "../components/ui/textarea";
-import { cn } from "../lib/utils";
 import {
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
@@ -53,6 +50,7 @@ import {
   requestKey,
   useDeskCommand,
 } from "./state";
+import { HomeDisclosureRow } from "./HomeDisclosureRow";
 import { isDeskItemHidden } from "./OptimisticDeskLedger";
 import { botsMessages } from "./messages";
 
@@ -353,96 +351,86 @@ function InterruptRow({
       ? m(PUSH_HOOKS_APPROVAL_QUESTION)
       : request.detail || request.requestKind;
   return (
-    <article hidden={isDeskItemHidden(entry)} className="border-b border-border/70 last:border-b-0">
-      <Collapsible open={open} onOpenChange={setExpanded}>
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-accent/40">
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
-          <CollapsibleTrigger className="flex min-w-0 flex-1 items-baseline gap-2 text-start">
-            <span className="truncate text-sm font-medium text-foreground">{summary}</span>
-            <span className="shrink-0 text-xs text-muted-foreground">{thread.title}</span>
-          </CollapsibleTrigger>
-          <div className="flex shrink-0 items-center gap-1">
-            {!isQuestion && !stopped && !open && (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canOperate || request.responseCapability !== "live"}
-                onClick={() =>
-                  void submit(() =>
-                    respondApproval({
-                      environmentId,
-                      input: { threadId, requestId: request.requestId, decision: "accept" },
-                    }),
-                  )
-                }
-              >
-                {gt({ context: "verb, response to an approval request" })`Approve`}
-              </Button>
-            )}
-            <CollapsibleTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={m(botsMessages.homeDetails)}
-                >
-                  <ChevronRightIcon
-                    aria-hidden
-                    className={cn("size-3.5 transition-transform", open && "rotate-90")}
-                  />
-                </Button>
-              }
-            />
+    <HomeDisclosureRow
+      hidden={isDeskItemHidden(entry)}
+      open={open}
+      onOpenChange={setExpanded}
+      indicatorClassName="bg-destructive"
+      header={
+        <>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+            {summary}
+          </span>
+          <span className="min-w-0 max-w-[35%] shrink truncate text-xs text-muted-foreground">
+            {thread.title}
+          </span>
+        </>
+      }
+      actions={
+        !isQuestion && !stopped && !open ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canOperate || request.responseCapability !== "live"}
+            onClick={() =>
+              void submit(() =>
+                respondApproval({
+                  environmentId,
+                  input: { threadId, requestId: request.requestId, decision: "accept" },
+                }),
+              )
+            }
+          >
+            {gt({ context: "verb, response to an approval request" })`Approve`}
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="grid gap-3 border-t border-border/50 bg-muted/20 px-4 py-3 text-sm">
+        <header className="flex flex-wrap items-baseline justify-between gap-2">
+          <Link
+            className="font-medium underline-offset-4 hover:underline"
+            to="/$environmentId/$threadId"
+            params={ref}
+          >
+            {thread.title}
+          </Link>
+          <Link
+            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            to="/$environmentId/$threadId"
+            params={ref}
+          >
+            {m(botsMessages.openThread)}
+          </Link>
+        </header>
+        {isQuestion ? (
+          <Question
+            thread={ref}
+            request={request}
+            disabled={!canOperate || stopped}
+            submit={submit}
+          />
+        ) : (
+          <Approval
+            thread={ref}
+            request={request}
+            disabled={!canOperate || stopped}
+            submit={submit}
+          />
+        )}
+        {stopped && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-muted-foreground">{m(botsMessages.stopped)}</p>
+            <ArchiveThreadAction thread={thread} />
           </div>
-        </div>
-        <CollapsiblePanel animate={false}>
-          <div className="grid gap-3 border-t border-border/50 bg-muted/20 px-4 py-3 text-sm">
-            <header className="flex flex-wrap items-baseline justify-between gap-2">
-              <Link
-                className="font-medium underline-offset-4 hover:underline"
-                to="/$environmentId/$threadId"
-                params={ref}
-              >
-                {thread.title}
-              </Link>
-              <Link
-                className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                to="/$environmentId/$threadId"
-                params={ref}
-              >
-                {m(botsMessages.openThread)}
-              </Link>
-            </header>
-            {isQuestion ? (
-              <Question
-                thread={ref}
-                request={request}
-                disabled={!canOperate || stopped}
-                submit={submit}
-              />
-            ) : (
-              <Approval
-                thread={ref}
-                request={request}
-                disabled={!canOperate || stopped}
-                submit={submit}
-              />
-            )}
-            {stopped && (
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm text-muted-foreground">{m(botsMessages.stopped)}</p>
-                <ArchiveThreadAction thread={thread} />
-              </div>
-            )}
-            {entry?.error && (
-              <p role="alert" className="text-sm text-destructive">
-                {entry.error}
-              </p>
-            )}
-          </div>
-        </CollapsiblePanel>
-      </Collapsible>
-    </article>
+        )}
+        {entry?.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {entry.error}
+          </p>
+        )}
+      </div>
+    </HomeDisclosureRow>
   );
 }
 

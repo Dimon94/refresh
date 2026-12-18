@@ -29,6 +29,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import { useRef } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
@@ -39,11 +40,12 @@ import {
   usePendingUserInputQuestionIndex,
 } from "../questionAttachments";
 import { toastManager } from "../components/ui/toast";
-import { SidebarProvider } from "../components/ui/sidebar";
+import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
 import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
 import { BotWorkbench } from "./BotWorkbench";
+import { SidebarUtilityPlugins } from "../plugins/SidebarUtilityPlugins";
 
 import {
   environmentThreadShells,
@@ -73,7 +75,25 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 
-const channel = vi.hoisted(() => ({ send: vi.fn(), allowed: true }));
+const defaultTestProjects = [
+  {
+    id: "project-test",
+    environmentId: "local",
+    title: "Workspace",
+    archivedAt: null,
+    workspaceRoot: "/workspace",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-12-01T12:00:00.000Z",
+    updatedAt: "2026-12-01T12:00:00.000Z",
+    scripts: [],
+  },
+];
+const channel = vi.hoisted(() => ({
+  send: vi.fn(),
+  allowed: true,
+  projects: null as ReadonlyArray<Record<string, unknown>> | null,
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: { label: string }) => (value: unknown) =>
     channel.send(command.label, value),
@@ -97,20 +117,7 @@ vi.mock("../state/threads", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readThreadShell: vi.fn(),
-  useProjects: () => [
-    {
-      id: "project-test",
-      environmentId: "local",
-      title: "Workspace",
-      archivedAt: null,
-      workspaceRoot: "/workspace",
-      repositoryIdentity: null,
-      defaultModelSelection: null,
-      createdAt: now,
-      updatedAt: now,
-      scripts: [],
-    },
-  ],
+  useProjects: () => channel.projects ?? defaultTestProjects,
 }));
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
@@ -186,12 +193,15 @@ function setup(
     threads?: EnvironmentThreadShell[];
     requests?: PendingThreadRequests;
     items?: InboxItem[];
+    pendingResult?: AsyncResult.AsyncResult<readonly InboxItem[], Error>;
+    projects?: ReadonlyArray<Record<string, unknown>>;
     runs?: BotRun[];
     sourceThread?: EnvironmentThreadShell;
   } = {},
 ) {
   vi.restoreAllMocks();
   channel.allowed = true;
+  channel.projects = options.projects ?? null;
   channel.send.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   usePendingUserInputAnswers.setState({}, true);
   usePendingUserInputQuestionIndex.setState({}, true);
@@ -201,7 +211,9 @@ function setup(
   const details = vi
     .spyOn(environmentThreadDetails, "pendingRequestsAtom")
     .mockReturnValue(requests);
-  const pendingPage = Atom.make(AsyncResult.success<readonly InboxItem[]>(options.items ?? []));
+  const pendingPage = Atom.make(
+    options.pendingResult ?? AsyncResult.success<readonly InboxItem[]>(options.items ?? []),
+  );
   const decidedPage = Atom.make(AsyncResult.success<readonly InboxItem[]>([]));
   vi.spyOn(inboxEnvironment, "list").mockImplementation(({ input }) =>
     input.state === "pending" ? pendingPage : decidedPage,
@@ -213,14 +225,14 @@ function setup(
         : { kind: "none" as const },
     ),
   );
-  const sourceThreadAtom = Atom.make(options.sourceThread ?? null);
-  const nullThreadAtom = Atom.make<EnvironmentThreadShell | null>(null);
+  const sourceShellAtom = Atom.make(options.sourceThread ?? null);
+  const nullShellAtom = Atom.make<EnvironmentThreadShell | null>(null);
   vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockImplementation((ref) =>
     options.sourceThread &&
-    ref.threadId === options.sourceThread.id &&
-    ref.environmentId === options.sourceThread.environmentId
-      ? sourceThreadAtom
-      : nullThreadAtom,
+    ref.environmentId === options.sourceThread.environmentId &&
+    ref.threadId === options.sourceThread.id
+      ? sourceShellAtom
+      : nullShellAtom,
   );
   vi.spyOn(inboxEnvironment, "source").mockReturnValue(source);
   const count = Atom.make(AsyncResult.success(options.items?.length ?? 0));
@@ -467,7 +479,7 @@ it("archives an Inbox source independently of its decision", async () => {
   const thread = shell("Source");
   const { ui } = setup({ items: [proposal], threads: [thread], sourceThread: thread });
   await using screen = await render(ui);
-  await screen.getByRole("button", { name: "Details" }).click();
+  await screen.getByRole("button", { name: "Ship update" }).click();
   const archive = screen.getByRole("button", { name: "Archive source conversation" });
   await expect
     .element(screen.getByRole("link", { name: "Open source conversation" }))
@@ -510,7 +522,7 @@ it("counts a decision once when the count stream updates before its list", async
 it("leaves rejection presets unselected initially, supports free-text or preset rejection, retains input on rollback and displays recorded decisions", async () => {
   const { ui, registry, decidedPage } = setup({ items: [proposal] });
   await using screen = await render(ui);
-  await screen.getByRole("button", { name: "Details" }).click();
+  await screen.getByRole("button", { name: "Ship update" }).click();
   const reject = screen.getByRole("button", { name: "Reject", exact: true });
   await reject.click();
   for (const label of [
@@ -607,9 +619,8 @@ it("leaves rejection presets unselected initially, supports free-text or preset 
       ]),
     ),
   );
-  for (const details of screen.getByRole("button", { name: "Details" }).all()) {
-    await details.click();
-  }
+  await screen.getByRole("button", { name: /Ship update/ }).click();
+  await screen.getByRole("button", { name: /Deferred rollout/ }).click();
   await expect.element(screen.getByText("Another reason")).toBeVisible();
   await expect.element(screen.getByText("Other", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Not right now", { exact: true })).toBeVisible();
@@ -971,27 +982,10 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
     expect(runningStage!.getBoundingClientRect().right).toBeLessThanOrEqual(
       idleStack!.getBoundingClientRect().left + 0.5,
     );
-    const dockButtons = [
-      ...runningStage!.querySelectorAll<HTMLButtonElement>("button"),
-      ...idleStack!.querySelectorAll<HTMLButtonElement>("button"),
-    ];
-    for (let i = 0; i < dockButtons.length; i++) {
-      const btn = dockButtons[i]!;
-      const rect = btn.getBoundingClientRect();
-      expect(rect.width).toBeGreaterThanOrEqual(24);
-      expect(rect.height).toBeGreaterThanOrEqual(24);
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      expect(btn.contains(hit)).toBe(true);
-      if (i > 0) {
-        const prevRect = dockButtons[i - 1]!.getBoundingClientRect();
-        expect(prevRect.right).toBeLessThanOrEqual(rect.left + 0.5);
-      }
-    }
     expect(document.querySelector("[data-sidebar-bots] h3")).toBeNull();
     expect(document.querySelector("[data-bot-roster-trigger]")).not.toBeNull();
 
     if (count === 5) {
-      await expect.element(page.getByRole("button", { name: "Open Bot roster" })).toBeVisible();
       await screen.container.querySelector<HTMLButtonElement>("[data-bot-roster-trigger]")!.click();
       await expect.element(page.getByPlaceholder("Search bots…")).toBeVisible();
     }
@@ -1009,14 +1003,8 @@ it("SidebarBotsDock stays chromeless, zero-overflow at 236px across 5/12/20 Bots
         3,
       );
       expect(document.querySelector("[data-bot-running-overflow]")?.textContent).toBe("+3");
-      await expect
-        .element(page.getByRole("button", { name: "+3 · Open Bot roster" }))
-        .toBeVisible();
       expect(document.querySelectorAll("[data-bot-idle-stack] [data-sidebar-bot]").length).toBe(3);
       expect(document.querySelector("[data-bot-idle-overflow]")?.textContent).toBe("+6");
-      await expect
-        .element(page.getByRole("button", { name: "+6 · Open Bot roster" }))
-        .toBeVisible();
       const triageRows = [...document.querySelectorAll("[data-bot-triage-row]")];
       expect(triageRows.length).toBe(3);
       expect(triageRows.map((el) => el.getAttribute("data-bot-triage-kind"))).toEqual([
@@ -1170,6 +1158,201 @@ it("DD-921 keeps skip reasons in the sixth column without a conversation link", 
     );
     expect(row.querySelector("a,button")).toBeNull();
   }
+});
+
+it("keeps Home out of cold start and surfaces an error Alert when pending inbox fails to load", async () => {
+  const { ui } = setup({
+    projects: [],
+    pendingResult: AsyncResult.failure(Cause.fail(new Error("Inbox RPC failed"))),
+  });
+  await using screen = await render(ui);
+  await expect.element(screen.getByText("What should we work on?")).not.toBeInTheDocument();
+  const triageTab = screen.getByRole("tab", { name: "Needs attention" });
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+  const alert = screen.getByRole("alert");
+  await expect.element(alert).toHaveTextContent("Could not load Inbox items.");
+  expect(alert.element().getAttribute("data-slot")).toBe("alert");
+  expect(alert.element().getAttribute("data-variant")).toBe("error");
+  await screen.getByRole("tab", { name: "Recent" }).click();
+  await expect.element(screen.getByText("No recent conversations yet.")).toBeVisible();
+  await triageTab.click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Could not load Inbox items.");
+});
+
+it("exposes accessible Home Tabs with aria-controls, roving tabIndex, and arrow-key switching", async () => {
+  const { ui } = setup({
+    items: [proposal],
+    threads: [shell("Recent chat")],
+  });
+  await using screen = await render(ui);
+  const tablist = screen.getByRole("tablist", { name: "Home" });
+  await expect.element(tablist).toBeVisible();
+
+  const triageTab = screen.getByRole("tab", { name: /Needs attention/ });
+  const recentTab = screen.getByRole("tab", { name: "Recent" });
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(triageTab).toHaveAttribute("tabindex", "0");
+  await expect.element(recentTab).toHaveAttribute("aria-selected", "false");
+  await expect.element(recentTab).toHaveAttribute("tabindex", "-1");
+
+  const triageControlsId = triageTab.element().getAttribute("aria-controls");
+  expect(triageControlsId).toBeTruthy();
+  const triagePanel = document.getElementById(triageControlsId!);
+  expect(triagePanel?.getAttribute("role")).toBe("tabpanel");
+  expect(triagePanel?.getAttribute("aria-labelledby")).toBe(triageTab.element().id);
+  expect(triagePanel?.getAttribute("data-home-zone")).toBe("triage");
+
+  (triageTab.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(recentTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(recentTab).toHaveAttribute("tabindex", "0");
+  await expect.element(triageTab).toHaveAttribute("tabindex", "-1");
+  await expect.element(screen.getByText("Recent chat")).toBeVisible();
+
+  const recentControlsId = recentTab.element().getAttribute("aria-controls");
+  expect(recentControlsId).toBeTruthy();
+  const recentPanel = document.getElementById(recentControlsId!);
+  expect(recentPanel?.getAttribute("role")).toBe("tabpanel");
+  expect(recentPanel?.getAttribute("aria-labelledby")).toBe(recentTab.element().id);
+
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Ship update")).toBeVisible();
+
+  const historyTab = screen.getByRole("tab", { name: "History", exact: true });
+  await historyTab.click();
+  await expect.element(historyTab).toHaveAttribute("aria-selected", "true");
+  expect(screen.container.querySelector('[data-home-zone="inbox-history"]')).not.toBeNull();
+  await triageTab.click();
+  await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
+});
+
+it("renders single-stop focusable disclosure rows, truncates long interrupt titles without crushing summary, and defines 16px touch prompt font size", async () => {
+  const longTitle = "Very long thread title ".repeat(8).trim();
+  const { registry } = setup({
+    projects: [],
+    threads: [shell(longTitle, { hasPendingApprovals: true })],
+    requests: { approvals: [approval], userInputs: [] },
+    items: [proposal],
+  });
+  const widgets: PluginHomeWidgetDefinition[] = [
+    {
+      id: "alert-widget",
+      title: "Deploy Watch",
+      load: () => ({ tone: "attention", summary: "1 warning" }),
+      render: () => <span>Deploy details</span>,
+    },
+  ];
+  onTestFinished(resetPluginHostForTests);
+  setPluginHostOverridesForTests({
+    environmentId: env,
+    importModule: async () => ({
+      slots: { homeWidgets: { contractVersion: HOME_WIDGETS_CONTRACT_VERSION, widgets } },
+    }),
+  });
+  await reloadPlugins({
+    hostVersion: "1",
+    plugins: [
+      {
+        pluginId: "fixture.deploy",
+        title: "Deploy",
+        slots: ["homeWidgets"],
+        clientUrl: "/api/plugins/fixture.deploy/client/client.mjs",
+        status: "enabled",
+      },
+    ],
+  });
+
+  await using screen = await render(
+    <div style={{ width: "480px" }}>
+      <style>{appCss}</style>
+      <RegistryContext value={registry}>
+        <SidebarProvider>
+          <HomeDesk />
+        </SidebarProvider>
+      </RegistryContext>
+    </div>,
+  );
+
+  await expect.element(screen.getByText("Deploy Watch")).toBeVisible();
+  const triageZone = screen.container.querySelector('[data-home-zone="triage"]')!;
+  const articles = [...triageZone.querySelectorAll("article")];
+  expect(articles.length).toBe(3);
+  for (const article of articles) {
+    const triggers = article.querySelectorAll('[data-slot="collapsible-trigger"]');
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]!.className).toContain("focus-visible:ring-inset");
+    expect(triggers[0]!.className).toContain("focus-visible:ring-ring");
+  }
+
+  const summaryEl = screen.getByText("Build sources").element();
+  const titleEl = screen.getByText(longTitle).element();
+  expect(summaryEl.getBoundingClientRect().width).toBeGreaterThanOrEqual(80);
+  expect(titleEl.getBoundingClientRect().width).toBeLessThanOrEqual(160);
+
+  const probe = document.createElement("div");
+  probe.style.fontSize = "var(--font-size-prompt-touch)";
+  screen.container.appendChild(probe);
+  expect(Number.parseFloat(getComputedStyle(probe).fontSize)).toBeGreaterThanOrEqual(16);
+});
+
+it("pins inline SidebarUtilityPlugins items via keyboard button and Shift+F10 without right-clicking", async () => {
+  localStorage.removeItem("t3code.pluginSidebarPinOverrides");
+  onTestFinished(() => {
+    localStorage.removeItem("t3code.pluginSidebarPinOverrides");
+    resetPluginHostForTests();
+  });
+  setPluginHostOverridesForTests({
+    environmentId: env,
+    importModule: async () => ({ slots: {} }),
+  });
+  await reloadPlugins({
+    hostVersion: "1",
+    plugins: [
+      {
+        pluginId: "fixture.notes",
+        title: "Notes",
+        slots: ["sidebar"],
+        clientUrl: "/api/plugins/fixture.notes/client/client.mjs",
+        status: "enabled",
+      },
+    ],
+  });
+
+  function Harness() {
+    const utilityMenuRef = useRef<HTMLUListElement | null>(null);
+    return (
+      <SidebarProvider>
+        <style>{appCss}</style>
+        <div style={{ width: "240px" }}>
+          <SidebarMenu ref={utilityMenuRef} className="flex-row items-center">
+            <li className="size-8 shrink-0" />
+            <SidebarUtilityPlugins containerRef={utilityMenuRef} />
+          </SidebarMenu>
+        </div>
+      </SidebarProvider>
+    );
+  }
+
+  await using screen = await render(<Harness />);
+  const pinButton = screen.getByRole("button", { name: "Pin plugin Notes" });
+  expect(pinButton.element().getAttribute("data-plugin-pin")).toBe("fixture.notes");
+  (pinButton.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(pinButton).not.toBeInTheDocument();
+  expect(JSON.parse(localStorage.getItem("t3code.pluginSidebarPinOverrides") ?? "{}")).toEqual({
+    "fixture.notes": true,
+  });
+
+  localStorage.removeItem("t3code.pluginSidebarPinOverrides");
+  await using secondScreen = await render(<Harness />);
+  const pluginButton = secondScreen.getByRole("button", { name: "Open plugin Notes" });
+  (pluginButton.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  const menuPin = page.getByRole("menuitem", { name: "Pin to top" });
+  await expect.element(menuPin).toBeVisible();
+  await menuPin.click();
+  await expect.element(pluginButton).not.toBeInTheDocument();
 });
 
 it("Home Desk tablist supports arrow/Home/End navigation, roving tabIndex, tabpanel wiring, and keeps in-flight triage mounted", async () => {

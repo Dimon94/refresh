@@ -157,7 +157,7 @@ export function SidebarUtilityPlugins({
           <SidebarMenuItem
             key={plugin.pluginId}
             data-plugin-utility-item="true"
-            className="shrink-0"
+            className="group/utility-plugin relative shrink-0"
           >
             <Tooltip>
               <TooltipTrigger
@@ -199,6 +199,18 @@ export function SidebarUtilityPlugins({
               />
               <TooltipPopup side="top">{plugin.title}</TooltipPopup>
             </Tooltip>
+            <div className="pointer-events-none absolute -top-3 -right-3 z-10 opacity-0 transition-opacity group-hover/utility-plugin:pointer-events-auto group-hover/utility-plugin:opacity-100 group-focus-within/utility-plugin:pointer-events-auto group-focus-within/utility-plugin:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-tiny"
+                data-plugin-pin={plugin.pluginId}
+                aria-label={gt`Pin plugin ${{ title: plugin.title }}`}
+                onClick={() => pinPlugin(plugin.pluginId)}
+              >
+                <PinIcon aria-hidden />
+              </Button>
+            </div>
           </SidebarMenuItem>
         );
       })}
