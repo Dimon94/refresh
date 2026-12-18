@@ -39,43 +39,6 @@ const make = Effect.gen(function* () {
         created_by_json TEXT NOT NULL
       )
     `;
-      yield* sql`
-      CREATE TABLE IF NOT EXISTS bot_schedules (
-        id TEXT PRIMARY KEY NOT NULL,
-        bot_id TEXT NOT NULL REFERENCES bots(id),
-        cron TEXT NOT NULL,
-        prompt TEXT NOT NULL,
-        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-        next_due_at TEXT,
-        last_due_at TEXT,
-        last_result_json TEXT
-      )
-    `;
-      const scheduleColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_schedules)`;
-      if (!scheduleColumns.some(({ name }) => name === "checks_json")) {
-        yield* sql`ALTER TABLE bot_schedules ADD COLUMN checks_json TEXT NOT NULL DEFAULT '{}'`;
-        yield* sql`ALTER TABLE bot_schedules ADD COLUMN gate_delay INTEGER NOT NULL DEFAULT 0`;
-        yield* sql`ALTER TABLE bot_schedules ADD COLUMN gate_remaining INTEGER NOT NULL DEFAULT 0`;
-      }
-      if (!scheduleColumns.some(({ name }) => name === "next_due_at")) {
-        yield* sql`ALTER TABLE bot_schedules ADD COLUMN next_due_at TEXT`;
-      }
-      yield* sql`
-      CREATE TRIGGER IF NOT EXISTS bot_schedules_reset_due
-      AFTER UPDATE OF cron, enabled ON bot_schedules
-      WHEN OLD.cron <> NEW.cron OR OLD.enabled <> NEW.enabled
-      BEGIN
-        UPDATE bot_schedules SET next_due_at = NULL WHERE id = NEW.id;
-      END
-    `;
-      yield* sql`
-      CREATE TRIGGER IF NOT EXISTS bots_reset_schedule_due
-      AFTER UPDATE OF status ON bots
-      WHEN OLD.status <> NEW.status
-      BEGIN
-        UPDATE bot_schedules SET next_due_at = NULL WHERE bot_id = NEW.id;
-      END
-    `;
       const [legacy] = yield* sql`
         SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_runs'
           AND instr(sql, 'skipped_precheck') = 0
@@ -145,9 +108,6 @@ const make = Effect.gen(function* () {
         CREATE INDEX IF NOT EXISTS bot_commitments_open_due
           ON bot_commitments (next_due_at, id) WHERE status = 'open'
       `;
-      yield* sql`
-      CREATE INDEX IF NOT EXISTS bot_schedules_by_bot ON bot_schedules (bot_id)
-    `;
       yield* sql`
       CREATE TABLE IF NOT EXISTS topic_messages (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,

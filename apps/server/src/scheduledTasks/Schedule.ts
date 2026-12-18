@@ -1,6 +1,23 @@
 import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t3tools/contracts";
+import * as Cron from "effect/Cron";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+
+export function parseCronExpression(expression: string) {
+  return Cron.parse(expression);
+}
+
+/** Next occurrence in the server's zone, like the Bot schedule loop this replaces. */
+function nextCronRunAt(expression: string, from: DateTime.DateTime): DateTime.DateTime | null {
+  const parsed = parseCronExpression(expression);
+  if (Result.isFailure(parsed)) return null;
+  try {
+    return DateTime.makeUnsafe(Cron.next(parsed.success, DateTime.toEpochMillis(from)));
+  } catch {
+    return null;
+  }
+}
 
 const MINUTE_MS = 60_000;
 
@@ -37,6 +54,7 @@ export function nextScheduledRunAt(
     if (elapsed < 0) return intervalDueAt;
     return DateTime.addDuration(from, interval - (elapsed % interval));
   }
+  if (schedule.type === "cron") return nextCronRunAt(schedule.expression, from);
 
   const time = parseTimeOfDay(schedule.timeOfDay);
   if (time === null) return null;
@@ -72,6 +90,7 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
   }
   if (a.type === "webhook") return b.type === "webhook";
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);
+  if (a.type === "cron") return b.type === "cron" && a.expression.trim() === b.expression.trim();
   if (b.type !== "fixed_time") return false;
   // Compare parsed times so padded-hour edits do not reschedule pending runs.
   const aTime = parseTimeOfDay(a.timeOfDay);

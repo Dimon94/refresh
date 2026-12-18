@@ -5,6 +5,7 @@ import {
   CommandId,
   ForwardCompatibleArray,
   IsoDateTime,
+  PositiveInt,
   ProjectId,
   ScheduledTaskId,
   SecretRef,
@@ -73,6 +74,25 @@ const ScheduledTaskOnceSchedule = Schema.Struct({
     ),
   ),
 });
+
+/** Server-local cron expression, shared with Bot schedules that migrated into this store. */
+const ScheduledTaskCronSchedule = Schema.Struct({
+  type: Schema.Literal("cron"),
+  expression: TrimmedNonEmptyString.annotate({
+    description: "Server-local cron expression, such as '0 3 * * *'.",
+  }),
+});
+
+export const ScheduleChecks = Schema.Struct({
+  precheck: Schema.optionalKey(
+    Schema.Struct({
+      probeId: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$/)),
+      timeoutSeconds: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(600))),
+    }),
+  ),
+  gate: Schema.optionalKey(Schema.Struct({ model: ModelSelection, prompt: TrimmedNonEmptyString })),
+});
+export type ScheduleChecks = typeof ScheduleChecks.Type;
 
 const ScheduledTaskWebhookSignatureFields = {
   header: TrimmedNonEmptyString.annotate({
@@ -210,10 +230,11 @@ export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
+  ScheduledTaskCronSchedule,
 ]);
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
 
-export const ScheduledTaskUpsertSchedule = Schema.Union([
+export const ScheduledTaskStandardUpsertSchedule = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("interval"),
     everyMs: ScheduledTaskIntervalMs.check(
@@ -226,9 +247,20 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
 ]);
+export const ScheduledTaskUpsertSchedule = Schema.Union([
+  ...ScheduledTaskStandardUpsertSchedule.members,
+  ScheduledTaskCronSchedule,
+]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
 
-export const ScheduledTaskRunStatus = Schema.Literals(["never", "running", "succeeded", "failed"]);
+export const ScheduledTaskRunStatus = Schema.Literals([
+  "never",
+  "running",
+  "succeeded",
+  "failed",
+  // The precheck or gate decided there is no work: no thread allocated, no main-model call.
+  "skipped",
+]);
 export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
 export const ScheduledTaskSendMode = Schema.Literals(["queue", "auto"]);
@@ -294,6 +326,8 @@ export const ScheduledTask = Schema.Struct({
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
+  /** Precheck probe and small-model gate evaluated before the run allocates a thread. */
+  checks: Schema.optional(ScheduleChecks),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
@@ -347,6 +381,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   /** Omitted: keep the stored command, or none for a new task. Null clears it. */
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Omitted: keep the stored checks, or none for a new task. Null clears them. */
+  checks: Schema.optional(Schema.NullOr(ScheduleChecks)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
 });

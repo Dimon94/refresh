@@ -11,6 +11,8 @@ import {
   BotRunId,
   BotRunNotFoundError,
   BotRunTrigger,
+  ScheduleChecks,
+  ScheduledTaskId,
   BotScheduleResult,
   CommandId,
   IsoDateTime,
@@ -31,8 +33,10 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -54,8 +58,11 @@ import {
   TemplateLoader,
   ensureBotHomeProject,
 } from "../contract/services.ts";
-import { runBotSchedules } from "../registry/schedules.ts";
-import { makeScheduleWake } from "./scheduleWake.ts";
+import { makeWakeEvaluator, type GateState } from "../../scheduledTasks/scheduleWake.ts";
+import {
+  ScheduledTaskService,
+  type BotScheduleRunInput,
+} from "../../scheduledTasks/ScheduledTaskService.ts";
 import { promptMemory, wakeScope } from "../memory/BotMemory.ts";
 import { registerBotRunThread } from "./botRunEnv.ts";
 
@@ -64,12 +71,14 @@ const RUN_TIMEOUT_MS = 60 * 60_000;
 const toolsCodec = Schema.fromJsonString(BotAutoApprovedTools);
 const decodeTools = Schema.decodeUnknownSync(toolsCodec);
 const triggerCodec = Schema.fromJsonString(BotRunTrigger);
+const decodeLegacyResult = Schema.decodeUnknownOption(Schema.fromJsonString(BotScheduleResult));
+const encodeChecks = Schema.encodeSync(Schema.fromJsonString(ScheduleChecks));
+const isBotNotFoundError = Schema.is(BotNotFoundError);
 const versionCodec = Schema.fromJsonString(Schema.NullOr(TemplateVersion));
 const receiptCodec = Schema.fromJsonString(RunStartReceipt);
 const encodeTrigger = Schema.encodeSync(triggerCodec);
 const encodeVersion = Schema.encodeSync(versionCodec);
 const encodeReceipt = Schema.encodeSync(receiptCodec);
-const encodeScheduleResult = Schema.encodeSync(Schema.fromJsonString(BotScheduleResult));
 const decodeTrigger = Schema.decodeSync(triggerCodec);
 const decodeVersion = Schema.decodeSync(versionCodec);
 const decodeReceipt = Schema.decodeSync(receiptCodec);
@@ -83,7 +92,6 @@ const decodeBot = Schema.decodeUnknownSync(
     credential_refs_json: Schema.fromJsonString(Bot.fields.credentialRefs),
     allowed_topics_json: Schema.fromJsonString(Bot.fields.allowedTopics),
     manual_prompt: Schema.NullOr(Schema.String),
-    schedule_prompt: Schema.NullOr(Schema.String),
   }),
 );
 
@@ -138,10 +146,67 @@ const isoTime = (millis: number) =>
   IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(millis)));
 const runMessageId = (id: BotRunId) => MessageId.make(`bot-run:${id}:prompt`);
 
+// The two stores commit separately. A retry leaves any already-imported row intact.
+const migrateLegacyBotSchedules = Effect.fn("BotRunService.migrateLegacyBotSchedules")(function* (
+  sql: SqlClient.SqlClient,
+  tasks: ScheduledTaskService["Service"],
+) {
+  const [legacy] = yield* sql`
+    SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bot_schedules'
+  `;
+  if (legacy === undefined) return;
+  const rows = yield* sql<{
+    id: string;
+    bot_id: BotId;
+    cron: string;
+    prompt: string;
+    enabled: number;
+    next_due_at?: string | null;
+    last_due_at?: string | null;
+    last_result_json?: string | null;
+    checks_json?: string | null;
+    gate_delay?: number;
+    gate_remaining?: number;
+    home_project_id: ProjectId;
+  }>`
+    SELECT s.*, b.home_project_id FROM bot_schedules s JOIN bots b ON b.id = s.bot_id
+    WHERE b.status <> 'deleted'
+    ORDER BY s.rowid
+  `;
+  for (const row of rows) {
+    const history = Option.getOrUndefined(decodeLegacyResult(row.last_result_json));
+    yield* tasks.upsertBotTask({
+      id: ScheduledTaskId.make(row.id),
+      botId: row.bot_id,
+      projectId: row.home_project_id,
+      cron: row.cron,
+      prompt: row.prompt,
+      enabled: row.enabled === 1,
+      checks: null,
+      legacy: {
+        nextRunAt: row.next_due_at ?? null,
+        lastRunAt: row.last_due_at ?? null,
+        skippedReason: history?.status === "skipped" ? history.reason : null,
+        checksJson: row.checks_json ?? null,
+        gateDelay: row.gate_delay ?? 0,
+        gateRemaining: row.gate_remaining ?? 0,
+      },
+    });
+  }
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`DROP TRIGGER IF EXISTS bots_reset_schedule_due`;
+      yield* sql`DROP TABLE bot_schedules`;
+    }),
+  );
+}, Effect.orDie);
+
 export const make = Effect.gen(function* () {
   const commitments = yield* BotCommitments.make;
   const sql = yield* BotDatabase;
-  const { registerProbe, decide } = yield* makeScheduleWake(sql);
+  const wake = yield* makeWakeEvaluator;
+  const tasks = yield* ScheduledTaskService;
+  const registerProbe = wake.registerProbe;
   const scheduleResults = yield* BotScheduleResults;
   const registry = yield* BotRegistry;
   const bus = yield* TopicBus;
@@ -339,13 +404,35 @@ export const make = Effect.gen(function* () {
     botId: BotId,
     by: BotRunTrigger,
     input?: string,
-    advance?: { readonly cron: string; readonly nextDueAt: string | null },
+    advance?: {
+      readonly cron: string;
+      readonly prompt: string;
+      readonly checksJson: string | null;
+      /** Persisted backoff state, updated in place so the caller can store it. */
+      readonly gateState: GateState;
+    },
     claim?: (id: BotRunId) => Effect.Effect<boolean>,
   ) {
+    let derivedAdvance = false;
+    if (by.kind === "schedule" && advance === undefined) {
+      // A hand-fired schedule trigger (tests, debugging) derives its evaluation
+      // inputs from the unified row; the scanner always passes them explicitly.
+      const unified = yield* tasks
+        .find(by.scheduleId as never)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (unified !== null && unified.schedule.type === "cron") {
+        derivedAdvance = true;
+        advance = {
+          cron: unified.schedule.expression,
+          prompt: unified.prompt,
+          checksJson: unified.checks === undefined ? null : encodeChecks(unified.checks),
+          gateState: { delay: 0, remaining: 0 },
+        };
+      }
+    }
     const [source] = yield* sql`
       SELECT name, source_json, auto_approved_tools_json, model_pools_json, model_selection_json, credential_refs_json, allowed_topics_json,
-        manual_prompt, (SELECT prompt FROM bot_schedules WHERE bot_id = bots.id
-          AND id = ${by.kind === "schedule" ? by.scheduleId : null}) AS schedule_prompt
+        manual_prompt
       FROM bots WHERE id = ${botId} AND status <> 'deleted'
     `.pipe(Effect.orDie);
     if (source === undefined) return yield* new BotNotFoundError({ botId });
@@ -364,33 +451,22 @@ export const make = Effect.gen(function* () {
       FROM bots WHERE id = ${botId} AND status <> 'deleted'
       ON CONFLICT (bot_id) WHERE status = 'running' DO NOTHING RETURNING *
     `;
+    // The unified scheduler owns the due-time claim, so a schedule reserve is the
+    // bare single-flight insert; its skip bookkeeping lives in the task store.
     const [reserved] =
-      by.kind === "schedule" && advance !== undefined
+      (by.kind === "schedule" && advance !== undefined) || by.kind === "webhook"
         ? yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                const [claimed] = yield* sql`
-                  UPDATE bot_schedules SET next_due_at = ${advance.nextDueAt}, last_due_at = ${by.dueAt}
-                  WHERE id = ${by.scheduleId} AND bot_id = ${botId} AND enabled = 1
-                    AND cron = ${advance.cron} AND next_due_at = ${by.dueAt}
-                    AND EXISTS (SELECT 1 FROM bots WHERE id = ${botId} AND status = 'enabled')
-                  RETURNING id
+                const previous = yield* sql<RunRow>`
+                  SELECT * FROM bot_runs WHERE bot_id = ${botId} AND trigger_json = ${encodeTrigger(by)}
+                  LIMIT 1
                 `;
-                if (claimed === undefined) return yield* new BotNotFoundError({ botId });
+                if (previous.length > 0) return previous;
                 const rows = yield* reserve;
-                const lastResult: BotScheduleResult =
-                  rows.length > 0
-                    ? { status: "running", dueAt: by.dueAt, runId: id }
-                    : {
-                        status: "skipped",
-                        dueAt: by.dueAt,
-                        reason: new BotBusyError({ botId }).message,
-                      };
-                yield* sql`
-                  UPDATE bot_schedules SET last_result_json = ${encodeScheduleResult(lastResult)}
-                  WHERE id = ${by.scheduleId}
-                `;
-                yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+                if (rows.length > 0) {
+                  yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+                }
                 return rows;
               }),
             )
@@ -437,6 +513,8 @@ export const make = Effect.gen(function* () {
         : yield* new BotBusyError({ botId });
     }
 
+    if (reserved.id !== id) return toRun(reserved);
+
     let threadId: ThreadId | null = null;
     const failLaunch = Effect.fn("BotRunService.failLaunch")(function* (reason: string) {
       const opened =
@@ -465,11 +543,31 @@ export const make = Effect.gen(function* () {
         : undefined;
       let focusedBrief: string | undefined;
       if (by.kind === "schedule" && advance !== undefined) {
-        const decision = yield* decide(botId, by, bot.model_selection_json, pool?.gate).pipe(
-          Effect.interruptible,
-        );
+        const decision = yield* wake
+          .evaluate({
+            botId,
+            scheduleId: by.scheduleId,
+            dueAt: by.dueAt,
+            checksJson: advance.checksJson,
+            prompt: advance.prompt,
+            main: bot.model_selection_json,
+            ...(pool === undefined ? {} : { pooled: pool.gate }),
+            gateState: advance.gateState,
+          })
+          .pipe(Effect.interruptible);
+        advance.gateState.delay = decision.gateState.delay;
+        advance.gateState.remaining = decision.gateState.remaining;
         if (decision.status !== "wake") {
-          yield* end({ id, ...decision, now: yield* Clock.currentTimeMillis });
+          yield* end({
+            id,
+            status: decision.status,
+            ...(decision.status === "skipped_precheck" ||
+            decision.status === "skipped_gate" ||
+            decision.status === "errored"
+              ? { reason: decision.reason }
+              : {}),
+            now: yield* Clock.currentTimeMillis,
+          });
           return;
         }
         focusedBrief = decision.brief;
@@ -501,11 +599,24 @@ export const make = Effect.gen(function* () {
         input: input ?? null,
       };
       if (by.kind === "schedule" && advance !== undefined) {
-        const [active] = yield* sql`SELECT 1 FROM bot_schedules s JOIN bots b ON b.id=s.bot_id
-          WHERE s.id=${by.scheduleId} AND s.enabled=1 AND s.last_due_at=${by.dueAt} AND b.status='enabled'`.pipe(
-          Effect.orDie,
-        );
-        if (!active) return yield* failLaunch("Schedule is no longer active.");
+        // An edit or pause between evaluation and launch wins: the unified row
+        // must still be enabled with the same cron, and the Bot still enabled.
+        const current = yield* tasks
+          .find(by.scheduleId as never)
+          .pipe(Effect.orElseSucceed(() => null));
+        const [enabledBot] =
+          yield* sql`SELECT 1 FROM bots WHERE id = ${botId} AND status = 'enabled'`.pipe(
+            Effect.orDie,
+          );
+        if (
+          current === null ||
+          (!derivedAdvance && !current.enabled) ||
+          current.schedule.type !== "cron" ||
+          current.schedule.expression.trim() !== advance.cron.trim() ||
+          enabledBot === undefined
+        ) {
+          return yield* failLaunch("Schedule is no longer active.");
+        }
       }
       yield* sql`
         UPDATE bot_runs SET thread_id = ${allocated}, start_receipt_json = ${encodeReceipt(receipt)}
@@ -531,11 +642,11 @@ export const make = Effect.gen(function* () {
         template?.soul,
         template?.prompt ?? bot.manual_prompt,
         followThrough,
-        bot.schedule_prompt,
+        advance?.prompt,
         focusedBrief,
         yield* promptMemory(
           home.homeDir,
-          input ?? focusedBrief ?? bot.schedule_prompt ?? "",
+          input ?? focusedBrief ?? advance?.prompt ?? "",
           false,
           undefined,
           wakeScope(by),
@@ -713,14 +824,102 @@ export const make = Effect.gen(function* () {
       }),
     { discard: true },
   );
+  // The unified scheduler owns the clock; this callback is its only entry into
+  // Bot runs. Manual and webhook fires skip evaluation because a human or an
+  // already-accepted delivery asked for the run.
+  const runScheduled = Effect.fn("BotRunService.runScheduled")(function* (
+    input: BotScheduleRunInput,
+  ) {
+    const inactive = {
+      outcome: { kind: "inactive" } as const,
+      gateState: input.gateState,
+    };
+    const [botRow] = yield* sql`SELECT status FROM bots WHERE id = ${input.botId}`.pipe(
+      Effect.orDie,
+    );
+    if (botRow === undefined || botRow.status !== "enabled") return inactive;
+
+    // The trigger failure channel is exactly this union: a missing Bot is the same
+    // as a disabled one for scheduling, anything else is a busy single-flight run.
+    const failureOutcome = (error: BotBusyError | BotNotFoundError) => {
+      if (isBotNotFoundError(error)) return inactive;
+      return {
+        outcome: { kind: "skipped", reason: error.message } as const,
+        gateState: input.gateState,
+      };
+    };
+
+    if (input.trigger === "scheduled") {
+      if (input.task.schedule.type !== "cron") {
+        return {
+          outcome: { kind: "error", reason: "The Bot schedule was not a cron task." } as const,
+          gateState: input.gateState,
+        };
+      }
+      const advance = {
+        cron: input.task.schedule.expression,
+        prompt: input.task.prompt,
+        checksJson: input.checksJson,
+        gateState: { ...input.gateState } as GateState,
+      };
+      const result = yield* Effect.result(
+        trigger(
+          input.botId,
+          { kind: "schedule", scheduleId: input.task.id as never, dueAt: input.dueAt },
+          undefined,
+          advance,
+        ),
+      );
+      if (result._tag === "Failure") return failureOutcome(result.failure);
+      const { outcome } = result.success;
+      return {
+        outcome:
+          outcome.status === "errored"
+            ? ({ kind: "error", reason: outcome.reason } as const)
+            : outcome.status === "skipped_precheck" || outcome.status === "skipped_gate"
+              ? ({ kind: "skipped", reason: outcome.reason } as const)
+              : ({ kind: "dispatched" } as const),
+        gateState: advance.gateState,
+      };
+    }
+
+    const result = yield* Effect.result(
+      trigger(
+        input.botId,
+        input.trigger === "manual"
+          ? { kind: "manual", by: "user" }
+          : {
+              kind: "webhook",
+              taskId: input.task.id as never,
+              deliveryId: (input.deliveryId ?? input.dueAt) as never,
+            },
+        input.webhookPrompt,
+      ),
+    );
+    if (result._tag === "Failure") return failureOutcome(result.failure);
+    const outcome = result.success.outcome;
+    return {
+      outcome:
+        outcome.status === "errored"
+          ? ({ kind: "error", reason: outcome.reason } as const)
+          : ({ kind: "dispatched" } as const),
+      gateState: input.gateState,
+    };
+  });
+
+  const unregisterRunner = yield* tasks.registerBotScheduleRunner(runScheduled);
+  yield* Effect.addFinalizer(() => {
+    unregisterRunner();
+    return Effect.void;
+  });
+
+  yield* migrateLegacyBotSchedules(sql, tasks);
+
   yield* ServerActivation.forkParked(
     restoreRuns.pipe(
       Effect.andThen(
         Effect.all(
           [
-            runBotSchedules(sql, registry.subscribe(), (botId, by, advance) =>
-              trigger(botId, by, undefined, advance),
-            ),
             commitments.runDue(
               Stream.merge(registry.subscribe(), Stream.fromPubSub(changes)),
               (row) =>

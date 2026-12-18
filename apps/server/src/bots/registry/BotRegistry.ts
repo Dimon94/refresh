@@ -15,6 +15,8 @@ import {
   ProviderInstanceId,
   ScheduleId,
   ScheduleChecks,
+  type BotRunId,
+  type ProjectId,
   type BotAvatar,
   type BotPatch,
   type ModelSelection,
@@ -24,7 +26,6 @@ import {
   type TemplateError,
 } from "@t3tools/contracts";
 import { resolveSelectableModel, modelSelectionsEqual } from "@t3tools/shared/model";
-import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
@@ -38,7 +39,11 @@ import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
 import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
-import { nextBotDueAt, parseBotCron } from "./schedules.ts";
+import { parseCronExpression } from "../../scheduledTasks/Schedule.ts";
+import {
+  ScheduledTaskService,
+  type ScheduledBotTask,
+} from "../../scheduledTasks/ScheduledTaskService.ts";
 
 const defaultTopics = ["refresh.activity", "refresh.inbox"];
 const defaultModel = {
@@ -57,7 +62,6 @@ const topicsCodec = Schema.fromJsonString(Bot.fields.allowedTopics);
 const decodeSubscriptions = Schema.decodeUnknownSync(Schema.fromJsonString(TopicSubscriptions));
 const validChecks = Schema.is(Schema.toType(ScheduleChecks));
 const encodeChecks = Schema.encodeSync(Schema.fromJsonString(ScheduleChecks));
-const schedulesCodec = Schema.fromJsonString(Bot.fields.schedules);
 const sourceCodec = Schema.fromJsonString(Bot.fields.source);
 const creatorCodec = Schema.fromJsonString(Bot.fields.createdBy);
 const decodeAvatar = Schema.decodeSync(avatarCodec);
@@ -80,7 +84,6 @@ const decodeRow = Schema.decodeUnknownSync(
     model_pools_json: Schema.NullOr(poolsCodec),
     credential_refs_json: credentialsCodec,
     allowed_topics_json: topicsCodec,
-    schedules: schedulesCodec,
     source_json: sourceCodec,
     status: Bot.fields.status,
     created_by_json: creatorCodec,
@@ -109,7 +112,6 @@ interface BotRow {
   credential_refs_json: string;
   allowed_topics_json: string;
   subscriptions: string;
-  schedules: string;
   source_json: string;
   status: Bot["status"];
   created_by_json: string;
@@ -120,6 +122,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
 }) {
   const sql = yield* BotDatabase;
   const scheduleResults = yield* BotScheduleResults;
+  const tasks = yield* ScheduledTaskService;
   const folders = yield* ManagedProjectFolders;
   const providers = yield* ProviderInstanceRegistry;
   const random = yield* SecureRandom.SecureRandom;
@@ -131,43 +134,121 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       SELECT json_group_array(CASE WHEN source = '' THEN json_object('topic',topic)
         ELSE json_object('topic',topic,'sourceBotId',source) END ORDER BY rowid)
       FROM bot_topic_rules WHERE bot_id = bots.id
-    ) AS subscriptions, (
-      SELECT json_group_array(json_patch(json_object(
-        'id', s.id, 'cron', s.cron, 'prompt', s.prompt, 'enabled', json(iif(s.enabled, 'true', 'false')),
-        'lastResult', json(CASE
-          WHEN json_extract(s.last_result_json, '$.runId') IS NULL THEN s.last_result_json
-          WHEN r.status IN ('skipped_precheck','skipped_gate')
-            THEN json_set(s.last_result_json, '$.status', r.status, '$.reason', r.error_reason)
-          ELSE json_set(s.last_result_json, '$.status', COALESCE(r.status, 'running'))
-        END)
-      ), s.checks_json) ORDER BY s.rowid)
-      FROM bot_schedules s LEFT JOIN bot_runs r ON r.id = json_extract(s.last_result_json, '$.runId')
-      WHERE s.bot_id = bots.id
-    ) AS schedules
+    ) AS subscriptions
     FROM bots WHERE status <> 'deleted' ${id === undefined ? sql`` : sql`AND id = ${id}`}
     ORDER BY bots.rowid
   `.pipe(Effect.orDie);
 
+  // Schedule rows live in the unified task store; the wire shape is composed here
+  // from those rows plus the Bot run history they left behind. A busy skip has no
+  // Run, so the task row's own bookkeeping reports it instead.
+  const composeSchedules = Effect.fn("BotRegistry.composeSchedules")(function* (
+    bot: Bot,
+    botTasks: readonly ScheduledBotTask[],
+  ) {
+    const ids = botTasks.map(({ task }) => task.id);
+    const runRows =
+      ids.length === 0
+        ? []
+        : yield* sql<{
+            id: string;
+            schedule_id: string;
+            due_at: string | null;
+            status: string;
+            error_reason: string | null;
+          }>`
+        SELECT id, json_extract(trigger_json, '$.scheduleId') AS schedule_id,
+          json_extract(trigger_json, '$.dueAt') AS due_at, status, error_reason
+        FROM bot_runs
+        WHERE bot_id = ${bot.id} AND json_extract(trigger_json, '$.kind') = 'schedule'
+          AND json_extract(trigger_json, '$.scheduleId') IN ${sql.in(ids)}
+        ORDER BY started_at DESC, id DESC
+      `.pipe(Effect.orDie);
+    const latestBySchedule = new Map<string, (typeof runRows)[number]>();
+    for (const row of runRows) {
+      if (!latestBySchedule.has(row.schedule_id)) latestBySchedule.set(row.schedule_id, row);
+    }
+    return botTasks.map((botTask) => {
+      const run = latestBySchedule.get(botTask.task.id);
+      const record = botTask.task;
+      const lastResult =
+        record.lastRunStatus === "skipped" &&
+        record.lastRunAt !== null &&
+        (run === undefined || run.due_at === null || record.lastRunAt > run.due_at)
+          ? {
+              status: "skipped" as const,
+              dueAt: record.lastRunAt,
+              reason: record.lastRunError ?? "Another Run was already in progress.",
+            }
+          : run !== undefined
+            ? run.status === "skipped_precheck" || run.status === "skipped_gate"
+              ? {
+                  status: run.status as "skipped_precheck" | "skipped_gate",
+                  dueAt: run.due_at ?? record.updatedAt,
+                  runId: run.id as BotRunId,
+                  reason: run.error_reason ?? "",
+                }
+              : {
+                  status: run.status as
+                    | "running"
+                    | "succeeded"
+                    | "silent_failure"
+                    | "errored"
+                    | "timed_out",
+                  dueAt: run.due_at ?? record.updatedAt,
+                  runId: run.id as BotRunId,
+                }
+            : null;
+      const checks = record.checks ?? {};
+      return {
+        id: botTask.task.id as unknown as ScheduleId,
+        cron: botTask.cron,
+        prompt: record.prompt,
+        ...(checks.precheck === undefined ? {} : { precheck: checks.precheck }),
+        ...(checks.gate === undefined ? {} : { gate: checks.gate }),
+        enabled: record.enabled,
+        nextDueAt: bot.status === "enabled" && record.enabled ? (record.nextRunAt ?? null) : null,
+        lastResult,
+      } satisfies BotSchedule;
+    });
+  });
+
+  const listBotTasksOrEmpty = Effect.fn("BotRegistry.listBotTasksOrEmpty")(function* (
+    botId?: BotId,
+  ) {
+    return yield* tasks.listBotTasks(botId).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read Bot schedules from the unified task store", {
+          cause,
+        }).pipe(Effect.as([] as readonly ScheduledBotTask[])),
+      ),
+    );
+  });
+
   const list = Effect.fn("BotRegistry.list")(function* () {
     const rows = yield* readRows();
-    const now = yield* Clock.currentTimeMillis;
-    return rows.map((row) => {
-      const bot = botFromRow(row);
-      return {
-        ...bot,
-        schedules: bot.schedules.map((schedule) => ({
-          ...schedule,
-          nextDueAt:
-            bot.status === "enabled" && schedule.enabled ? nextBotDueAt(schedule.cron, now) : null,
-        })),
-      };
-    });
+    const allTasks = yield* listBotTasksOrEmpty();
+    const byBot = new Map<string, ScheduledBotTask[]>();
+    for (const botTask of allTasks) {
+      const group = byBot.get(botTask.botId) ?? [];
+      group.push(botTask);
+      byBot.set(botTask.botId, group);
+    }
+    return yield* Effect.forEach(rows, (row) =>
+      Effect.gen(function* () {
+        const bot = botFromRow(row);
+        const schedules = yield* composeSchedules(bot, byBot.get(bot.id) ?? []);
+        return { ...bot, schedules };
+      }),
+    );
   });
 
   const get = Effect.fn("BotRegistry.get")(function* (id: BotId) {
     const row = (yield* readRows(id))[0];
     if (!row) return yield* new BotNotFoundError({ botId: id });
-    return botFromRow(row);
+    const bot = botFromRow(row);
+    const schedules = yield* composeSchedules(bot, yield* listBotTasksOrEmpty(id));
+    return { ...bot, schedules };
   });
 
   const projectPool = Effect.fn("BotRegistry.projectPool")(function* (
@@ -245,7 +326,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     if (
       patch.schedules?.some(
         (definition) =>
-          Result.isFailure(parseBotCron(definition.cron)) ||
+          Result.isFailure(parseCronExpression(definition.cron)) ||
           !definition.prompt.trim() ||
           !validChecks(definition),
       )
@@ -308,13 +389,30 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     }
   });
 
-  const insertSchedules = (botId: BotId, schedules: readonly BotSchedule[]) =>
-    Effect.forEach(schedules, (schedule) =>
-      sql`
-        INSERT INTO bot_schedules (id, bot_id, cron, prompt, enabled, checks_json)
-        VALUES (${schedule.id}, ${botId}, ${schedule.cron}, ${schedule.prompt}, ${schedule.enabled ? 1 : 0}, ${encodeChecks(schedule)})
-      `.pipe(Effect.orDie),
-    );
+  // Bot rows commit first and the unified task row lands right after; a crash
+  // between the two leaves a Bot whose next save re-creates the missing row.
+  const saveSchedule = (
+    botId: BotId,
+    projectId: ProjectId,
+    schedule: Pick<BotSchedule, "id" | "cron" | "prompt" | "enabled"> & ScheduleChecks,
+  ) =>
+    tasks
+      .upsertBotTask({
+        id: schedule.id as never,
+        botId,
+        projectId,
+        cron: schedule.cron,
+        prompt: schedule.prompt,
+        enabled: schedule.enabled,
+        checks: {
+          ...(schedule.precheck === undefined ? {} : { precheck: schedule.precheck }),
+          ...(schedule.gate === undefined ? {} : { gate: schedule.gate }),
+        },
+      })
+      .pipe(
+        Effect.mapError((error) => invalid(error.message)),
+        Effect.andThen(PubSub.publish(changes, undefined)),
+      );
 
   const newSchedule = (definition: Pick<BotSchedule, "cron" | "prompt"> & ScheduleChecks) =>
     random.uuidV4().pipe(
@@ -357,7 +455,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       .ensureBotHomeProject(id, name)
       .pipe(Effect.mapError(() => invalid("The Bot home directory could not be created.")));
     const schedules = yield* Effect.forEach(definitions, newSchedule);
-    return yield* write(
+    yield* write(
       Effect.gen(function* () {
         const occupied = new Set(
           (yield* readRows()).map((row) => avatarKey(decodeAvatar(row.avatar_json))),
@@ -380,15 +478,15 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           ${from.kind === "manual" ? from.prompt : null}, 'disabled', ${encodeCreator(by)})
       `.pipe(Effect.orDie);
         yield* setRules(id, input.topicSubscriptions ?? template?.topicSubscriptions ?? []);
-        yield* insertSchedules(id, schedules);
-        return yield* get(id).pipe(Effect.orDie);
       }),
     );
+    yield* Effect.forEach(schedules, (schedule) => saveSchedule(id, projectId, schedule));
+    return yield* get(id).pipe(Effect.catchTags({ BotNotFoundError: Effect.die }));
   });
 
   const update = Effect.fn("BotRegistry.update")(function* (id: BotId, patch: BotPatch) {
     yield* validate(patch);
-    return yield* write(
+    const created = yield* write(
       Effect.gen(function* () {
         const bot = yield* get(id);
         const pools = patch.modelPools ?? bot.modelPools;
@@ -413,26 +511,33 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       `.pipe(Effect.orDie);
 
         if (patch.topicSubscriptions !== undefined) yield* setRules(id, patch.topicSubscriptions);
-        if (patch.schedules !== undefined) {
-          const unmatched = [...bot.schedules];
-          for (const definition of patch.schedules) {
-            const index = unmatched.findIndex(
-              (current) =>
-                current.cron === definition.cron &&
-                current.prompt === definition.prompt &&
-                encodeChecks(current) === encodeChecks(definition),
-            );
-            if (index >= 0) unmatched.splice(index, 1);
-            else yield* insertSchedules(id, [yield* newSchedule(definition)]);
-          }
-          for (const { id: scheduleId } of unmatched) {
-            yield* sql`DELETE FROM bot_schedules WHERE id = ${scheduleId}`.pipe(Effect.orDie);
-          }
-        }
-
-        return yield* get(id);
+        return bot;
       }),
     );
+    if (patch.schedules !== undefined) {
+      const unmatched = [...created.schedules];
+      for (const definition of patch.schedules) {
+        const index = unmatched.findIndex(
+          (current) =>
+            current.cron === definition.cron &&
+            current.prompt === definition.prompt &&
+            encodeChecks(current) === encodeChecks(definition),
+        );
+        if (index >= 0) unmatched.splice(index, 1);
+        else yield* saveSchedule(id, created.homeProjectId, yield* newSchedule(definition));
+      }
+      for (const { id: scheduleId } of unmatched) {
+        yield* tasks.delete({ id: scheduleId as never }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not delete a replaced Bot schedule", {
+              scheduleId,
+              cause: error,
+            }),
+          ),
+        );
+      }
+    }
+    return yield* get(id);
   });
 
   const setEnabled = Effect.fn("BotRegistry.setEnabled")(function* (id: BotId, enabled: boolean) {
@@ -447,11 +552,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           );
           yield* sql`DELETE FROM bot_topic_pending WHERE bot_id=${id}`.pipe(Effect.orDie);
         }
-        if (!enabled) {
-          yield* sql`UPDATE bot_schedules SET next_due_at = NULL WHERE bot_id = ${id}`.pipe(
-            Effect.orDie,
-          );
-        }
+        // Disabling a Bot only gates evaluation inside the runner; the unified
+        // task rows keep their slots, so re-enabling resumes the cadence as before.
         return { ...bot, status };
       }),
     );
@@ -462,21 +564,17 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     scheduleId: ScheduleId,
     enabled: boolean,
   ) {
-    const enabledValue = enabled ? 1 : 0;
-    return yield* write(
-      Effect.gen(function* () {
-        const [updated] = yield* sql`
-          UPDATE bot_schedules
-          SET enabled = ${enabledValue},
-              next_due_at = CASE WHEN ${enabledValue} = 1 THEN next_due_at ELSE NULL END
-          WHERE bot_id = ${botId} AND id = ${scheduleId}
-          RETURNING id
-        `.pipe(Effect.orDie);
-        const bot = yield* get(botId);
-        if (updated === undefined) return yield* invalid("The Schedule was not found on this Bot.");
-        return bot;
-      }),
-    );
+    const botTasks = yield* tasks
+      .listBotTasks(botId)
+      .pipe(Effect.mapError((error) => invalid(error.message)));
+    if (!botTasks.some(({ task }) => task.id === (scheduleId as string))) {
+      return yield* invalid("The Schedule was not found on this Bot.");
+    }
+    yield* tasks
+      .setBotTaskEnabled(scheduleId as never, botId, enabled)
+      .pipe(Effect.mapError((error) => invalid(error.message)));
+    yield* PubSub.publish(changes, undefined);
+    return yield* get(botId);
   });
 
   const remove = Effect.fn("BotRegistry.remove")(function* (id: BotId) {
@@ -487,6 +585,14 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         yield* sql`UPDATE bots SET status = 'deleted' WHERE id = ${id}`.pipe(Effect.orDie);
         yield* cancelOnBotDeletion(id).pipe(Effect.provideService(BotDatabase, sql));
       }),
+    );
+    yield* tasks.deleteBotTasks(id).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not delete a removed Bot's schedules", {
+          botId: id,
+          cause: error,
+        }),
+      ),
     );
   });
 
@@ -525,7 +631,8 @@ function botFromRow(row: BotRow): Bot {
     canManageBots: row.can_manage_bots === 1,
     allowedTopics: decoded.allowed_topics_json,
     topicSubscriptions: decodeSubscriptions(row.subscriptions),
-    schedules: decoded.schedules,
+    // Composed from the unified task store in list/get, never read from this row.
+    schedules: [],
     source: decoded.source_json,
     status: decoded.status,
     createdBy: decoded.created_by_json,

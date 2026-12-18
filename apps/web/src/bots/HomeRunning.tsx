@@ -59,6 +59,7 @@ export function useRunningPulseCard(environmentId: EnvironmentId): HomePulseCard
             const trigger = {
               topic: botsMessages.activityTopic,
               schedule: botsMessages.schedule,
+              webhook: botsMessages.schedule,
               manual: botsMessages.manual,
               plugin: botsMessages.activitySourcePlugin,
               agent: botsMessages.agent,
