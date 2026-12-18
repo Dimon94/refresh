@@ -5,7 +5,7 @@ import {
   type PluginHostAction,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { RefreshCwIcon } from "lucide-react";
+import { PinIcon, RefreshCwIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import {
@@ -24,6 +24,10 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
+import {
+  isPluginSidebarPinned,
+  usePluginSidebarPinOverrides,
+} from "../hooks/usePluginSidebarPinOverrides";
 import { ensureLocalApi } from "../localApi";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
@@ -302,8 +306,11 @@ function PluginSettingsEntryRow({
   const [configOpen, setConfigOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PluginHostAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pinOverrides, setPinOverrides] = usePluginSidebarPinOverrides();
   const isHealthyEnabled = plugin.status === "enabled" && !isPluginUnhealthy(plugin);
   const paused = plugin.status === "safe_disabled" || plugin.renderError !== undefined;
+  const canPinToSidebar = isHealthyEnabled && plugin.slots.includes("sidebar");
+  const isPinned = isPluginSidebarPinned(plugin, pinOverrides);
   const canConfigure =
     isHealthyEnabled &&
     (plugin.configSchema !== undefined || plugin.declaredSlots.includes("config"));
@@ -362,6 +369,25 @@ function PluginSettingsEntryRow({
       }
       control={
         <div className="flex flex-wrap items-center gap-2">
+          {canPinToSidebar ? (
+            <Button
+              size="sm"
+              variant={isPinned ? "secondary" : "outline"}
+              aria-pressed={isPinned}
+              aria-label={gt`Pin to sidebar: ${{ title: plugin.title }}`}
+              data-plugin-settings-pin={plugin.pluginId}
+              disabled={pendingAction !== null}
+              onClick={() =>
+                setPinOverrides((current) => ({
+                  ...current,
+                  [plugin.pluginId]: !isPinned,
+                }))
+              }
+            >
+              <PinIcon aria-hidden className="size-3.5" />
+              <T>Pin to sidebar</T>
+            </Button>
+          ) : null}
           {canConfigure ? (
             <Button
               size="sm"

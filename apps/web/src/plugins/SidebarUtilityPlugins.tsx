@@ -130,6 +130,17 @@ export function SidebarUtilityPlugins({
     setPinOverrides((current) => ({ ...current, [pluginId]: true }));
   };
 
+  const openContextMenu = (
+    plugin: { readonly pluginId: string; readonly title: string },
+    anchor: HTMLElement,
+  ) => {
+    setContextMenuState({
+      pluginId: plugin.pluginId,
+      title: plugin.title,
+      anchor,
+    });
+  };
+
   const isPluginActive = (pluginId: string) =>
     pathname === `/plugins/${encodeURIComponent(pluginId)}` || pathname === `/plugins/${pluginId}`;
 
@@ -155,16 +166,25 @@ export function SidebarUtilityPlugins({
                     data-plugin-sidebar-entry={plugin.pluginId}
                     aria-label={gt`Open plugin ${{ title: plugin.title }}`}
                     aria-current={isActive ? "page" : undefined}
+                    aria-keyshortcuts="Shift+F10 ContextMenu"
                     isActive={isActive}
                     size="icon"
                     onClick={() => openPlugin(plugin.pluginId)}
                     onContextMenu={(event) => {
                       event.preventDefault();
-                      setContextMenuState({
-                        pluginId: plugin.pluginId,
-                        title: plugin.title,
-                        anchor: event.currentTarget,
-                      });
+                      openContextMenu(plugin, event.currentTarget);
+                    }}
+                    onKeyDown={(event) => {
+                      const isContextMenuKey =
+                        event.key === "ContextMenu" ||
+                        (event.shiftKey &&
+                          event.key === "F10" &&
+                          !event.altKey &&
+                          !event.ctrlKey &&
+                          !event.metaKey);
+                      if (!isContextMenuKey) return;
+                      event.preventDefault();
+                      openContextMenu(plugin, event.currentTarget);
                     }}
                   >
                     <PluginIcon
@@ -269,12 +289,31 @@ export function SidebarUtilityPlugins({
       {contextMenuState !== null ? (
         <Menu
           open
-          onOpenChange={(open) => {
-            if (!open) setContextMenuState(null);
+          onOpenChange={(open, eventDetails) => {
+            if (!open) {
+              const anchor = contextMenuState.anchor;
+              setContextMenuState(null);
+              if (eventDetails.reason === "escape-key" && anchor.isConnected) {
+                anchor.focus();
+              }
+            }
           }}
         >
-          <MenuPopup side="top" align="start" anchor={contextMenuState.anchor}>
+          <MenuPopup
+            side="top"
+            align="start"
+            anchor={contextMenuState.anchor}
+            finalFocus={() =>
+              contextMenuState.anchor.isConnected ? contextMenuState.anchor : false
+            }
+          >
             <MenuItem
+              ref={(node) => {
+                if (node === null) return;
+                queueMicrotask(() => {
+                  if (node.isConnected) node.focus();
+                });
+              }}
               data-plugin-context-pin={contextMenuState.pluginId}
               onClick={() => pinPlugin(contextMenuState.pluginId)}
             >
