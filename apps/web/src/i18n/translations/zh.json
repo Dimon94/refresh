@@ -19426,6 +19426,11 @@
   "87826b0c9c56666e": "隐藏 工具调用 命令 编辑 搜索 工作日志 活动 安静 聊天 专注 仅最终回答",
   "c5fe746ec731243f": "无障碍 a11y 屏幕阅读器 nvda jaws voiceover orca 讲述人 语音 播报 朗读 消息 活动 步骤",
   "6a6e92b79568d715": "无障碍 a11y 屏幕阅读器 nvda jaws voiceover orca 讲述人 窗口标题 标签页标题 alt tab 任务栏 会话状态 顺序 运行中 批准",
+  "be683296e91a9c08": "translate translation message button assistant language 翻译 消息 按钮 助手 语言",
+  "7bd90399ddda8a3b": "translate translation language chinese english japanese korean 翻译 目标语言 中文 英文 日文 韩文",
+  "bcc397a9bacd9276": "translate translation code blocks terms identifiers markdown 翻译 代码块 术语 标识符",
+  "a9b96e6e98b89b66": "translate translation tone style natural faithful concise 翻译 风格 语气 自然 忠实 精简",
+  "415317518e24a525": "translate translation prompt instructions glossary rules 翻译 规则 提示词 术语表",
   "88a0f175a2ee5030": "测试版 共享 访客 邀请 链接 队友 观看 t3 connect 隧道",
   "250a9fc4b7e8bbda": "测试版 工作流 workflow 持久 运行 自动化 步骤 计划 webhook 文件夹",
   "ad9c3407cab83d7a": "工作流 历史 保留 删除 旧的 已跳过 运行 webhook workflow history retention skipped runs",
@@ -21161,6 +21166,30 @@
   "15dd6ee655517763": "无法继续朗读。",
   "f6b33f6c6ccc404d": "选区操作",
   "a64fc1719e73c34e": "从这里朗读",
+  "17f765c40e00c259": "消息过长，无法翻译。",
+  "ad2f432139f12156": "无法翻译该消息。",
+  "92e794a8d8608c23": "正在翻译…",
+  "bafae5de4eb72a18": "隐藏译文",
+  "313e530902f60999": "显示译文",
+  "0732d78ac84b3137": "翻译消息",
+  "56532a88089fb094": "复制译文",
+  "7ee10e7f626ee57f": "重新翻译",
+  "a515061587f8378c": [
+    "正在翻译为 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "d9613e96a7f8f29b": "翻译失败",
+  "b44a010a31ca8c88": [
+    "译文 · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "96596a9c1cf43dcc": "无法朗读",
   "a5f0bcfda41e0b8c": "继续朗读",
   "945aec5c9eb93728": "暂停朗读",
@@ -22350,6 +22379,35 @@
   "516e21701da58f16": "来自代理自身配置的服务器。添加后会复制到 Refresh，不会修改原文件。",
   "258cd4c8245afccf": "已添加",
   "62dd4549b51b4518": "添加",
+  "8c79f0fa155e7059": "自然流畅",
+  "54677f148510d766": "忠实直译",
+  "bcd7b741e4aa6eac": "精简",
+  "e3d22fbd864c9d6b": "翻译",
+  "31fdbb3864b08fea": "在助手消息操作栏中显示翻译按钮。",
+  "259bd3b828e8de08": "将消息翻译开关重置为默认值",
+  "65c38d47a3ae3cb5": "显示翻译按钮",
+  "9d95b033eceab633": "助手回复译文的默认目标语言。",
+  "a20a1dff84407ae1": "将目标语言重置为默认值",
+  "eee8781335cb5e0d": "目标语言",
+  "31ae37f2fca7f3c8": "保持代码块、文件路径、标识符和常见技术术语不变。",
+  "873df2eb56f4bf04": "将代码与术语保留开关重置为默认值",
+  "dfe31c888d56a8c8": "保留代码与技术术语",
+  "051d937c134c7368": "应用于译文的语气与精简程度。",
+  "bf4eec7b430d4b60": "将翻译风格重置为默认值",
+  "e994b447a956eb16": "翻译风格",
+  "524f856b4b6a92d4": "追加到每次翻译提示词末尾的可选规则。",
+  "1ec86355355c3d4d": "将自定义翻译规则重置为默认值",
+  "016755fb85ec46e9": "自定义翻译规则",
+  "702aecc4d472ad07": "保留英文 API 名称，尽量使用简洁的中文表达。",
+  "cc9d77b045a2416c": [
+    "使用在",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "线程设置"
+    },
+    "中配置的文本生成模型。"
+  ],
   "2d4ff7b57a5f0f2b": "如果 Refresh 重启后没有重新打开，请再次打开。",
   "9a497b0232d6d472": "此提供方已安装，但已停用，无法用于 Refresh 的新会话。",
   "60b330d6c0b5f65c": "插件",
