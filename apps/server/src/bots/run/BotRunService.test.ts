@@ -2302,3 +2302,23 @@ it.effect(
       true,
     ),
 );
+
+it.effect("uses instance runtimeMode when launching a Bot Run", () =>
+  withFixture(
+    ({ opened, runtimeModes }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const runs = yield* BotRunService;
+        const bot = yield* registry.create(
+          { name: "Full Access Bot", from: { kind: "manual", prompt: "Run checks" } },
+          { kind: "user" },
+        );
+        yield* registry.update(bot.id, { runtimeMode: "full-access" });
+        const run = yield* runs.trigger(bot.id, manual);
+        const threadId = yield* Queue.take(opened);
+        expect(threadId).toBe(run.threadId);
+        expect(runtimeModes.get(threadId)).toBe("full-access");
+      }),
+    true,
+  ),
+);

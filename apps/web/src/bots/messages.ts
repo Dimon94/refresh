@@ -348,6 +348,10 @@ export const botsMessages = {
   topicsHint: msg("Comma-separated topics this Bot may emit to."),
   autoApprovedTools: msg("Auto-approved tools"),
   autoApprovedToolsHint: msg("Tools allowed without confirmation during delegated runs."),
+  runtimeMode: msg("Permission mode"),
+  runtimeModeHint: msg(
+    "Controls whether this Bot asks for approval before running commands or editing files.",
+  ),
   brainPoolHint: msg("Tried in order for main runs."),
   smallPoolHint: msg("Tried in order for schedule gate checks."),
   smallPoolMainHint: msg("Tried in order for main runs when selected above."),

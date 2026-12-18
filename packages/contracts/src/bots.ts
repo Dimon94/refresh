@@ -11,6 +11,9 @@ import {
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import type { PluginMainNavigationTarget } from "./plugins.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+
+export const DEFAULT_BOT_RUNTIME_MODE: RuntimeMode = "approval-required";
 
 const UNSUPPORTED_BOT_PROVIDERS = new Set(["devReplay", "replay", "t3code_no_provider"]);
 
@@ -168,6 +171,7 @@ export const Bot = Schema.Struct({
   modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   canManageBots: Schema.optionalKey(Schema.Boolean),
+  runtimeMode: Schema.optionalKey(RuntimeMode),
   id: BotId,
   name: Schema.String,
   avatar: BotAvatar,
@@ -196,6 +200,7 @@ const BotSettings = Schema.Struct({
 export const BotPatch = Schema.Struct({
   ...BotSettings.fields,
   canManageBots: Schema.optionalKey(Schema.Boolean),
+  runtimeMode: Schema.optionalKey(RuntimeMode),
 });
 export type BotPatch = typeof BotPatch.Type;
 export const CreateBotInput = Schema.Struct({

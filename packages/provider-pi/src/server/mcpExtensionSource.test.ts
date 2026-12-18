@@ -734,11 +734,16 @@ describe("Pi tool discovery permissions", () => {
     await hook({ toolName: "bash", input: { command: filler + "\necho one" } }, ctx);
     await hook({ toolName: "bash", input: { command: filler + "\necho two" } }, ctx);
     await hook({ toolName: "bash", input: { command: "ls" } }, ctx);
-    const [first, second, short] = details;
+    await hook({ toolName: "bash", input: { command: "ls", timeout: 30 } }, ctx);
+    await hook({ toolName: "bash", input: { command: "ls", timeout: 60 } }, ctx);
+    const [first, second, short, withTimeout30, withTimeout60] = details;
     assert.equal(first!.slice(0, 4_000), second!.slice(0, 4_000));
     assert.notEqual(first, second);
     assert.match(first!, /\n\.\.\. \d+ more characters not shown \(sha256 [0-9a-f]{64}\)$/);
-    assert.equal(short, JSON.stringify({ command: "ls" }, null, 2));
+    assert.equal(short, "ls");
+    assert.equal(withTimeout30, "ls\ntimeout: 30");
+    assert.equal(withTimeout60, "ls\ntimeout: 60");
+    assert.notEqual(withTimeout30, withTimeout60);
   });
 });
 

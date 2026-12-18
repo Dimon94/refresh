@@ -264,6 +264,9 @@ const make = Effect.gen(function* () {
       if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
         yield* sql`ALTER TABLE bots ADD COLUMN can_manage_bots INTEGER NOT NULL DEFAULT 0`;
       }
+      if (!botColumnsForControl.some(({ name }) => name === "runtime_mode")) {
+        yield* sql`ALTER TABLE bots ADD COLUMN runtime_mode TEXT CHECK (runtime_mode IS NULL OR runtime_mode IN ('approval-required', 'auto-accept-edits', 'auto', 'full-access'))`;
+      }
       yield* sql`CREATE TABLE IF NOT EXISTS bot_group_relay (
        group_id TEXT PRIMARY KEY REFERENCES bot_groups(id) ON DELETE CASCADE,
        coordinator TEXT, max_rounds INTEGER NOT NULL DEFAULT 0 CHECK(max_rounds BETWEEN 0 AND 20),

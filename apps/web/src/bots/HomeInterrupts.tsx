@@ -10,6 +10,8 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
+  formatApprovalDetail,
+  formatApprovalSummary,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
   userInputDraftKey,
@@ -127,7 +129,7 @@ function Approval({
           <PushHooksApprovalDetails pushHooks={request.pushHooks} />
         </>
       ) : (
-        <ApprovalText text={request.detail || request.requestKind} />
+        <ApprovalText text={formatApprovalDetail(request.detail) || request.requestKind} />
       )}
       {request.appName && <p>{request.appName}</p>}
       {request.reason && <p>{request.reason}</p>}
@@ -349,7 +351,7 @@ function InterruptRow({
     ? (request.questions[0]?.question ?? thread.title)
     : request.pushHooks
       ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-      : request.detail || request.requestKind;
+      : formatApprovalSummary(request.detail) || request.requestKind;
   return (
     <HomeDisclosureRow
       hidden={isDeskItemHidden(entry)}

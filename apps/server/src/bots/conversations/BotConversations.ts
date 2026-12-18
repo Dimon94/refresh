@@ -6,7 +6,9 @@ import {
   BotNotFoundError,
   BotThreadLink,
   CommandId,
+  DEFAULT_BOT_RUNTIME_MODE,
   MessageId,
+  RuntimeMode,
   botConversationThreadId,
   isBotConversationThread,
   type OrchestrationV2Command,
@@ -32,6 +34,7 @@ const decodeConversationBot = Schema.decodeUnknownSync(
     status: Bot.fields.status,
     conversation_thread_id: Bot.fields.conversationThreadId,
     model_selection_json: Schema.fromJsonString(Bot.fields.modelSelection),
+    runtime_mode: Schema.NullOr(RuntimeMode),
     conversation_count: Schema.Number,
   }),
 );
@@ -49,7 +52,7 @@ export const make = Effect.gen(function* () {
 
   const readBot = Effect.fnUntraced(function* (botId: BotId) {
     const [row] = yield* sql`
-      SELECT name, status, conversation_thread_id, model_selection_json,
+      SELECT name, status, conversation_thread_id, model_selection_json, runtime_mode,
         (SELECT COUNT(*) FROM bot_thread_links WHERE bot_id = bots.id
           AND relation = 'conversation') AS conversation_count
       FROM bots WHERE id = ${botId}
@@ -110,7 +113,7 @@ export const make = Effect.gen(function* () {
           title: bot.name,
           titleRenamed: true,
           modelSelection: bot.model_selection_json,
-          runtimeMode: "approval-required",
+          runtimeMode: bot.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE,
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
           ...(initialMessage

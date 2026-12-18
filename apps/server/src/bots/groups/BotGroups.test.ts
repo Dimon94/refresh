@@ -1523,3 +1523,22 @@ it.effect(
       }),
     ),
 );
+
+it.effect("uses each Bot's configured runtimeMode when launching group member threads", () =>
+  withFixture(({ launches }) =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const groups = yield* Contract.BotGroups;
+      const bot = yield* registry.create(
+        { name: "AutoBot", from: { kind: "manual", prompt: "Help in group" } },
+        { kind: "user" },
+      );
+      yield* registry.update(bot.id, { runtimeMode: "full-access" });
+      yield* registry.setEnabled(bot.id, true);
+      const room = yield* groups.create({ name: "Ops Room", memberBotIds: [bot.id] });
+      yield* groups.sendMessage({ groupId: room.id, text: "@AutoBot run check" });
+      yield* Effect.yieldNow;
+      expect(launches.at(-1)?.runtimeMode).toBe("full-access");
+    }),
+  ),
+);

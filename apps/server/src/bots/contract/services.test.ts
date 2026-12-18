@@ -1428,3 +1428,29 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "persists instance runtimeMode, defaults to approval-required, and forwards it to conversations",
+  () => {
+    const launches: ThreadLaunch.ThreadLaunchInput[] = [];
+    return withBotServices(
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const conversations = yield* Contract.BotConversations;
+        const created = yield* registry.create(probe, by);
+        expect(created.runtimeMode).toBe("approval-required");
+
+        const updated = yield* registry.update(created.id, { runtimeMode: "full-access" });
+        expect(updated.runtimeMode).toBe("full-access");
+
+        // Updating another field preserves the configured runtimeMode.
+        const renamed = yield* registry.update(created.id, { name: "Renamed Probe" });
+        expect(renamed.runtimeMode).toBe("full-access");
+
+        yield* conversations.open(created.id);
+        expect(launches.at(-1)?.runtimeMode).toBe("full-access");
+      }),
+      launches,
+    );
+  },
+);

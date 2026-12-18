@@ -239,14 +239,41 @@ async function isWorkspaceEdit(toolName: string, input: unknown, cwd: string): P
 // T3 keys "Always allow this session" on this text, so a cut summary ends with the
 // full input's hash: calls that differ only past the cut get separate grants.
 function toolInputSummary(input: unknown): string {
-  let text: string;
+  let raw: string;
   try {
-    text = JSON.stringify(input, null, 2) ?? String(input);
+    raw = JSON.stringify(input, null, 2) ?? String(input);
   } catch {
-    text = String(input);
+    raw = String(input);
+  }
+  let text = raw;
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>;
+    const command = record.command;
+    if (typeof command === "string" && command.trim().length > 0) {
+      const extraEntries = Object.entries(record).filter(
+        ([key, value]) => key !== "command" && value !== undefined,
+      );
+      if (extraEntries.length === 0) {
+        text = command;
+      } else {
+        const extras = extraEntries.map(([key, value]) => {
+          let formatted: string;
+          if (typeof value === "string") formatted = value;
+          else {
+            try {
+              formatted = JSON.stringify(value) ?? String(value);
+            } catch {
+              formatted = String(value);
+            }
+          }
+          return key + ": " + formatted;
+        });
+        text = command + "\\n" + extras.join("\\n");
+      }
+    }
   }
   if (text.length <= 4_000) return text;
-  const hash = NodeCrypto.createHash("sha256").update(text, "utf16le").digest("hex");
+  const hash = NodeCrypto.createHash("sha256").update(raw, "utf16le").digest("hex");
   return text.slice(0, 4_000) + "\\n... " + (text.length - 4_000) +
     " more characters not shown (sha256 " + hash + ")";
 }

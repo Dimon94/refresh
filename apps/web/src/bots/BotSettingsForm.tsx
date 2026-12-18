@@ -1,20 +1,30 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  DEFAULT_BOT_RUNTIME_MODE,
   isBotCredentialReferenceName,
   type Bot,
   type BotModelPools,
   type EnvironmentId,
   type ProviderInstanceId,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import { useMessages } from "gt-react";
 import { useState } from "react";
 
+import { runtimeModeConfig, runtimeModeOptions } from "../components/chat/runtimeModeConfig";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotAvatarField } from "./BotAvatarCustomizer";
@@ -48,8 +58,10 @@ export function BotSettingsForm({
   const issue = draftPools || bot.modelPools ? poolIssue(model, bot.schedules) : null;
   const initialRefs = bot.credentialRefs.join(", ");
   const initialTopics = bot.allowedTopics.join(", ");
+  const initialRuntimeMode = bot.runtimeMode ?? DEFAULT_BOT_RUNTIME_MODE;
   const [refs, setRefs] = useState(initialRefs);
   const [topics, setTopics] = useState(initialTopics);
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(initialRuntimeMode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"credentials" | "save" | null>(null);
 
@@ -58,7 +70,8 @@ export function BotSettingsForm({
     !Equal.equals(avatar, bot.avatar) ||
     draftPools !== undefined ||
     refs !== initialRefs ||
-    topics !== initialTopics;
+    topics !== initialTopics ||
+    runtimeMode !== initialRuntimeMode;
 
   const openProviderSetup = (instanceId: ProviderInstanceId) => {
     onNavigate();
@@ -74,6 +87,7 @@ export function BotSettingsForm({
     setPools(undefined);
     setRefs(initialRefs);
     setTopics(initialTopics);
+    setRuntimeMode(initialRuntimeMode);
     setError(null);
   };
 
@@ -98,6 +112,7 @@ export function BotSettingsForm({
               name,
               avatar,
               ...(draftPools ? { modelPools: draftPools } : {}),
+              ...(runtimeMode !== initialRuntimeMode ? { runtimeMode } : {}),
               credentialRefs,
               allowedTopics: commaList(topics),
             },
@@ -144,6 +159,49 @@ export function BotSettingsForm({
       </SettingsSection>
 
       <SettingsSection title={m(botsMessages.settingsAccessSection)}>
+        <SettingsRow
+          title={m(botsMessages.runtimeMode)}
+          description={m(botsMessages.runtimeModeHint)}
+          control={
+            <div className="w-full sm:w-64">
+              <Select
+                value={runtimeMode}
+                disabled={!canUpdate || busy}
+                onValueChange={(value) => {
+                  if (
+                    value === "approval-required" ||
+                    value === "auto-accept-edits" ||
+                    value === "auto" ||
+                    value === "full-access"
+                  ) {
+                    setRuntimeMode(value);
+                  }
+                }}
+              >
+                <SelectTrigger
+                  id="bot-settings-runtime-mode"
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={m(botsMessages.runtimeMode)}
+                >
+                  <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {runtimeModeOptions.map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      <div className="flex flex-col gap-0.5">
+                        <span>{m(runtimeModeConfig[mode].label)}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {m(runtimeModeConfig[mode].description)}
+                        </span>
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
         <SettingsRow
           title={m(botsMessages.credentials)}
           description={m(botsMessages.credentialsHint)}
