@@ -1,17 +1,23 @@
 import {
   BotGroupId,
+  BotRunTrigger,
+  parseBotGroupThreadId,
   isBotGroupThread,
   isBotConversationThread,
   BotNotImplementedError,
+  type BotValidationError,
   OrchestratorMcpFailure,
   REFRESH_BOTS_MCP_TOOL,
   type RefreshBotsRequest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { memory, wakeScope } from "../../../bots/memory/BotMemory.ts";
+import { ServerConfig } from "../../../config.ts";
+import { botHomeDirectory } from "../../../project/ManagedProjectFolders.ts";
 import { BotDatabase } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
 import * as BotServices from "../../../bots/contract/services.ts";
@@ -23,6 +29,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { BotsToolkit } from "./tools.ts";
 
+const decodeWake = Schema.decodeEffect(Schema.fromJsonString(BotRunTrigger));
 const unavailable = (_request: RefreshBotsRequest) => Effect.fail(BotNotImplementedError.stub);
 
 const jsonResult = Schema.decodeUnknownEffect(Schema.Json);
@@ -35,6 +42,51 @@ const result = (value: unknown) =>
 
 const missingRun = () =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: "The Bot Run was not found." });
+
+const commitment = Effect.fn("mcp.refreshBots.commitment")(function* (
+  request: Extract<
+    RefreshBotsRequest,
+    { action: "promise" | "fulfill" | "cancel" | "commitments" }
+  >,
+) {
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  if (!thread) return yield* missingRun();
+  const runs = yield* BotServices.BotRunService;
+  if (request.action === "promise" && request.topic === "deadline" && request.botId !== undefined)
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "A deadline wake does not take a source Bot.",
+    });
+  const operation: Effect.Effect<unknown, BotValidationError> =
+    request.action === "promise"
+      ? runs.promise(
+          thread.threadId,
+          request.text,
+          request.topic === "deadline"
+            ? { kind: "deadline" }
+            : {
+                kind: "topic",
+                topic: request.topic,
+                ...(request.botId === undefined ? {} : { sourceBotId: request.botId }),
+              },
+        )
+      : request.action === "commitments"
+        ? runs.listCommitments(thread.threadId, request.input)
+        : runs.settleCommitment(
+            thread.threadId,
+            request.input,
+            request.action === "fulfill"
+              ? { kind: "fulfilled", evidence: request.text }
+              : { kind: "cancelled", reason: request.text },
+          );
+  return yield* operation.pipe(
+    Effect.catchTags({
+      BotValidationError: (error) =>
+        new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+    }),
+    Effect.flatMap(result),
+  );
+});
 
 const dispatchWrite = Effect.fn("mcp.refreshBots.dispatchWrite")(function* (
   request: RefreshBotsRequest,
@@ -152,6 +204,9 @@ export const layer = McpToolAccess.toLayer(
       | FileSystem.FileSystem
       | Path.Path
     >();
+    const config = yield* Effect.serviceOption(ServerConfig);
+    const path = yield* Path.Path;
+    const db = yield* BotDatabase;
     const groups = yield* BotServices.BotGroups;
     const guard = yield* BotServices.BotThreadGuard;
     const restricted = Effect.fn("mcp.refreshBots.restricted")(function* (
@@ -163,6 +218,53 @@ export const layer = McpToolAccess.toLayer(
         message: "Coordinator access denied.",
       });
       switch (request.action) {
+        case "bot_recall":
+        case "propose_inference":
+        case "propose_observation": {
+          if (!thread || config._tag === "None") return yield* denied;
+          const group = parseBotGroupThreadId(thread.threadId);
+          const id = group?.botId ?? (yield* guard.actingBot(thread.threadId));
+          if (!id || !/^[-a-zA-Z0-9_]+$/.test(id)) return yield* denied;
+          const [active] =
+            yield* db`SELECT id FROM bots WHERE id=${id} AND status <> 'deleted'`.pipe(
+              Effect.orDie,
+            );
+          if (!active) return yield* denied;
+          if (group) {
+            const [member] =
+              yield* db`SELECT 1 FROM bot_group_members WHERE group_id=${group.groupId} AND bot_id=${id} AND thread_id=${thread.threadId}`.pipe(
+                Effect.orDie,
+              );
+            if (!member) return yield* denied;
+          }
+          const [run] = yield* db<{
+            trigger_json: string;
+            status: string;
+          }>`SELECT trigger_json,status FROM bot_runs WHERE thread_id=${thread.threadId} AND bot_id=${id}`.pipe(
+            Effect.orDie,
+          );
+          if (run && run.status !== "running") return yield* denied;
+          const scope = group
+            ? "group:" + group.groupId
+            : run
+              ? wakeScope(yield* decodeWake(run.trigger_json).pipe(Effect.mapError(() => denied)))
+              : "private";
+          return yield* memory(
+            botHomeDirectory(config.value.baseDir, id, path),
+            request.action === "bot_recall"
+              ? { action: request.action, query: request.text, scope }
+              : {
+                  action: "bot_propose",
+                  origin: request.action === "propose_inference" ? "inferred" : "execution",
+                  text: request.text,
+                  source: thread.threadId,
+                  scope,
+                },
+          ).pipe(
+            Effect.mapError(() => denied),
+            Effect.flatMap(result),
+          );
+        }
         case "list_bots":
         case "list_runs":
         case "trigger_bot":
@@ -268,20 +370,44 @@ export const layer = McpToolAccess.toLayer(
     return {
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) =>
+          action === "bot_recall" ||
           action === "list_bots" ||
           action === "list_runs" ||
           action === "list" ||
           action === "listActivity" ||
           action === "listInbox" ||
-          action === "listGroups",
-        McpToolAccess.reads(restricted),
+          action === "listGroups" ||
+          action === "commitments",
+        McpToolAccess.reads((request: RefreshBotsRequest) =>
+          request.action === "commitments"
+            ? commitment(request).pipe(Effect.provide(services))
+            : restricted(request),
+        ),
         McpToolAccess.either(
-          ({ action }) => action === "emit" || action === "runStart" || action === "runFinish",
-          McpToolAccess.writes((request: RefreshBotsRequest) =>
-            request.action === "emit"
-              ? dispatchWrite(request).pipe(Effect.provide(services))
-              : runReceipt(request).pipe(Effect.provide(services)),
-          ),
+          ({ action }) =>
+            action === "propose_inference" ||
+            action === "propose_observation" ||
+            action === "emit" ||
+            action === "runStart" ||
+            action === "runFinish" ||
+            action === "promise" ||
+            action === "fulfill" ||
+            action === "cancel",
+          McpToolAccess.writes((request: RefreshBotsRequest) => {
+            switch (request.action) {
+              case "propose_inference":
+              case "propose_observation":
+                return restricted(request);
+              case "emit":
+                return dispatchWrite(request).pipe(Effect.provide(services));
+              case "promise":
+              case "fulfill":
+              case "cancel":
+                return commitment(request).pipe(Effect.provide(services));
+              default:
+                return runReceipt(request).pipe(Effect.provide(services));
+            }
+          }),
           McpToolAccess.either(
             ({ action }) => action === "trigger_bot" || action === "repair_stuck_run",
             McpToolAccess.writesWithCapability(restricted),

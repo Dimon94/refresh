@@ -1,0 +1,7 @@
+{
+  "id": "message-translation-client-runtime-state-server-ts",
+  "upstreamPath": "packages/client-runtime/src/state/server.ts",
+  "summary": "Expose the server.translateMessage RPC command on the environment server state client.",
+  "reason": "Refresh provides built-in assistant message translation backed by the environment text generation model.",
+  "exitCondition": "Remove if upstream adopts server.translateMessage or exposes an equivalent environment text translation RPC."
+}

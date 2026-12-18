@@ -36,6 +36,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
+import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 import { nextBotDueAt, parseBotCron } from "./schedules.ts";
 
@@ -183,7 +184,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const selection = member.selection;
         const driver =
           (yield* providers.getInstance(selection.instanceId))?.driverKind ?? selection.instanceId;
-        if (!isBotProviderDriver(driver)) return yield* invalid("Unsupported Bot provider.");
+        if (!isBotProviderDriver(selection.instanceId) || !isBotProviderDriver(driver))
+          return yield* invalid("Unsupported Bot provider.");
         if (["auto", "default"].includes(selection.model.toLowerCase()))
           return yield* invalid("Choose an explicit model.");
         if (choices.some((other) => modelSelectionsEqual(other, selection)))
@@ -226,7 +228,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     if (patch.modelSelection !== undefined) {
       const { instanceId } = patch.modelSelection;
       const driver = (yield* providers.getInstance(instanceId))?.driverKind ?? instanceId;
-      if (!isBotProviderDriver(driver)) {
+      if (!isBotProviderDriver(instanceId) || !isBotProviderDriver(driver)) {
         return yield* invalid("This model is not supported for Bots.");
       }
     }
@@ -483,6 +485,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const bot = yield* get(id);
         if (bot.status === "enabled") return yield* new BotStillEnabledError({ botId: id });
         yield* sql`UPDATE bots SET status = 'deleted' WHERE id = ${id}`.pipe(Effect.orDie);
+        yield* cancelOnBotDeletion(id).pipe(Effect.provideService(BotDatabase, sql));
       }),
     );
   });

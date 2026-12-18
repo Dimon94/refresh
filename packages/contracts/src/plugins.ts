@@ -156,6 +156,8 @@ export const PluginInstallRecord = Schema.Struct({
   id: TrimmedNonEmptyString,
   packageName: TrimmedNonEmptyString,
   title: Schema.optionalKey(TrimmedNonEmptyString),
+  icon: Schema.optionalKey(Schema.String),
+  iconOverride: Schema.optionalKey(TrimmedNonEmptyString),
   version: TrimmedNonEmptyString,
   source: PluginSource,
   status: PluginStatus,
@@ -182,6 +184,8 @@ export const ActivePluginDescriptor = Schema.Struct({
   pluginId: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
   icon: Schema.optionalKey(Schema.String),
+  defaultIcon: Schema.optionalKey(Schema.String),
+  iconOverride: Schema.optionalKey(TrimmedNonEmptyString),
   sidebarPinned: Schema.optionalKey(Schema.Boolean),
   clientUrl: Schema.optionalKey(Schema.String),
   activationId: Schema.optionalKey(Schema.String),
@@ -277,9 +281,33 @@ export const PluginRenderFailure = Schema.Struct({
 });
 export type PluginRenderFailure = typeof PluginRenderFailure.Type;
 
+export const PluginIconOverrideRequest = Schema.Struct({
+  icon: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type PluginIconOverrideRequest = typeof PluginIconOverrideRequest.Type;
+
+export const PluginIconSuggestRequest = Schema.Struct({
+  description: Schema.optionalKey(Schema.String),
+});
+export type PluginIconSuggestRequest = typeof PluginIconSuggestRequest.Type;
+
+export const PluginIconSuggestion = Schema.Struct({
+  icon: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  category: TrimmedNonEmptyString,
+});
+export type PluginIconSuggestion = typeof PluginIconSuggestion.Type;
+
+export const PluginIconSuggestResponse = Schema.Struct({
+  pluginId: TrimmedNonEmptyString,
+  suggestions: Schema.Array(PluginIconSuggestion),
+  method: Schema.Literals(["llm", "local"]),
+});
+export type PluginIconSuggestResponse = typeof PluginIconSuggestResponse.Type;
+
 export function pluginHostActionPath(
   pluginId: string,
-  action: PluginHostAction | "render-failure",
+  action: PluginHostAction | "render-failure" | "icon" | "suggest-icon",
 ) {
   return `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/_host/${action}` as const;
 }

@@ -638,6 +638,38 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "translation-enabled",
+    title: msg("Show translate button"),
+    to: "/settings/chat",
+    searchTerms: [msg("translate translation message button assistant language 翻译")],
+  },
+  {
+    id: "translation-target-language",
+    title: msg("Target language"),
+    to: "/settings/chat",
+    searchTerms: [msg("translate translation language chinese english japanese korean 翻译 语言")],
+  },
+  {
+    id: "translation-preserve-code",
+    title: msg("Preserve code and technical terms"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("translate translation code blocks terms identifiers markdown 翻译 代码 术语"),
+    ],
+  },
+  {
+    id: "translation-style",
+    title: msg("Translation style"),
+    to: "/settings/chat",
+    searchTerms: [msg("translate translation tone style natural faithful concise 翻译 风格")],
+  },
+  {
+    id: "translation-custom-rules",
+    title: msg("Custom translation rules"),
+    to: "/settings/chat",
+    searchTerms: [msg("translate translation prompt instructions glossary rules 翻译 规则 提示词")],
+  },
+  {
     id: "guest-links",
     title: msg("Guest links"),
     to: "/settings/labs",

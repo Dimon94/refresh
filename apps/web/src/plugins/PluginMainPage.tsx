@@ -1,11 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { PuzzleIcon, SettingsIcon } from "lucide-react";
+import { T } from "gt-react";
+import { SettingsIcon } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { SidebarInset, SidebarTrigger } from "../components/ui/sidebar";
+import { SidebarInset } from "../components/ui/sidebar";
+import { cn } from "../lib/utils";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import {
   activatePluginMainKeepAlive,
   isPluginKeepAliveHostMounted,
@@ -13,10 +15,10 @@ import {
   PluginMainSlotContent,
 } from "./keepAlive";
 import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
+import { PluginIcon } from "./PluginIcon";
 import { isPluginUnhealthy, useLoadPluginHost, usePluginHostSnapshot } from "./pluginHostStore";
 
 export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
-  const gt = useGT();
   const navigate = useNavigate();
   const hostRef = useRef<HTMLDivElement>(null);
   const { status, plugins, fetchError } = usePluginHostSnapshot();
@@ -46,12 +48,20 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
 
   return (
     <SidebarInset className="flex h-dvh min-w-0 flex-col">
-      <header className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-3 border-b border-border/60 px-4">
+      <header
+        className={cn(
+          "flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-3 border-b border-border/60 px-4 [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+          COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+        )}
+      >
         <div className="flex min-w-0 items-center gap-2">
-          <div className="md:hidden">
-            <SidebarTrigger aria-label={gt`Toggle main sidebar`} variant="ghost" />
-          </div>
-          <PuzzleIcon className="size-4 shrink-0 text-muted-foreground" />
+          <PluginIcon
+            {...(plugin?.icon === undefined ? {} : { icon: plugin.icon })}
+            pluginId={pluginId}
+            {...(plugin?.title === undefined ? {} : { title: plugin.title })}
+            className="size-4 shrink-0 text-muted-foreground"
+            trigger="hover"
+          />
           <h1 className="truncate text-sm font-medium">{plugin?.title ?? pluginId}</h1>
           <span className="truncate font-mono text-2xs text-muted-foreground">{pluginId}</span>
           {plugin?.status === "safe_disabled" && plugin.renderError === undefined ? (

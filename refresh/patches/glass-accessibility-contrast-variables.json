@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-contrast-variables",
+  "upstreamPath": "apps/web/src/appearanceContrast.ts",
+  "summary": "Write user contrast values to variables the shared theme can combine with operating-system preferences.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when upstream contrast variables let the theme combine user settings with the system high-contrast preference."
+}

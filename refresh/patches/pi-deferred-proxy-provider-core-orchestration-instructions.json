@@ -1,0 +1,7 @@
+{
+  "id": "pi-deferred-proxy-provider-core-orchestration-instructions",
+  "upstreamPath": "packages/provider-core/src/server/orchestrationInstructions.ts",
+  "summary": "Document deferred-proxy tool_search/tool_call usage for Pi completion gateways in orchestration instructions.",
+  "reason": "Commit e23f887c79 updated orchestration instructions to reflect Refresh's deferred-proxy T3 tool catalog on OpenAI-compatible Pi gateways.",
+  "exitCondition": "Remove when upstream adopts deferred-proxy tool discovery for Pi completion gateways or merges this change."
+}

@@ -1,22 +1,92 @@
 {
   "entities": {
+    "invariant.bot_activity_evidence_authority": {
+      "verifier_files": {
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
+        }
+      }
+    },
+    "invariant.bot_commitment_admission": {
+      "verifier_files": {
+        "apps/server/src/bots/contract/entrypoints.test.ts": {
+          "content_hash": "4e3359640606a7de01eda677c6dbd1139b0ee17a0d8eb88a62e997636ee8c218"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
+        }
+      }
+    },
+    "invariant.bot_commitment_follow_through": {
+      "verifier_files": {
+        "apps/server/src/bots/desk/inbox.test.ts": {
+          "content_hash": "4652aec8afafb22153adbe6fa9230a729d71a81e29cb8b06308ed30b68d5a8e9"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
+        }
+      }
+    },
+    "invariant.bot_commitment_legacy_cadence": {
+      "verifier_files": {
+        "apps/server/src/bots/groups/BotGroups.test.ts": {
+          "content_hash": "3168e70da1649f6eb6ed556d0ae35eec2a061d7a1383f29c67ee83f84aa53207"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
+        }
+      }
+    },
+    "invariant.bot_followup_evidence_integrity": {
+      "verifier_files": {
+        "apps/server/src/bots/groups/BotGroups.test.ts": {
+          "content_hash": "3168e70da1649f6eb6ed556d0ae35eec2a061d7a1383f29c67ee83f84aa53207"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
+        }
+      }
+    },
+    "invariant.bot_memory_isolation": {
+      "verifier_files": {
+        "apps/server/src/bots/contract/entrypoints.test.ts": {
+          "content_hash": "4e3359640606a7de01eda677c6dbd1139b0ee17a0d8eb88a62e997636ee8c218"
+        },
+        "apps/server/src/bots/contract/services.test.ts": {
+          "content_hash": "9e12f508f03222260666bb16baf664d7e3ddc13d5673e75a64907c32c9955e4d"
+        },
+        "apps/server/src/bots/groups/BotGroups.test.ts": {
+          "content_hash": "3168e70da1649f6eb6ed556d0ae35eec2a061d7a1383f29c67ee83f84aa53207"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
+        }
+      }
+    },
+    "invariant.bot_memory_reversal": {
+      "verifier_files": {
+        "apps/server/src/bots/contract/services.test.ts": {
+          "content_hash": "9e12f508f03222260666bb16baf664d7e3ddc13d5673e75a64907c32c9955e4d"
+        }
+      }
+    },
     "invariant.bot_room_voice": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "1e6dff51131d02f9125054a3d23705fe321a022e69d61bcff0ea53cf42960e89"
+          "content_hash": "9e12f508f03222260666bb16baf664d7e3ddc13d5673e75a64907c32c9955e4d"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "4fcd26004d83905ad49b5ce73a8ba3b37d74c18bca7ddeebf280ee99d28635d6"
+          "content_hash": "3168e70da1649f6eb6ed556d0ae35eec2a061d7a1383f29c67ee83f84aa53207"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "2f8e7aa65ac8c14291f0147dc926694177c7ac6312167d987e8c06dd1c40ee24"
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
         }
       }
     },
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "2f8e7aa65ac8c14291f0147dc926694177c7ac6312167d987e8c06dd1c40ee24"
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"
@@ -36,7 +106,7 @@
     "invariant.no_io_in_orchestrator_decision": {
       "verifier_files": {
         "apps/server/src/orchestration-v2/ProjectionStore.test.ts": {
-          "content_hash": "e77ad46cdb1f9c55f0dc116099ffd8edaac8dcd08b5ac2e72d11f0b5cc9af556"
+          "content_hash": "b58c3587478a11dc294f6799f34bdea4b987c9611326a240ae1df2e3100943fe"
         },
         "apps/server/src/orchestration-v2/RunCompletionReads.test.ts": {
           "content_hash": "abcfd44535879e78add417f0593a00eb6851bcc6c6d6dc893186f0144da78187"
@@ -46,7 +116,7 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "2f8e7aa65ac8c14291f0147dc926694177c7ac6312167d987e8c06dd1c40ee24"
+          "content_hash": "837bfcad457c8cbc03156169ad97fffc9ed7ee433ebca13e003958f926f2c4a5"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "38b545edca2d615f291ab522424624c3622e5ceba2e6277d418ad952428b159e"

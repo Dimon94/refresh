@@ -151,7 +151,9 @@ function InboxRow({
                 {m(
                   item.decision.kind === "adopted"
                     ? botsMessages.inboxAdopted
-                    : botsMessages.inboxRejected,
+                    : item.decision.kind === "dismissed"
+                      ? botsMessages.inboxDismissed
+                      : botsMessages.inboxRejected,
                 )}
               </span>
             )}
@@ -216,7 +218,9 @@ function InboxRow({
                   {m(
                     item.decision.kind === "adopted"
                       ? botsMessages.inboxAdopted
-                      : botsMessages.inboxRejected,
+                      : item.decision.kind === "dismissed"
+                        ? botsMessages.inboxDismissed
+                        : botsMessages.inboxRejected,
                   )}
                 </p>
                 {item.decision.kind === "rejected" && (
@@ -320,6 +324,14 @@ function InboxRow({
                       onClick={() => setRejecting(true)}
                     >
                       {m(botsMessages.inboxReject)}
+                    </Button>
+                    <Button
+                      variant="ghost-muted"
+                      size="sm-pill"
+                      disabled={!canDecide}
+                      onClick={() => void decide({ kind: "dismissed" })}
+                    >
+                      {m(botsMessages.inboxDismiss)}
                     </Button>
                   </div>
                 )}

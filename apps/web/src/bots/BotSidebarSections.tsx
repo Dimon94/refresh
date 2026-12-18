@@ -258,13 +258,13 @@ export function SidebarBotsDock({
     <li
       ref={containerRef}
       data-sidebar-bots
-      className="mt-1.5 flex min-w-0 list-none flex-col gap-1 px-1.5 pb-1"
+      className="mt-1.5 flex min-w-0 list-none flex-col gap-1 px-1 pb-1"
     >
       <div
         ref={dockAnchorRef}
         data-sidebar-bots-dock
         aria-label={m(botsMessages.dockAriaLabel)}
-        className="flex min-h-9 min-w-0 items-center justify-between gap-1 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-row-hover/60 px-1 py-1"
+        className="flex min-h-9 min-w-0 items-center justify-between gap-1 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-row-hover/60 px-0.5 py-1"
       >
         <div data-bot-running-stage className="flex min-w-0 flex-nowrap items-center gap-0.5">
           {projection.running.total === 0 ? (
@@ -335,7 +335,7 @@ export function SidebarBotsDock({
                   data-bot-running-overflow
                   aria-label={m(botsMessages.dockOpenRoster)}
                   onClick={() => openRosterWithFilter("running")}
-                  className="inline-flex h-6 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-1 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-dashed border-success/50 bg-success/10 px-0.5 text-3xs font-semibold tabular-nums text-foreground hover:bg-success/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   +{projection.running.overflowCount}
                 </button>
@@ -346,7 +346,7 @@ export function SidebarBotsDock({
 
         <div
           data-bot-idle-stack
-          className="group/idle-stack flex shrink-0 items-center justify-end"
+          className="group/idle-stack flex shrink-0 items-center justify-end gap-0.5"
         >
           {projection.idle.visible.map((entry, index) => {
             const selected = isBotSelected(entry.bot);
@@ -363,8 +363,7 @@ export function SidebarBotsDock({
                       style={{ zIndex: projection.idle.visible.length - index }}
                       onClick={() => openBot(entry.bot)}
                       className={cn(
-                        "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-[margin,transform] duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        index > 0 && "-ml-2.5 group-hover/idle-stack:-ml-1.5",
+                        "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-transform duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         selected && "border-primary",
                       )}
                     />
@@ -383,7 +382,7 @@ export function SidebarBotsDock({
               data-bot-roster-trigger
               aria-label={m(botsMessages.dockOpenRoster)}
               onClick={() => openRosterWithFilter("idle")}
-              className="relative z-25 -ml-1.5 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-1 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="relative z-25 inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover px-0.5 text-3xs font-semibold tabular-nums text-sidebar-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               +{projection.idle.overflowCount}
             </button>
@@ -396,10 +395,7 @@ export function SidebarBotsDock({
                     data-bot-roster-trigger
                     aria-label={m(botsMessages.dockOpenRoster)}
                     onClick={() => openRosterWithFilter("all")}
-                    className={cn(
-                      "relative z-25 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover text-sidebar-muted-foreground hover:bg-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      projection.idle.visible.length > 0 && "-ml-1.5",
-                    )}
+                    className="relative z-25 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-sidebar bg-sidebar-row-hover text-sidebar-muted-foreground hover:bg-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
               >
@@ -624,7 +620,11 @@ export function SidebarBotsDock({
                       <MenuItem
                         onClick={() => {
                           closeMobile();
-                          openBotDialog("manage", { botId: entry.bot.id, environmentId });
+                          openBotDialog("manage", {
+                            botId: entry.bot.id,
+                            environmentId,
+                            tab: "settings",
+                          });
                         }}
                       >
                         <Settings2Icon />

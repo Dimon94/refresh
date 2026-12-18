@@ -218,6 +218,7 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
     id,
     packageName,
     title: validation.manifest.title,
+    ...(validation.manifest.icon === undefined ? {} : { icon: validation.manifest.icon }),
     version,
     source: source.kind === "local" ? { ...source, path: localDir! } : source,
     status: "enabled",
@@ -300,10 +301,14 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
     yield* fs.rename(candidate, packageDir);
     undo.push(fs.remove(packageDir, { recursive: true }));
 
-    yield* updateRegistry(stateDir, (plugins) => [
-      ...plugins.filter((plugin) => plugin.id !== id),
-      record,
-    ]);
+    yield* updateRegistry(stateDir, (plugins) => {
+      const existing = plugins.find((plugin) => plugin.id === id);
+      const nextRecord: PluginInstallRecord =
+        existing?.iconOverride === undefined
+          ? record
+          : { ...record, iconOverride: existing.iconOverride };
+      return [...plugins.filter((plugin) => plugin.id !== id), nextRecord];
+    });
   }).pipe(
     Effect.onError(() =>
       Effect.forEach(undo.reverse(), (rollback) => rollback, { discard: true }).pipe(

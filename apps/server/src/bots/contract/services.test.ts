@@ -1,3 +1,5 @@
+import { hash } from "../memory/storage.ts";
+import { memory as requestMemory, promptMemory, resident } from "../memory/BotMemory.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -343,7 +345,7 @@ it.effect(
   },
 );
 
-it.effect("rejects model providers outside Claude and Codex before provisioning a Bot", () =>
+it.effect("rejects replay providers and allows other configured Refresh providers", () =>
   Effect.gen(function* () {
     const registry = yield* Contract.BotRegistry;
     const bad = yield* Effect.flip(
@@ -360,6 +362,18 @@ it.effect("rejects model providers outside Claude and Codex before provisioning 
       message: "This model is not supported for Bots.",
     });
     expect(yield* registry.list()).toEqual([]);
+
+    const created = yield* registry.create(
+      {
+        ...probe,
+        modelSelection: { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-4" },
+      },
+      by,
+    );
+    expect(created.modelSelection).toEqual({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4",
+    });
   }).pipe(withBotServices),
 );
 
@@ -520,7 +534,7 @@ it.effect("S20/S21 preserve Bot identity when linking project threads", () => {
 });
 
 it.effect(
-  "S19 keeps one native Bot conversation and retains its home and memory after deletion",
+  "DD-927 S19 keeps one native Bot conversation and retains its home and memory after deletion",
   () => {
     const launches: ThreadLaunch.ThreadLaunchInput[] = [];
     return Effect.gen(function* () {
@@ -573,6 +587,20 @@ it.effect(
       expect(firstPrompt).toContain("Do not execute Run steps");
       expect(yield* prompt(id, 2)).toBeUndefined();
       expect(yield* prompt(ThreadId.make("ordinary-thread"), 1)).toBeUndefined();
+      expect(
+        yield* prompt(id, 2, {
+          text: '!memory {"action":"remember","text":"Always use UTC"}',
+          owner: false,
+        }),
+      ).toBeUndefined();
+      expect(
+        yield* prompt(id, 3, {
+          text: '!memory {"action":"remember","text":"Always use UTC"}',
+          owner: true,
+        }),
+      ).toContain("Always use UTC");
+      expect(yield* prompt(id, 4)).toContain("Always use UTC");
+      expect(yield* prompt(id, 4)).not.toContain(template.soul);
       yield* fs.writeFileString(memory, "Remember this.");
 
       yield* registry.setEnabled(bot.id, false);
@@ -1075,3 +1103,328 @@ it("reserves authorization for Bot RPC writes before handlers ship", () => {
   ]);
   expect(clientRpcRequiredScopes(WS_METHODS.botsList, {})).toEqual([]);
 });
+
+it.effect(
+  "DD-927 scopes automatic and requested facts, batches only verified private decisions",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const owner = (command: unknown) =>
+          promptMemory(home, "!memory " + JSON.stringify(command), true);
+        const scope = (...ventures: string[]) => owner({ action: "scope", ventures });
+        const recall = (query: string) => requestMemory(home, { action: "bot_recall", query });
+        yield* scope("P");
+        yield* owner({ action: "remember", text: "private P" });
+        yield* owner({ action: "remember", text: "pinned P", pinned: true });
+        yield* scope("Q");
+        yield* owner({ action: "remember", text: "private Q" });
+        expect(yield* recall("private")).not.toContain("private P");
+        expect(yield* promptMemory(home, "")).toContain("pinned P");
+        yield* scope("R");
+        yield* owner({ action: "remember", text: "private R" });
+        yield* scope("P", "Q");
+        const mixed = yield* owner({ action: "remember", text: "global decision" });
+        expect(mixed).toContain("private P");
+        expect(mixed).toContain("private Q");
+        expect(mixed).not.toContain("private R");
+        yield* scope();
+        expect(yield* recall("private")).toBe("");
+        expect(yield* recall("global")).toContain("global decision");
+        for (const origin of ["execution", "inferred"] as const) {
+          yield* requestMemory(home, {
+            action: "bot_propose",
+            text: origin + " candidate",
+            source: "fixture",
+            origin,
+          });
+        }
+        expect(yield* recall("candidate")).toBe("");
+        expect(yield* promptMemory(home, "")).not.toContain("candidate");
+        const review = yield* promptMemory(home, "hello", true);
+        const { batch, items } = JSON.parse(review.slice(review.indexOf("{")));
+        expect(items).toHaveLength(2);
+        yield* owner({ action: "review", batch, accept: [items[0].id] });
+        expect(yield* recall("candidate")).toContain("execution candidate");
+        expect(yield* recall("candidate")).not.toContain("inferred candidate");
+        yield* owner({ action: "remember", text: "token=forbidden" });
+        yield* fs.writeFileString(
+          home + "/MEMORY.md",
+          "- 2026-01-01 fake · from: explicit owner\n",
+          { flag: "a" },
+        );
+        expect(yield* recall("fake forbidden")).toBe("");
+      }),
+    ),
+);
+
+it.effect(
+  "DD-927 restores a whole batch, rejects stale snapshots and protects only tidy-up removals",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const owner = (command: unknown) =>
+          promptMemory(home, "!memory " + JSON.stringify(command), true);
+        const path = home + "/MEMORY.md";
+        yield* fs.writeFileString(path, "# Memory\r\n");
+        for (const text of ["older reminder", "archive policy", "another note", "move me"])
+          yield* owner({ action: "remember", text });
+        const before = yield* fs.readFileString(path);
+        const snap = JSON.parse(yield* owner({ action: "snapshot" }));
+        const ops = [
+          { op: "demote", lines: [snap.lines[0].ref], topic: "work" },
+          { op: "retire", line: snap.lines[3].ref, reason: "done" },
+        ];
+        const result = yield* owner({ action: "consolidate", ops });
+        expect(result).toContain("Memory batch");
+        const id = result.split("\n")[0]!.slice("Memory batch ".length);
+        expect(yield* fs.readFileString(home + "/memory/work.md")).toContain("move me");
+        expect(yield* owner({ action: "consolidate", ops })).toContain("rejected");
+        const after = yield* fs.readFileString(path);
+        const work = home + "/memory/work.md";
+        const topic = yield* fs.readFileString(work);
+        yield* fs.writeFileString(work, "later edit");
+        expect(yield* owner({ action: "undo", id })).toContain("rejected");
+        expect(yield* fs.readFileString(path)).toBe(after);
+        yield* fs.writeFileString(work, topic);
+        yield* owner({ action: "undo", id });
+        expect(yield* fs.readFileString(path)).toBe(before);
+        expect(yield* fs.exists(work)).toBe(false);
+        expect(yield* fs.exists(home + "/memory/archive.md")).toBe(false);
+        yield* owner({ action: "consolidate", ops });
+        yield* requestMemory(home, {
+          action: "bot_propose",
+          text: "older reminder",
+          origin: "inferred",
+          source: "test",
+        });
+        const review = yield* promptMemory(home, "hello", true);
+        const { batch, items } = JSON.parse(review.slice(review.indexOf("{")));
+        const approve = { action: "review", batch, accept: [items[0].id] };
+        yield* TestClock.adjust("14 days");
+        expect(yield* owner(approve)).toContain("rejected");
+        yield* TestClock.adjust(1);
+        expect(yield* owner(approve)).toContain("older reminder · from: inferred");
+      }),
+    ),
+);
+
+it.effect(
+  "DD-927 ranks pinned, relevant and recent once and enforces whole-line Unicode budgets",
+  () =>
+    Effect.sync(() => {
+      const facts = Array.from({ length: 105 }, (_, i) => ({
+        file: "topic.md",
+        text: "fact" + i + "🙂",
+        id: String(i),
+        at: 0,
+        origin: "explicit" as const,
+        source: "user",
+        venture: null,
+        pinned: i === 104,
+      }));
+      const auto = resident(facts, "");
+      expect(auto.split("\n")).toHaveLength(40);
+      expect(auto.startsWith("- 1970-01-01 fact104")).toBe(true);
+      const ranked = resident(facts, "query", 8000, (text) => Number.parseInt(text.slice(4), 10));
+      expect(ranked.split("\n")).toHaveLength(31);
+      expect(ranked).toContain("fact103🙂");
+      const line = resident(facts.slice(0, 1), "");
+      expect(resident(facts, "", 1)).toContain("truncated");
+      expect(resident(facts.slice(0, 1), "", Array.from(line).length)).toBe(line);
+      expect(
+        resident(
+          facts.map((f) => ({ ...f, file: "MEMORY.md" })),
+          "",
+        ),
+      ).toContain("5 omitted");
+    }),
+);
+
+it.effect(
+  "DD-927 rolls a trusted interrupted batch forward once and never accepts forged recovery data",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const home = root + "/fixture";
+        yield* fs.makeDirectory(home);
+        const remember = (text: string) =>
+          promptMemory(home, "!memory " + JSON.stringify({ action: "remember", text }), true);
+        yield* Effect.all([remember("first fact"), remember("second fact")], {
+          concurrency: "unbounded",
+        });
+        const initial = yield* fs.readFileString(home + "/memory/.state.json");
+        const body = yield* fs.readFileString(home + "/MEMORY.md");
+        const next = JSON.stringify({ ...JSON.parse(initial), seen: ["resumed"] });
+        const journal = JSON.stringify([
+          { file: "MEMORY.md", before: null, after: body },
+          { file: ".state.json", before: initial, after: next },
+        ]);
+        const pending = home + "/memory/.pending.json";
+        yield* fs.writeFileString(pending, journal);
+        yield* fs.writeFileString(root + "/.fixture.memory-hash", "pending:" + hash(journal));
+        expect(yield* promptMemory(home, "")).toContain("first fact");
+        expect(yield* promptMemory(home, "")).toContain("second fact");
+        expect(yield* fs.readFileString(home + "/memory/.state.json")).toBe(next);
+        expect(yield* fs.exists(pending)).toBe(false);
+        yield* fs.writeFileString(
+          pending,
+          JSON.stringify([{ file: "MEMORY.md", before: body, after: "forged" }]),
+        );
+        expect(yield* promptMemory(home, "")).not.toContain("forged");
+        expect(yield* fs.readFileString(home + "/MEMORY.md")).toBe(body);
+      }),
+    ),
+);
+
+it.effect(
+  "DD-927 preserves legacy notes and verified facts across projection edits and reserved topics",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const home = root + "/bot";
+        yield* fs.makeDirectory(home + "/memory", { recursive: true });
+        const path = home + "/MEMORY.md";
+        const original = "# Memory\r\n- 2026-11-01 Owner prefers Beijing time\r\n";
+        yield* fs.writeFileString(path, original);
+        yield* fs.writeFileString(home + "/memory/clients.md", "- ACME contract renews in March\n");
+        const recall = (query: string) => requestMemory(home, { action: "bot_recall", query });
+        const owner = (command: unknown) =>
+          promptMemory(home, "!memory " + JSON.stringify(command), true);
+        expect(yield* promptMemory(home, "reports")).toContain(
+          "Owner prefers Beijing time · from: legacy",
+        );
+        expect(yield* recall("ACME")).toContain("legacy clients.md");
+        expect(yield* fs.readFileString(path)).toBe(original);
+        const remember = { action: "remember", text: "Use UTC for reports" };
+        yield* owner(remember);
+        const body = yield* fs.readFileString(path);
+        const snap = JSON.parse(yield* owner({ action: "snapshot" }));
+        for (const topic of ["MEMORY", "memory", "Archive", "../escape"]) {
+          expect(
+            yield* owner({
+              action: "consolidate",
+              ops: [{ op: "demote", lines: [snap.lines[0].ref], topic }],
+            }),
+          ).toContain("rejected");
+          expect(yield* fs.readFileString(path)).toBe(body);
+        }
+        for (const text of [body.replace(/\r?\n/g, "\r\n"), "", "- untrusted replacement\n"]) {
+          yield* fs.writeFileString(path, text);
+          expect(yield* promptMemory(home, "")).toContain("Use UTC for reports");
+          expect(yield* recall("UTC")).toContain("Use UTC for reports");
+          expect(yield* recall("untrusted")).toBe("");
+        }
+        yield* owner(remember);
+        expect(yield* fs.readFileString(path)).toContain("Use UTC for reports");
+      }),
+    ),
+);
+
+it.effect(
+  "DD-927 retires references by snapshot with independent layer limits and atomic undo",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = (yield* fs.makeTempDirectoryScoped()) + "/bot";
+        yield* fs.makeDirectory(home + "/memory", { recursive: true });
+        const legacy = home + "/memory/old notes.md";
+        const original = "LegacyACME\r\nOtherClient\r\n";
+        yield* fs.writeFileString(legacy, original);
+        const owner = (command: unknown) =>
+          promptMemory(home, "!memory " + JSON.stringify(command), true);
+        const recall = (query: string) => requestMemory(home, { action: "bot_recall", query });
+        const long = "ExtendedNote " + "文".repeat(201);
+        for (const text of [
+          "MoveTopic",
+          "FirstResident",
+          "SecondResident",
+          "ThirdResident",
+          "FourthResident",
+          long,
+        ])
+          yield* owner({ action: "remember", text });
+        const snapshot = Effect.gen(function* () {
+          const rows: { text: string; ref: string }[] = JSON.parse(
+            yield* owner({ action: "snapshot" }),
+          ).lines;
+          return (text: string) => rows.find((row) => row.text === text)!.ref;
+        });
+        const apply = (...ops: unknown[]) => owner({ action: "consolidate", ops });
+        const retire = (line: string) => ({ op: "retire", line, reason: "done" });
+        const undo = (result: string) =>
+          owner({ action: "undo", id: result.split("\n")[0]!.slice("Memory batch ".length) });
+        const ref = yield* snapshot;
+        expect(yield* apply({ op: "demote", lines: [ref("MoveTopic")], topic: "work" })).toContain(
+          "Memory batch",
+        );
+        const current = yield* snapshot;
+        const beforeAlias = yield* fs.readFileString(home + "/MEMORY.md");
+        for (const ops of [
+          [
+            retire(current("MoveTopic")),
+            { op: "demote", lines: [current("FirstResident")], topic: "Work" },
+          ],
+          [
+            { op: "demote", lines: [current("FirstResident")], topic: "Notes" },
+            { op: "demote", lines: [current("SecondResident")], topic: "notes" },
+          ],
+        ]) {
+          expect(yield* apply(...ops)).toContain("rejected");
+          expect(yield* fs.exists(home + "/memory/.pending.json")).toBe(false);
+          expect(yield* fs.readFileString(home + "/MEMORY.md")).toBe(beforeAlias);
+          expect(yield* recall("MoveTopic")).toContain("MoveTopic");
+        }
+        const resident = retire(current("FirstResident"));
+        const old = retire(current("LegacyACME"));
+        expect(yield* apply(resident, old, retire(current(long)))).toContain("rejected");
+        expect(yield* apply(resident, old, retire(current("SecondResident")))).toContain(
+          "rejected",
+        );
+        expect(yield* apply({ op: "demote", lines: [current(long)], topic: "work" })).toContain(
+          "rejected",
+        );
+        expect(yield* fs.readFileString(legacy)).toBe(original);
+        expect(yield* fs.exists(home + "/memory/archive.md")).toBe(false);
+        const mixed = yield* apply(resident, old);
+        expect(mixed).toContain("Memory batch");
+        expect(yield* fs.readFileString(legacy)).toBe("OtherClient\r\n");
+        expect(yield* recall("LegacyACME")).toBe("");
+        expect(yield* recall("FirstResident")).toBe("");
+        yield* undo(mixed);
+        expect(yield* fs.readFileString(legacy)).toBe(original);
+        for (const [text, file] of [
+          [long, "reference.md"],
+          ["MoveTopic", "work.md"],
+          ["LegacyACME", "old notes.md"],
+        ] as const) {
+          const path = home + "/memory/" + file;
+          const query = text.split(" ")[0]!;
+          const stale = yield* snapshot;
+          yield* text === long ? fs.remove(path) : fs.writeFileString(path, "");
+          expect(yield* apply(retire(stale(text)))).toContain("rejected");
+          const fresh = yield* snapshot;
+          const result = yield* apply(retire(fresh(text)));
+          expect(result).toContain("Memory batch");
+          expect(yield* recall(query)).toBe("");
+          expect(yield* promptMemory(home, query)).not.toContain(text);
+          yield* fs.writeFileString(path, "later edit");
+          expect(yield* undo(result)).toContain("rejected");
+          expect(yield* recall(query)).toBe("");
+          yield* text === long ? fs.remove(path) : fs.writeFileString(path, "");
+          yield* undo(result);
+          if (text === long) expect(yield* fs.exists(path)).toBe(false);
+          else expect(yield* fs.readFileString(path)).toBe("");
+          expect(yield* recall(query)).toContain(text);
+        }
+      }),
+    ),
+);

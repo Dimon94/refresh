@@ -4,13 +4,10 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
-import { applyAppearanceContrast } from "./appearanceContrast";
-import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
+import { startClientAppearance } from "./clientAppearance";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
@@ -37,7 +34,6 @@ import {
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
-import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   getClientSettings,
@@ -65,69 +61,6 @@ import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
-
-/** Writes appearance settings onto the document, touching only the groups that changed. */
-function startClientAppearance(): void {
-  const root = document.documentElement;
-  let applied: ClientSettings | null = null;
-  let appliedSeparateFonts: boolean | null = null;
-  const apply = () => {
-    const settings = getClientSettings();
-    const previous = applied;
-    applied = settings;
-    const separateFonts = readLocalStorageValue(
-      TYPOGRAPHY_ADVANCED_STORAGE_KEY,
-      false,
-      Schema.Boolean,
-    );
-    const previousSeparateFonts = appliedSeparateFonts;
-    appliedSeparateFonts = separateFonts;
-    if (previous?.diffColorScheme !== settings.diffColorScheme) {
-      root.dataset.diffColorScheme = settings.diffColorScheme;
-    }
-    if (previous?.chatWidth !== settings.chatWidth) {
-      root.dataset.chatWidth = settings.chatWidth;
-    }
-    if (previous?.htmlPreviewWidth !== settings.htmlPreviewWidth) {
-      root.dataset.htmlPreviewWidth = settings.htmlPreviewWidth;
-    }
-    if (previous?.appearanceContrast !== settings.appearanceContrast) {
-      applyAppearanceContrast(root, settings.appearanceContrast);
-    }
-    if (previous?.glassOpacity !== settings.glassOpacity) {
-      root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
-      if (settings.glassOpacity === 100) {
-        root.style.setProperty("--glass-blur", "0px");
-      } else {
-        root.style.removeProperty("--glass-blur");
-      }
-    }
-    if (
-      previous?.fontFamilySans !== settings.fontFamilySans ||
-      previous.fontFamilyCode !== settings.fontFamilyCode ||
-      previous.fontFamilyComposer !== settings.fontFamilyComposer ||
-      previous.fontSizeInterface !== settings.fontSizeInterface ||
-      previous.fontSizePrompt !== settings.fontSizePrompt ||
-      previous.fontSizeCode !== settings.fontSizeCode ||
-      previous.fontSmoothing !== settings.fontSmoothing ||
-      previousSeparateFonts !== separateFonts
-    ) {
-      applyAppearanceFontVariables(root, {
-        sans: settings.fontFamilySans,
-        code: settings.fontFamilyCode,
-        composer: settings.fontFamilyComposer,
-        sizeInterface: settings.fontSizeInterface,
-        sizePrompt: settings.fontSizePrompt,
-        sizeCode: settings.fontSizeCode,
-        smoothing: settings.fontSmoothing,
-        separate: separateFonts,
-      });
-    }
-  };
-  subscribeClientSettings(apply);
-  subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
-  apply();
-}
 
 function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});

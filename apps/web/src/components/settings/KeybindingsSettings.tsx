@@ -713,7 +713,7 @@ function WhenExpressionBuilder({
           )}
         </div>
         {parseError ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 bg-background/75 p-4 text-center text-xs text-destructive backdrop-blur-xs">
+          <div className="surface-glass pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 p-4 text-center text-xs text-destructive">
             <T>Fix the expression above to continue editing visually.</T>
           </div>
         ) : null}

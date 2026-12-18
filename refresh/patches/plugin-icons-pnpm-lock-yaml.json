@@ -1,0 +1,7 @@
+{
+  "id": "plugin-icons-pnpm-lock-yaml",
+  "upstreamPath": "pnpm-lock.yaml",
+  "summary": "Record kubai-icons@0.28.2 in the workspace lockfile.",
+  "reason": "Refresh adds kubai-icons@0.28.2 to apps/web for the plugin icon library and sync build script.",
+  "exitCondition": "Remove if upstream adopts the same lockfile entry or drops kubai-icons."
+}

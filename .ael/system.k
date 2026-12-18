@@ -267,7 +267,19 @@ ael.Component("server") {
             reason = "Production server code must not depend on model eval harnesses."
         },
     ]
-    preserves = [ref.invariant("no_io_in_orchestrator_decision"), ref.invariant("bot_topic_delivery"), ref.invariant("schedule_wake_cost"), ref.invariant("bot_room_voice")]
+    preserves = [
+        ref.invariant("no_io_in_orchestrator_decision"),
+        ref.invariant("bot_topic_delivery"),
+        ref.invariant("schedule_wake_cost"),
+        ref.invariant("bot_room_voice"),
+        ref.invariant("bot_memory_isolation"),
+        ref.invariant("bot_memory_reversal"),
+        ref.invariant("bot_commitment_admission"),
+        ref.invariant("bot_commitment_follow_through"),
+        ref.invariant("bot_commitment_legacy_cadence"),
+        ref.invariant("bot_followup_evidence_integrity"),
+        ref.invariant("bot_activity_evidence_authority"),
+    ]
 }
 
 impl.Bind(ref.component("server")) {
@@ -758,5 +770,43 @@ impl.Bind(ref.invariant("bot_room_voice")) {
         impl.file("apps/server/src/bots/contract/services.test.ts", "S1 direct conversation voice, persona, memory and ordinary thread isolation"),
         impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "S1-S5 group input, silence, freshness, deduplication and DD-922 recovery"),
         impl.file("apps/server/src/bots/run/BotRunService.test.ts", "S1 standalone Run voice and memory coexistence")
+    ]
+}
+
+ael.Decision("bot_memory_ownership") {
+    title = "Keep each Bot's memory in its own home"
+    statement = "BotMemory owns dated facts, provenance, proposed changes, guarded history and offline batches. Run and conversation prompts consume one resident selection. The host derives global and Venture visibility for both wake retrieval and authenticated on-demand recall. Mixed writes stay global."
+    rationale = "One host policy preserves the same provenance, budget and recovery rules across provider launches and conversations, including A7."
+    governs = [ref.component("server")]
+    rejected_alternatives = {
+        prompt_owned = "An agent editing files directly cannot establish the origin of events or atomically undo a batch."
+        global_index = "A shared knowledge store changes ownership and exposes unrelated Bots."
+        partial_undo = "Restoring only the index leaves stale references and can overwrite concurrent work."
+    }
+}
+
+ael.Invariant("bot_memory_isolation") {
+    title = "Only accepted facts enter bounded Bot context"
+    category = "safety"
+    scope = [ref.component("server")]
+    statement = "Every executing turn receives only that Bot's bounded resident facts with dates and provenance plus an omission notice on overflow. Pinned facts cross Ventures within one Bot. Filter by scope before ranking pinned, relevant and recent facts, deduplicate and share the resident budget. Review suggestions in a single owner-only batch. External content, payloads, secrets and unapproved observations or inferences never become active facts."
+}
+impl.Bind(ref.invariant("bot_memory_isolation")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "DD-927 S1 Run launch and skip readback"),
+        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "DD-927 S1-S2 per-member isolation across turns"),
+        impl.file("apps/server/src/bots/contract/services.test.ts", "DD-927 S1-S3 prompt, recall, approval and rejected provenance"),
+        impl.file("apps/server/src/bots/contract/entrypoints.test.ts", "DD-927 S2-S3 scoped MCP proposal and recall"),
+    ]
+}
+ael.Invariant("bot_memory_reversal") {
+    title = "Reversible offline consolidation"
+    category = "consistency"
+    scope = [ref.component("server")]
+    statement = "Only merge, retire and demote operate on checked snapshots. Undo restores the entire uncontested batch and preserves later edits on conflict. Recovery never exposes partial changes. Only tidy-up removals trigger the fourteen-day guard. Match normalized text or similarity >= 0.8. Only current owner words covering >= 0.5 bypass that guard. Undo creates no guard."
+}
+impl.Bind(ref.invariant("bot_memory_reversal")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/contract/services.test.ts", "DD-927 S4-S6 home readback, concurrent changes, restart, undo and clock boundaries"),
     ]
 }

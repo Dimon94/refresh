@@ -5,8 +5,8 @@ import {
   type PluginHostAction,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { RefreshCwIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { PinIcon, RefreshCwIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import {
   SettingsPageContainer,
@@ -24,9 +24,19 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
+import {
+  isPluginSidebarPinned,
+  usePluginSidebarPinOverrides,
+} from "../hooks/usePluginSidebarPinOverrides";
 import { ensureLocalApi } from "../localApi";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
+import { PluginIcon } from "./PluginIcon";
+
+const LazyPluginIconPickerDialog = lazy(() =>
+  import("./PluginIconPickerDialog").then((mod) => ({ default: mod.PluginIconPickerDialog })),
+);
 import {
   pluginSlotProps,
   isPluginUnhealthy,
@@ -285,13 +295,22 @@ function PluginStatusBadge({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   );
 }
 
-function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry }) {
+function PluginSettingsEntryRow({
+  plugin,
+  onEditIcon,
+}: {
+  readonly plugin: LoadedPluginEntry;
+  readonly onEditIcon: () => void;
+}) {
   const gt = useGT();
   const [configOpen, setConfigOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PluginHostAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pinOverrides, setPinOverrides] = usePluginSidebarPinOverrides();
   const isHealthyEnabled = plugin.status === "enabled" && !isPluginUnhealthy(plugin);
   const paused = plugin.status === "safe_disabled" || plugin.renderError !== undefined;
+  const canPinToSidebar = isHealthyEnabled && plugin.slots.includes("sidebar");
+  const isPinned = isPluginSidebarPinned(plugin, pinOverrides);
   const canConfigure =
     isHealthyEnabled &&
     (plugin.configSchema !== undefined || plugin.declaredSlots.includes("config"));
@@ -321,6 +340,21 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
       id={`plugin-${plugin.pluginId}`}
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-plugin-icon-button={plugin.pluginId}
+            aria-label={gt`Change icon for ${{ title: plugin.title }}`}
+            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-muted/40 text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={onEditIcon}
+          >
+            <PluginIcon
+              {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
+              pluginId={plugin.pluginId}
+              title={plugin.title}
+              className="size-4 shrink-0"
+              trigger="parent"
+            />
+          </button>
           <span>{plugin.title}</span>
           <PluginStatusBadge plugin={plugin} />
         </span>
@@ -335,6 +369,25 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
       }
       control={
         <div className="flex flex-wrap items-center gap-2">
+          {canPinToSidebar ? (
+            <Button
+              size="sm"
+              variant={isPinned ? "secondary" : "outline"}
+              aria-pressed={isPinned}
+              aria-label={gt`Pin to sidebar: ${{ title: plugin.title }}`}
+              data-plugin-settings-pin={plugin.pluginId}
+              disabled={pendingAction !== null}
+              onClick={() =>
+                setPinOverrides((current) => ({
+                  ...current,
+                  [plugin.pluginId]: !isPinned,
+                }))
+              }
+            >
+              <PinIcon aria-hidden className="size-3.5" />
+              <T>Pin to sidebar</T>
+            </Button>
+          ) : null}
           {canConfigure ? (
             <Button
               size="sm"
@@ -472,11 +525,44 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
 export function PluginsSettingsPanel() {
   const gt = useGT();
   const { status, hostVersion, plugins, fetchError } = usePluginHostSnapshot();
+  const animatePluginIcons = useClientSettings((settings) => settings.animatePluginIcons);
+  const [editingIconPluginId, setEditingIconPluginId] = useState<string | null>(null);
 
   useLoadPluginHost();
 
+  const editingPlugin =
+    editingIconPluginId === null
+      ? undefined
+      : plugins.find((plugin) => plugin.pluginId === editingIconPluginId);
+
   return (
     <SettingsPageContainer>
+      <SettingsSection
+        id="plugin-preferences"
+        title={gt`Preferences`}
+        description={gt`Control how plugin icons behave across Refresh.`}
+      >
+        <SettingsRow
+          id="animate-plugin-icons"
+          title={<T>Animate plugin icons</T>}
+          description={
+            <T>
+              Play subtle hover motion on supported plugin icons. Respects system reduced motion.
+            </T>
+          }
+          control={
+            <Switch
+              size="sm"
+              checked={animatePluginIcons}
+              onCheckedChange={(checked) =>
+                void updateClientSettings({ animatePluginIcons: checked })
+              }
+              aria-label={gt`Animate plugin icons`}
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection
         id="installed-plugins"
         title={gt`Installed plugins`}
@@ -516,9 +602,23 @@ export function PluginsSettingsPanel() {
             <T>No plugins installed.</T>
           </p>
         ) : (
-          plugins.map((plugin) => <PluginSettingsEntryRow key={plugin.pluginId} plugin={plugin} />)
+          plugins.map((plugin) => (
+            <PluginSettingsEntryRow
+              key={plugin.pluginId}
+              plugin={plugin}
+              onEditIcon={() => setEditingIconPluginId(plugin.pluginId)}
+            />
+          ))
         )}
       </SettingsSection>
+      {editingPlugin !== undefined ? (
+        <Suspense fallback={null}>
+          <LazyPluginIconPickerDialog
+            plugin={editingPlugin}
+            onClose={() => setEditingIconPluginId(null)}
+          />
+        </Suspense>
+      ) : null}
     </SettingsPageContainer>
   );
 }

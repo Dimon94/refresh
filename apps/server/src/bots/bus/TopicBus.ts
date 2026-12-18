@@ -139,10 +139,48 @@ export const resolveEmitSource = Effect.fn("TopicBus.resolveEmitSource")(functio
     : { kind: "bot_run", botRunId: run.id, botId: run.bot_id };
 });
 
+const canSupersede = (publisher: MessageSource, target: MessageSource) => {
+  if (publisher.kind === "host" || publisher.kind === "user") return true;
+  if (target.kind !== publisher.kind) return false;
+  if (publisher.kind === "plugin" && target.kind === "plugin")
+    return publisher.pluginId === target.pluginId;
+  if (publisher.kind === "bot_run" && target.kind === "bot_run")
+    return publisher.botId === target.botId;
+  if (publisher.kind === "thread" && target.kind === "thread")
+    return publisher.threadId === target.threadId;
+  return false;
+};
+
 export const make = Effect.gen(function* () {
   const sql = yield* BotDatabase;
   // The stream reads committed rows by cursor, so one wake-up can cover several commits.
   const committed = yield* PubSub.sliding<void>(1);
+
+  const persistRecord = Effect.fn("TopicBus.persistRecord")(function* (
+    source: MessageSource,
+    topic: string,
+    payload: string,
+    dedupeKey: string,
+    createdAt?: string,
+  ) {
+    const at =
+      createdAt ?? (yield* DateTime.nowAsDate.pipe(Effect.map((now) => now.toISOString())));
+    const key = sourceKey(source);
+    const [inserted] = yield* sql<MessageRow>`
+      INSERT INTO topic_messages (id, topic, source_key, source_json, dedupe_key, payload_json, created_at)
+      VALUES (${NodeCrypto.randomUUID()}, ${topic}, ${key}, ${encodeSource(source)}, ${dedupeKey}, ${payload}, ${at})
+      ON CONFLICT (source_key, topic, dedupe_key) DO NOTHING
+      RETURNING *
+    `;
+    let existing: MessageRow | undefined;
+    if (inserted === undefined) {
+      [existing] = yield* sql<MessageRow>`
+        SELECT * FROM topic_messages
+        WHERE source_key = ${key} AND topic = ${topic} AND dedupe_key = ${dedupeKey}
+      `;
+    }
+    return { inserted, existing };
+  });
 
   const persistMessage = Effect.fn("TopicBus.persistMessage")(function* (
     source: MessageSource,
@@ -150,8 +188,8 @@ export const make = Effect.gen(function* () {
     payload: string,
     dedupeKey: string,
     scope?: "bot",
+    supersede?: readonly string[],
   ) {
-    const key = sourceKey(source);
     const persist = Effect.gen(function* () {
       if (source.kind === "bot_run") {
         const [bot] = yield* sql<{
@@ -177,17 +215,14 @@ export const make = Effect.gen(function* () {
         }
       }
       const createdAt = yield* DateTime.nowAsDate.pipe(Effect.map((now) => now.toISOString()));
-      const [inserted] = yield* sql<MessageRow>`
-        INSERT INTO topic_messages (id, topic, source_key, source_json, dedupe_key, payload_json, created_at)
-        VALUES (${NodeCrypto.randomUUID()}, ${topic}, ${key}, ${encodeSource(source)}, ${dedupeKey}, ${payload}, ${createdAt})
-        ON CONFLICT (source_key, topic, dedupe_key) DO NOTHING
-        RETURNING *
-      `;
+      const { inserted, existing } = yield* persistRecord(
+        source,
+        topic,
+        payload,
+        dedupeKey,
+        createdAt,
+      );
       if (inserted === undefined) {
-        const [existing] = yield* sql<MessageRow>`
-          SELECT * FROM topic_messages
-          WHERE source_key = ${key} AND topic = ${topic} AND dedupe_key = ${dedupeKey}
-        `;
         if (existing === undefined) {
           return yield* Effect.die(
             new Error("Topic deduplication did not find the existing message."),
@@ -199,6 +234,36 @@ export const make = Effect.gen(function* () {
         yield* sql`
           UPDATE bot_runs SET output_count = output_count + 1 WHERE id = ${source.botRunId}
         `;
+      }
+      if (supersede !== undefined && topic === "refresh.inbox") {
+        for (const prefixKey of supersede) {
+          if (prefixKey === dedupeKey) continue;
+          const prefix = prefixKey.replace(/[%_\\]/g, (c) => "\\" + c) + "%";
+          const targets = yield* sql<MessageRow>`
+            SELECT m.* FROM topic_messages AS m
+            LEFT JOIN desk_decisions AS d ON d.message_id = m.id
+            WHERE m.topic = ${topic} AND m.dedupe_key LIKE ${prefix} ESCAPE '\\'
+              AND m.id <> ${inserted.id} AND d.message_id IS NULL
+          `;
+          for (const target of targets) {
+            const targetSource = decodeSource(target.source_json);
+            if (!canSupersede(source, targetSource)) continue;
+            yield* sql`
+              INSERT INTO desk_decisions (message_id, kind, at, reason, reason_code)
+              VALUES (${target.id}, 'dismissed', ${createdAt}, NULL, NULL)
+            `;
+            const item = {
+              message: toMessage(target),
+              decision: { kind: "dismissed" as const, at: createdAt },
+            };
+            yield* persistRecord(
+              { kind: "host" },
+              "refresh.inbox.decided",
+              stableStringify(item),
+              target.id,
+            );
+          }
+        }
       }
       yield* sql.afterCommit(PubSub.publish(committed, undefined).pipe(Effect.asVoid));
       return { message: toMessage(inserted), duplicate: false };
@@ -232,9 +297,20 @@ export const make = Effect.gen(function* () {
           ? error
           : new PayloadInvalidError({ message: "The topic payload must be JSON." }),
     });
+    if (input.supersede !== undefined && topic !== "refresh.inbox")
+      return yield* new PayloadInvalidError({
+        message: "Supersede only applies to refresh.inbox items.",
+      });
     const dedupeKey =
       input.dedupeKey ?? NodeCrypto.createHash("sha256").update(payload).digest("hex");
-    return yield* persistMessage(source, topic, payload, dedupeKey, input.dedupeScope);
+    return yield* persistMessage(
+      source,
+      topic,
+      payload,
+      dedupeKey,
+      input.dedupeScope,
+      input.supersede,
+    );
   });
 
   // Desk notifications include the full accepted message and can exceed the emit limit.

@@ -19,6 +19,8 @@
     "screenshots:mobile": "node scripts/mobile-showcase.ts",
     "icons:export": "node scripts/export-brand-icons.ts",
     "icons:check": "node scripts/export-brand-icons.ts --check",
+    "icons:plugins:sync": "node scripts/sync-plugin-icons.ts",
+    "icons:plugins:check": "node scripts/sync-plugin-icons.ts --check",
     "html-render:generate": "node scripts/generate-html-render.ts",
     "i18n:check": "node scripts/i18n-check.ts",
     "licenses:sync": "node scripts/sync-third-party-license-notices.ts",

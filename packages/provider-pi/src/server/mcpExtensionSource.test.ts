@@ -295,12 +295,51 @@ describe("Pi MCP tool exposure", () => {
     assert.equal(bridge.requests.at(-1)?.method, "tools/call");
   });
 
-  it("restores gateway declarations after model switches and older tree loadouts without excluded tools", async () => {
+  it("routes a completion gateway's T3 calls through Refresh's tool_search and tool_call", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+    });
+    const event = { systemPrompt: "Pi system prompt" };
+    const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    await bridge.handlers.get("session_start")!(event, discoveryContext);
+    const prompt = await bridge.handlers.get("before_agent_start")!(event, gatewayContext);
+    assert.deepEqual(bridge.declaredTools(), [
+      "mcp__t3-code__orchestrator_capabilities",
+      "mcp__t3-code__delegate_task",
+      "mcp__t3-code__task_status",
+      "mcp__t3-code__tool_search",
+      "mcp__t3-code__tool_call",
+    ]);
+    assert.include(prompt?.systemPrompt ?? "", "`mcp__t3-code__tool_call({ name, arguments })`");
+
+    await bridge.callModelTool("mcp__t3-code__tool_call", {
+      name: "preview_snapshot",
+      arguments: { depth: 2 },
+    });
+    assert.deepInclude(bridge.requests.at(-1), {
+      method: "tools/call",
+      params: {
+        name: "tool_call",
+        arguments: { name: "preview_snapshot", arguments: { depth: 2 } },
+      },
+      exposure: "deferred-proxy",
+    });
+
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    const direct = await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    assert.notInclude(bridge.declaredTools(), "mcp__t3-code__tool_call");
+    assert.notInclude(direct?.systemPrompt ?? "", "mcp__t3-code__tool_call");
+  });
+
+  it("restores gateway declarations from servers without the proxy after model switches and older tree loadouts without excluded tools", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
       toolSearchAvailable: true,
       allowsTool: (name) => name !== "mcp__t3-code__delegate_task",
       activatesOnRegistration: true,
+      proxyUnavailable: true,
     });
     const event = { systemPrompt: "" };
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
@@ -591,6 +630,28 @@ describe("Pi tool discovery permissions", () => {
       assert.equal(confirmations.length, 6);
     },
   );
+
+  it("lets a gateway's proxied T3 reads skip confirmation while gating proxied mutations", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      runtimeMode: "approval-required",
+    });
+    await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    const ctx = { ui: { confirm: async () => false } };
+    const call = (name: string) =>
+      hook({ toolName: "mcp__t3-code__tool_call", input: { name, arguments: {} } }, ctx);
+    assert.isUndefined(await hook({ toolName: "mcp__t3-code__tool_search", input: {} }, ctx));
+    assert.isUndefined(await call("orchestrator_capabilities"));
+    assert.equal((await call("delegate_task"))?.block, true);
+  });
 
   it("allows discovery without confirmation and still gates the discovered tool", async () => {
     type ToolCallHook = (

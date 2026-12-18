@@ -118,10 +118,11 @@ const emitCommand = Command.make("emit", {
   topic: Argument.String("topic"),
   payload: Argument.String("json"),
   dedupe: Flag.String("dedupe").pipe(Flag.optional),
+  supersede: Flag.String("supersede").pipe(Flag.optional),
   run: runFlag,
 }).pipe(
   Command.withDescription("Emit a topic message."),
-  Command.withHandler(({ baseDir, topic, payload, dedupe, run }) =>
+  Command.withHandler(({ baseDir, topic, payload, dedupe, supersede, run }) =>
     Effect.gen(function* () {
       const value = yield* decodePayload(payload).pipe(
         Effect.mapError(
@@ -137,6 +138,14 @@ const emitCommand = Command.make("emit", {
         payload: value,
         ...(runId ? { runId } : threadId ? { threadId } : {}),
         ...(Option.isSome(dedupe) ? { dedupeKey: dedupe.value } : {}),
+        ...(Option.isSome(supersede)
+          ? {
+              supersede: supersede.value
+                .split(",")
+                .map((key) => key.trim())
+                .filter((key) => key.length > 0),
+            }
+          : {}),
       });
     }).pipe(reportThreadErrors),
   ),

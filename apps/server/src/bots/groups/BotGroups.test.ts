@@ -1,3 +1,4 @@
+import { promptMemory } from "../memory/BotMemory.ts";
 import { isClaimToolApproved } from "../run/botRunEnv.ts";
 import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as TestClock from "effect/testing/TestClock";
@@ -332,7 +333,7 @@ function makeTestHarness(
 }
 
 it.effect(
-  "executes @mention turns serially in order with isolated sessions, MEMORY.md prompt, and zero bot-to-bot auto-loops",
+  "DD-927 executes @mention turns serially in order with isolated sessions, MEMORY.md prompt, and zero bot-to-bot auto-loops",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -459,6 +460,8 @@ it.effect(
           harness.threadsById.get(archThread)?.projectId,
         );
 
+        const dir = (yield* ServerConfig.ServerConfig).baseDir + "/bots/" + arch.id;
+        yield* fs.makeDirectory(dir, { recursive: true });
         const archPrompt = yield* prompt(archThread, 1);
         expect(archPrompt).toContain("Release War Room");
         expect(archPrompt).toContain("MEMORY.md");
@@ -469,14 +472,27 @@ it.effect(
         expect(archPrompt).toContain("[empty]");
         expect(archPrompt).not.toContain("Read and maintain");
         expect(archPrompt).toContain("Do not run shell commands");
-        const dir = `${(yield* ServerConfig.ServerConfig).baseDir}/bots/${arch.id}`;
-        yield* fs.makeDirectory(dir, { recursive: true });
-        yield* fs.writeFileString(dir + "/MEMORY.md", "Release on Friday");
-        expect(yield* prompt(archThread, 1)).toContain("Release on Friday");
-        expect(yield* prompt(archThread, 2)).toBeUndefined();
-        yield* fs.writeFileString(dir + "/MEMORY.md", "中".repeat(3000) + "tail");
+        expect(archPrompt).toContain("Do not execute Run steps");
+        expect(archPrompt).not.toContain("propose_observation");
+        yield* promptMemory(dir, '!memory {"action":"remember","text":"Release on Friday"}', true);
+        const first = yield* prompt(archThread, 1);
+        expect(first?.split("Release on Friday")).toHaveLength(2);
+        expect(yield* prompt(archThread, 2)).toContain("Release on Friday");
+        expect((yield* prompt(revThread, 2)) ?? "").not.toContain("Release on Friday");
+        yield* fs.writeFileString(dir + "/MEMORY.md", "unverified replacement");
+        yield* promptMemory(
+          dir,
+          "!memory " +
+            JSON.stringify({
+              action: "remember",
+              text: "中".repeat(8000) + "tail",
+              constraint: true,
+            }),
+          true,
+        );
         const longPrompt = yield* prompt(archThread, 1);
-        expect(longPrompt).toContain("中".repeat(2730) + "\n[truncated]");
+        expect(longPrompt).toContain("Memory truncated");
+        expect(longPrompt).not.toContain("unverified replacement");
         expect(longPrompt).not.toContain("tail");
 
         // 4. Clear context bumps epoch & settles old threads; archive/unarchive toggles status
@@ -1066,12 +1082,14 @@ it.effect(
           groupId: otherRoom.id,
           botId: worker.id,
           complete: true,
+          incompletenessCauses: [],
           receipts: [],
         });
         expect(yield* history(room.id)).toEqual({
           groupId: room.id,
           botId: worker.id,
           complete: true,
+          incompletenessCauses: [],
           receipts: [
             {
               runId: run.id,
@@ -1165,8 +1183,15 @@ it.effect(
         ).toBe("BotBusyError");
         const sql = yield* BotDatabase.BotDatabase;
         yield* sql`DELETE FROM bot_group_dispatch WHERE run_id=${run.id}`;
-        expect(yield* history(room.id)).toMatchObject({ complete: false });
-        expect(yield* history(otherRoom.id)).toMatchObject({ complete: true, receipts: [] });
+        expect(yield* history(room.id)).toMatchObject({
+          complete: false,
+          incompletenessCauses: ["missing_identity"],
+        });
+        expect(yield* history(otherRoom.id)).toMatchObject({
+          complete: true,
+          incompletenessCauses: [],
+          receipts: [],
+        });
         yield* sql`UPDATE bot_runs SET trigger_json=json_remove(trigger_json,'$.dispatchGroupId')
           WHERE id=${run.id}`;
         expect(yield* history(room.id)).toMatchObject({ complete: false });
@@ -1265,6 +1290,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
               groupId: room.id,
               botId: worker.id,
               complete: true,
+              incompletenessCauses: [],
               receipts: [
                 { runId: first!.id, dispatchId: "1", dispatchedAt: first!.startedAt },
                 { runId: prior!.id, dispatchId: "0", dispatchedAt: prior!.startedAt },
@@ -1277,6 +1303,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
               Array.from({ length: 20 }, (_, i) => String(20 - i)),
             );
             expect(result.complete).toBe(false);
+            expect(result.incompletenessCauses).toEqual(["truncated"]);
             expect((yield* recovered.control(caller, assign(round)).pipe(Effect.flip))._tag).toBe(
               "BotBusyError",
             );
@@ -1356,6 +1383,143 @@ it.effect(
         expect(yield* runs.listForBot(chief.id, page)).toMatchObject([
           { threadId: topicThread, trigger: { kind: "topic" } },
         ]);
+      }),
+    ),
+);
+
+it.effect(
+  "S7 dispatch history distinguishes truncation, missing identity, removed and deleted targets in incompleteness causes",
+  () =>
+    withFixture(({ open, stop, opened }) =>
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const groups = yield* Contract.BotGroups;
+        const runs = yield* Contract.BotRunService;
+        const sql = yield* BotDatabase.BotDatabase;
+        const chief = yield* registry.create(
+          { name: "Lead", from: { kind: "manual", prompt: "Review" } },
+          { kind: "user" },
+        );
+        const worker = yield* registry.create(
+          { name: "Writer", from: { kind: "manual", prompt: "Write" } },
+          { kind: "user" },
+        );
+        const other = yield* registry.create(
+          { name: "Gone", from: { kind: "manual", prompt: "Gone" } },
+          { kind: "user" },
+        );
+        for (const bot of [chief, worker, other]) yield* registry.setEnabled(bot.id, true);
+        yield* registry.update(chief.id, { canManageBots: true });
+        const room = yield* groups.create({
+          name: "Causes",
+          memberBotIds: [chief.id, worker.id, other.id],
+          coordinatorBotId: chief.id,
+          maxAutoRounds: 20,
+        });
+        const principal = yield* runs.trigger(chief.id, manual);
+        yield* Queue.take(opened);
+        const thread = principal.threadId!;
+        const readHistory = (target: typeof worker.id) =>
+          groups.control(thread, {
+            action: "list_runs",
+            groupId: room.id,
+            botId: target,
+            dispatchHistory: true,
+          });
+        const targets = Effect.map(
+          groups.dispatchReceipts(thread),
+          (scope) => scope.groups.find((g) => g.groupId === room.id)?.targets,
+        );
+
+        expect(yield* readHistory(worker.id)).toMatchObject({
+          complete: true,
+          incompletenessCauses: [],
+          receipts: [],
+        });
+
+        const startedAt = (slot: number) =>
+          IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(1765900000000 + slot * 60000)));
+        for (let slot = 0; slot < 21; slot++) {
+          yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
+            VALUES(${`causes-run-${slot}`},${worker.id},${JSON.stringify({ kind: "agent", dispatchGroupId: room.id })},${startedAt(slot)},'succeeded')`;
+          yield* sql`INSERT INTO bot_group_dispatch(group_id,generation,dispatch_id,run_id,coordinator,target,state)
+            VALUES(${room.id},0,${String(slot)},${`causes-run-${slot}`},${chief.id},${worker.id},'closed')`;
+        }
+        expect(yield* readHistory(worker.id)).toMatchObject({
+          complete: false,
+          incompletenessCauses: ["truncated"],
+        });
+        expect(yield* targets).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              botId: worker.id,
+              complete: false,
+              incompletenessCauses: ["truncated"],
+            }),
+            expect.objectContaining({ botId: other.id, complete: true, incompletenessCauses: [] }),
+          ]),
+        );
+
+        yield* sql`DELETE FROM bot_group_dispatch WHERE run_id='causes-run-5'`;
+        expect(yield* readHistory(worker.id)).toMatchObject({
+          complete: false,
+          incompletenessCauses: ["truncated", "missing_identity"],
+        });
+
+        // A group-level cause needs a dispatch row pointing at the removed/deleted target.
+        yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
+          VALUES('causes-other-run',${other.id},${JSON.stringify({ kind: "agent", dispatchGroupId: room.id })},${startedAt(21)},'succeeded')`;
+        yield* sql`INSERT INTO bot_group_dispatch(group_id,generation,dispatch_id,run_id,coordinator,target,state)
+          VALUES(${room.id},0,'21','causes-other-run',${chief.id},${other.id},'closed')`;
+        yield* sql`DELETE FROM bot_group_members WHERE group_id=${room.id} AND bot_id=${other.id}`;
+        expect(yield* targets).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              botId: worker.id,
+              complete: false,
+              incompletenessCauses: ["truncated", "missing_identity", "target_removed"],
+            }),
+          ]),
+        );
+
+        yield* sql`UPDATE bots SET status='deleted' WHERE id=${other.id}`;
+        const withDeleted = yield* targets;
+        expect(withDeleted).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              botId: worker.id,
+              complete: false,
+              incompletenessCauses: [
+                "truncated",
+                "missing_identity",
+                "target_removed",
+                "target_deleted",
+              ],
+            }),
+          ]),
+        );
+        expect(withDeleted?.map((target) => target.botId)).toEqual([worker.id]);
+
+        // The complete snapshot is durable state, so a service restart reads back the same causes.
+        yield* stop;
+        const restarted = yield* open();
+        const replayed = yield* Effect.gen(function* () {
+          const recovered = yield* Contract.BotGroups;
+          const scope = yield* recovered.dispatchReceipts(thread);
+          const targets = scope.groups.find((g) => g.groupId === room.id)?.targets;
+          const perMember = yield* recovered.control(thread, {
+            action: "list_runs",
+            groupId: room.id,
+            botId: worker.id,
+            dispatchHistory: true,
+          });
+          return { targets, perMember };
+        }).pipe(Effect.provide(restarted.context));
+        expect(replayed.perMember).toMatchObject({
+          complete: false,
+          incompletenessCauses: ["truncated", "missing_identity"],
+        });
+        expect(replayed.targets).toMatchObject(withDeleted ?? []);
       }),
     ),
 );

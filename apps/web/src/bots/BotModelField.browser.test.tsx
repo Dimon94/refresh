@@ -1,17 +1,20 @@
 import { RegistryProvider } from "@effect/atom-react";
-import { serverEnvironment } from "../state/server";
-import { createModelCapabilities } from "@t3tools/shared/model";
 import {
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_TEXT_GENERATION_MODEL,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import "~/index.css";
 import { render } from "../../test/render";
+import { serverEnvironment } from "../state/server";
 import { BotModelField, poolIssue, singleModel } from "./BotModelField";
 
 const catalog: ReadonlyArray<ServerProvider> = [
@@ -49,12 +52,59 @@ const catalog: ReadonlyArray<ServerProvider> = [
       },
     ],
   },
+  {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    driver: ProviderDriverKind.make("antigravity"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-17T00:00:00.000Z",
+    skills: [],
+    slashCommands: [],
+    models: [{ slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null }],
+  },
+  {
+    instanceId: ProviderInstanceId.make("devReplay"),
+    driver: ProviderDriverKind.make("acpRegistry"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-17T00:00:00.000Z",
+    skills: [],
+    slashCommands: [],
+    models: [{ slug: "showcase", name: "Replay Showcase", isCustom: false, capabilities: null }],
+  },
 ];
+
 const env = EnvironmentId.make("local");
-function Editor() {
+const serverSettings: ServerSettings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  providerInstances: {
+    ...DEFAULT_SERVER_SETTINGS.providerInstances,
+    [ProviderInstanceId.make("antigravity")]: {
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+    },
+    [ProviderInstanceId.make("devReplay")]: {
+      driver: ProviderDriverKind.make("acpRegistry"),
+      enabled: true,
+    },
+  },
+};
+
+function Editor({ providers = catalog }: { providers?: ReadonlyArray<ServerProvider> }) {
   const [value, set] = useState(singleModel);
   return (
-    <RegistryProvider initialValues={[[serverEnvironment.providersValueAtom(env), catalog]]}>
+    <RegistryProvider
+      initialValues={[
+        [serverEnvironment.providersValueAtom(env), providers],
+        [serverEnvironment.settingsValueAtom(env), serverSettings],
+      ]}
+    >
       <BotModelField
         environmentId={env}
         value={value}
@@ -67,25 +117,30 @@ function Editor() {
   );
 }
 
-it("edits Bot pool priority, rejects duplicates and restores the saved order", async () => {
-  await using screen = await render(<Editor />);
-  await page
-    .getByRole("button", { name: /Add member/ })
-    .first()
-    .click();
+it("edits Bot pool priority, rejects duplicates when no alternate exists, and restores saved order", async () => {
+  const singleCatalog = [
+    {
+      ...catalog[0]!,
+      models: [catalog[0]!.models[0]!],
+    },
+  ];
+  await using screen = await render(<Editor providers={singleCatalog} />);
+  await page.getByRole("button", { name: "Add model" }).first().click();
   await expect.element(page.getByRole("alert")).toBeVisible();
-  await page.getByRole("button", { name: "Disable", exact: true }).last().click();
+  await page.getByRole("switch", { name: "Toggle model enabled" }).last().click();
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   await page.getByRole("button", { name: "Move up" }).last().click();
-  expect(screen.container.querySelector("section div.border-t button")?.textContent).toBe("Enable");
-  await page.getByRole("button", { name: "Delete" }).last().click();
+  await expect
+    .element(page.getByRole("switch", { name: "Toggle model enabled" }).first())
+    .not.toBeChecked();
+  await page.getByRole("button", { name: "Remove model" }).last().click();
   await expect.element(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Undo changes" }).click();
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
-  expect(screen.container.querySelectorAll("section div.border-t")).toHaveLength(1);
+  expect(screen.container.querySelectorAll("[data-bot-model-member]")).toHaveLength(1);
 });
 
-it("selects a model by search and changes reasoning on the same member", async () => {
+it("selects models across configured Refresh providers including Antigravity while excluding devReplay", async () => {
   await using screen = await render(<Editor />);
   await page.getByRole("button", { name: "Luna" }).click();
   await page.getByPlaceholder("Search models...").fill("astra");
@@ -93,4 +148,16 @@ it("selects a model by search and changes reasoning on the same member", async (
   await page.getByRole("button", { name: "Medium" }).click();
   await page.getByRole("menuitemradio", { name: /^High/ }).click();
   await expect.element(screen.getByRole("button", { name: "High" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Add model" }).first().click();
+  expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+
+  await page.getByRole("button", { name: "Luna" }).click();
+  await page.getByPlaceholder("Search models...").fill("Replay Showcase");
+  await expect
+    .element(page.getByRole("option", { name: /Replay Showcase/ }))
+    .not.toBeInTheDocument();
+  await page.getByPlaceholder("Search models...").fill("Gemini 4 Neon");
+  await page.getByRole("option", { name: /Gemini 4 Neon/ }).click();
+  await expect.element(screen.getByRole("button", { name: "Gemini 4 Neon" })).toBeVisible();
 });

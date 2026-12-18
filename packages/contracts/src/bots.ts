@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -11,8 +12,12 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import type { PluginMainNavigationTarget } from "./plugins.ts";
 
-export const isBotProviderDriver = (driver: string) =>
-  driver === "claudeAgent" || driver === "codex";
+const UNSUPPORTED_BOT_PROVIDERS = new Set(["devReplay", "replay", "t3code_no_provider"]);
+
+export const isBotProviderDriver = (driver: string) => {
+  const trimmed = driver.trim();
+  return trimmed.length > 0 && !UNSUPPORTED_BOT_PROVIDERS.has(trimmed);
+};
 
 export const isBuiltInBotTemplateId = (id: string) => id === "probe" || id === "upstream-sync";
 
@@ -249,6 +254,7 @@ export const BotRunTrigger = Schema.Union([
     kind: Schema.Literal("agent"),
     threadId: ThreadId,
     dispatchGroupId: Schema.optionalKey(TrimmedNonEmptyString),
+    commitmentId: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 ]);
 export type BotRunTrigger = typeof BotRunTrigger.Type;
@@ -328,6 +334,9 @@ export const EmitInput = Schema.Struct({
   payload: Schema.Unknown,
   dedupeKey: Schema.optionalKey(Schema.String),
   dedupeScope: Schema.optionalKey(Schema.Literal("bot")),
+  supersede: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  ),
 });
 export type EmitInput = typeof EmitInput.Type;
 export const TopicEmitResult = Schema.Struct({ message: TopicMessage, duplicate: Schema.Boolean });
@@ -387,6 +396,7 @@ export const BotProbeReport = Schema.Struct({
 export type BotProbeReport = typeof BotProbeReport.Type;
 
 const AdoptInbox = Schema.Struct({ kind: Schema.Literal("adopted") });
+const DismissInbox = Schema.Struct({ kind: Schema.Literal("dismissed") });
 export const InboxRejectionCode = Schema.Literals([
   "wrong_timing",
   "insufficient_basis",
@@ -400,11 +410,12 @@ const RejectInbox = Schema.Struct({
   reason: Schema.String,
   reasonCode: Schema.optionalKey(InboxRejectionCode),
 });
-export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox]);
+export const DecideInboxInput = Schema.Union([AdoptInbox, RejectInbox, DismissInbox]);
 export type DecideInboxInput = typeof DecideInboxInput.Type;
 const InboxDecision = Schema.Union([
   Schema.Struct({ ...AdoptInbox.fields, at: IsoDateTime }),
   Schema.Struct({ ...RejectInbox.fields, at: IsoDateTime }),
+  Schema.Struct({ ...DismissInbox.fields, at: IsoDateTime }),
 ]);
 export const InboxItem = Schema.Struct({
   message: TopicMessage,
@@ -507,7 +518,11 @@ export function parseBotConversationThreadId(
 }
 
 export interface PluginBotBus {
-  publish(topic: string, payload: unknown, opts?: { dedupeKey?: string }): Promise<TopicMessage>;
+  publish(
+    topic: string,
+    payload: unknown,
+    opts?: { dedupeKey?: string; supersede?: readonly string[] },
+  ): Promise<TopicMessage>;
   subscribe(topic: string, handler: (message: TopicMessage) => void | Promise<void>): () => void;
   read(
     topic: string,
@@ -526,6 +541,11 @@ export type BotScheduleProbe = (
   | { hasWork: true; signal: string }
   | { exitCode: number; stdout: string }
 >;
+export type CeoFollowUpEvidence =
+  | { readonly status: "open" | "not_adopted"; nextEligibleAt: string; blocked: boolean }
+  | { readonly status: "fulfilled" | "cancelled" }
+  | { readonly status: "escalated"; inboxItemId: string };
+
 export interface PluginBots {
   registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
   list(): Promise<readonly Bot[]>;
@@ -535,6 +555,12 @@ export interface PluginBots {
   setEnabled(botId: BotId, enabled: boolean): Promise<Bot>;
   runNow(botId: BotId, input?: string): Promise<BotRun>;
   getRun(runId: BotRunId): Promise<BotRun>;
+  readCeoActivity?(botId: string): Promise<{ lastActiveAt: string | null } | undefined>;
+  readCeoFollowUp?(
+    botId: string,
+    subjectId: string,
+    openedAt: string,
+  ): Promise<CeoFollowUpEvidence | undefined>;
 }
 
 export const REFRESH_BOTS_MCP_TOOL = "refresh_bots";
@@ -545,10 +571,17 @@ export const BotScheduleSetEnabledInput = Schema.Struct({
 });
 const OptionalRunId = { runId: Schema.optionalKey(BotRunId) };
 const coordinatorScope = { groupId: TrimmedNonEmptyString };
+export const BotDispatchIncompletenessCauses = Schema.Array(
+  Schema.Literals(["truncated", "missing_identity", "target_removed", "target_deleted"]),
+);
+export type BotDispatchIncompletenessCauses = typeof BotDispatchIncompletenessCauses.Type;
 export const BotDispatchHistory = Schema.Struct({
   ...coordinatorScope,
   botId: BotId,
   complete: Schema.Boolean,
+  incompletenessCauses: BotDispatchIncompletenessCauses.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   receipts: Schema.Array(
     Schema.Struct({
       runId: BotRunId,
@@ -597,11 +630,40 @@ export const BotControlRequest = Schema.Union([
   }),
 ]);
 export type BotControlRequest = typeof BotControlRequest.Type;
+export const BotCommitmentWake = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("deadline") }),
+  Schema.Struct({
+    kind: Schema.Literal("topic"),
+    topic: TrimmedNonEmptyString,
+    sourceBotId: Schema.optionalKey(BotId),
+  }),
+]);
+export type BotCommitmentWake = typeof BotCommitmentWake.Type;
+
+export type BotCommitmentOutcome =
+  | { readonly kind: "fulfilled"; readonly evidence: string }
+  | { readonly kind: "cancelled"; readonly reason: string };
+
+export const CoordinatorFollowUp = Schema.Struct({
+  action: Schema.Literal("follow_up"),
+  groupId: TrimmedNonEmptyString,
+  botId: BotId,
+  subjectId: TrimmedNonEmptyString,
+  openedAt: IsoDateTime,
+  input: TrimmedNonEmptyString,
+  escalation: InboxPayload,
+});
+export type CoordinatorFollowUp = typeof CoordinatorFollowUp.Type;
+
 export type BotCoordinatorAction =
   | Extract<BotControlRequest, { action: "trigger_bot" }>
+  | CoordinatorFollowUp
   | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
+  Schema.Struct({ action: Schema.Literal("bot_recall"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_inference"), text: TrimmedNonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("propose_observation"), text: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("create"), input: CreateBotInput }),
   Schema.Struct({ action: Schema.Literal("setEnabled"), botId: BotId, enabled: Schema.Boolean }),
@@ -611,6 +673,26 @@ export const RefreshBotsRequest = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("runStart"), ...OptionalRunId }),
   Schema.Struct({ action: Schema.Literal("runFinish"), ...OptionalRunId, summary: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("promise"),
+    text: TrimmedNonEmptyString,
+    topic: TrimmedNonEmptyString,
+    botId: Schema.optionalKey(BotId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("fulfill"),
+    input: TrimmedNonEmptyString,
+    text: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("cancel"),
+    input: TrimmedNonEmptyString,
+    text: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("commitments"),
+    input: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
   Schema.Struct({
     action: Schema.Literal("emit"),
     ...EmitInput.fields,

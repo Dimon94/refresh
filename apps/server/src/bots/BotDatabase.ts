@@ -116,6 +116,36 @@ const make = Effect.gen(function* () {
         ON bot_runs (bot_id, started_at DESC, id)
     `;
       yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_commitments (
+          id TEXT PRIMARY KEY NOT NULL,
+          bot_id TEXT NOT NULL REFERENCES bots(id),
+          run_id TEXT NOT NULL,
+          origin_thread_id TEXT NOT NULL,
+          criteria TEXT NOT NULL CHECK (length(trim(criteria)) BETWEEN 1 AND 2000),
+          wake_json TEXT NOT NULL,
+          wake_after INTEGER,
+          created_at INTEGER NOT NULL,
+          due_at INTEGER NOT NULL,
+          next_due_at INTEGER NOT NULL,
+          nudges INTEGER NOT NULL DEFAULT 0 CHECK (nudges BETWEEN 0 AND 3),
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','fulfilled','cancelled','escalated')),
+          settled_at INTEGER,
+          detail TEXT,
+          inbox_id TEXT,
+          UNIQUE (run_id, criteria, wake_json),
+          CHECK ((status = 'open') = (settled_at IS NULL)),
+          CHECK ((status = 'escalated') = (inbox_id IS NOT NULL))
+        )
+      `;
+      yield* sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS bot_commitments_open_identity
+          ON bot_commitments (bot_id, criteria, wake_json) WHERE status = 'open'
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_commitments_open_due
+          ON bot_commitments (next_due_at, id) WHERE status = 'open'
+      `;
+      yield* sql`
       CREATE INDEX IF NOT EXISTS bot_schedules_by_bot ON bot_schedules (bot_id)
     `;
       yield* sql`
@@ -155,7 +185,7 @@ const make = Effect.gen(function* () {
       yield* sql`
       CREATE TABLE IF NOT EXISTS desk_decisions (
         message_id TEXT PRIMARY KEY NOT NULL REFERENCES topic_messages(id),
-        kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected')),
+        kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected', 'dismissed')),
         at TEXT NOT NULL,
         reason TEXT,
         CHECK (
@@ -165,8 +195,40 @@ const make = Effect.gen(function* () {
       )
     `;
       const decisionColumns = yield* sql<{ name: string }>`PRAGMA table_info(desk_decisions)`;
-      if (!decisionColumns.some(({ name }) => name === "reason_code")) {
+      const legacyHadReasonCode = decisionColumns.some(({ name }) => name === "reason_code");
+      if (!legacyHadReasonCode) {
         yield* sql`ALTER TABLE desk_decisions ADD COLUMN reason_code TEXT`;
+      }
+      const [decisionSchema] = yield* sql<{ sql: string }>`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'desk_decisions'
+      `;
+      if (decisionSchema !== undefined && !decisionSchema.sql.includes("'dismissed'")) {
+        yield* sql`ALTER TABLE desk_decisions RENAME TO desk_decisions_legacy`;
+        yield* sql`
+          CREATE TABLE desk_decisions (
+            message_id TEXT PRIMARY KEY NOT NULL REFERENCES topic_messages(id),
+            kind TEXT NOT NULL CHECK (kind IN ('undone', 'adopted', 'rejected', 'dismissed')),
+            at TEXT NOT NULL,
+            reason TEXT,
+            reason_code TEXT,
+            CHECK (
+              (kind = 'rejected' AND reason IS NOT NULL AND length(trim(reason)) > 0)
+              OR (kind <> 'rejected' AND reason IS NULL)
+            )
+          )
+        `;
+        if (legacyHadReasonCode) {
+          yield* sql`
+            INSERT INTO desk_decisions (message_id, kind, at, reason, reason_code)
+            SELECT message_id, kind, at, reason, reason_code FROM desk_decisions_legacy
+          `;
+        } else {
+          yield* sql`
+            INSERT INTO desk_decisions (message_id, kind, at, reason)
+            SELECT message_id, kind, at, reason FROM desk_decisions_legacy
+          `;
+        }
+        yield* sql`DROP TABLE desk_decisions_legacy`;
       }
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_thread_links (
@@ -215,6 +277,17 @@ const make = Effect.gen(function* () {
        PRIMARY KEY(group_id,dispatch_id)
       )`;
       yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS bot_group_single_dispatch ON bot_group_dispatch(group_id) WHERE state IN ('running','pending','queued')`;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_commitment_coordinator_work (
+          group_id TEXT NOT NULL REFERENCES bot_groups(id),
+          subject_id TEXT NOT NULL,
+          opened_at TEXT NOT NULL,
+          target TEXT NOT NULL,
+          adopted_by TEXT NOT NULL,
+          inbox_id TEXT,
+          PRIMARY KEY (group_id, subject_id, opened_at)
+        )
+      `;
       const groupColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_groups)`;
       if (!groupColumns.some(({ name }) => name === "context_floor_seq")) {
         yield* sql`ALTER TABLE bot_groups ADD COLUMN context_floor_seq INTEGER NOT NULL DEFAULT 0`;

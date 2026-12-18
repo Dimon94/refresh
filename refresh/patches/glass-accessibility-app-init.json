@@ -1,0 +1,7 @@
+{
+  "id": "glass-accessibility-app-init",
+  "upstreamPath": "apps/web/src/appInit.tsx",
+  "summary": "Initialize the shared client appearance controller during bootstrap.",
+  "reason": "Refresh PR #30 made glass overlays honor reduced transparency and high contrast consistently.",
+  "exitCondition": "Remove when upstream web bootstrap applies the shared appearance controller, including OS transparency and contrast preferences."
+}
