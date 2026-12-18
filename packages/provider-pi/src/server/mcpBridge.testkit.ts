@@ -64,11 +64,17 @@ export async function loadMcpBridge(
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
     readonly inputSchema?: Record<string, unknown>;
+    // A server from before the deferred-proxy listing answers it with its full catalog.
+    readonly proxyUnavailable?: boolean;
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
   const tools: RegisteredTool[] = [];
-  const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
+  const requests: Array<{
+    readonly method: string;
+    readonly params?: unknown;
+    readonly exposure?: string;
+  }> = [];
   let activeTools = ["read"];
   let bridgeSourcePath = "/fixture/pi-t3-extension.ts";
   const transports: Array<{
@@ -95,6 +101,25 @@ export async function loadMcpBridge(
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },
     outputSchema: { type: "object", properties: { count: { type: "number" } } },
   }));
+  const proxyCatalog = [
+    ...catalog.filter((tool) => tool.name !== "preview_snapshot"),
+    {
+      name: "tool_search",
+      description: "Find T3 Code tools you do not have yet.",
+      inputSchema: { type: "object", properties: { query: { type: "string" } } },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: "tool_call",
+      description: "Invoke any T3 Code MCP tool by exact name.",
+      inputSchema: {
+        type: "object",
+        properties: { name: { type: "string" }, arguments: { type: "object" } },
+        required: ["name"],
+      },
+      annotations: { readOnlyHint: false },
+    },
+  ];
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
@@ -130,10 +155,14 @@ export async function loadMcpBridge(
         method: string;
         params?: unknown;
       };
-      requests.push(request);
+      const exposure = transport.headers["t3-tool-exposure"];
+      requests.push(exposure === undefined ? request : { ...request, exposure });
       const result =
         request.method === "tools/list"
-          ? { tools: catalog }
+          ? {
+              tools:
+                exposure === "deferred-proxy" && !options.proxyUnavailable ? proxyCatalog : catalog,
+            }
           : request.method === "tools/call"
             ? (options.result ?? { content: [{ type: "text", text: "browser snapshot" }] })
             : {};
