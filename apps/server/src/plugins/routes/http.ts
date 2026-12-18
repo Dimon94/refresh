@@ -5,6 +5,8 @@ import {
   PLUGIN_API_ROUTE_PREFIX,
   PLUGIN_CATALOG_EVENTS_ROUTE,
   PluginConfigWriteRequest,
+  PluginIconOverrideRequest,
+  PluginIconSuggestRequest,
   PluginRenderFailure,
   pluginConfigEndpointPath,
   pluginHostActionPath,
@@ -240,6 +242,41 @@ const dispatchLayer = Layer.unwrap(
   }),
 );
 
+const setIcon = Effect.fn("PluginHost.setIcon")(function* () {
+  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+  const { pluginId } = yield* HttpRouter.params;
+  if (pluginId === undefined) return notFound;
+  const body = yield* HttpServerRequest.schemaBodyJson(PluginIconOverrideRequest).pipe(
+    Effect.option,
+  );
+  if (Option.isNone(body)) return HttpServerResponse.empty({ status: 400 });
+  const host = yield* PluginHost.PluginHost;
+  return yield* host.setIcon(pluginId, body.value.icon).pipe(
+    Effect.as(HttpServerResponse.empty({ status: 204 })),
+    Effect.catchTags({
+      InvalidPluginIcon: () => Effect.succeed(HttpServerResponse.empty({ status: 400 })),
+      PluginLoadError: () => Effect.succeed(notFound),
+      PluginStateBusyError: (error) => Effect.succeed(conflict(error.message)),
+    }),
+  );
+});
+
+const suggestIcon = Effect.fn("PluginHost.suggestIcon")(function* () {
+  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+  const { pluginId } = yield* HttpRouter.params;
+  if (pluginId === undefined) return notFound;
+  const body = yield* HttpServerRequest.schemaBodyJson(PluginIconSuggestRequest).pipe(
+    Effect.option,
+  );
+  const host = yield* PluginHost.PluginHost;
+  return yield* host.suggestIcon(pluginId, Option.getOrUndefined(body)?.description).pipe(
+    Effect.map((result) => HttpServerResponse.jsonUnsafe(result, { headers: contentHeaders })),
+    Effect.catchTags({
+      PluginLoadError: () => Effect.succeed(notFound),
+    }),
+  );
+});
+
 export const layer = Layer.mergeAll(
   HttpRouter.add("GET", PLUGIN_API_ROUTE_PREFIX, listPlugins),
   HttpRouter.add("GET", PLUGIN_CATALOG_EVENTS_ROUTE, streamPluginCatalog),
@@ -248,6 +285,8 @@ export const layer = Layer.mergeAll(
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "enable"), setEnabled(true)),
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "disable"), setEnabled(false)),
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "render-failure"), reportRenderFailure),
+  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "icon"), setIcon),
+  HttpRouter.add("POST", pluginHostActionPath(":pluginId", "suggest-icon"), suggestIcon),
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "uninstall"), uninstall),
   HttpRouter.add("*", `${PLUGIN_API_ROUTE_PREFIX}/:pluginId/client/*`, serveClientFile),
   dispatchLayer,

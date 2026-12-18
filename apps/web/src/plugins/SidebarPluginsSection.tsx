@@ -79,7 +79,10 @@ export function SidebarPluginsSection({ showHeading = true }: { showHeading?: bo
                   >
                     <PluginIcon
                       {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
+                      pluginId={plugin.pluginId}
+                      title={plugin.title}
                       className="size-4 shrink-0 text-(--sidebar-icon-color)"
+                      trigger="parent"
                     />
                     <span className="min-w-0 flex-1 truncate">{plugin.title}</span>
                     {SidebarSlot !== undefined ? (

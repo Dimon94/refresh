@@ -459,3 +459,4 @@ minimumReleaseAgeExclude:
   - nitro-ui-runtime@0.6.1
   - knip@6.53.0
   - agent-device@0.22.0
+  - kubai-icons@0.28.2

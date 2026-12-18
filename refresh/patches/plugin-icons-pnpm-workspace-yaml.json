@@ -1,0 +1,7 @@
+{
+  "id": "plugin-icons-pnpm-workspace-yaml",
+  "upstreamPath": "pnpm-workspace.yaml",
+  "summary": "Allow kubai-icons@0.28.2 under minimumReleaseAgeExclude.",
+  "reason": "pnpm added kubai-icons@0.28.2 to minimumReleaseAgeExclude when installing the latest MIT icon release.",
+  "exitCondition": "Remove once kubai-icons@0.28.2 exceeds the workspace minimum release age."
+}

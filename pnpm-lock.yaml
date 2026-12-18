@@ -1518,6 +1518,9 @@ importers:
       katex:
         specifier: ^0.18.2
         version: 0.18.10
+      kubai-icons:
+        specifier: 0.28.2
+        version: 0.28.2
       lucide-react:
         specifier: ^0.564.0
         version: 0.564.0(react@19.3.0)
@@ -11945,6 +11948,9 @@ packages:
 
   koffi@3.3.6:
     resolution: {integrity: sha512-pPqCZg8o4laLvzxySGEju/T1Fd+eCJTVnJmcH6h1u98HFRoBQ9EokNuBSj3NxIQdzkEPRxPnHKjhBVkLeB+X0g==}
+
+  kubai-icons@0.28.2:
+    resolution: {integrity: sha512-n+3GAQ69QtoMJ8Le6Kj8XqtgU4VufG9l5c2KcY0RMWUL6IL+rVhHav2V+Q1poNI1xyRnIvcXl6C5vcIRAg4tEA==}
 
   lan-network@0.2.1:
     resolution: {integrity: sha512-ONPnazC96VKDntab9j9JKwIWhZ4ZUceB4A9Epu4Ssg0hYFmtHZSeQ+n15nIwTFmcBUKtExOer8WTJ4GF9MO64A==}
@@ -24443,6 +24449,8 @@ snapshots:
       '@koromix/koffi-win32-arm64': 3.3.6
       '@koromix/koffi-win32-ia32': 3.3.6
       '@koromix/koffi-win32-x64': 3.3.6
+
+  kubai-icons@0.28.2: {}
 
   lan-network@0.2.1: {}
 

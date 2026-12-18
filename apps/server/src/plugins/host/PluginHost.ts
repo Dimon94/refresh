@@ -10,6 +10,7 @@ import {
   type PluginConfigValue,
   type PluginConfigValues,
   PluginConfigValues as PluginConfigValuesSchema,
+  type PluginIconSuggestResponse,
   type PluginInstallRecord,
   type PluginRenderFailure,
   type PluginSafeModeDisabledRecord,
@@ -17,6 +18,12 @@ import {
   pluginClientRoutePath,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import {
+  buildPluginIconPrompt,
+  parsePluginIcon,
+  parsePluginIconLlmSelection,
+  rankPluginIconsLocal,
+} from "@t3tools/shared/pluginIcon";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -104,22 +111,31 @@ const describePlugins = ({
   records.map((record): ActivePluginDescriptor => {
     const plugin = active.get(record.id);
     if (plugin === undefined) {
+      const defaultIcon = record.icon;
+      const icon = record.iconOverride ?? defaultIcon;
       return {
         pluginId: record.id,
         title: record.title ?? record.packageName,
         slots: [],
         status: record.status,
+        ...(icon === undefined ? {} : { icon }),
+        ...(defaultIcon === undefined ? {} : { defaultIcon }),
+        ...(record.iconOverride === undefined ? {} : { iconOverride: record.iconOverride }),
         ...(record.status === "safe_disabled" ? { lastError: disabledReason(record) } : {}),
         ...(record.failureStage === undefined ? {} : { failureStage: record.failureStage }),
       };
     }
     const { manifest, client } = plugin;
+    const defaultIcon = manifest.icon ?? record.icon;
+    const icon = record.iconOverride ?? defaultIcon;
     return {
       pluginId: record.id,
       title: manifest.title,
       slots: manifest.slots,
       status: "enabled",
-      ...(manifest.icon === undefined ? {} : { icon: manifest.icon }),
+      ...(icon === undefined ? {} : { icon }),
+      ...(defaultIcon === undefined ? {} : { defaultIcon }),
+      ...(record.iconOverride === undefined ? {} : { iconOverride: record.iconOverride }),
       ...(manifest.sidebarPinned === undefined ? {} : { sidebarPinned: manifest.sidebarPinned }),
       ...(manifest.configSchema === undefined ? {} : { configSchema: manifest.configSchema }),
       ...(client === undefined
@@ -159,6 +175,11 @@ export class InvalidPluginConfig extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidPluginConfig", {}) {}
 
+export class InvalidPluginIcon extends Schema.TaggedError<
+  InvalidPluginIcon,
+  { readonly brand: unique symbol }
+>()("InvalidPluginIcon", {}) {}
+
 const emptyReport: PluginBootReport = { active: [], disabled: [], safeModeDisabled: [] };
 const decodePackageJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -190,6 +211,21 @@ export class PluginHost extends Context.Service<
       PluginInstallRecord,
       PluginLoadError | PluginStateBusyError | PlatformError.PlatformError | Schema.SchemaError
     >;
+    readonly setIcon: (
+      pluginId: string,
+      icon: string | null,
+    ) => Effect.Effect<
+      PluginInstallRecord,
+      | PluginLoadError
+      | InvalidPluginIcon
+      | PluginStateBusyError
+      | PlatformError.PlatformError
+      | Schema.SchemaError
+    >;
+    readonly suggestIcon: (
+      pluginId: string,
+      description?: string,
+    ) => Effect.Effect<PluginIconSuggestResponse, PluginLoadError>;
     readonly uninstall: (
       pluginId: string,
       baseDir: string,
@@ -639,7 +675,12 @@ const make = Effect.fn("PluginHost.make")(function* (
 
     const { lastError: _lastError, failureStage: _failureStage, ...metadata } = record;
     const title = previous?.manifest.title ?? metadata.title;
-    const identity = { ...metadata, ...(title === undefined ? {} : { title }) };
+    const icon = previous?.manifest.icon ?? metadata.icon;
+    const identity = {
+      ...metadata,
+      ...(title === undefined ? {} : { title }),
+      ...(icon === undefined ? {} : { icon }),
+    };
     const next: PluginInstallRecord = failure
       ? {
           ...identity,
@@ -819,6 +860,69 @@ const make = Effect.fn("PluginHost.make")(function* (
     return configValuesForSchema(schema, yield* readConfig(pluginId));
   }, withChanges);
 
+  const setIcon = Effect.fn("PluginHost.setIcon")(function* (
+    pluginId: string,
+    icon: string | null,
+  ) {
+    if (icon !== null && parsePluginIcon(icon) === null) {
+      return yield* new InvalidPluginIcon();
+    }
+    const registry = yield* readRegistry(stateDir);
+    const existing = registry.plugins.find((entry) => entry.id === pluginId);
+    if (existing === undefined) {
+      return yield* new PluginLoadError({ detail: `Plugin "${pluginId}" is not installed.` });
+    }
+    const { iconOverride: _previousOverride, ...rest } = existing;
+    const next: PluginInstallRecord = icon === null ? rest : { ...rest, iconOverride: icon };
+    const records = yield* updateRegistry(stateDir, (plugins) =>
+      plugins.map((entry) => (entry.id === pluginId ? next : entry)),
+    );
+    const current = yield* SubscriptionRef.get(snapshot);
+    yield* publish(new Map(current.active), records);
+    return next;
+  }, withChanges);
+
+  const suggestIcon = Effect.fn("PluginHost.suggestIcon")(function* (
+    pluginId: string,
+    description?: string,
+  ) {
+    const { active, records } = yield* SubscriptionRef.get(snapshot);
+    const record = records.find((entry) => entry.id === pluginId);
+    if (record === undefined) {
+      return yield* new PluginLoadError({ detail: `Plugin "${pluginId}" is not installed.` });
+    }
+    const manifest = active.get(pluginId)?.manifest;
+    const input = {
+      pluginId,
+      title: manifest?.title ?? record.title ?? record.packageName,
+      ...(description === undefined ? {} : { description }),
+      ...(manifest === undefined ? {} : { slots: manifest.slots }),
+    };
+    const candidates = rankPluginIconsLocal(input, 20);
+    const toSuggestion = (candidate: (typeof candidates)[number]) => ({
+      icon: candidate.icon,
+      name: candidate.name,
+      category: candidate.category,
+    });
+    const prompt = buildPluginIconPrompt(input, candidates);
+    const generated = yield* textGeneration.generate(pluginId, { prompt }).pipe(Effect.option);
+    if (Option.isSome(generated)) {
+      const picked = parsePluginIconLlmSelection(generated.value.text, candidates, 5);
+      if (picked !== null) {
+        return {
+          pluginId,
+          suggestions: picked.map(toSuggestion),
+          method: "llm" as const,
+        } satisfies PluginIconSuggestResponse;
+      }
+    }
+    return {
+      pluginId,
+      suggestions: candidates.slice(0, 5).map(toSuggestion),
+      method: "local" as const,
+    } satisfies PluginIconSuggestResponse;
+  });
+
   return PluginHost.of({
     boot,
     refresh: reconcile,
@@ -832,6 +936,8 @@ const make = Effect.fn("PluginHost.make")(function* (
     ),
     setEnabled,
     reportRenderFailure,
+    setIcon,
+    suggestIcon,
     uninstall,
     findRoute,
     resolveClientFile,

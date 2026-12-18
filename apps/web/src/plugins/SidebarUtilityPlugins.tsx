@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { MoreHorizontalIcon, PinIcon, PuzzleIcon } from "lucide-react";
-import { type RefObject, useEffect, useState } from "react";
+import { MoreHorizontalIcon, PaletteIcon, PinIcon, PuzzleIcon } from "lucide-react";
+import { lazy, Suspense, type RefObject, useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup } from "../components/ui/menu";
@@ -21,6 +21,10 @@ import {
   recordPluginRenderError,
   usePluginHostSnapshot,
 } from "./pluginHostStore";
+
+const LazyPluginIconPickerDialog = lazy(() =>
+  import("./PluginIconPickerDialog").then((mod) => ({ default: mod.PluginIconPickerDialog })),
+);
 
 const UTILITY_ICON_SLOT_WIDTH_PX = 32;
 const UTILITY_DIVIDER_WIDTH_PX = 9;
@@ -72,6 +76,11 @@ export function SidebarUtilityPlugins({
     readonly title: string;
     readonly anchor: HTMLElement;
   } | null>(null);
+  const [editingIconPluginId, setEditingIconPluginId] = useState<string | null>(null);
+  const editingPlugin =
+    editingIconPluginId === null
+      ? undefined
+      : plugins.find((plugin) => plugin.pluginId === editingIconPluginId);
 
   const unpinnedPlugins = plugins.filter(
     (plugin) =>
@@ -160,7 +169,10 @@ export function SidebarUtilityPlugins({
                   >
                     <PluginIcon
                       {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
+                      pluginId={plugin.pluginId}
+                      title={plugin.title}
                       className="size-4 shrink-0"
+                      trigger="parent"
                     />
                   </SidebarMenuButton>
                 }
@@ -218,7 +230,10 @@ export function SidebarUtilityPlugins({
                       >
                         <PluginIcon
                           {...(plugin.icon === undefined ? {} : { icon: plugin.icon })}
+                          pluginId={plugin.pluginId}
+                          title={plugin.title}
                           className="size-4 shrink-0 text-muted-foreground"
+                          trigger="parent"
                         />
                         <span className="min-w-0 flex-1 truncate">{plugin.title}</span>
                         {SidebarSlot !== undefined ? (
@@ -266,8 +281,26 @@ export function SidebarUtilityPlugins({
               <PinIcon className="size-3.5" />
               <T>Pin to top</T>
             </MenuItem>
+            <MenuItem
+              data-plugin-context-icon={contextMenuState.pluginId}
+              onClick={() => {
+                setEditingIconPluginId(contextMenuState.pluginId);
+                setContextMenuState(null);
+              }}
+            >
+              <PaletteIcon className="size-3.5" />
+              <T>Change icon</T>
+            </MenuItem>
           </MenuPopup>
         </Menu>
+      ) : null}
+      {editingPlugin !== undefined ? (
+        <Suspense fallback={null}>
+          <LazyPluginIconPickerDialog
+            plugin={editingPlugin}
+            onClose={() => setEditingIconPluginId(null)}
+          />
+        </Suspense>
       ) : null}
     </>
   );

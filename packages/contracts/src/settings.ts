@@ -456,6 +456,7 @@ export const ClientSettingsSchema = Schema.Struct({
   panelAnimationDurationMs: PanelAnimationDurationMs.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PANEL_ANIMATION_DURATION_MS)),
   ),
+  animatePluginIcons: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   browserDefaultViewport: PreviewViewportSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_VIEWPORT)),
   ),

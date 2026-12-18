@@ -4,6 +4,7 @@ import {
   PluginConfigSchema,
   PluginConfigReadResponse,
   PluginFailureStage,
+  PluginIconSuggestResponse,
   type PluginConfigValues,
   type PluginHostAction,
   type PluginMainNavigationTarget,
@@ -54,6 +55,8 @@ interface RawPluginDescriptor {
   readonly pluginId: string;
   readonly title: string;
   readonly icon?: string;
+  readonly defaultIcon?: string;
+  readonly iconOverride?: string;
   readonly sidebarPinned?: boolean;
   readonly clientUrl?: string;
   readonly activationId?: string;
@@ -73,6 +76,8 @@ const RawPluginDescriptorSchema = Schema.Struct({
   pluginId: Schema.String,
   title: Schema.String,
   icon: Schema.optionalKey(Schema.String),
+  defaultIcon: Schema.optionalKey(Schema.String),
+  iconOverride: Schema.optionalKey(Schema.String),
   sidebarPinned: Schema.optionalKey(Schema.Boolean),
   clientUrl: Schema.optionalKey(Schema.String),
   activationId: Schema.optionalKey(Schema.String),
@@ -100,6 +105,11 @@ export interface PluginHostOverrides {
   readonly readConfig?: (pluginId: string) => Promise<PluginConfigValues>;
   readonly writeConfig?: (pluginId: string, values: PluginConfigValues) => Promise<void>;
   readonly performAction?: (pluginId: string, action: PluginHostAction) => Promise<void>;
+  readonly setIcon?: (pluginId: string, icon: string | null) => Promise<void>;
+  readonly suggestIcon?: (
+    pluginId: string,
+    description?: string,
+  ) => Promise<PluginIconSuggestResponse>;
   readonly reportRenderFailure?: (pluginId: string, failure: PluginRenderFailure) => Promise<void>;
   readonly readThreadShell?: OpenPluginThreadContext["readShell"];
 }
@@ -451,6 +461,50 @@ async function defaultFetchPlugins(): Promise<RawPluginsResponse> {
 }
 
 const decodeReadConfig = Schema.decodeUnknownSync(Schema.fromJsonString(PluginConfigReadResponse));
+const decodeSuggestIcon = Schema.decodeUnknownSync(
+  Schema.fromJsonString(PluginIconSuggestResponse),
+);
+
+export async function setPluginIcon(pluginId: string, icon: string | null): Promise<void> {
+  const environmentId = hostEnvironmentId;
+  if (overrides.setIcon) {
+    await overrides.setIcon(pluginId, icon);
+  } else {
+    await fetchPluginText(
+      connectedPluginEnvironment(),
+      HttpClientRequest.post(pluginHostActionPath(pluginId, "icon")).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ icon }),
+      ),
+    );
+  }
+  if (environmentId !== hostEnvironmentId) return;
+  setSnapshot({
+    ...snapshot,
+    plugins: snapshot.plugins.map((plugin) => {
+      if (plugin.pluginId !== pluginId) return plugin;
+      const { iconOverride: _prevOverride, icon: _prevIcon, ...rest } = plugin;
+      if (icon === null) {
+        return plugin.defaultIcon === undefined ? rest : { ...rest, icon: plugin.defaultIcon };
+      }
+      return { ...rest, icon, iconOverride: icon };
+    }),
+  });
+  await reloadPlugins();
+}
+
+export async function suggestPluginIcon(
+  pluginId: string,
+  description?: string,
+): Promise<PluginIconSuggestResponse> {
+  if (overrides.suggestIcon) return overrides.suggestIcon(pluginId, description);
+  const text = await fetchPluginText(
+    connectedPluginEnvironment(),
+    HttpClientRequest.post(pluginHostActionPath(pluginId, "suggest-icon")).pipe(
+      HttpClientRequest.bodyJsonUnsafe(description === undefined ? {} : { description }),
+    ),
+  );
+  return decodeSuggestIcon(text);
+}
 
 export async function readPluginConfig(pluginId: string): Promise<PluginConfigValues> {
   if (overrides.readConfig) return overrides.readConfig(pluginId);
