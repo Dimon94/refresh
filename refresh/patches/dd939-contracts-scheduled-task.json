@@ -1,0 +1,7 @@
+{
+  "id": "dd939-contracts-scheduled-task",
+  "upstreamPath": "packages/contracts/src/scheduledTask.ts",
+  "summary": "Extend ScheduledTask contracts for unified bot schedules.",
+  "reason": "DD-939 adds bot schedule fields and variants to the shared ScheduledTask schema.",
+  "exitCondition": "Remove when upstream ScheduledTask contracts natively include bot schedule support."
+}

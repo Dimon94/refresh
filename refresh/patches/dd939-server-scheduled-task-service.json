@@ -1,0 +1,7 @@
+{
+  "id": "dd939-server-scheduled-task-service",
+  "upstreamPath": "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
+  "summary": "Unify bot schedules into ScheduledTaskService execution and persistence.",
+  "reason": "DD-939 consolidates bot schedule management and wakeups into ScheduledTaskService.",
+  "exitCondition": "Remove when upstream ScheduledTaskService natively supports bot schedule execution."
+}

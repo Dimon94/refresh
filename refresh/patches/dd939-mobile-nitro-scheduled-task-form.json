@@ -1,0 +1,7 @@
+{
+  "id": "dd939-mobile-nitro-scheduled-task-form",
+  "upstreamPath": "apps/mobile-nitro/src/features/settings/scheduledTaskForm.ts",
+  "summary": "Support unified bot schedule fields in mobile-nitro scheduled task form.",
+  "reason": "DD-939 unifies bot schedules into ScheduledTaskService, updating scheduled task form mapping.",
+  "exitCondition": "Remove when upstream scheduled task forms support unified bot schedule targets."
+}

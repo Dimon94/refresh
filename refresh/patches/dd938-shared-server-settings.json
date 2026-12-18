@@ -1,0 +1,7 @@
+{
+  "id": "dd938-shared-server-settings",
+  "upstreamPath": "packages/shared/src/serverSettings.ts",
+  "summary": "Add server settings fields for bot plugin tool disclosure.",
+  "reason": "DD-938 stores tool disclosure configuration in shared server settings.",
+  "exitCondition": "Remove when upstream serverSettings includes equivalent plugin tool disclosure configuration."
+}

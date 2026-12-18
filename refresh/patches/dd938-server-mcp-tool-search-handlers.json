@@ -1,0 +1,7 @@
+{
+  "id": "dd938-server-mcp-tool-search-handlers",
+  "upstreamPath": "apps/server/src/mcp/toolkits/toolSearch/handlers.ts",
+  "summary": "Search and disclose mounted bot plugin tools in toolSearch handlers.",
+  "reason": "DD-938 extends toolSearch handlers so bot threads can discover and load mounted plugin tools.",
+  "exitCondition": "Remove when upstream toolSearch handlers natively index mounted plugin tools."
+}

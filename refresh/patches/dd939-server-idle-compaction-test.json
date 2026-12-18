@@ -1,0 +1,7 @@
+{
+  "id": "dd939-server-idle-compaction-test",
+  "upstreamPath": "apps/server/src/orchestration-v2/IdleCompaction.test.ts",
+  "summary": "Update IdleCompaction test setup for unified bot schedules in ScheduledTaskService.",
+  "reason": "DD-939 migrates bot schedules into ScheduledTaskService, updating test fixtures.",
+  "exitCondition": "Remove when upstream IdleCompaction tests match the unified scheduled task setup."
+}

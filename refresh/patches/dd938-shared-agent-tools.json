@@ -1,0 +1,7 @@
+{
+  "id": "dd938-shared-agent-tools",
+  "upstreamPath": "packages/shared/src/agentTools.ts",
+  "summary": "Support mounted bot plugin tools in shared agent tool helpers.",
+  "reason": "DD-938 extends shared agent tool definitions and helpers for progressive plugin tool disclosure.",
+  "exitCondition": "Remove when upstream shared agentTools natively supports plugin tool disclosure."
+}

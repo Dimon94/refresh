@@ -1,0 +1,7 @@
+{
+  "id": "dd938-provider-acp-adapter-test",
+  "upstreamPath": "packages/provider-acp/src/server/adapter.test.ts",
+  "summary": "Add ACP adapter tests for per-bot plugin MCP session exposure.",
+  "reason": "DD-938 verifies ACP provider adapter propagation of bot plugin MCP tool configuration.",
+  "exitCondition": "Remove when upstream ACP adapter tests cover equivalent plugin MCP session exposure."
+}
