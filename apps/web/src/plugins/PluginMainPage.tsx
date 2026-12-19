@@ -1,8 +1,9 @@
-import { useNavigate } from "@tanstack/react-router";
-import { T } from "gt-react";
-import { SettingsIcon } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { T, Var } from "gt-react";
+import { PowerIcon, PowerOffIcon, PuzzleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 
+import { RecoveryState } from "../components/RecoveryState";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -16,14 +17,55 @@ import {
 } from "./keepAlive";
 import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
 import { PluginIcon } from "./PluginIcon";
-import { isPluginUnhealthy, useLoadPluginHost, usePluginHostSnapshot } from "./pluginHostStore";
+import {
+  isPluginUnhealthy,
+  performPluginAction,
+  reloadPluginsFromSettings,
+  useLoadPluginHost,
+  usePluginHostSnapshot,
+} from "./pluginHostStore";
 
 export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
   const navigate = useNavigate();
   const hostRef = useRef<HTMLDivElement>(null);
   const { status, plugins, fetchError } = usePluginHostSnapshot();
+  const [pendingAction, setPendingAction] = useState<"reload" | "enable" | null>(null);
+  const [actionError, setActionError] = useState<{
+    readonly pluginId: string;
+    readonly message: string;
+  } | null>(null);
 
   useLoadPluginHost();
+
+  const visibleActionError = actionError?.pluginId === pluginId ? actionError.message : null;
+
+  async function handleReload() {
+    setPendingAction("reload");
+    setActionError(null);
+    try {
+      await reloadPluginsFromSettings();
+    } catch (error) {
+      setActionError({
+        pluginId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    setPendingAction(null);
+  }
+
+  async function handleEnable(targetPluginId: string) {
+    setPendingAction("enable");
+    setActionError(null);
+    try {
+      await performPluginAction(targetPluginId, "enable");
+    } catch (error) {
+      setActionError({
+        pluginId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    setPendingAction(null);
+  }
 
   const plugin = plugins.find((entry) => entry.pluginId === pluginId);
   const canRenderKeepAlive =
@@ -98,84 +140,172 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
             <T>Loading plugin…</T>
           </div>
         ) : fetchError !== null ? (
-          <div className="p-6">
-            <div
-              role="alert"
-              className="rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-sm text-destructive-foreground"
-            >
-              <p className="font-medium">
-                <T>Could not load plugins</T>
-              </p>
-              <p className="mt-1 font-mono text-xs opacity-90">{fetchError}</p>
-            </div>
-          </div>
+          <RecoveryState
+            role="alert"
+            tone="destructive"
+            title={<T>Could not load plugins</T>}
+            description={<T>The plugin catalog could not be loaded in this environment.</T>}
+            detail={fetchError}
+            actionError={visibleActionError}
+            primaryAction={
+              <Button
+                size="sm"
+                disabled={pendingAction !== null}
+                onClick={() => void handleReload()}
+              >
+                <RefreshCwIcon />
+                {pendingAction === "reload" ? <T>Reloading…</T> : <T>Retry</T>}
+              </Button>
+            }
+            secondaryAction={
+              <Button size="sm" variant="outline" render={<Link to="/" />}>
+                <T>Back to Home</T>
+              </Button>
+            }
+          />
         ) : plugin === undefined ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-sm font-medium">
-              <T>Plugin not found</T>
-            </p>
-            <p className="text-xs text-muted-foreground">
-              <T>No installed plugin matches this identifier.</T>
-            </p>
-          </div>
+          <RecoveryState
+            tone="neutral"
+            icon={<PuzzleIcon />}
+            title={<T>Plugin not found</T>}
+            description={<T>No installed plugin matches this identifier.</T>}
+            primaryAction={
+              <Button size="sm" render={<Link to="/settings/plugins" />}>
+                <T>Plugin settings</T>
+              </Button>
+            }
+            secondaryAction={
+              <Button size="sm" variant="outline" render={<Link to="/" />}>
+                <T>Back to Home</T>
+              </Button>
+            }
+          />
         ) : plugin.status === "safe_disabled" && plugin.renderError === undefined ? (
-          <div className="p-6">
-            <div
-              role="alert"
-              className="rounded-lg border border-warning/30 bg-warning/8 p-4 text-sm text-warning-foreground"
-            >
-              <p className="font-medium">
-                <T>Plugin paused</T>
-              </p>
-              <p className="mt-1 text-xs opacity-90">
-                <PluginSafeModeMessage stage={plugin.safeModeStage} />
-              </p>
-              {plugin.lastError !== undefined ? (
+          <RecoveryState
+            role="alert"
+            tone="warning"
+            title={<T>Plugin paused</T>}
+            description={<PluginSafeModeMessage stage={plugin.safeModeStage} />}
+            details={
+              plugin.lastError !== undefined ? (
                 <PluginErrorDetails error={plugin.lastError} />
-              ) : null}
-            </div>
-          </div>
+              ) : undefined
+            }
+            actionError={visibleActionError}
+            primaryAction={
+              <Button
+                size="sm"
+                disabled={pendingAction !== null}
+                onClick={() => void handleEnable(plugin.pluginId)}
+              >
+                <PowerIcon />
+                {pendingAction === "enable" ? <T>Enabling…</T> : <T>Enable plugin</T>}
+              </Button>
+            }
+            secondaryAction={
+              <Button size="sm" variant="outline" render={<Link to="/settings/plugins" />}>
+                <T>Plugin settings</T>
+              </Button>
+            }
+          />
         ) : plugin.loadState === "rejected" || plugin.loadState === "error" ? (
-          <div className="p-6">
-            <div
-              role="alert"
-              className="rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-sm text-destructive-foreground"
-            >
-              <p className="font-medium">
-                <T>Plugin failed to load</T>
-              </p>
-              {plugin.loadError !== undefined ? (
-                <PluginErrorDetails error={plugin.loadError} />
-              ) : null}
-            </div>
-          </div>
+          <RecoveryState
+            role="alert"
+            tone="destructive"
+            title={<T>Plugin failed to load</T>}
+            description={
+              <T>
+                The <Var>{plugin.title}</Var> module could not be loaded in this environment.
+              </T>
+            }
+            detail={plugin.loadError}
+            actionError={visibleActionError}
+            primaryAction={
+              <Button
+                size="sm"
+                disabled={pendingAction !== null}
+                onClick={() => void handleReload()}
+              >
+                <RefreshCwIcon />
+                {pendingAction === "reload" ? <T>Reloading…</T> : <T>Reload plugin</T>}
+              </Button>
+            }
+            secondaryAction={
+              <Button size="sm" variant="outline" render={<Link to="/" />}>
+                <T>Back to Home</T>
+              </Button>
+            }
+          />
         ) : plugin.renderError !== undefined ? (
-          <div className="p-6">
-            <div
-              role="alert"
-              data-plugin-error-boundary={`${plugin.pluginId}:main`}
-              className="rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-sm text-destructive-foreground"
-            >
-              <p className="font-medium">
-                <T>Plugin render failed</T>
-              </p>
-              <p className="mt-1 text-xs opacity-90">
-                <T>
-                  This plugin ran into a display error and was hidden from the sidebar so Refresh
-                  stays usable.
-                </T>
-              </p>
-              <PluginErrorDetails error={plugin.renderError} />
-            </div>
-          </div>
+          <RecoveryState
+            role="alert"
+            data-plugin-error-boundary={`${plugin.pluginId}:main`}
+            tone="destructive"
+            title={<T>Plugin render failed</T>}
+            description={
+              <T>
+                This plugin ran into a display error and was hidden from the sidebar so Refresh
+                stays usable.
+              </T>
+            }
+            details={<PluginErrorDetails error={plugin.renderError} />}
+            actionError={visibleActionError}
+            primaryAction={
+              <Button
+                size="sm"
+                disabled={pendingAction !== null}
+                onClick={() => void handleReload()}
+              >
+                <RefreshCwIcon />
+                {pendingAction === "reload" ? <T>Reloading…</T> : <T>Reload plugin</T>}
+              </Button>
+            }
+            secondaryAction={
+              <Button size="sm" variant="outline" render={<Link to="/" />}>
+                <T>Back to Home</T>
+              </Button>
+            }
+          />
         ) : plugin.status === "disabled" ? (
-          <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-            <T>This plugin is currently disabled.</T>
-          </div>
+          <RecoveryState
+            tone="neutral"
+            icon={<PowerOffIcon />}
+            title={<T>Plugin disabled</T>}
+            description={<T>This plugin is currently disabled.</T>}
+            actionError={visibleActionError}
+            primaryAction={
+              <Button
+                size="sm"
+                disabled={pendingAction !== null}
+                onClick={() => void handleEnable(plugin.pluginId)}
+              >
+                <PowerIcon />
+                {pendingAction === "enable" ? <T>Enabling…</T> : <T>Enable plugin</T>}
+              </Button>
+            }
+            secondaryAction={
+              <Button size="sm" variant="outline" render={<Link to="/settings/plugins" />}>
+                <T>Plugin settings</T>
+              </Button>
+            }
+          />
         ) : !plugin.slots.includes("main") ? (
-          <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-            <T>This plugin does not declare a main view slot.</T>
-          </div>
+          <RecoveryState
+            tone="neutral"
+            icon={<PuzzleIcon />}
+            title={<T>No main view available</T>}
+            description={<T>This plugin does not declare a main view slot.</T>}
+            primaryAction={
+              <Button size="sm" render={<Link to="/settings/plugins" />}>
+                <T>Plugin settings</T>
+              </Button>
+            }
+            secondaryAction={
+              <Button size="sm" variant="outline" render={<Link to="/" />}>
+                <T>Back to Home</T>
+              </Button>
+            }
+          />
         ) : plugin.loadState === "loading" ? (
           <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
             <T>Loading plugin module…</T>

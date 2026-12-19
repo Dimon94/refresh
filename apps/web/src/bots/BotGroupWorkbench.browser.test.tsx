@@ -16,11 +16,13 @@ import {
   type BotRun,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadShells } from "../state/threads";
 import { makeThreadFixture } from "../test-fixtures";
 import { BotGroupWorkbench } from "./BotGroupWorkbench";
@@ -274,4 +276,42 @@ it("exposes live region roles on the turn queue status banner and member approva
   await expect.element(approvalBanner).toBeVisible();
   expect(approvalBanner.element().textContent).toContain("Alpha");
   expect(approvalBanner.element().textContent).toContain("Approval required");
+});
+
+it("renders RecoveryState with Retry refresh on load failure and navigation links when group is missing", async () => {
+  vi.restoreAllMocks();
+  const roomAtom = Atom.make<AsyncResult.AsyncResult<BotGroupSnapshot | null>>(
+    AsyncResult.failure<BotGroupSnapshot | null>(Cause.die(new Error("network down"))),
+  );
+  const listAtom = Atom.make<AsyncResult.AsyncResult<ReadonlyArray<Bot>>>(AsyncResult.success([]));
+  vi.spyOn(botEnvironment.groups, "room").mockReturnValue(roomAtom);
+  vi.spyOn(botEnvironment, "list").mockReturnValue(listAtom);
+  vi.spyOn(botEnvironment, "runningRuns").mockReturnValue(
+    Atom.make<AsyncResult.AsyncResult<ReadonlyArray<BotRun>>>(AsyncResult.success([])),
+  );
+  const refreshSpy = vi.spyOn(appAtomRegistry, "refresh").mockImplementation(() => undefined);
+
+  const registry = AtomRegistry.make({
+    initialValues: [[environmentThreadShells.quietThreadShellsAtom, []]],
+  });
+  onTestFinished(() => registry.dispose());
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <BotGroupWorkbench environmentId={env} groupId={groupId} />
+      </SidebarProvider>
+    </RegistryContext>,
+  );
+
+  await expect.element(screen.getByText("Could not load group room.")).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Back to Home" })).toBeVisible();
+  await screen.getByRole("button", { name: "Retry" }).click();
+  expect(refreshSpy).toHaveBeenCalledWith(roomAtom);
+
+  registry.set(roomAtom, AsyncResult.success(null));
+
+  await expect.element(screen.getByText("Group room not found.")).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Bot settings" })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Back to Home" })).toBeVisible();
 });
