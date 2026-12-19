@@ -871,39 +871,37 @@ export default function DiffPanel({
     if (!activeThread || !gitCwd || !canMutateWorkingTree) return;
     const targetCwd = gitCwd;
     setPendingDiscardPath(filePath);
-    try {
-      const result = await discardFilesCommand({
-        environmentId: activeThread.environmentId,
-        input: { cwd: targetCwd, filePaths: [filePath] },
-      });
-      refreshDiffFromUserAction();
-      if (result._tag === "Failure") {
-        if (isAtomCommandInterrupted(result)) return;
-        toastManager.add({
-          type: "error",
-          title: gt`Could not discard changes`,
-          description: formatMutationError(result),
-        });
-        return;
-      }
-      const undoToken = result.value.undoToken;
-      toastManager.add({
-        type: "success",
-        title: gt`Discarded changes in ${{ path: filePath }}`,
-        ...(undoToken
-          ? {
-              actionProps: {
-                children: gt`Undo`,
-                onClick: () => {
-                  void handleUndoDiffAction(undoToken, targetCwd);
-                },
-              },
-            }
-          : {}),
-      });
-    } finally {
+    const result = await discardFilesCommand({
+      environmentId: activeThread.environmentId,
+      input: { cwd: targetCwd, filePaths: [filePath] },
+    }).finally(() => {
       setPendingDiscardPath((current) => (current === filePath ? null : current));
+    });
+    refreshDiffFromUserAction();
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not discard changes`,
+        description: formatMutationError(result),
+      });
+      return;
     }
+    const undoToken = result.value.undoToken;
+    toastManager.add({
+      type: "success",
+      title: gt`Discarded changes in ${{ path: filePath }}`,
+      ...(undoToken
+        ? {
+            actionProps: {
+              children: gt`Undo`,
+              onClick: () => {
+                void handleUndoDiffAction(undoToken, targetCwd);
+              },
+            },
+          }
+        : {}),
+    });
   });
 
   const requestDiscardFile = useStableCallback((filePath: string, isUntracked: boolean) => {
@@ -921,51 +919,49 @@ export default function DiffPanel({
       const targetCwd = gitCwd;
       const { hunkKey } = input;
       setPendingHunkKey(hunkKey);
-      try {
-        const result = await applyHunkActionCommand({
-          environmentId: activeThread.environmentId,
-          input: {
-            cwd: targetCwd,
-            filePath: input.filePath,
-            action,
-            patch: input.patch,
-          },
+      const result = await applyHunkActionCommand({
+        environmentId: activeThread.environmentId,
+        input: {
+          cwd: targetCwd,
+          filePath: input.filePath,
+          action,
+          patch: input.patch,
+        },
+      }).finally(() => {
+        setPendingHunkKey((current) => (current === hunkKey ? null : current));
+      });
+      refreshDiffFromUserAction();
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        toastManager.add({
+          type: "error",
+          title: action === "revert" ? gt`Could not revert hunk` : gt`Could not stage hunk`,
+          description: formatMutationError(result),
         });
-        refreshDiffFromUserAction();
-        if (result._tag === "Failure") {
-          if (isAtomCommandInterrupted(result)) return;
-          toastManager.add({
-            type: "error",
-            title: action === "revert" ? gt`Could not revert hunk` : gt`Could not stage hunk`,
-            description: formatMutationError(result),
-          });
-          return;
-        }
-        if (action === "stage") {
-          toastManager.add({
-            type: "success",
-            title: gt`Staged hunk in ${{ path: input.filePath }}`,
-          });
-          return;
-        }
-        const undoToken = result.value.undoToken;
+        return;
+      }
+      if (action === "stage") {
         toastManager.add({
           type: "success",
-          title: gt`Reverted hunk in ${{ path: input.filePath }}`,
-          ...(undoToken
-            ? {
-                actionProps: {
-                  children: gt`Undo`,
-                  onClick: () => {
-                    void handleUndoDiffAction(undoToken, targetCwd);
-                  },
-                },
-              }
-            : {}),
+          title: gt`Staged hunk in ${{ path: input.filePath }}`,
         });
-      } finally {
-        setPendingHunkKey((current) => (current === hunkKey ? null : current));
+        return;
       }
+      const undoToken = result.value.undoToken;
+      toastManager.add({
+        type: "success",
+        title: gt`Reverted hunk in ${{ path: input.filePath }}`,
+        ...(undoToken
+          ? {
+              actionProps: {
+                children: gt`Undo`,
+                onClick: () => {
+                  void handleUndoDiffAction(undoToken, targetCwd);
+                },
+              },
+            }
+          : {}),
+      });
     },
   );
 
