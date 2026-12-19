@@ -41,6 +41,7 @@ export interface SearchableTool {
   readonly isEnabled?: () => boolean;
   readonly pluginId?: string;
   readonly pluginTitle?: string;
+  readonly server?: string;
 }
 
 export interface SearchOptions {
@@ -54,6 +55,11 @@ export interface SearchOptions {
    * not leak `venture-os` tools.
    */
   readonly mountedPluginIds?: ReadonlySet<string> | undefined;
+  /**
+   * The thread's indexed external MCP tools, already gated to its routes; searched
+   * alongside the static set.
+   */
+  readonly externalTools?: ReadonlyArray<SearchableTool> | undefined;
 }
 
 export class McpToolExposure extends Context.Service<
@@ -80,15 +86,20 @@ const score = (tool: SearchableTool, terms: ReadonlyArray<string>) => {
   const normalizedPluginId =
     tool.pluginId === undefined ? undefined : normalizePluginId(tool.pluginId);
   const pluginTitle = tool.pluginTitle?.toLowerCase();
+  const server = tool.server?.toLowerCase();
   let total = 0;
   for (const term of terms) {
     if (term === name) total += 100;
     else if (name.includes(term)) total += 3;
-    else if (pluginId !== undefined && (pluginId === term || normalizedPluginId === term)) {
+    else if (
+      (pluginId !== undefined && (pluginId === term || normalizedPluginId === term)) ||
+      server === term
+    ) {
       total += 6;
     } else if (
-      pluginId !== undefined &&
-      (pluginId.includes(term) || normalizedPluginId?.includes(term) === true)
+      (pluginId !== undefined &&
+        (pluginId.includes(term) || normalizedPluginId?.includes(term) === true)) ||
+      server?.includes(term) === true
     ) {
       total += 4;
     } else if (pluginTitle !== undefined && pluginTitle.includes(term)) total += 2;
@@ -164,6 +175,37 @@ const scopedPluginId = (scope: string): string | undefined => {
   return id.length > 0 ? id : undefined;
 };
 
+export const MAX_CATALOG_SERVERS = 8;
+export const MAX_CATALOG_DESCRIPTION_BYTES = 600;
+
+/**
+ * The single tools/list entry standing in for a session's external MCP servers. O(1) size:
+ * names are truncated and dropped from the tail until the description fits the byte budget,
+ * no matter how many servers the session reaches.
+ */
+export const externalCatalogEntry = (
+  servers: ReadonlyArray<string>,
+): { readonly name: string; readonly description: string; readonly inputSchema: unknown } => {
+  const names = servers.map((server) => server.slice(0, 40));
+  const more =
+    servers.length > MAX_CATALOG_SERVERS ? ` … +${servers.length - MAX_CATALOG_SERVERS} more` : "";
+  const describe = (shown: string) =>
+    `External MCP servers you can reach through tool_search: ${shown}${more}. Browse with tool_search scope "mcp" for all servers or "mcp:<server>" for one server's tools.`;
+  let shown = names.slice(0, MAX_CATALOG_SERVERS).join(", ");
+  while (
+    names.length > 0 &&
+    Buffer.byteLength(describe(shown), "utf8") > MAX_CATALOG_DESCRIPTION_BYTES
+  ) {
+    names.pop();
+    shown = names.join(", ");
+  }
+  return {
+    name: EXTERNAL_CATALOG_TOOL,
+    description: describe(shown),
+    inputSchema: { type: "object", properties: {} },
+  };
+};
+
 export const make = (
   tools: Effect.Effect<ReadonlyArray<SearchableTool>>,
   announceListChanged: () => Effect.Effect<void>,
@@ -181,19 +223,44 @@ export const make = (
   };
   return McpToolExposure.of({
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
-      const visible = (yield* tools).filter(
-        (tool) =>
-          tool.name !== TOOL_SEARCH &&
-          tool.name !== TOOL_CALL &&
-          !tool.name.startsWith(PLUGIN_CATALOG_PREFIX) &&
-          (tool.isEnabled === undefined || tool.isEnabled()) &&
-          (tool.pluginId === undefined ||
-            options?.mountedPluginIds === undefined ||
-            options.mountedPluginIds.has(tool.pluginId)),
-      );
+      const visible = [
+        ...(yield* tools).filter(
+          (tool) =>
+            tool.name !== TOOL_SEARCH &&
+            tool.name !== TOOL_CALL &&
+            !tool.name.startsWith(PLUGIN_CATALOG_PREFIX) &&
+            (tool.isEnabled === undefined || tool.isEnabled()) &&
+            (tool.pluginId === undefined ||
+              options?.mountedPluginIds === undefined ||
+              options.mountedPluginIds.has(tool.pluginId)),
+        ),
+        ...(options?.externalTools ?? []),
+      ].filter((tool) => tool.name !== EXTERNAL_CATALOG_TOOL);
+      const trimmedScope = options?.scope?.trim();
+      if (trimmedScope === "mcp") {
+        const counts = new Map<string, number>();
+        for (const tool of visible) {
+          if (tool.server !== undefined) {
+            counts.set(tool.server, (counts.get(tool.server) ?? 0) + 1);
+          }
+        }
+        return [...counts.entries()]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .slice(0, MAX_SCOPE_RESULTS)
+          .map(([server, count]) => ({
+            name: `mcp:${server}`,
+            description: `${count} tools. Browse with tool_search scope "mcp:${server}".`,
+          }));
+      }
+      const scopeServer =
+        trimmedScope !== undefined && trimmedScope.startsWith("mcp:")
+          ? trimmedScope.slice("mcp:".length)
+          : undefined;
       const scopeId = options?.scope === undefined ? undefined : scopedPluginId(options.scope);
       let found: ReadonlyArray<SearchableTool>;
-      if (scopeId !== undefined) {
+      if (scopeServer !== undefined && scopeServer.length > 0) {
+        found = visible.filter((tool) => tool.server === scopeServer).slice(0, MAX_SCOPE_RESULTS);
+      } else if (scopeId !== undefined) {
         found = visible.filter((tool) => tool.pluginId === scopeId).slice(0, MAX_SCOPE_RESULTS);
       } else {
         const terms = tokenize(query);
@@ -223,6 +290,7 @@ export const make = (
       return found.map(({ name, description }) => ({ name, description }));
     }),
     isListed: (providerSessionId, tool, mode = "deferred") =>
+      tool === EXTERNAL_CATALOG_TOOL ||
       tool.startsWith(PLUGIN_CATALOG_PREFIX) ||
       (mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
