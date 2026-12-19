@@ -121,7 +121,7 @@ export interface PluginHostOverrides {
   readonly readThreadShell?: OpenPluginThreadContext["readShell"];
 }
 
-export const PLUGIN_INSTALL_TIMEOUT_MS = 180_000;
+const PLUGIN_INSTALL_TIMEOUT_MS = 180_000;
 
 export class PluginInstallError extends Schema.TaggedError<PluginInstallError>()(
   "PluginInstallError",
