@@ -311,16 +311,3 @@ export function pluginHostActionPath(
 ) {
   return `${PLUGIN_API_ROUTE_PREFIX}/${pluginId}/_host/${action}` as const;
 }
-
-export class PluginNotImplementedError extends Schema.TaggedError<PluginNotImplementedError>()(
-  "PluginNotImplementedError",
-  {
-    operation: TrimmedNonEmptyString,
-  },
-) {
-  override get message(): string {
-    return `Plugin host operation "${this.operation}" is not implemented yet.`;
-  }
-}
-
-export const isPluginNotImplementedError = Schema.is(PluginNotImplementedError);
