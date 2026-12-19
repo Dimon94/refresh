@@ -230,6 +230,12 @@ import {
   GitPullRequestRefInput,
   VcsPullResult,
   VcsRemoveWorktreeInput,
+  VcsDiscardFilesInput,
+  VcsDiscardFilesResult,
+  VcsApplyHunkActionInput,
+  VcsApplyHunkActionResult,
+  VcsUndoDiffActionInput,
+  VcsUndoDiffActionResult,
   GitResolvePullRequestResult,
   GitRunStackedActionInput,
   VcsStatusInput,
@@ -690,6 +696,9 @@ export const WS_METHODS = {
   vcsCreateRef: "vcs.createRef",
   vcsSwitchRef: "vcs.switchRef",
   vcsInit: "vcs.init",
+  vcsDiscardFiles: "vcs.discardFiles",
+  vcsApplyHunkAction: "vcs.applyHunkAction",
+  vcsUndoDiffAction: "vcs.undoDiffAction",
 
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
@@ -2164,6 +2173,24 @@ const WsVcsPullRpc = Rpc.make(WS_METHODS.vcsPull, {
   error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsVcsDiscardFilesRpc = Rpc.make(WS_METHODS.vcsDiscardFiles, {
+  payload: VcsDiscardFilesInput,
+  success: VcsDiscardFilesResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsApplyHunkActionRpc = Rpc.make(WS_METHODS.vcsApplyHunkAction, {
+  payload: VcsApplyHunkActionInput,
+  success: VcsApplyHunkActionResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsUndoDiffActionRpc = Rpc.make(WS_METHODS.vcsUndoDiffAction, {
+  payload: VcsUndoDiffActionInput,
+  success: VcsUndoDiffActionResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsVcsRefreshStatusRpc = Rpc.make(WS_METHODS.vcsRefreshStatus, {
   payload: Schema.Struct({
     ...VcsStatusInput.fields,
@@ -3313,6 +3340,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsCreateRefRpc,
   WsVcsSwitchRefRpc,
   WsVcsInitRpc,
+  WsVcsDiscardFilesRpc,
+  WsVcsApplyHunkActionRpc,
+  WsVcsUndoDiffActionRpc,
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,

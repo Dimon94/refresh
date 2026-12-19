@@ -5064,6 +5064,21 @@ const layerWsRpc = (
             vcsProvisioning
               .initRepository(input)
               .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.vcsDiscardFiles]: (input) =>
+            assertCheckoutIdle("GitWorkflowService.discardFiles", input.cwd).pipe(
+              Effect.andThen(gitWorkflow.discardFiles(input)),
+              Effect.tap(() => refreshStatusForCwd(input.cwd)),
+            ),
+          [WS_METHODS.vcsApplyHunkAction]: (input) =>
+            assertCheckoutIdle("GitWorkflowService.applyHunkAction", input.cwd).pipe(
+              Effect.andThen(gitWorkflow.applyHunkAction(input)),
+              Effect.tap(() => refreshStatusForCwd(input.cwd)),
+            ),
+          [WS_METHODS.vcsUndoDiffAction]: (input) =>
+            assertCheckoutIdle("GitWorkflowService.undoDiffAction", input.cwd).pipe(
+              Effect.andThen(gitWorkflow.undoDiffAction(input)),
+              Effect.tap(() => refreshStatusForCwd(input.cwd)),
+            ),
           [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
           [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
           [WS_METHODS.previewOpen]: (input) => previewManager.open(input),

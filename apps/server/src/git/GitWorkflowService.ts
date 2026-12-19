@@ -1,11 +1,20 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import {
   GitManagerError,
   GitCommandError,
+  type VcsApplyHunkActionInput,
+  type VcsApplyHunkActionResult,
+  type VcsDiscardFilesInput,
+  type VcsDiscardFilesResult,
+  type VcsUndoDiffActionInput,
+  type VcsUndoDiffActionResult,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -165,6 +174,15 @@ export class GitWorkflowService extends Context.Service<
       readonly oldBranch: string;
       readonly newBranch: string;
     }) => Effect.Effect<{ readonly branch: string }, GitManagerServiceError>;
+    readonly discardFiles: (
+      input: VcsDiscardFilesInput,
+    ) => Effect.Effect<VcsDiscardFilesResult, GitCommandError>;
+    readonly applyHunkAction: (
+      input: VcsApplyHunkActionInput,
+    ) => Effect.Effect<VcsApplyHunkActionResult, GitCommandError>;
+    readonly undoDiffAction: (
+      input: VcsUndoDiffActionInput,
+    ) => Effect.Effect<VcsUndoDiffActionResult, GitCommandError>;
   }
 >()("t3/git/GitWorkflowService") {}
 
@@ -207,6 +225,91 @@ function nonRepositoryListRefs(): VcsListRefsResult {
 const detectionDetail = (cause: VcsError, fallback: string) =>
   cause._tag === "VcsRepositoryDetectionError" ? cause.detail : fallback;
 
+const DIFF_UNDO_TTL_MS = 15 * 60 * 1000;
+const DIFF_UNDO_MAX_ENTRIES = 50;
+const DIFF_UNDO_MAX_UNTRACKED_BYTES = 5 * 1024 * 1024;
+
+type DiffUndoEntry =
+  | {
+      readonly kind: "tracked-file";
+      readonly filePath: string;
+      readonly cachedPatch: string;
+      readonly worktreePatch: string;
+    }
+  | {
+      readonly kind: "untracked-file";
+      readonly filePath: string;
+      readonly content: Uint8Array;
+      readonly mode: number | undefined;
+      readonly wasStaged: boolean;
+    }
+  | {
+      readonly kind: "hunk-revert";
+      readonly filePath: string;
+      readonly patch: string;
+      readonly applyMode: "worktree" | "index" | "cached";
+    };
+
+interface DiffUndoSnapshot {
+  readonly checkoutRoot: string;
+  readonly headSha: string | null;
+  readonly createdAtMs: number;
+  readonly entries: ReadonlyArray<DiffUndoEntry>;
+}
+
+function normalizeRepoRelativePath(
+  pathService: Path.Path,
+  repoRoot: string,
+  rawPath: string,
+  operation: string,
+  cwd: string,
+): Effect.Effect<
+  { readonly repoRelativePath: string; readonly absolutePath: string },
+  GitCommandError
+> {
+  const trimmed = rawPath.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.includes("\0") ||
+    pathService.isAbsolute(trimmed) ||
+    /^[a-zA-Z]:/.test(trimmed)
+  ) {
+    return Effect.fail(
+      new GitCommandError({
+        operation,
+        command: "git",
+        cwd,
+        detail: `Invalid repository file path: ${rawPath}`,
+      }),
+    );
+  }
+  const normalized = trimmed.replaceAll("\\", "/").replace(/\/+$/, "");
+  const segments = normalized.split("/");
+  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+    return Effect.fail(
+      new GitCommandError({
+        operation,
+        command: "git",
+        cwd,
+        detail: `Path escapes repository root: ${rawPath}`,
+      }),
+    );
+  }
+  const absolutePath = pathService.resolve(repoRoot, ...segments);
+  const relative = pathService.relative(repoRoot, absolutePath);
+  if (relative.length === 0 || relative.startsWith("..") || pathService.isAbsolute(relative)) {
+    return Effect.fail(
+      new GitCommandError({
+        operation,
+        command: "git",
+        cwd,
+        detail: `Path escapes repository root: ${rawPath}`,
+      }),
+    );
+  }
+  return Effect.succeed({ repoRelativePath: segments.join("/"), absolutePath });
+}
+
 type GitWorkflowManager = Pick<
   GitManager.GitManager["Service"],
   | "status"
@@ -228,6 +331,50 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const undoSnapshots = new Map<string, DiffUndoSnapshot>();
+
+  const pruneUndoSnapshots = (nowMs: number) => {
+    for (const [token, snapshot] of undoSnapshots) {
+      if (nowMs - snapshot.createdAtMs > DIFF_UNDO_TTL_MS) {
+        undoSnapshots.delete(token);
+      }
+    }
+    while (undoSnapshots.size > DIFF_UNDO_MAX_ENTRIES) {
+      const oldest = undoSnapshots.keys().next().value;
+      if (oldest === undefined) break;
+      undoSnapshots.delete(oldest);
+    }
+  };
+
+  const recordUndoSnapshot = Effect.fn("GitWorkflowService.recordUndoSnapshot")(function* (
+    checkoutPath: string,
+    headSha: string | null,
+    entries: ReadonlyArray<DiffUndoEntry>,
+  ) {
+    if (entries.length === 0) return undefined;
+    const nowMs = yield* Clock.currentTimeMillis;
+    pruneUndoSnapshots(nowMs);
+    const token = yield* random.uuidV4();
+    undoSnapshots.set(token, {
+      checkoutRoot: checkoutPath,
+      headSha,
+      createdAtMs: nowMs,
+      entries,
+    });
+    return token;
+  });
+
+  const readHeadSha = (cwd: string) =>
+    git
+      .execute({
+        operation: "GitWorkflowService.readHeadSha",
+        cwd,
+        args: ["rev-parse", "--verify", "HEAD"],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() || null : null)));
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const checkoutRoot = (rootPath: string) =>
@@ -630,6 +777,411 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     renameBranch: Effect.fn("GitWorkflowService.renameBranch")(function (input) {
       return ensureGit("GitWorkflowService.renameBranch", input.cwd).pipe(
         Effect.andThen(git.renameBranch(input)),
+      );
+    }),
+    discardFiles: Effect.fn("GitWorkflowService.discardFiles")(function* (input) {
+      const operation = "GitWorkflowService.discardFiles";
+      const handle = yield* ensureGitCommand(operation, input.cwd);
+      const repoRoot = handle.repository.rootPath;
+      const leaseRoot = yield* checkoutRoot(repoRoot);
+      return yield* withGitCheckoutLease(
+        leaseRoot,
+        Effect.gen(function* () {
+          const headSha = yield* readHeadSha(repoRoot);
+          const uniquePaths = [...new Set(input.filePaths)];
+          const resolvedPaths = yield* Effect.forEach(uniquePaths, (rawPath) =>
+            normalizeRepoRelativePath(pathService, repoRoot, rawPath, operation, input.cwd),
+          );
+
+          const undoEntries: DiffUndoEntry[] = [];
+          const discardedPaths: string[] = [];
+
+          for (const { repoRelativePath, absolutePath } of resolvedPaths) {
+            const inHead =
+              headSha !== null &&
+              (yield* git.execute({
+                operation,
+                cwd: repoRoot,
+                args: ["cat-file", "-e", `HEAD:${repoRelativePath}`],
+                allowNonZeroExit: true,
+              })).exitCode === 0;
+
+            if (inHead) {
+              const cachedDiff = yield* git.execute({
+                operation,
+                cwd: repoRoot,
+                args: ["diff", "--cached", "--binary", "--", repoRelativePath],
+              });
+              const worktreeDiff = yield* git.execute({
+                operation,
+                cwd: repoRoot,
+                args: ["diff", "--binary", "--", repoRelativePath],
+              });
+              yield* git.execute({
+                operation,
+                cwd: repoRoot,
+                args: ["restore", "--staged", "--worktree", "--", repoRelativePath],
+              });
+              if (cachedDiff.stdout.length > 0 || worktreeDiff.stdout.length > 0) {
+                undoEntries.push({
+                  kind: "tracked-file",
+                  filePath: repoRelativePath,
+                  cachedPatch: cachedDiff.stdout,
+                  worktreePatch: worktreeDiff.stdout,
+                });
+              }
+              discardedPaths.push(repoRelativePath);
+              continue;
+            }
+
+            const inIndex =
+              (yield* git.execute({
+                operation,
+                cwd: repoRoot,
+                args: ["ls-files", "--error-unmatch", "--", repoRelativePath],
+                allowNonZeroExit: true,
+              })).exitCode === 0;
+
+            const existsOnDisk = yield* fileSystem
+              .exists(absolutePath)
+              .pipe(Effect.orElseSucceed(() => false));
+
+            if (existsOnDisk) {
+              const stat = yield* fileSystem
+                .stat(absolutePath)
+                .pipe(Effect.orElseSucceed(() => null));
+              if (
+                stat !== null &&
+                stat.type === "File" &&
+                Number(stat.size) <= DIFF_UNDO_MAX_UNTRACKED_BYTES
+              ) {
+                const content = yield* fileSystem
+                  .readFile(absolutePath)
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (content !== null) {
+                  undoEntries.push({
+                    kind: "untracked-file",
+                    filePath: repoRelativePath,
+                    content,
+                    mode: stat.mode,
+                    wasStaged: inIndex,
+                  });
+                }
+              }
+            }
+
+            if (inIndex) {
+              yield* git.execute({
+                operation,
+                cwd: repoRoot,
+                args: ["rm", "-f", "--cached", "--", repoRelativePath],
+              });
+            }
+
+            if (existsOnDisk) {
+              yield* fileSystem.remove(absolutePath, { recursive: true, force: true }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new GitCommandError({
+                      operation,
+                      command: "rm",
+                      cwd: repoRoot,
+                      detail: `Failed to remove untracked file ${repoRelativePath}.`,
+                      cause,
+                    }),
+                ),
+              );
+            }
+            discardedPaths.push(repoRelativePath);
+          }
+
+          const undoToken = yield* recordUndoSnapshot(leaseRoot, headSha, undoEntries);
+          return {
+            discardedPaths,
+            ...(undoToken === undefined ? {} : { undoToken }),
+          };
+        }),
+      );
+    }),
+    applyHunkAction: Effect.fn("GitWorkflowService.applyHunkAction")(function* (input) {
+      const operation = "GitWorkflowService.applyHunkAction";
+      const handle = yield* ensureGitCommand(operation, input.cwd);
+      const repoRoot = handle.repository.rootPath;
+      const leaseRoot = yield* checkoutRoot(repoRoot);
+      return yield* withGitCheckoutLease(
+        leaseRoot,
+        Effect.gen(function* () {
+          const { repoRelativePath } = yield* normalizeRepoRelativePath(
+            pathService,
+            repoRoot,
+            input.filePath,
+            operation,
+            input.cwd,
+          );
+          const headSha = yield* readHeadSha(repoRoot);
+
+          const runApply = (args: ReadonlyArray<string>, staleMessage: string) =>
+            git
+              .execute({
+                operation,
+                cwd: repoRoot,
+                args,
+                stdin: input.patch,
+                allowNonZeroExit: true,
+              })
+              .pipe(
+                Effect.flatMap((result) =>
+                  result.exitCode === 0
+                    ? Effect.void
+                    : Effect.fail(
+                        new GitCommandError({
+                          operation,
+                          command: `git ${args.join(" ")}`,
+                          cwd: repoRoot,
+                          exitCode: result.exitCode,
+                          detail: staleMessage,
+                        }),
+                      ),
+                ),
+              );
+
+          if (input.action === "stage") {
+            yield* runApply(
+              ["apply", "--cached", "--unidiff-zero"],
+              `Could not stage hunk in ${repoRelativePath}. The file may have changed on disk; refresh the diff and try again.`,
+            );
+            return {
+              action: input.action,
+              filePath: repoRelativePath,
+            };
+          }
+
+          if (input.action === "unstage") {
+            yield* runApply(
+              ["apply", "--reverse", "--cached", "--unidiff-zero"],
+              `Could not unstage hunk in ${repoRelativePath}. The index may have changed; refresh the diff and try again.`,
+            );
+            return {
+              action: input.action,
+              filePath: repoRelativePath,
+            };
+          }
+
+          let applyMode: "worktree" | "index" | "cached" = "worktree";
+          if (input.cached === true) {
+            applyMode = "cached";
+            yield* runApply(
+              ["apply", "--reverse", "--cached", "--unidiff-zero"],
+              `Could not revert staged hunk in ${repoRelativePath}. Refresh the diff and try again.`,
+            );
+          } else {
+            const indexCheck = yield* git.execute({
+              operation,
+              cwd: repoRoot,
+              args: ["apply", "--check", "--reverse", "--index", "--unidiff-zero"],
+              stdin: input.patch,
+              allowNonZeroExit: true,
+            });
+            if (indexCheck.exitCode === 0) {
+              applyMode = "index";
+              yield* runApply(
+                ["apply", "--reverse", "--index", "--unidiff-zero"],
+                `Could not revert hunk in ${repoRelativePath}. The file changed on disk since this diff loaded; refresh and try again.`,
+              );
+            } else {
+              yield* runApply(
+                ["apply", "--reverse", "--unidiff-zero"],
+                `Could not revert hunk in ${repoRelativePath}. The file changed on disk since this diff loaded; refresh and try again.`,
+              );
+            }
+          }
+
+          const undoToken = yield* recordUndoSnapshot(leaseRoot, headSha, [
+            {
+              kind: "hunk-revert",
+              filePath: repoRelativePath,
+              patch: input.patch,
+              applyMode,
+            },
+          ]);
+          return {
+            action: input.action,
+            filePath: repoRelativePath,
+            ...(undoToken === undefined ? {} : { undoToken }),
+          };
+        }),
+      );
+    }),
+    undoDiffAction: Effect.fn("GitWorkflowService.undoDiffAction")(function* (input) {
+      const operation = "GitWorkflowService.undoDiffAction";
+      const handle = yield* ensureGitCommand(operation, input.cwd);
+      const repoRoot = handle.repository.rootPath;
+      const leaseRoot = yield* checkoutRoot(repoRoot);
+      return yield* withGitCheckoutLease(
+        leaseRoot,
+        Effect.gen(function* () {
+          pruneUndoSnapshots(yield* Clock.currentTimeMillis);
+          const snapshot = undoSnapshots.get(input.undoToken);
+          if (snapshot === undefined || snapshot.checkoutRoot !== leaseRoot) {
+            return yield* new GitCommandError({
+              operation,
+              command: "git apply",
+              cwd: repoRoot,
+              detail: "Undo is no longer available for this change.",
+            });
+          }
+
+          const currentHeadSha = yield* readHeadSha(repoRoot);
+          if (currentHeadSha !== snapshot.headSha) {
+            undoSnapshots.delete(input.undoToken);
+            return yield* new GitCommandError({
+              operation,
+              command: "git apply",
+              cwd: repoRoot,
+              detail: "Undo expired because the repository HEAD changed.",
+            });
+          }
+
+          const restoredPaths: string[] = [];
+
+          for (const entry of snapshot.entries) {
+            if (entry.kind === "tracked-file") {
+              if (entry.cachedPatch.length > 0) {
+                const check = yield* git.execute({
+                  operation,
+                  cwd: repoRoot,
+                  args: ["apply", "--check", "--index", "--unidiff-zero"],
+                  stdin: entry.cachedPatch,
+                  allowNonZeroExit: true,
+                });
+                if (check.exitCode !== 0) {
+                  return yield* new GitCommandError({
+                    operation,
+                    command: "git apply --index",
+                    cwd: repoRoot,
+                    exitCode: check.exitCode,
+                    detail: `Could not undo discard for ${entry.filePath} because newer edits conflict with the saved patch.`,
+                  });
+                }
+                yield* git.execute({
+                  operation,
+                  cwd: repoRoot,
+                  args: ["apply", "--index", "--unidiff-zero"],
+                  stdin: entry.cachedPatch,
+                });
+              }
+              if (entry.worktreePatch.length > 0) {
+                const check = yield* git.execute({
+                  operation,
+                  cwd: repoRoot,
+                  args: ["apply", "--check", "--unidiff-zero"],
+                  stdin: entry.worktreePatch,
+                  allowNonZeroExit: true,
+                });
+                if (check.exitCode !== 0) {
+                  return yield* new GitCommandError({
+                    operation,
+                    command: "git apply",
+                    cwd: repoRoot,
+                    exitCode: check.exitCode,
+                    detail: `Could not undo discard for ${entry.filePath} because newer edits conflict with the saved patch.`,
+                  });
+                }
+                yield* git.execute({
+                  operation,
+                  cwd: repoRoot,
+                  args: ["apply", "--unidiff-zero"],
+                  stdin: entry.worktreePatch,
+                });
+              }
+              restoredPaths.push(entry.filePath);
+              continue;
+            }
+
+            if (entry.kind === "untracked-file") {
+              const { absolutePath } = yield* normalizeRepoRelativePath(
+                pathService,
+                repoRoot,
+                entry.filePath,
+                operation,
+                input.cwd,
+              );
+              const exists = yield* fileSystem
+                .exists(absolutePath)
+                .pipe(Effect.orElseSucceed(() => false));
+              if (exists) {
+                return yield* new GitCommandError({
+                  operation,
+                  command: "write",
+                  cwd: repoRoot,
+                  detail: `Could not restore ${entry.filePath} because a file already exists at that path.`,
+                });
+              }
+              yield* fileSystem
+                .makeDirectory(pathService.dirname(absolutePath), { recursive: true })
+                .pipe(
+                  Effect.andThen(fileSystem.writeFile(absolutePath, entry.content)),
+                  Effect.andThen(
+                    entry.mode === undefined
+                      ? Effect.void
+                      : fileSystem.chmod(absolutePath, entry.mode & 0o777).pipe(Effect.ignore),
+                  ),
+                  Effect.mapError(
+                    (cause) =>
+                      new GitCommandError({
+                        operation,
+                        command: "write",
+                        cwd: repoRoot,
+                        detail: `Failed to restore ${entry.filePath}.`,
+                        cause,
+                      }),
+                  ),
+                );
+              if (entry.wasStaged) {
+                yield* git.execute({
+                  operation,
+                  cwd: repoRoot,
+                  args: ["add", "--", entry.filePath],
+                });
+              }
+              restoredPaths.push(entry.filePath);
+              continue;
+            }
+
+            const applyArgs =
+              entry.applyMode === "cached"
+                ? ["apply", "--cached", "--unidiff-zero"]
+                : entry.applyMode === "index"
+                  ? ["apply", "--index", "--unidiff-zero"]
+                  : ["apply", "--unidiff-zero"];
+            const check = yield* git.execute({
+              operation,
+              cwd: repoRoot,
+              args: [applyArgs[0]!, "--check", ...applyArgs.slice(1)],
+              stdin: entry.patch,
+              allowNonZeroExit: true,
+            });
+            if (check.exitCode !== 0) {
+              return yield* new GitCommandError({
+                operation,
+                command: `git ${applyArgs.join(" ")}`,
+                cwd: repoRoot,
+                exitCode: check.exitCode,
+                detail: `Could not undo hunk revert in ${entry.filePath} because newer edits conflict with the saved patch.`,
+              });
+            }
+            yield* git.execute({
+              operation,
+              cwd: repoRoot,
+              args: applyArgs,
+              stdin: entry.patch,
+            });
+            restoredPaths.push(entry.filePath);
+          }
+
+          undoSnapshots.delete(input.undoToken);
+          return { restoredPaths };
+        }),
       );
     }),
   });

@@ -215,6 +215,48 @@ export const VcsInitInput = Schema.Struct({
 });
 export type VcsInitInput = typeof VcsInitInput.Type;
 
+export const VcsDiscardFilesInput = Schema.Struct({
+  cwd: NonBlankString,
+  filePaths: Schema.Array(GitFilePath).check(Schema.isMinLength(1)),
+});
+export type VcsDiscardFilesInput = typeof VcsDiscardFilesInput.Type;
+
+export const VcsDiscardFilesResult = Schema.Struct({
+  discardedPaths: Schema.Array(GitFilePath),
+  undoToken: Schema.optional(TrimmedNonEmptyStringSchema),
+});
+export type VcsDiscardFilesResult = typeof VcsDiscardFilesResult.Type;
+
+export const VcsHunkAction = Schema.Literals(["revert", "stage", "unstage"]);
+export type VcsHunkAction = typeof VcsHunkAction.Type;
+
+export const VcsApplyHunkActionInput = Schema.Struct({
+  cwd: NonBlankString,
+  filePath: GitFilePath,
+  action: VcsHunkAction,
+  patch: Schema.String.check(Schema.isNonEmpty()),
+  cached: Schema.optional(Schema.Boolean),
+});
+export type VcsApplyHunkActionInput = typeof VcsApplyHunkActionInput.Type;
+
+export const VcsApplyHunkActionResult = Schema.Struct({
+  action: VcsHunkAction,
+  filePath: GitFilePath,
+  undoToken: Schema.optional(TrimmedNonEmptyStringSchema),
+});
+export type VcsApplyHunkActionResult = typeof VcsApplyHunkActionResult.Type;
+
+export const VcsUndoDiffActionInput = Schema.Struct({
+  cwd: NonBlankString,
+  undoToken: TrimmedNonEmptyStringSchema,
+});
+export type VcsUndoDiffActionInput = typeof VcsUndoDiffActionInput.Type;
+
+export const VcsUndoDiffActionResult = Schema.Struct({
+  restoredPaths: Schema.Array(GitFilePath),
+});
+export type VcsUndoDiffActionResult = typeof VcsUndoDiffActionResult.Type;
+
 const VcsStatusChangeRequest = Schema.Struct({
   number: PositiveInt,
   title: TrimmedNonEmptyStringSchema,

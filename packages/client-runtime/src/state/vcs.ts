@@ -492,6 +492,24 @@ export function createVcsEnvironmentAtoms<R, E>(
       concurrency: vcsCommandConcurrency,
       onSettled: invalidateRefs,
     }),
+    discardFiles: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:discard-files",
+      tag: WS_METHODS.vcsDiscardFiles,
+      scheduler: vcsCommandScheduler,
+      concurrency: vcsCommandConcurrency,
+    }),
+    applyHunkAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:apply-hunk-action",
+      tag: WS_METHODS.vcsApplyHunkAction,
+      scheduler: vcsCommandScheduler,
+      concurrency: vcsCommandConcurrency,
+    }),
+    undoDiffAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:undo-diff-action",
+      tag: WS_METHODS.vcsUndoDiffAction,
+      scheduler: vcsCommandScheduler,
+      concurrency: vcsCommandConcurrency,
+    }),
   };
 }
 
