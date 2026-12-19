@@ -18,6 +18,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -36,6 +37,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpGatewayHttp from "./McpGatewayHttp.ts";
+import * as McpGatewayToolIndex from "./McpGatewayToolIndex.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { agentTools } from "./resolveAgentTools.ts";
@@ -104,6 +106,11 @@ const mockUpstream = Effect.acquireRelease(
                 : json(200, { access_token: "first", expires_in: 3600, refresh_token: "r" });
             }
             hits.push({ path, headers: request.headers, body });
+            // A closing MCP client ends its session with a bodiless DELETE.
+            if (request.method === "DELETE") {
+              response.writeHead(200);
+              return response.end();
+            }
             if (path === "/moved") {
               response.writeHead(302, { location: `${base}/elsewhere` });
               return response.end();
@@ -367,6 +374,33 @@ const handlerFor = (
     ({ dispose }) => Effect.promise(dispose),
   );
 
+/** The tool index as settings currently configure it, built over the test's own services. */
+const toolIndexFor = (
+  services: Context.Context<
+    | McpGateway.McpGateway
+    | McpClientOAuth.McpClientOAuth
+    | ProjectionStore.ProjectionStoreV2
+    | EventSink.EventSinkV2
+    | IdAllocator.IdAllocatorV2
+  >,
+  servers: ReadonlyArray<ResolvedMcpServer>,
+) => {
+  const layerServices = Layer.succeedContext(services);
+  const deps = Layer.mergeAll(
+    layerServices,
+    ServerSettings.ServerSettingsService.layerTest({
+      mcpGatewayEnabled: true,
+      mcpServers: Object.fromEntries(
+        servers.map((server) => [server.name, { enabled: true, transport: server.transport }]),
+      ),
+    }),
+    McpSignInNotices.layer.pipe(Layer.provide(layerServices)),
+  );
+  return Layer.build(McpGatewayToolIndex.layer.pipe(Layer.provide(deps))).pipe(
+    Effect.map((built) => Context.get(built, McpGatewayToolIndex.McpGatewayToolIndex)),
+  );
+};
+
 const rpc = (method: string, id = 1, params: object = {}) =>
   JSON.stringify({ jsonrpc: "2.0", id, method, params });
 
@@ -403,7 +437,7 @@ const setup = Effect.gen(function* () {
   yield* signIn(logs).pipe(Effect.provide(services));
   const gateway = Context.get(services, McpGateway.McpGateway);
   const servers = [unsigned, local, logs];
-  const route = (enabled = true) =>
+  const route = (enabled = true, toolExposure?: boolean) =>
     gateway.route({
       enabled,
       providerInstanceId: claude,
@@ -411,6 +445,7 @@ const setup = Effect.gen(function* () {
       credentialId: "credential-a",
       endpoint: "http://127.0.0.1:3773/mcp",
       authorizationHeader: "Bearer session-a",
+      toolExposure,
       tools: agentTools(servers, []),
     });
   return { upstream, services, gateway, route, logs, servers };
@@ -807,3 +842,129 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
   }).pipe(Effect.scoped),
 );
+
+it.live("serves signed-in servers through T3 when the session lists tools progressively", () =>
+  Effect.gen(function* () {
+    const { route, services, gateway, upstream, servers } = yield* setup;
+    const tools = yield* route(true, true);
+    assert.isUndefined(tools.servers.find((server) => server.name === "logs"));
+    assert.strictEqual(tools.servers.find((server) => server.name === "docs")?.name, "docs");
+    assert.strictEqual(tools.servers.find((server) => server.name === "files")?.name, "files");
+
+    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const relayed = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    assert.strictEqual(relayed.status, 404);
+
+    // The provider config stays this small no matter how many upstreams aggregate.
+    const extras: Array<ResolvedMcpServer> = [];
+    for (let index = 0; index < 10; index += 1) {
+      const extra: ResolvedMcpServer = {
+        name: `s${index}`,
+        transport: {
+          type: "http",
+          url: `${upstream.base}/mcp/n${index}`,
+          headers: [],
+          oauth: { clientId: "registered" },
+        },
+      };
+      yield* signIn(extra).pipe(Effect.provide(services));
+      extras.push(extra);
+    }
+    const wide = yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      toolExposure: true,
+      tools: agentTools([...servers, ...extras], []),
+    });
+    for (const extra of extras) {
+      assert.isUndefined(wide.servers.find((server) => server.name === extra.name));
+    }
+  }).pipe(Effect.scoped),
+);
+
+it.live("indexes and calls an aggregated upstream with T3's token", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers } = yield* setup;
+    yield* route(true, true);
+    const toolIndex = yield* toolIndexFor(services, servers);
+    const scope = scopeOf(threadA, "credential-a");
+
+    const indexed = yield* toolIndex.index(scope);
+    assert.deepStrictEqual(indexed.servers, [{ server: "logs", state: "ready", toolCount: 1 }]);
+    const echo = indexed.tools.find((tool) => tool.name === "mcp__logs__echo");
+    assert.strictEqual(echo?.server, "logs");
+    assert.strictEqual(echo?.upstreamName, "echo");
+
+    // T3's token and the configured headers reach the upstream; the session bearer never does.
+    const listHit = upstream.hits.find((hit) => hit.body.includes("tools/list"));
+    assert.strictEqual(listHit?.headers.authorization, "Bearer first");
+    assert.strictEqual(listHit?.headers["x-team"], "core");
+    assert.notInclude(JSON.stringify(upstream.hits), "session-a");
+
+    const result = yield* toolIndex.call(scope, "mcp__logs__echo", { text: "hi" });
+    const [part] = result.content;
+    assert.strictEqual(part?.type === "text" ? part.text : undefined, "done");
+
+    // Within the TTL a second index is served from the cache alone.
+    const listHits = () => upstream.hits.filter((hit) => hit.body.includes("tools/list")).length;
+    const before = listHits();
+    yield* toolIndex.index(scope);
+    assert.strictEqual(listHits(), before);
+
+    // Another credential never routed these servers: nothing indexed, nothing callable.
+    const other = scopeOf(threadB, "credential-b");
+    assert.deepStrictEqual((yield* toolIndex.index(other)).tools, []);
+    const missing = yield* Effect.flip(toolIndex.call(other, "mcp__logs__echo", { text: "hi" }));
+    assert.isTrue(missing instanceof Cause.NoSuchElementError);
+  }).pipe(Effect.scoped),
+);
+
+it.live("answers sign-in-required for a revoked grant", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, gateway } = yield* setup;
+    yield* route(true, true);
+    const toolIndex = yield* toolIndexFor(services, servers);
+    const scope = scopeOf(threadA, "credential-a");
+    yield* toolIndex.index(scope);
+
+    // Both the stored token and its refresh come back as revoked.
+    upstream.refused.add("first");
+    upstream.refused.add("second");
+    const result = yield* toolIndex.call(scope, "mcp__logs__echo", { text: "hi" });
+    assert.strictEqual(result.isError, true);
+    const [part] = result.content;
+    const text = part?.type === "text" ? part.text : "";
+    assert.include(text, "Sign in to logs");
+    assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it("names external tools deterministically within the model's limit", () => {
+  const taken = new Set<string>();
+  assert.strictEqual(
+    McpGatewayToolIndex.externalToolName("my server", "do.it", taken),
+    "mcp__my_server__do_it",
+  );
+
+  // Past 64 characters the name shortens with a stable hash suffix.
+  const longServer = "server-".repeat(20);
+  const longTool = "tool-".repeat(20);
+  const long = McpGatewayToolIndex.externalToolName(longServer, longTool, taken);
+  assert.isAtMost(long.length, 64);
+  assert.match(long, /_[0-9a-f]{8}$/);
+  assert.strictEqual(McpGatewayToolIndex.externalToolName(longServer, longTool, taken), long);
+
+  // A name already taken in the listing yields a different, still deterministic name.
+  const colliding = new Set(["mcp__my_server__do_it"]);
+  const avoided = McpGatewayToolIndex.externalToolName("my server", "do.it", colliding);
+  assert.notStrictEqual(avoided, "mcp__my_server__do_it");
+  assert.isAtMost(avoided.length, 64);
+  assert.strictEqual(
+    McpGatewayToolIndex.externalToolName("my server", "do.it", colliding),
+    avoided,
+  );
+});
