@@ -15,6 +15,7 @@ import {
   ScheduledTaskId,
   BotScheduleResult,
   CommandId,
+  DEFAULT_BOT_RUNTIME_MODE,
   IsoDateTime,
   MessageId,
   RunStartReceipt,
@@ -42,6 +43,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import * as ServerActivation from "../../serverActivation.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import {
@@ -220,6 +223,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const scope = yield* Scope.Scope;
   const folders = yield* ManagedProjectFolders;
+  const projections = yield* ProjectionStoreV2;
   const changes = yield* PubSub.unbounded<BotRun>();
   const registrations = new Map<ThreadId, () => void>();
   yield* Effect.addFinalizer(() =>
@@ -665,7 +669,20 @@ export const make = Effect.gen(function* () {
           title: bot.name,
           generateTitle: true,
           modelSelection: selection,
-          runtimeMode: bot.runtime_mode ?? (claim ? "approval-required" : "auto"),
+          // An agent-triggered run never runs broader than the conversation that
+          // triggered it, even when the Bot itself is allowed more.
+          runtimeMode: yield* by.kind === "agent"
+            ? Effect.map(
+                projections.getThreadShell(by.threadId).pipe(Effect.orElseSucceed(() => null)),
+                (callerShell) => {
+                  const targetMode = bot.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE;
+                  return callerShell !== null &&
+                    runtimeModeRank(targetMode) > runtimeModeRank(callerShell.runtimeMode)
+                    ? callerShell.runtimeMode
+                    : targetMode;
+                },
+              )
+            : Effect.succeed(bot.runtime_mode ?? (claim ? "approval-required" : "auto")),
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
           initialMessage: { messageId, text, attachments: [] },

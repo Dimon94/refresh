@@ -1,3 +1,4 @@
+import type { BotId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,10 @@ export class BotDatabase extends Context.Service<BotDatabase, SqlClient.SqlClien
 
 export class BotScheduleResults extends Context.Service<BotScheduleResults, PubSub.PubSub<void>>()(
   "t3/bots/BotDatabase/BotScheduleResults",
+) {}
+
+export class BotMailWake extends Context.Service<BotMailWake, PubSub.PubSub<BotId>>()(
+  "t3/bots/BotDatabase/BotMailWake",
 ) {}
 
 const make = Effect.gen(function* () {
@@ -241,6 +246,50 @@ const make = Effect.gen(function* () {
       )`;
       yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS bot_group_single_dispatch ON bot_group_dispatch(group_id) WHERE state IN ('running','pending','queued')`;
       yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_mail_senders (
+          bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id),
+          max_rounds INTEGER NOT NULL DEFAULT 5 CHECK (max_rounds BETWEEN 1 AND 20),
+          used_rounds INTEGER NOT NULL DEFAULT 0 CHECK (used_rounds >= 0),
+          paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+          tripped INTEGER NOT NULL DEFAULT 0 CHECK (tripped IN (0, 1)),
+          generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0)
+        )
+      `;
+      // One-time migration from legacy group relay budgets: the most conservative
+      // round state wins and generation starts past every relay generation so a
+      // late relay receipt can never match the migrated sender.
+      yield* sql`
+        INSERT OR IGNORE INTO bot_mail_senders (bot_id, max_rounds, used_rounds, paused, tripped, generation)
+        SELECT coordinator, MAX(max_rounds), MAX(used), MAX(paused), MAX(tripped), MAX(generation) + 1
+        FROM bot_group_relay
+        WHERE coordinator IS NOT NULL AND max_rounds > 0 AND coordinator IN (SELECT id FROM bots)
+        GROUP BY coordinator
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_mail (
+          id TEXT PRIMARY KEY NOT NULL,
+          from_bot_id TEXT NOT NULL REFERENCES bots(id),
+          to_bot_id TEXT NOT NULL REFERENCES bots(id),
+          generation INTEGER NOT NULL,
+          dispatch_key TEXT,
+          run_id TEXT UNIQUE NOT NULL,
+          reply_to_json TEXT NOT NULL,
+          text TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'closed')),
+          receipt_status TEXT,
+          receipt_summary TEXT,
+          created_at TEXT NOT NULL,
+          completed_at TEXT
+        )
+      `;
+      yield* sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS bot_mail_dedupe
+          ON bot_mail (from_bot_id, to_bot_id, dispatch_key) WHERE dispatch_key IS NOT NULL
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_mail_by_from ON bot_mail (from_bot_id, created_at DESC)
+      `;
+      yield* sql`
         CREATE TABLE IF NOT EXISTS bot_commitment_coordinator_work (
           group_id TEXT NOT NULL REFERENCES bot_groups(id),
           subject_id TEXT NOT NULL,
@@ -314,11 +363,12 @@ const layerFromHome = (baseDir: string) =>
       const path = yield* Path.Path;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.makeDirectory(baseDir, { recursive: true });
-      return Layer.merge(
+      return Layer.mergeAll(
         Layer.effect(BotDatabase, make).pipe(
           Layer.provide(NodeSqliteClient.layer({ filename: path.join(baseDir, "bots.sqlite") })),
         ),
         Layer.effect(BotScheduleResults, PubSub.sliding<void>(1)),
+        Layer.effect(BotMailWake, PubSub.sliding<BotId>(16)),
       );
     }),
   );
