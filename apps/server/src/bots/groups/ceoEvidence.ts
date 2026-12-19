@@ -27,7 +27,6 @@ interface RelayRow {
 
 interface BotMailSenderRow {
   readonly bot_id: string;
-  readonly mounted: number;
   readonly max_rounds: number;
   readonly used_rounds: number;
   readonly paused: number;
@@ -62,6 +61,7 @@ const closed = <A>(effect: Effect.Effect<A>) =>
 export const makeCeoEvidence = (
   sql: BotDatabase["Service"],
   projections: ProjectionStoreV2["Service"],
+  isMailMounted: (botId: BotId) => Effect.Effect<boolean>,
 ) => {
   // The bot-mail tables belong to the mail lifecycle slice; databases migrated before it
   // simply have no mail evidence, which is not the same as unverifiable evidence.
@@ -75,9 +75,9 @@ export const makeCeoEvidence = (
     Effect.orElseSucceed(() => false),
   );
 
-  const senderBlocked = (row: BotMailSenderRow | undefined) =>
+  const senderBlocked = (row: BotMailSenderRow | undefined, mounted: boolean) =>
     row === undefined ||
-    !row.mounted ||
+    !mounted ||
     !!row.paused ||
     !!row.tripped ||
     row.used_rounds >= row.max_rounds;
@@ -93,11 +93,12 @@ export const makeCeoEvidence = (
     if (!bot || bot.status !== "enabled") return { applicable: false as const };
     const sender = (yield* hasTable("bot_mail_senders"))
       ? (yield* sql<BotMailSenderRow>`
-        SELECT bot_id, mounted, max_rounds, used_rounds, paused, tripped
+        SELECT bot_id, max_rounds, used_rounds, paused, tripped
         FROM bot_mail_senders WHERE bot_id = ${botId}
       `.pipe(Effect.orDie))[0]
       : undefined;
-    const blocked = senderBlocked(sender);
+    const mounted = yield* isMailMounted(botId);
+    const blocked = senderBlocked(sender, mounted);
     const receipts = yield* sql<MailReceiptRow>`
       SELECT bm.to_bot_id, bm.dispatch_key, bm.state, r.started_at,
         r.status AS run_status,

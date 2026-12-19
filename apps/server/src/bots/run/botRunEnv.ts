@@ -48,7 +48,7 @@ export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unkn
   );
 }
 
-export function isClaimThread(threadId: ThreadId) {
+function isClaimThread(threadId: ThreadId) {
   return runningByThread.get(threadId)?.claimed === true;
 }
 

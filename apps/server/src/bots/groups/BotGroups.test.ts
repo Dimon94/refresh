@@ -1708,7 +1708,6 @@ const createMailTables = Effect.gen(function* () {
   )`;
   yield* sql`CREATE TABLE IF NOT EXISTS bot_mail_senders (
     bot_id TEXT PRIMARY KEY NOT NULL,
-    mounted INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER NOT NULL DEFAULT 5,
     used_rounds INTEGER NOT NULL DEFAULT 0,
     paused INTEGER NOT NULL DEFAULT 0,
@@ -1731,12 +1730,12 @@ it.effect(
         const projections = {
           latestAssistantMessageAt: (_threadId: ThreadId) => Effect.succeed(null),
         } as unknown as ProjectionStoreV2["Service"];
-        const evidence = makeCeoEvidence(sql, projections);
+        const evidence = makeCeoEvidence(sql, projections, () => Effect.succeed(true));
 
         // An enabled bot with no groups and no relay authority is never-active, not absent.
         expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: null });
         const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-        yield* sql`INSERT INTO bot_mail_senders(bot_id,mounted,max_rounds) VALUES(${chief.id},1,5)`;
+        yield* sql`INSERT INTO bot_mail_senders(bot_id,max_rounds) VALUES(${chief.id},5)`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
           status: "not_adopted",
           nextEligibleAt: openedAt,
@@ -1746,8 +1745,8 @@ it.effect(
         const sentAt = DateTime.formatIso(yield* DateTime.now);
         yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
           VALUES('mail-run-1',${worker.id},${JSON.stringify({ kind: "manual", by: "user" })},${sentAt},'succeeded')`;
-        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,text,dispatch_key,run_id,state,created_at)
-          VALUES('mail-x',${chief.id},${worker.id},'Check',${followThroughKey("finding", openedAt, 0)},'mail-run-1','delivered',${sentAt})`;
+        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
+          VALUES('mail-x',${chief.id},${worker.id},0,${followThroughKey("finding", openedAt, 0)},'mail-run-1','{"kind":"run","runId":"mail-run-1"}','Check','delivered',${sentAt})`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
           status: "fulfilled",
         });
@@ -1760,8 +1759,8 @@ it.effect(
         // with the next nudge eligible 45 minutes after the accepted receipt.
         yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
           VALUES('mail-run-2',${worker.id},${JSON.stringify({ kind: "manual", by: "user" })},${sentAt},'running')`;
-        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,text,dispatch_key,run_id,state,created_at)
-          VALUES('mail-y',${chief.id},${worker.id},'Check',${followThroughKey("still-open", openedAt, 0)},'mail-run-2','queued',${sentAt})`;
+        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
+          VALUES('mail-y',${chief.id},${worker.id},0,${followThroughKey("still-open", openedAt, 0)},'mail-run-2','{"kind":"run","runId":"mail-run-2"}','Check','pending',${sentAt})`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "still-open", openedAt)).toEqual({
           status: "open",
           nextEligibleAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(sentAt) + 45 * 60_000)),

@@ -50,7 +50,6 @@ import {
   ThreadLaunchError,
   ThreadLaunchService,
 } from "../../orchestration-v2/ThreadLaunchService.ts";
-import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
@@ -198,9 +197,15 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
           getThreadShell: (id) =>
             Effect.sync(() => {
               const thread = threads.get(id);
+              const runtimeMode = shellRuntimeModes.get(id);
               return thread === undefined
-                ? null
-                : ({ lastError: thread.error } as OrchestrationV2ThreadShell);
+                ? runtimeMode === undefined
+                  ? null
+                  : ({ runtimeMode } as unknown as OrchestrationV2ThreadShell)
+                : ({
+                    lastError: thread.error,
+                    ...(runtimeMode === undefined ? {} : { runtimeMode }),
+                  } as unknown as OrchestrationV2ThreadShell);
             }),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
@@ -257,16 +262,6 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
         launchLayer,
         management,
         folders,
-        Layer.mock(ProjectionStoreV2)({
-          getThreadShell: (threadId) =>
-            Effect.sync(() => {
-              const runtimeMode = shellRuntimeModes.get(threadId);
-              return runtimeMode === undefined
-                ? null
-                : ({ runtimeMode } as unknown as OrchestrationV2ThreadShell);
-            }),
-          latestAssistantMessageAt: () => Effect.succeed(null),
-        }),
         Layer.mock(ProviderInstanceRegistry)({
           getInstance: (instanceId) =>
             Effect.sync(() => {
@@ -1976,16 +1971,11 @@ it.effect(
           const runs = yield* BotRunService;
           const bus = yield* TopicBus;
           const projections = makeProjectionStub();
-          const evidence = makeCeoEvidence(sql, projections.service);
+          const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(false));
           const chief = yield* enabledBot("Chief");
           const peer = yield* enabledBot("Peer");
           const worker = yield* enabledBot("Worker");
           yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${chief.id}`;
-          // The evidence reader joins bot_mail_senders.mounted, a column the core schema
-          // does not create because mounting lives in server settings. The isolated fixture
-          // database adds it so mail evidence executes as written; no scenario here depends
-          // on its value.
-          yield* sql`ALTER TABLE bot_mail_senders ADD COLUMN mounted INTEGER NOT NULL DEFAULT 0`;
           const groupId = BotGroupId.make("evidence-room");
           const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
           yield* sql`INSERT INTO bot_groups(id,name,status,created_at,updated_at)
@@ -2090,7 +2080,7 @@ it.effect("DD-932 fails closed on forged, gapped and cancelled follow-up evidenc
         const runs = yield* BotRunService;
         const bus = yield* TopicBus;
         const projections = makeProjectionStub();
-        const evidence = makeCeoEvidence(sql, projections.service);
+        const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(false));
         const chief = yield* enabledBot("Chief");
         const worker = yield* enabledBot("Worker");
         yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${chief.id}`;
@@ -2175,7 +2165,7 @@ it.effect("DD-932 rejects a forged trailing receipt after a valid prefix", () =>
         const runs = yield* BotRunService;
         const bus = yield* TopicBus;
         const projections = makeProjectionStub();
-        const evidence = makeCeoEvidence(sql, projections.service);
+        const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(false));
         const chief = yield* enabledBot("Chief");
         const worker = yield* enabledBot("Worker");
         const other = yield* enabledBot("Other");
@@ -2246,7 +2236,7 @@ it.effect("DD-932 reports a durable Inbox escalation as the terminal state", () 
         const runs = yield* BotRunService;
         const bus = yield* TopicBus;
         const projections = makeProjectionStub();
-        const evidence = makeCeoEvidence(sql, projections.service);
+        const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(false));
         const chief = yield* enabledBot("Chief");
         const worker = yield* enabledBot("Worker");
         yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${chief.id}`;
@@ -2344,7 +2334,7 @@ it.effect(
           const runs = yield* BotRunService;
           const bus = yield* TopicBus;
           const projections = makeProjectionStub();
-          const evidence = makeCeoEvidence(sql, projections.service);
+          const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(false));
           const chief = yield* enabledBot("Chief");
           const peer = yield* enabledBot("Peer");
           yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${chief.id}`;
@@ -2429,7 +2419,7 @@ it.effect(
           const runs = yield* BotRunService;
           const bus = yield* TopicBus;
           const projections = makeProjectionStub();
-          const evidence = makeCeoEvidence(sql, projections.service);
+          const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(false));
           const chief = yield* enabledBot("Chief");
           const deputy = yield* enabledBot("Deputy");
           const worker = yield* enabledBot("Worker");

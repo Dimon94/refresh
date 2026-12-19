@@ -285,7 +285,7 @@ export const botGroupsLayer = Layer.effect(
   }),
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, topicBusLayer, ConversationPrompt.layer)));
 
-export const botMailLayer = Layer.effect(
+const botMailLayer = Layer.effect(
   BotMail,
   Effect.gen(function* () {
     const sql = yield* BotDatabase.BotDatabase;

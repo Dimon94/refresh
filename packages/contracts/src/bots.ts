@@ -160,7 +160,7 @@ export const BotAutoApprovedTools = Schema.Array(
 );
 export const BOT_MAIL_MOUNT_ID = "bot-mail";
 export const BOT_MAIL_DEFAULT_MAX_ROUNDS = 5;
-export const BOT_MAIL_MAX_ROUNDS_LIMIT = 20;
+const BOT_MAIL_MAX_ROUNDS_LIMIT = 20;
 export const BOT_MAIL_SEND_TOOL = "plugin_bot_mail_send";
 export const BOT_MAIL_STATUS_TOOL = "plugin_bot_mail_status";
 const BotMailRounds = PositiveInt.check(Schema.isLessThanOrEqualTo(BOT_MAIL_MAX_ROUNDS_LIMIT));
