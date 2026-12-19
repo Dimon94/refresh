@@ -15,6 +15,7 @@ import {
   BotRunEndedNotification,
   type BotRunId,
   type BotRunTrigger,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +26,7 @@ import type { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import type { ServerSettingsService } from "../../serverSettings.ts";
 import type { TopicBus } from "../contract/services.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
@@ -201,6 +203,39 @@ export const applyMailSenderAction = Effect.fn("BotMail.applyMailSenderAction")(
       yield* sql`INSERT INTO bot_mail_senders (bot_id, max_rounds) VALUES (${botId}, ${action.maxRounds})
         ON CONFLICT (bot_id) DO UPDATE SET max_rounds = excluded.max_rounds`.pipe(Effect.orDie);
       return;
+  }
+});
+
+// Legacy managing bots get bot-mail mounted once: the backfill rows flip applied on the
+// same run, so a later user unmount is never overridden.
+export const applyLegacyMailMounts = Effect.fn("BotMail.applyLegacyMailMounts")(function* (
+  sql: SqlClient,
+  settings: ServerSettingsService["Service"],
+) {
+  const rows = yield* sql<{ bot_id: BotId; home_project_id: string }>`
+    SELECT f.bot_id, b.home_project_id FROM bot_mail_mount_backfill f
+    JOIN bots b ON b.id = f.bot_id WHERE f.applied = 0
+  `.pipe(Effect.orDie);
+  if (rows.length === 0) return;
+  const current = yield* settings.getSettings;
+  yield* settings.updateSettings({
+    projectSettingsOverrides: Object.fromEntries(
+      rows.map((row) => [
+        row.home_project_id,
+        {
+          ...current.projectSettingsOverrides[row.home_project_id as ProjectId],
+          plugins: {
+            ...current.projectSettingsOverrides[row.home_project_id as ProjectId]?.plugins,
+            [BOT_MAIL_MOUNT_ID]: true,
+          },
+        },
+      ]),
+    ) as Record<ProjectId, NonNullable<(typeof current.projectSettingsOverrides)[ProjectId]>>,
+  });
+  for (const row of rows) {
+    yield* sql`UPDATE bot_mail_mount_backfill SET applied = 1 WHERE bot_id = ${row.bot_id}`.pipe(
+      Effect.orDie,
+    );
   }
 });
 

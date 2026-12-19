@@ -40,7 +40,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { BotDatabase, BotMailWake, BotScheduleResults } from "../BotDatabase.ts";
-import { applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
+import { applyLegacyMailMounts, applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
 import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
@@ -135,6 +135,12 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const changes = yield* PubSub.sliding<void>(1);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
   const mailWake = yield* Effect.serviceOption(BotMailWake);
+  if (serverSettings._tag === "Some")
+    yield* applyLegacyMailMounts(sql, serverSettings.value).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("BotMail legacy mount backfill failed; it retries next start", cause),
+      ),
+    );
 
   const readMail = Effect.fn("BotRegistry.readMail")(function* (
     botId: BotId,

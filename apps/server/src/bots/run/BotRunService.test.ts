@@ -2003,11 +2003,18 @@ it.effect(
           // reads nothing.
           expect(yield* evidence.readCeoFollowUp(peer.id, "finding", openedAt)).toBeUndefined();
           const revoked = yield* enabledBot("Revoked");
+          const revokedRoom = BotGroupId.make("revoked-room");
+          yield* sql`INSERT INTO bot_groups(id,name,status,created_at,updated_at)
+        VALUES(${revokedRoom},'Revoked','active',${openedAt},${openedAt})`;
+          yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at) VALUES(${revokedRoom},${revoked.id},${openedAt})`;
+          yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds) VALUES(${revokedRoom},${revoked.id},10)`;
           yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${revoked.id}`;
-          yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at) VALUES(${groupId},${revoked.id},${openedAt})`;
-          yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds)
-          VALUES(${groupId},${revoked.id},10)`.pipe(Effect.ignore);
-          yield* sql`UPDATE bots SET can_manage_bots = 0 WHERE id = ${revoked.id}`;
+          expect(yield* evidence.readCeoFollowUp(revoked.id, "finding", openedAt)).toMatchObject({
+            status: "not_adopted",
+          });
+          // A coordinator stripped of its relay role, with no bot-mail mount, loses evidence
+          // authority.
+          yield* sql`UPDATE bot_group_relay SET coordinator = NULL WHERE group_id = ${revokedRoom}`;
           expect(yield* evidence.readCeoFollowUp(revoked.id, "finding", openedAt)).toBeUndefined();
 
           // Evidence reads must not write: replaying every read leaves the durable tables untouched.

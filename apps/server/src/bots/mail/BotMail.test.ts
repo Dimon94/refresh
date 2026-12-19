@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BOT_MAIL_MOUNT_ID,
   BotBusyError,
   BotId,
   BotNotFoundError,
@@ -8,6 +9,7 @@ import {
   BotRunTrigger,
   ThreadId,
   type BotRun,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,8 +22,10 @@ import type { SqlClient } from "effect/sql/SqlClient";
 import * as NodeSqlite from "node:sqlite";
 
 import * as ServerConfig from "../../config.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import {
+  applyLegacyMailMounts,
   applyMailSenderAction,
   make,
   readMailSender,
@@ -659,5 +663,73 @@ it.effect("startup migration merges relay budgets conservatively and is idempote
 
     // Reopening the same database is a no-op: INSERT OR IGNORE never double-applies.
     expect(yield* readSenders.pipe(withDb)).toEqual(migrated);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("startup migration auto-mounts bot-mail once for legacy managing bots", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "botmail-mount-backfill-" });
+
+    const withDb = <A, E, R>(test: Effect.Effect<A, E, R>) =>
+      test.pipe(
+        Effect.provide(BotDatabase.layer.pipe(Layer.provide(ServerConfig.layerTest(home, home)))),
+      );
+    const withSettings = <A, E, R>(test: Effect.Effect<A, E, R>) =>
+      test.pipe(Effect.provide(ServerSettingsService.layerTest()));
+
+    // Seed bots on a database from before the backfill existed, then drop the marker table
+    // so the reopen below is the upgrade run that creates and populates it.
+    yield* Effect.gen(function* () {
+      const sql = yield* BotDatabase.BotDatabase;
+      yield* insertBot(sql, botId("chief"));
+      yield* insertBot(sql, botId("peer"));
+      yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${botId("chief")}`.pipe(
+        Effect.orDie,
+      );
+      yield* sql`DROP TABLE bot_mail_mount_backfill`.pipe(Effect.orDie);
+    }).pipe(withDb);
+
+    yield* withSettings(
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsService;
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          yield* applyLegacyMailMounts(sql, settings);
+        }).pipe(withDb);
+
+        const mounted = yield* settings.getSettings;
+        expect(
+          mounted.projectSettingsOverrides["home:bot-chief" as ProjectId]?.plugins?.[
+            BOT_MAIL_MOUNT_ID
+          ],
+        ).toBe(true);
+        expect(mounted.projectSettingsOverrides["home:bot-peer" as ProjectId]).toBeUndefined();
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          const rows = yield* sql<{ bot_id: string; applied: number }>`
+            SELECT bot_id, applied FROM bot_mail_mount_backfill
+          `.pipe(Effect.orDie);
+          expect(rows).toEqual([{ bot_id: "bot-chief", applied: 1 }]);
+        }).pipe(withDb);
+
+        // The user unmounts after the backfill; reopening must never re-mount.
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            ["home:bot-chief" as ProjectId]: { plugins: { [BOT_MAIL_MOUNT_ID]: false } },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          yield* applyLegacyMailMounts(sql, settings);
+        }).pipe(withDb);
+        const afterUnmount = yield* settings.getSettings;
+        expect(
+          afterUnmount.projectSettingsOverrides["home:bot-chief" as ProjectId]?.plugins?.[
+            BOT_MAIL_MOUNT_ID
+          ],
+        ).toBe(false);
+      }),
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

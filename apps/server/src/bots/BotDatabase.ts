@@ -255,9 +255,10 @@ const make = Effect.gen(function* () {
           generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0)
         )
       `;
-      // One-time migration from legacy group relay budgets: the most conservative
-      // round state wins and generation starts past every relay generation so a
-      // late relay receipt can never match the migrated sender.
+      // One-time migration from legacy group relay budgets: max_rounds keeps the largest legacy
+      // budget so a former CEO's allowance never shrinks, while used rounds, pause and trip take
+      // the most restrictive value. Generation starts past every relay generation so a late relay
+      // receipt can never match the migrated sender.
       yield* sql`
         INSERT OR IGNORE INTO bot_mail_senders (bot_id, max_rounds, used_rounds, paused, tripped, generation)
         SELECT coordinator, MAX(max_rounds), MAX(used), MAX(paused), MAX(tripped), MAX(generation) + 1
@@ -265,6 +266,13 @@ const make = Effect.gen(function* () {
         WHERE coordinator IS NOT NULL AND max_rounds > 0 AND coordinator IN (SELECT id FROM bots)
         GROUP BY coordinator
       `;
+      // Legacy managing bots get bot-mail mounted once; the marker table makes the
+      // backfill one-shot so a later user unmount sticks.
+      const [mountBackfill] =
+        yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_mail_mount_backfill'`;
+      yield* sql`CREATE TABLE IF NOT EXISTS bot_mail_mount_backfill (bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id), applied INTEGER NOT NULL DEFAULT 0 CHECK (applied IN (0, 1)))`;
+      if (!mountBackfill)
+        yield* sql`INSERT OR IGNORE INTO bot_mail_mount_backfill (bot_id) SELECT id FROM bots WHERE can_manage_bots = 1`;
       yield* sql`
         CREATE TABLE IF NOT EXISTS bot_mail (
           id TEXT PRIMARY KEY NOT NULL,
