@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -64,6 +65,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as McpGatewayToolIndex from "./McpGatewayToolIndex.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -333,6 +335,7 @@ const withLinkLabel = (
 
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
+const FORGE_LOOKUP_WAIT_NANOS = Duration.toNanosUnsafe(FORGE_LOOKUP_WAIT);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -400,6 +403,52 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
+  interface InFlightForgeLookup {
+    readonly result: Deferred.Deferred<boolean | undefined>;
+    readonly waitUntilNanos: bigint;
+  }
+  const inFlightForgeLookups = new Map<ThreadId, InFlightForgeLookup>();
+  // Untraced: called inside `McpHttpServer.authenticateRequest`, which already owns the span.
+  // A hung forge CLI must not hold requests past the client's connect timeout, an abandoned wait
+  // must not interrupt the lookup, and one in-flight lookup only charges its wait budget once.
+  const lookupForge = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if (Option.isNone(pullRequests) || Option.isNone(projections)) return undefined;
+    const cached = yield* Cache.getSuccess(forgeOfThread, threadId);
+    if (Option.isSome(cached)) return cached.value;
+
+    const clock = yield* Clock.Clock;
+    const entry = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const existing = inFlightForgeLookups.get(threadId);
+        if (existing !== undefined) return existing;
+        const created: InFlightForgeLookup = {
+          result: Deferred.makeUnsafe<boolean | undefined>(),
+          waitUntilNanos: clock.monotonicTimeNanosUnsafe() + FORGE_LOOKUP_WAIT_NANOS,
+        };
+        inFlightForgeLookups.set(threadId, created);
+        const fiber = yield* Cache.get(forgeOfThread, threadId).pipe(Effect.forkIn(lookupScope));
+        fiber.addObserver((exit) => {
+          if (inFlightForgeLookups.get(threadId) === created) {
+            inFlightForgeLookups.delete(threadId);
+          }
+          Deferred.doneUnsafe(
+            created.result,
+            Effect.succeed(exit._tag === "Success" ? exit.value : undefined),
+          );
+        });
+        return created;
+      }),
+    );
+
+    const completed = yield* Deferred.poll(entry.result);
+    if (Option.isSome(completed)) return yield* completed.value;
+    const remainingNanos = entry.waitUntilNanos - clock.monotonicTimeNanosUnsafe();
+    if (remainingNanos <= 0n) return undefined;
+    return yield* Deferred.await(entry.result).pipe(
+      Effect.timeoutOption(Duration.nanos(remainingNanos)),
+      Effect.map(Option.getOrUndefined),
+    );
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -438,17 +487,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       return linkedEnvironmentsOff;
     }
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
-    // A hung forge CLI must not hold the request past the client's connect timeout, and an
-    // abandoned wait must not interrupt the lookup, or every retry starts it over.
     const forge =
-      limited.thread === undefined
-        ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
-            Effect.forkIn(lookupScope),
-            Effect.flatMap(Fiber.join),
-            Effect.timeoutOption(FORGE_LOOKUP_WAIT),
-            Effect.map(Option.getOrUndefined),
-          );
+      limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -1963,6 +2003,58 @@ const layerPluginTools = Layer.effectDiscard(
   }),
 ).pipe(Layer.provide(McpServer.McpServer.layer));
 
+/**
+ * The session's gateway-aggregated external MCP tools, listed as `mcp__<server>__<tool>` plus
+ * one `mcp_catalog` entry. Absent without progressive exposure: the upstreams' own listings
+ * already reach a fully listed client, so serving them again would double every tool.
+ */
+const layerExternalMcpTools = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const indexOption = yield* Effect.serviceOption(McpGatewayToolIndex.McpGatewayToolIndex);
+    if (Option.isNone(indexOption)) return;
+    const index = indexOption.value;
+    yield* McpServer.registerToolSource({
+      owns: (name) =>
+        name.startsWith(McpToolExposure.EXTERNAL_TOOL_PREFIX) ||
+        name === McpToolExposure.EXTERNAL_CATALOG_TOOL,
+      list: Effect.flatMap(McpInvocationContext.McpInvocationContext, (invocation) => {
+        const { client, thread, toolExposure } = invocation;
+        if (client !== undefined || thread === undefined || toolExposure === undefined) {
+          return Effect.succeed([]);
+        }
+        const scope = invocation as McpInvocationContext.McpThreadInvocationScope;
+        return Effect.map(
+          Effect.zip(index.cached(scope), index.servers(scope)),
+          ([cachedTools, servers]) => [
+            ...cachedTools.map(
+              ({ name, description, inputSchema }) =>
+                new McpSchema.Tool({ name, description, inputSchema }),
+            ),
+            ...(servers.length === 0
+              ? []
+              : [new McpSchema.Tool(McpToolExposure.externalCatalogEntry(servers))]),
+          ],
+        );
+      }),
+      call: Effect.fn("McpHttpServer.callExternalMcpTool")(function* (name, args) {
+        const invocation = yield* McpInvocationContext.McpInvocationContext;
+        if (invocation.client !== undefined || invocation.thread === undefined) {
+          return yield* new Cause.NoSuchElementError();
+        }
+        const scope = invocation as McpInvocationContext.McpThreadInvocationScope;
+        if (name === McpToolExposure.EXTERNAL_CATALOG_TOOL) {
+          const { servers } = yield* index.index(scope);
+          return new McpSchema.CallToolResult({
+            structuredContent: { servers },
+            content: [{ type: "text", text: encodeJsonText({ servers }) }],
+          });
+        }
+        return yield* index.call(scope, name, args as Record<string, unknown>);
+      }),
+    });
+  }),
+).pipe(Layer.provide(McpServer.McpServer.layer));
+
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
   capabilities: {},
@@ -2280,7 +2372,13 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerPluginTools).pipe(
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerPluginTools,
+    layerExternalMcpTools,
+  ).pipe(
     Layer.provide(provideRegistrationServices<BotThreadGuard>().layer),
     Layer.provide(ToolFailures.layer),
   ),

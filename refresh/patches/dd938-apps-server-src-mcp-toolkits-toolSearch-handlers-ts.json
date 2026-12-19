@@ -1,0 +1,7 @@
+{
+  "id": "dd938-apps-server-src-mcp-toolkits-toolSearch-handlers-ts",
+  "upstreamPath": "apps/server/src/mcp/toolkits/toolSearch/handlers.ts",
+  "summary": "Support progressive bot plugin tool discovery and invocation in tool_search handlers.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}

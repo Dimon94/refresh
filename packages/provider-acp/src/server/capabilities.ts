@@ -42,6 +42,7 @@ export const AcpProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: false,
     supportsDynamicToolCallbacks: false,
+    mcpToolExposure: "botThread",
   },
   approvals: {
     supportsCommandApproval: true,

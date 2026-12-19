@@ -1,0 +1,7 @@
+{
+  "id": "dd938-packages-shared-src-serverSettings-test-ts",
+  "upstreamPath": "packages/shared/src/serverSettings.test.ts",
+  "summary": "Cover bot plugin disclosure server settings helpers.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}
