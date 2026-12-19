@@ -1,0 +1,7 @@
+{
+  "id": "dd938-apps-server-src-mcp-McpSessionRegistry-ts",
+  "upstreamPath": "apps/server/src/mcp/McpSessionRegistry.ts",
+  "summary": "Track bot-thread plugin mounting and tool exposure metadata on MCP sessions.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}

@@ -24,7 +24,7 @@ For an installer you build yourself, see [desktop artifacts](../operations/00_de
 
 ### Windows Subsystem for Linux
 
-Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL. Install provider CLIs inside that distro.
+Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). Refresh manages its own server runtime inside WSL automatically. With **WSL only** on, the `refresh` command installs inside that distro, where it uses the same server and data as the app.
 
 ## Mobile app
 

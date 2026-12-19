@@ -11,12 +11,19 @@ import * as FileSystem from "effect/FileSystem";
 import { makeDesktopProtocolHandler } from "./ElectronProtocol.ts";
 import { DEFAULT_MAX_PLUGIN_MODULE_BYTES, makePluginModuleRoute } from "./pluginModuleRoute.ts";
 
-function sameOriginHeaders(origin: string): Record<string, string> {
+// Real same-origin custom-scheme fetches in Chromium carry no Origin/Sec-Fetch-Site.
+function chromiumSameOriginHeaders(): Record<string, string> {
   return {
-    Origin: origin,
-    "Sec-Fetch-Site": "same-origin",
     "Content-Type": "text/javascript",
     [REFRESH_DESKTOP_PLUGIN_MODULE_HEADER]: "1",
+  };
+}
+
+function explicitSameOriginHeaders(origin: string): Record<string, string> {
+  return {
+    ...chromiumSameOriginHeaders(),
+    Origin: origin,
+    "Sec-Fetch-Site": "same-origin",
   };
 }
 
@@ -40,7 +47,7 @@ describe("desktop plugin modules", () => {
       const source = "export const slots = {};";
       const posted = yield* request(REFRESH_DESKTOP_PLUGIN_MODULE_PATH, {
         method: "POST",
-        headers: sameOriginHeaders(origin),
+        headers: chromiumSameOriginHeaders(),
         body: source,
       });
       assert.equal(posted.status, 201);
@@ -81,7 +88,7 @@ describe("desktop plugin modules", () => {
         handler(
           new Request(`${origin}${REFRESH_DESKTOP_PLUGIN_MODULE_PATH}`, {
             method: "POST",
-            headers: sameOriginHeaders(origin),
+            headers: chromiumSameOriginHeaders(),
             body: "export const dev = true;",
           }),
         ),
@@ -98,7 +105,7 @@ describe("desktop plugin modules", () => {
         handler(
           new Request(`${scheme}://evil.invalid${REFRESH_DESKTOP_PLUGIN_MODULE_PATH}`, {
             method: "POST",
-            headers: sameOriginHeaders(origin),
+            headers: chromiumSameOriginHeaders(),
             body: "export const evil = true;",
           }),
         ),
@@ -124,12 +131,23 @@ describe("desktop plugin modules", () => {
         handler(
           new Request(`${origin}${REFRESH_DESKTOP_PLUGIN_MODULE_PATH}`, {
             method: "POST",
-            headers: sameOriginHeaders(`${REFRESH_DESKTOP_SCHEME}://app`),
+            headers: explicitSameOriginHeaders(`${REFRESH_DESKTOP_SCHEME}://app`),
             body: "export const wrongScheme = true;",
           }),
         ),
       );
       assert.equal(wrongOriginSchemePost.status, 403);
+
+      const explicitCorrectPost = yield* Effect.promise(() =>
+        handler(
+          new Request(`${origin}${REFRESH_DESKTOP_PLUGIN_MODULE_PATH}`, {
+            method: "POST",
+            headers: explicitSameOriginHeaders(origin),
+            body: "export const explicitCorrect = true;",
+          }),
+        ),
+      );
+      assert.equal(explicitCorrectPost.status, 201);
 
       const missingCustomHeaderPost = yield* Effect.promise(() =>
         handler(
@@ -181,7 +199,7 @@ describe("desktop plugin modules", () => {
         Effect.promise(() => {
           const init: RequestInit & { duplex?: "half" } = {
             method: "POST",
-            headers: { ...sameOriginHeaders(origin), ...extraHeaders },
+            headers: { ...chromiumSameOriginHeaders(), ...extraHeaders },
             body,
           };
           if (typeof body !== "string") init.duplex = "half";
@@ -230,7 +248,7 @@ describe("desktop plugin modules", () => {
         defaultRoute(
           new Request(`${origin}${REFRESH_DESKTOP_PLUGIN_MODULE_PATH}`, {
             method: "POST",
-            headers: sameOriginHeaders(origin),
+            headers: chromiumSameOriginHeaders(),
             body: "x".repeat(DEFAULT_MAX_PLUGIN_MODULE_BYTES + 1),
           }),
         ),

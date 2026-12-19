@@ -1904,15 +1904,25 @@ function codexThreadRuntimeParams(input: {
       ...Object.fromEntries(
         threadEnv.map(([name, value]) => [`shell_environment_policy.set.${name}`, value]),
       ),
+      // The workspace's own variables, such as the GitHub login for its repository. Protocol
+      // logging redacts keys that end in a secret's name, as `GH_TOKEN` does.
+      ...(input.threadId === null
+        ? {}
+        : Object.fromEntries(
+            Object.entries(ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy)).map(
+              ([name, value]) => [`shell_environment_policy.set.${name}`, value],
+            ),
+          )),
+      // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
       ...Object.fromEntries(
-        (input.mcpServerNames?.stdio ?? []).flatMap((name) =>
-          Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`)
-            ? []
-            : [
-                ...threadEnv.map(([key, value]) => [`mcp_servers.${name}.env.${key}`, value]),
-                [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
-              ],
-        ),
+        (input.mcpServerNames?.stdio ?? [])
+          // Codex can apply overlapping parent and child overrides in either order.
+          .filter((name) => !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`))
+          .flatMap((name) => [
+            ...threadEnv.map(([key, value]) => [`mcp_servers.${name}.env.${key}`, value]),
+            // Codex gives each one a process group of its own; this tells its ports apart.
+            [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
+          ]),
       ),
       ...mcpServerConfig,
       // A partial entry for a server Codex has no definition of fails the thread, so only the
@@ -9969,6 +9979,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
+          prefersMessageReferences: true,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           startTurn: (turnInput) => {
             const continuation =
