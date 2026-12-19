@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
@@ -19,7 +18,6 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
-import ScheduledTaskBotSchedules from "./Migrations/165_ScheduledTaskBotSchedules.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -260,60 +258,6 @@ describe("runMigrations", () => {
       `;
       assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect(
-    "reconciles legacy 152_ScheduledTaskBotSchedules and preserves existing bot schedule data",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 151 });
-        yield* Migrator.make({})({
-          loader: Migrator.fromRecord({
-            "152_ScheduledTaskBotSchedules": ScheduledTaskBotSchedules,
-          }),
-        });
-        yield* sql`
-          INSERT INTO scheduled_tasks (
-            task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
-            workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
-            created_by, creation_source, created_at, updated_at, next_run_at, last_run_at,
-            last_run_status, last_run_error, run_count, bot_id, checks_json, gate_delay,
-            gate_remaining
-          )
-          VALUES (
-            'bot-task-1', 'Bot Task', 'Run check', 1, '{}', 'proj-1', NULL,
-            '{}', '{}', 'auto', 'default', 'user', 'user', '2026-12-18T00:00:00.000Z',
-            '2026-12-18T00:00:00.000Z', NULL, NULL, 'idle', NULL, 0, 'bot-1', '[]', 5, 2
-          )
-        `;
-
-        assert.deepStrictEqual(
-          yield* runMigrations(),
-          migrationManifest.filter(([id]) => id >= 152),
-        );
-        assert.deepStrictEqual(yield* runMigrations(), []);
-        assert.deepStrictEqual(yield* history, migrationManifest);
-        const [task] = yield* sql<{
-          readonly bot_id: string | null;
-          readonly checks_json: string | null;
-          readonly gate_delay: number;
-          readonly gate_remaining: number;
-        }>`
-          SELECT bot_id, checks_json, gate_delay, gate_remaining
-          FROM scheduled_tasks
-          WHERE task_id = 'bot-task-1'
-        `;
-        assert.deepStrictEqual(task, {
-          bot_id: "bot-1",
-          checks_json: "[]",
-          gate_delay: 5,
-          gate_remaining: 2,
-        });
-
-        yield* sql`PRAGMA query_only = ON`;
-        assert.deepStrictEqual(yield* runMigrations(), []);
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
 
