@@ -5,7 +5,7 @@ import {
   type PluginHostAction,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { PinIcon, RefreshCwIcon } from "lucide-react";
+import { PinIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import {
@@ -36,6 +36,9 @@ import { PluginIcon } from "./PluginIcon";
 
 const LazyPluginIconPickerDialog = lazy(() =>
   import("./PluginIconPickerDialog").then((mod) => ({ default: mod.PluginIconPickerDialog })),
+);
+const LazyPluginInstallDialog = lazy(() =>
+  import("./PluginInstallDialog").then((mod) => ({ default: mod.PluginInstallDialog })),
 );
 import {
   pluginSlotProps,
@@ -527,6 +530,7 @@ export function PluginsSettingsPanel() {
   const { status, hostVersion, plugins, fetchError } = usePluginHostSnapshot();
   const animatePluginIcons = useClientSettings((settings) => settings.animatePluginIcons);
   const [editingIconPluginId, setEditingIconPluginId] = useState<string | null>(null);
+  const [installDialogOpen, setInstallDialogOpen] = useState(false);
 
   useLoadPluginHost();
 
@@ -572,15 +576,25 @@ export function PluginsSettingsPanel() {
             : gt`Manage installed Refresh plugins, configuration, and safe-mode status.`
         }
         headerAction={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={status === "loading"}
-            onClick={() => void reloadPluginsFromSettings()}
-          >
-            <RefreshCwIcon className="size-3.5" />
-            <T>Reload</T>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={status === "loading"}
+              onClick={() => void reloadPluginsFromSettings()}
+            >
+              <RefreshCwIcon className="size-3.5" />
+              <T>Reload</T>
+            </Button>
+            <Button
+              size="sm"
+              data-plugin-install-trigger="header"
+              onClick={() => setInstallDialogOpen(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              <T>Install plugin</T>
+            </Button>
+          </div>
         }
       >
         {fetchError !== null ? (
@@ -598,9 +612,20 @@ export function PluginsSettingsPanel() {
             <T>Loading plugins…</T>
           </p>
         ) : plugins.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted-foreground">
-            <T>No plugins installed.</T>
-          </p>
+          <div className="flex flex-col items-start gap-3 px-4 py-6">
+            <p className="text-sm text-muted-foreground">
+              <T>No plugins installed.</T>
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              data-plugin-install-trigger="empty"
+              onClick={() => setInstallDialogOpen(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              <T>Install plugin</T>
+            </Button>
+          </div>
         ) : (
           plugins.map((plugin) => (
             <PluginSettingsEntryRow
@@ -611,6 +636,11 @@ export function PluginsSettingsPanel() {
           ))
         )}
       </SettingsSection>
+      {installDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyPluginInstallDialog onClose={() => setInstallDialogOpen(false)} />
+        </Suspense>
+      ) : null}
       {editingPlugin !== undefined ? (
         <Suspense fallback={null}>
           <LazyPluginIconPickerDialog

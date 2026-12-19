@@ -17,6 +17,8 @@ import {
   AuthTokenExchangeGrantType,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+  PLUGIN_CATALOG_EVENTS_ROUTE,
+  PLUGIN_HOST_INSTALL_ROUTE,
   pluginHostActionPath,
   ProviderInstanceId,
   type ActivePluginsResponse,
@@ -45,6 +47,7 @@ import {
   pluginRegistryPath,
   pluginsRootDir,
 } from "../paths.ts";
+import { holdPluginStateLock } from "../stateLock.ts";
 
 const testToken = "refresh-plugin-host-test-session-token";
 const desktopFixtureToken = "fixture-desktop-private-bootstrap";
@@ -889,4 +892,122 @@ export const verifyHostUpgrade = () =>
     });
     expect((await get("/api/plugins/fixture.valid/ping")).status).toBe(404);
     expect((await get("/api/orchestration/shell")).status).toBe(200);
+  });
+
+export const verifyHttpInstall = () =>
+  withHost("0.1.0", [], async ({ get, post, origin, stateDir }) => {
+    // Unauthenticated request is rejected
+    const unauth = await fetch(`${origin}${PLUGIN_HOST_INSTALL_ROUTE}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ spec: PLUGIN_FIXTURES.valid, link: true }),
+    });
+    expect(unauth.status).toBe(401);
+
+    // Invalid request body
+    const emptySpec = await post(PLUGIN_HOST_INSTALL_ROUTE, { spec: "   " });
+    expect(emptySpec.status).toBe(400);
+    expect(await emptySpec.json()).toMatchObject({ code: "invalid_request" });
+
+    // Invalid source (--link on missing directory)
+    const invalidSource = await post(PLUGIN_HOST_INSTALL_ROUTE, {
+      spec: "/nonexistent/refresh-plugin-dir",
+      link: true,
+    });
+    expect(invalidSource.status).toBe(400);
+    expect(await invalidSource.json()).toMatchObject({
+      code: "invalid_source",
+      detail: expect.stringContaining("--link requires a local plugin directory"),
+    });
+
+    // Subscribe to catalog SSE before installing so we verify live broadcast
+    const sseAbort = new AbortController();
+    const sseResponse = await fetch(`${origin}${PLUGIN_CATALOG_EVENTS_ROUTE}`, {
+      headers: { authorization: `Bearer ${testToken}` },
+      signal: sseAbort.signal,
+    });
+    expect(sseResponse.status).toBe(200);
+    const reader = sseResponse.body!.getReader();
+    const decoder = new TextDecoder();
+    const waitForPluginInSse = async (pluginId: string) => {
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`SSE stream ended before ${pluginId} appeared.`);
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.includes(`"pluginId":"${pluginId}"`)) return;
+      }
+    };
+
+    try {
+      const sseWait = waitForPluginInSse(valid.id);
+      const installed = await post(PLUGIN_HOST_INSTALL_ROUTE, {
+        spec: PLUGIN_FIXTURES.valid,
+        link: true,
+      });
+      expect(installed.status).toBe(200);
+      expect(await installed.json()).toMatchObject({
+        plugin: { id: valid.id, version: "0.1.0", status: "enabled" },
+      });
+      await sseWait;
+    } finally {
+      sseAbort.abort();
+      await reader.cancel().catch(() => undefined);
+    }
+
+    expect(await (await get("/api/plugins")).json()).toMatchObject({
+      plugins: [{ pluginId: valid.id, status: "enabled" }],
+    });
+    expect((await get(`/api/plugins/${valid.id}/ping`)).status).toBe(200);
+
+    // Incompatible plugin returns structured 409 and succeeds when retried with acceptRisk: true
+    const incompatible = await post(PLUGIN_HOST_INSTALL_ROUTE, {
+      spec: PLUGIN_FIXTURES.incompatible,
+      link: true,
+    });
+    expect(incompatible.status).toBe(409);
+    expect(await incompatible.json()).toMatchObject({
+      code: "incompatible_host_version",
+      incompatible: true,
+      detail: expect.stringContaining("^9.0.0"),
+    });
+
+    const accepted = await post(PLUGIN_HOST_INSTALL_ROUTE, {
+      spec: PLUGIN_FIXTURES.incompatible,
+      link: true,
+      acceptRisk: true,
+    });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({
+      plugin: { id: "fixture.incompatible", status: "enabled", acceptedRisk: true },
+    });
+
+    // Busy install lock returns 409 plugin_state_busy
+    const baseDir = NodePath.dirname(stateDir);
+    const lockPath = NodePath.join(
+      baseDir,
+      `.${NodePath.basename(stateDir)}-plugin-install.sqlite`,
+    );
+    const busyStatus = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* holdPluginStateLock(lockPath, {
+            operation: "test lock",
+            busyTimeoutMs: 250,
+          });
+          return yield* Effect.promise(async () => {
+            const response = await post(PLUGIN_HOST_INSTALL_ROUTE, {
+              spec: PLUGIN_FIXTURES.valid,
+              link: true,
+            });
+            return { status: response.status, body: await response.json() };
+          });
+        }),
+      ),
+    );
+    expect(busyStatus.status).toBe(409);
+    expect(busyStatus.body).toMatchObject({
+      code: "plugin_state_busy",
+      detail: expect.stringContaining("in progress"),
+    });
   });
