@@ -674,9 +674,11 @@ export const make = Effect.gen(function* () {
                 threads.getThreadShell(by.threadId).pipe(Effect.orElseSucceed(() => null)),
                 (callerShell) => {
                   const targetMode = bot.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE;
-                  return callerShell !== null &&
-                    runtimeModeRank(targetMode) > runtimeModeRank(callerShell.runtimeMode)
-                    ? callerShell.runtimeMode
+                  // A missing caller shell caps fail-closed at approval-required rather
+                  // than letting the run inherit the Bot's potentially broader mode.
+                  const callerMode = callerShell?.runtimeMode ?? "approval-required";
+                  return runtimeModeRank(targetMode) > runtimeModeRank(callerMode)
+                    ? callerMode
                     : targetMode;
                 },
               )

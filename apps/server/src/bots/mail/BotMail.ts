@@ -82,9 +82,9 @@ export interface BotMailReceipt {
 }
 
 export interface BotMailDeliveryAdapter {
-  readonly group: (receipt: BotMailReceipt) => Effect.Effect<void>;
-  readonly thread: (receipt: BotMailReceipt) => Effect.Effect<void>;
-  readonly run: (receipt: BotMailReceipt) => Effect.Effect<void>;
+  readonly group: (receipt: BotMailReceipt) => Effect.Effect<boolean>;
+  readonly thread: (receipt: BotMailReceipt) => Effect.Effect<boolean>;
+  readonly run: (receipt: BotMailReceipt) => Effect.Effect<boolean>;
 }
 
 interface SenderRow {
@@ -303,40 +303,58 @@ export const make = (deps: BotMailDeps) => {
       }
     }
 
-    const sender = yield* readMailSender(sql, fromBotId, true);
-    if (sender.paused) return yield* invalid("BotMail is paused for this Bot.");
-    if (sender.tripped) return yield* invalid("BotMail tripped its breaker; reset it first.");
-    if (sender.usedRounds >= sender.maxRounds)
+    // The budget reservation is the atomic authority: one UPDATE either claims a round
+    // or rejects the send, so concurrent sends can never push used_rounds past max_rounds.
+    const reserved = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`INSERT OR IGNORE INTO bot_mail_senders (bot_id) VALUES (${fromBotId})`;
+          return yield* sql<{ generation: number }>`
+            UPDATE bot_mail_senders SET used_rounds = used_rounds + 1
+            WHERE bot_id = ${fromBotId} AND paused = 0 AND tripped = 0 AND used_rounds < max_rounds
+            RETURNING generation
+          `;
+        }),
+      )
+      .pipe(Effect.orDie);
+    const [reservation] = reserved;
+    if (reservation === undefined) {
+      const sender = yield* readMailSender(sql, fromBotId, true);
+      if (sender.paused) return yield* invalid("BotMail is paused for this Bot.");
+      if (sender.tripped) return yield* invalid("BotMail tripped its breaker; reset it first.");
+      if (sender.usedRounds >= sender.maxRounds)
+        return yield* invalid("BotMail round budget is exhausted.");
       return yield* invalid("BotMail round budget is exhausted.");
+    }
+
+    // Any failure to place the mail refunds the reserved round.
+    const refundRound = sql`UPDATE bot_mail_senders SET used_rounds = MAX(used_rounds - 1, 0)
+      WHERE bot_id = ${fromBotId}`.pipe(Effect.orDie);
 
     const mailId = SecureRandom.uuidV4Unsafe();
-    const run = yield* runs.trigger(
-      input.toBotId,
-      { kind: "agent", threadId: callerThreadId, mailId },
-      input.text,
-    );
+    const run = yield* runs
+      .trigger(input.toBotId, { kind: "agent", threadId: callerThreadId, mailId }, input.text)
+      .pipe(Effect.onError(() => refundRound));
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const [upserted] = yield* sql<{ generation: number }>`
-            INSERT INTO bot_mail_senders (bot_id, used_rounds) VALUES (${fromBotId}, 1)
-            ON CONFLICT (bot_id) DO UPDATE SET used_rounds = used_rounds + 1
-            RETURNING generation
-          `;
           const now = DateTime.formatIso(yield* DateTime.now);
           yield* sql`
             INSERT INTO bot_mail (
               id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
               reply_to_json, text, state, created_at
             ) VALUES (
-              ${mailId}, ${fromBotId}, ${input.toBotId}, ${upserted?.generation ?? 0},
+              ${mailId}, ${fromBotId}, ${input.toBotId}, ${reservation.generation},
               ${input.dispatchKey ?? null}, ${run.id}, ${encodeReplyTo(replyTo)},
               ${input.text}, 'running', ${now}
             )
           `;
         }),
       )
-      .pipe(Effect.orDie);
+      .pipe(
+        Effect.orDie,
+        Effect.onError(() => refundRound),
+      );
     return { mailId, runId: run.id, replyTo, deduped: false };
   });
 
@@ -429,7 +447,14 @@ export const make = (deps: BotMailDeps) => {
         }),
       )
       .pipe(Effect.orDie);
-    if (receipt !== null) yield* delivery[receipt.replyTo.kind](receipt);
+    if (receipt !== null) {
+      const ok = yield* delivery[receipt.replyTo.kind](receipt);
+      if (!ok)
+        // The claim keeps delivery single-flight; a failed delivery returns the mail to
+        // pending so the next sender run end or wake retries it.
+        yield* sql`UPDATE bot_mail SET state = 'pending' WHERE id = ${receipt.mailId}
+          AND state = 'delivered'`.pipe(Effect.orDie);
+    }
   });
 
   const reconcile = Effect.fn("BotMail.reconcile")(function* (fromBotId?: BotId) {
@@ -448,11 +473,18 @@ export const make = (deps: BotMailDeps) => {
         Stream.mapEffect((message) => {
           if (message.source.kind !== "host") return Effect.succeed(null);
           const payload = decodeEnded(message.payload);
-          return Effect.succeed(payload._tag === "Some" ? payload.value.runId : null);
+          return Effect.succeed(
+            payload._tag === "Some"
+              ? { runId: payload.value.runId, botId: payload.value.botId }
+              : null,
+          );
         }),
-        Stream.filter((runId): runId is BotRunId => runId !== null),
-        Stream.mapEffect((runId) =>
-          onRunEnded(runId).pipe(
+        Stream.filter(
+          (ended): ended is { readonly runId: BotRunId; readonly botId: BotId } => ended !== null,
+        ),
+        Stream.mapEffect((ended) =>
+          onRunEnded(ended.runId).pipe(
+            Effect.andThen(reconcile(ended.botId)),
             Effect.catchCause((cause) => Effect.logError("BotMail receipt delivery failed", cause)),
           ),
         ),

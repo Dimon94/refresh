@@ -137,18 +137,32 @@ const setup = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
   const wake = yield* BotDatabase.BotMailWake;
   const deliveries: BotMailReceipt[] = [];
+  // Tests can flip this to make the run delivery adapter report a busy sender.
+  const deliveryResult = { run: true };
   const mail = make({
     sql,
     runs: { trigger: fakeTrigger(sql) },
     bus: { subscribe: () => Stream.never },
     wake,
     delivery: {
-      group: (receipt) => Effect.sync(() => deliveries.push(receipt)),
-      thread: (receipt) => Effect.sync(() => deliveries.push(receipt)),
-      run: (receipt) => Effect.sync(() => deliveries.push(receipt)),
+      group: (receipt) =>
+        Effect.sync(() => {
+          deliveries.push(receipt);
+          return true;
+        }),
+      thread: (receipt) =>
+        Effect.sync(() => {
+          deliveries.push(receipt);
+          return true;
+        }),
+      run: (receipt) =>
+        Effect.sync(() => {
+          deliveries.push(receipt);
+          return deliveryResult.run;
+        }),
     },
   });
-  return { sql, mail, deliveries };
+  return { sql, mail, deliveries, deliveryResult };
 });
 
 const withBotDb = <A, E, R>(test: Effect.Effect<A, E, R>) =>
@@ -340,6 +354,85 @@ it.effect(
         expect(senderRows[0]?.used_rounds).toBe(3);
       }),
     ),
+);
+
+it.effect("a busy sender keeps the receipt pending and a later reconcile delivers it once", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries, deliveryResult } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      // The caller is one of the sender's own runs, so the receipt replies to that run.
+      const caller = threadId("caller-run");
+      const now = yield* isoNow;
+      yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+          VALUES ('run-caller', ${sender}, '{"kind":"manual","by":"user"}', NULL, ${caller}, ${now}, 'running')
+        `.pipe(Effect.orDie);
+
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+
+      // The sender is busy: the delivery adapter cannot deliver and reports false.
+      deliveryResult.run = false;
+      yield* mail.onRunEnded(sent.runId);
+      const [pendingRow] = yield* sql<{ state: string }>`
+          SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+      expect(pendingRow?.state).toBe("pending");
+      expect(deliveries).toHaveLength(1);
+
+      // Once the sender is free the reconcile retries and delivers exactly once.
+      deliveryResult.run = true;
+      yield* mail.reconcile(sender);
+      const [deliveredRow] = yield* sql<{ state: string }>`
+          SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+      expect(deliveredRow?.state).toBe("delivered");
+      expect(deliveries).toHaveLength(2);
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(2);
+    }),
+  ),
+);
+
+it.effect("concurrent sends never exceed the round budget", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const sender = botId("sender");
+      yield* insertBot(sql, sender, { conversationThreadId: threadId("sender-chat") });
+      yield* insertBot(sql, botId("alpha"));
+      yield* insertBot(sql, botId("beta"));
+      const caller = threadId("sender-chat");
+      yield* applyMailSenderAction(sql, sender, { action: "setMaxRounds", maxRounds: 1 });
+
+      const outcomes = yield* Effect.all(
+        [
+          Effect.result(mail.send(caller, { toBotId: botId("alpha"), text: "to alpha" })),
+          Effect.result(mail.send(caller, { toBotId: botId("beta"), text: "to beta" })),
+        ],
+        { concurrency: 2 },
+      );
+      const succeeded = outcomes.filter((outcome) => outcome._tag === "Success");
+      const failed = outcomes.filter((outcome) => outcome._tag === "Failure");
+      expect(succeeded).toHaveLength(1);
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "BotValidationError",
+          message: expect.stringContaining("round budget"),
+        },
+      });
+      const [senderRow] = yield* sql<{ used_rounds: number }>`
+        SELECT used_rounds FROM bot_mail_senders WHERE bot_id = ${sender}
+      `.pipe(Effect.orDie);
+      expect(senderRow?.used_rounds).toBe(1);
+    }),
+  ),
 );
 
 it.effect("the round budget gates sends until raised", () =>

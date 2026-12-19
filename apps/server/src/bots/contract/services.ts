@@ -297,7 +297,7 @@ const botMailLayer = Layer.effect(
     const delivery: Mail.BotMailDeliveryAdapter = {
       group: (receipt) => {
         const replyTo = receipt.replyTo;
-        if (replyTo.kind !== "group") return Effect.void;
+        if (replyTo.kind !== "group") return Effect.succeed(true);
         return groups
           .deliverMailReceipt({
             groupId: BotGroupId.make(replyTo.groupId),
@@ -309,12 +309,15 @@ const botMailLayer = Layer.effect(
             summary: receipt.summary ?? "",
           })
           .pipe(
-            Effect.catchCause((cause) => Effect.logError("BotMail group delivery failed", cause)),
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logError("BotMail group delivery failed", cause).pipe(Effect.as(false)),
+            ),
           );
       },
       thread: (receipt) => {
         const replyTo = receipt.replyTo;
-        if (replyTo.kind !== "thread") return Effect.void;
+        if (replyTo.kind !== "thread") return Effect.succeed(true);
         return threads
           .dispatch({
             type: "message.dispatch",
@@ -330,13 +333,15 @@ const botMailLayer = Layer.effect(
             creationSource: "server",
           })
           .pipe(
-            Effect.catchCause((cause) => Effect.logError("BotMail thread delivery failed", cause)),
-            Effect.asVoid,
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logError("BotMail thread delivery failed", cause).pipe(Effect.as(false)),
+            ),
           );
       },
       run: (receipt) => {
         const replyTo = receipt.replyTo;
-        if (replyTo.kind !== "run") return Effect.void;
+        if (replyTo.kind !== "run") return Effect.succeed(true);
         return Effect.gen(function* () {
           const [row] = yield* sql<{ thread_id: ThreadId | null }>`
             SELECT thread_id FROM bot_runs WHERE id = ${replyTo.runId}
@@ -348,10 +353,14 @@ const botMailLayer = Layer.effect(
           const text =
             `Your BotMail ${receipt.mailId} finished (${receipt.status}).\n` +
             (receipt.summary ?? "The Run ended without a summary.");
-          yield* runs.trigger(receipt.fromBotId, trigger, text).pipe(
+          return yield* runs.trigger(receipt.fromBotId, trigger, text).pipe(
+            Effect.as(true),
             Effect.catchTags({
-              BotBusyError: () => Effect.void,
-              BotNotFoundError: (error) => Effect.logError("BotMail run delivery failed", error),
+              BotBusyError: () => Effect.succeed(false),
+              // A missing sender Bot is permanent, so it is treated as delivered (dropped)
+              // to avoid retrying forever.
+              BotNotFoundError: (error) =>
+                Effect.logError("BotMail run delivery failed", error).pipe(Effect.as(true)),
             }),
           );
         });
