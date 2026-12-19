@@ -165,6 +165,7 @@ export const BOT_MAIL_SEND_TOOL = "plugin_bot_mail_send";
 export const BOT_MAIL_STATUS_TOOL = "plugin_bot_mail_status";
 const BotMailRounds = PositiveInt.check(Schema.isLessThanOrEqualTo(BOT_MAIL_MAX_ROUNDS_LIMIT));
 export const BotMailSender = Schema.Struct({
+  mounted: Schema.Boolean,
   maxRounds: BotMailRounds,
   usedRounds: NonNegativeInt,
   paused: Schema.Boolean,
@@ -174,6 +175,7 @@ export type BotMailSender = typeof BotMailSender.Type;
 export const BotMailAction = Schema.Union([
   Schema.Struct({ action: Schema.Literals(["pause", "resume", "reset"]) }),
   Schema.Struct({ action: Schema.Literal("setMaxRounds"), maxRounds: BotMailRounds }),
+  Schema.Struct({ action: Schema.Literal("setMounted"), mounted: Schema.Boolean }),
 ]);
 export type BotMailAction = typeof BotMailAction.Type;
 export const BotMailSendInput = Schema.Struct({
