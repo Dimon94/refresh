@@ -19,6 +19,7 @@ import {
   botGroupThreadId,
   isBotGroupThread,
   parseBotGroupThreadId,
+  type BotRunId,
   type CreateBotInput,
   type OrchestrationV2ThreadShell,
   type Project,
@@ -48,6 +49,9 @@ import * as BotDatabase from "../BotDatabase.ts";
 import * as Contract from "../contract/services.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import { formatGroupTurnInput, parseGroupMentions } from "./BotGroups.ts";
+import { makeCeoEvidence } from "./ceoEvidence.ts";
+import { followThroughKey } from "../commitments/followThrough.ts";
+import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 
 const now = IsoDateTime.make("2026-12-16T12:00:00.000Z");
 
@@ -421,25 +425,7 @@ it.effect(
         expect(created.members.every((m) => m.threadId === null)).toBe(true);
         expect(harness.threadsById.size).toBe(0);
 
-        expect(created.maxAutoRounds).toBe(0);
-        expect(created.coordinatorBotId).toBeNull();
-        for (const maxAutoRounds of [-1, 1.5, 21]) {
-          expect(
-            (yield* groups
-              .update({ groupId: created.id, coordinatorBotId: arch.id, maxAutoRounds })
-              .pipe(Effect.flip))._tag,
-          ).toBe("BotValidationError");
-        }
-        expect((yield* groups.getRoom(created.id))?.group.maxAutoRounds).toBe(0);
-        yield* groups.update({ groupId: created.id, coordinatorBotId: arch.id, maxAutoRounds: 20 });
-        yield* groups.update({ groupId: created.id, relayAction: "pause" });
-        const reset = yield* groups.update({ groupId: created.id, relayAction: "reset" });
-        expect(reset.relayPaused).toBe(true);
-        expect(reset.usedAutoRounds).toBe(0);
-        expect(
-          (yield* groups.update({ groupId: created.id, relayAction: "resume" })).relayPaused,
-        ).toBe(false);
-        yield* groups.update({ groupId: created.id, coordinatorBotId: null, maxAutoRounds: 0 });
+        expect(created.legacyRelay).toBeUndefined();
 
         // 2. Plain message without @mention -> stored, 0 turns enqueued
         const plain = yield* groups.sendMessage({
@@ -884,6 +870,56 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
 
 const manual = { kind: "manual", by: "user" } as const;
 const page = { limit: 10 };
+
+// Legacy relay rows are read-only history in the product, so tests seed and mutate them
+// with direct SQL exactly as a pre-retirement installation would have written them.
+const seedLegacyRelay = Effect.fnUntraced(function* (
+  groupId: string,
+  coordinator: string,
+  maxRounds: number,
+) {
+  const sql = yield* BotDatabase.BotDatabase;
+  yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds) VALUES(${groupId},${coordinator},${maxRounds})`;
+});
+const grantBotControl = Effect.fnUntraced(function* (botId: string, granted = true) {
+  const sql = yield* BotDatabase.BotDatabase;
+  yield* sql`UPDATE bots SET can_manage_bots=${granted ? 1 : 0} WHERE id=${botId}`;
+});
+const readDispatchState = Effect.fnUntraced(function* (runId: string) {
+  const sql = yield* BotDatabase.BotDatabase;
+  const rows = yield* sql<{
+    state: string;
+  }>`SELECT state FROM bot_group_dispatch WHERE run_id=${runId}`;
+  return rows[0]?.state;
+});
+const readRelayRow = Effect.fnUntraced(function* (groupId: string) {
+  const sql = yield* BotDatabase.BotDatabase;
+  const rows = yield* sql<{
+    coordinator: string | null;
+    max_rounds: number;
+    used: number;
+    paused: number;
+    tripped: number;
+    generation: number;
+  }>`SELECT coordinator,max_rounds,used,paused,tripped,generation FROM bot_group_relay WHERE group_id=${groupId}`;
+  return rows[0];
+});
+const setRelayPaused = Effect.fnUntraced(function* (groupId: string, paused: boolean) {
+  const sql = yield* BotDatabase.BotDatabase;
+  yield* sql`UPDATE bot_group_relay SET paused=${paused ? 1 : 0} WHERE group_id=${groupId}`;
+});
+const setRelayMaxRounds = Effect.fnUntraced(function* (groupId: string, maxRounds: number) {
+  const sql = yield* BotDatabase.BotDatabase;
+  yield* sql`UPDATE bot_group_relay SET max_rounds=${maxRounds} WHERE group_id=${groupId}`;
+});
+// Mirrors the retired reset relay action: a fresh generation abandons in-flight dispatches
+// while the round budget and trip breaker clear.
+const resetLegacyRelay = Effect.fnUntraced(function* (groupId: string) {
+  const sql = yield* BotDatabase.BotDatabase;
+  yield* sql`UPDATE bot_group_relay SET generation=generation+1,used=0,tripped=0 WHERE group_id=${groupId}`;
+  yield* sql`UPDATE bot_group_turns SET status='cancelled' WHERE group_id=${groupId} AND status='queued' AND id IN (SELECT 'relay:'||run_id FROM bot_group_dispatch WHERE group_id=${groupId})`;
+  yield* sql`UPDATE bot_group_dispatch SET state='closed' WHERE group_id=${groupId} AND state!='closed'`;
+});
 const decodeHistory = Schema.decodeUnknownEffect(BotDispatchHistory);
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -956,9 +992,8 @@ it.effect(
         const room = yield* groups.create({
           name: "Release",
           memberBotIds: [chief.id, worker.id],
-          coordinatorBotId: chief.id,
-          maxAutoRounds: 1,
         });
+        yield* seedLegacyRelay(room.id, chief.id, 1);
         const principal = yield* runs.trigger(chief.id, manual);
         const thread = principal.threadId!;
         const ask = {
@@ -971,7 +1006,7 @@ it.effect(
         expect((yield* groups.executeCoordinatorAction(thread, ask).pipe(Effect.flip))._tag).toBe(
           "BotValidationError",
         );
-        yield* registry.update(chief.id, { canManageBots: true });
+        yield* grantBotControl(chief.id);
         const repeat = (req: Parameters<typeof groups.executeCoordinatorAction>[1]) =>
           Effect.forEach(
             [1, 2],
@@ -984,7 +1019,7 @@ it.effect(
         expect(jobs).toHaveLength(1);
         const job = jobs[0]!;
         expect(yield* groups.executeCoordinatorAction(thread, ask)).toEqual({ runId: job.id });
-        expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        expect((yield* readRelayRow(room.id))?.used).toBe(1);
         expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
         for (const action of ["runStart", "runFinish"]) {
           expect(isClaimToolApproved(job.threadId!, "refresh_bots", { action })).toBe(true);
@@ -1053,9 +1088,8 @@ it.effect(
         const room = yield* groups.create({
           name: "Release",
           memberBotIds: [chief.id, worker.id],
-          coordinatorBotId: chief.id,
-          maxAutoRounds: 1,
         });
+        yield* seedLegacyRelay(room.id, chief.id, 1);
         const principal = yield* runs.trigger(chief.id, manual);
         const thread = principal.threadId!;
         const ask = {
@@ -1068,7 +1102,7 @@ it.effect(
         expect((yield* groups.control(thread, ask).pipe(Effect.flip))._tag).toBe(
           "BotValidationError",
         );
-        yield* registry.update(chief.id, { canManageBots: true });
+        yield* grantBotControl(chief.id);
         expect(yield* groups.control(thread, { action: "list_bots", groupId: room.id })).toEqual([
           { id: worker.id, name: "Worker", status: "enabled" },
         ]);
@@ -1093,7 +1127,7 @@ it.effect(
         if (!run) return yield* Effect.die("No dispatch");
         expect(launches.map((x) => x.runtimeMode)).toEqual(["auto", "approval-required"]);
         expect(yield* groups.control(thread, winner)).toEqual({ runId: run.id });
-        expect((yield* groups.getRoom(room.id))?.group.usedAutoRounds).toBe(1);
+        expect((yield* readRelayRow(room.id))?.used).toBe(1);
         expect((yield* groups.dispatchReceipts(thread)).groups[0]?.targets).toMatchObject([
           { running: true, receipts: [{ runId: run.id, dispatchId: winner.dispatchId }] },
         ]);
@@ -1107,9 +1141,8 @@ it.effect(
         const otherRoom = yield* groups.create({
           name: "Other team",
           memberBotIds: [chief.id, worker.id],
-          coordinatorBotId: chief.id,
-          maxAutoRounds: 1,
         });
+        yield* seedLegacyRelay(otherRoom.id, chief.id, 1);
         expect(yield* history(otherRoom.id)).toEqual({
           groupId: otherRoom.id,
           botId: worker.id,
@@ -1147,7 +1180,7 @@ it.effect(
             observedRevision: observed!.observedRevision,
           }),
         ).toEqual({ repaired: false });
-        yield* groups.update({ groupId: room.id, relayAction: "pause" });
+        yield* setRelayPaused(room.id, true);
         yield* runs.finish(run.id, "Review complete");
         yield* endThread(run.threadId!, "completed");
         yield* runs.awaitOutcome(run.id);
@@ -1155,10 +1188,10 @@ it.effect(
         yield* groups.onRunEnded(run.id);
         const snapshot = yield* groups.getRoom(room.id);
         expect(snapshot?.messages.map((m) => m.text)).toEqual(["Review complete"]);
-        expect(snapshot?.group.pendingReturn).toBe(true);
+        expect(yield* readDispatchState(run.id)).toBe("pending");
         expect(launches).toHaveLength(2);
-        yield* groups.update({ groupId: room.id, relayAction: "reset" });
-        yield* groups.update({ groupId: room.id, relayAction: "resume" });
+        yield* resetLegacyRelay(room.id);
+        yield* setRelayPaused(room.id, false);
         yield* groups.onRunEnded(run.id);
         expect(launches).toHaveLength(2);
         yield* groups.control(thread, { ...ask, dispatchId: "third" });
@@ -1183,7 +1216,7 @@ it.effect(
         expect(
           (yield* groups.control(thread, { ...ask, dispatchId: "fourth" }).pipe(Effect.flip))._tag,
         ).toBe("BotBusyError");
-        yield* groups.update({ groupId: room.id, maxAutoRounds: 2 });
+        yield* setRelayMaxRounds(room.id, 2);
         yield* groups.control(thread, { ...ask, dispatchId: "fourth" });
         const [stuck] = (yield* runs.listForBot(worker.id, page)).filter(
           (r) => r.outcome.status === "running",
@@ -1207,9 +1240,8 @@ it.effect(
         expect(yield* repair(after.observedRevision)).toEqual({ repaired: false });
         expect(interrupted).toEqual([stuck.threadId]);
         yield* groups.onRunEnded(stuck.id);
-        const tripped = yield* groups.update({ groupId: room.id, maxAutoRounds: 20 });
-        expect(tripped.relayTripped).toBe(true);
-        expect(tripped.usedAutoRounds).toBe(2);
+        yield* setRelayMaxRounds(room.id, 20);
+        expect(yield* readRelayRow(room.id)).toMatchObject({ tripped: 1, used: 2 });
         expect(
           (yield* groups.control(thread, { ...ask, dispatchId: "fifth" }).pipe(Effect.flip))._tag,
         ).toBe("BotBusyError");
@@ -1231,7 +1263,7 @@ it.effect(
           (yield* groups.dispatchReceipts(thread)).groups.find((g) => g.groupId === room.id)
             ?.targets[0]?.complete,
         ).toBe(false);
-        yield* registry.update(chief.id, { canManageBots: false });
+        yield* grantBotControl(chief.id, false);
         expect((yield* groups.dispatchReceipts(thread).pipe(Effect.flip))._tag).toBe(
           "BotValidationError",
         );
@@ -1261,13 +1293,12 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
       );
       yield* registry.setEnabled(chief.id, true);
       yield* registry.setEnabled(worker.id, true);
-      yield* registry.update(chief.id, { canManageBots: true });
+      yield* grantBotControl(chief.id);
       const room = yield* groups.create({
         name: "Relay",
         memberBotIds: [chief.id, worker.id],
-        coordinatorBotId: chief.id,
-        maxAutoRounds: 20,
       });
+      yield* seedLegacyRelay(room.id, chief.id, 20);
       const principal = yield* runs.trigger(chief.id, manual);
       const thread = yield* Queue.take(opened);
       expect(thread).toBe(principal.threadId);
@@ -1281,13 +1312,13 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
         }) as const;
       yield* groups.control(thread, assign(0));
       const [prior] = yield* runs.listForBot(worker.id, page);
-      yield* groups.update({ groupId: room.id, relayAction: "reset" });
+      yield* resetLegacyRelay(room.id);
       yield* runs.finish(prior!.id, "Before reset");
       yield* endThread(yield* Queue.take(opened), "completed");
       yield* runs.awaitOutcome(prior!.id);
       yield* TestClock.adjust("1 second");
       yield* groups.control(thread, assign(1));
-      yield* groups.update({ groupId: room.id, relayAction: "pause" });
+      yield* setRelayPaused(room.id, true);
       const [first] = yield* runs.listForBot(worker.id, page);
       yield* runs.finish(first!.id, "First");
       yield* endThread(yield* Queue.take(opened), "completed");
@@ -1297,12 +1328,10 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
       yield* Effect.gen(function* () {
         const recovered = yield* Contract.BotGroups;
         const service = yield* Contract.BotRunService;
-        expect((yield* recovered.getRoom(room.id))?.group).toMatchObject({
-          pendingReturn: true,
-          relayPaused: true,
-          usedAutoRounds: 1,
-        });
-        yield* recovered.update({ groupId: room.id, relayAction: "resume" });
+        expect(yield* readRelayRow(room.id)).toMatchObject({ paused: 1, used: 1 });
+        expect(yield* readDispatchState(first!.id)).toBe("pending");
+        yield* setRelayPaused(room.id, false);
+        yield* recovered.onRunEnded(first!.id);
         const history = {
           action: "list_runs",
           groupId: room.id,
@@ -1352,7 +1381,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
 
           yield* endThread(caller, "completed");
         }
-        expect((yield* recovered.getRoom(room.id))?.group.usedAutoRounds).toBe(20);
+        expect((yield* readRelayRow(room.id))?.used).toBe(20);
         expect(launches).toHaveLength(42);
       }).pipe(Effect.provide(restarted.context));
     }),
@@ -1372,16 +1401,15 @@ it.effect(
         const chief = yield* create("Lead"),
           worker = yield* create("Reviewer");
         yield* registry.update(chief.id, {
-          canManageBots: true,
           topicSubscriptions: [{ topic: "refresh.bot.run.ended", sourceBotId: worker.id }],
         });
         for (const bot of [chief, worker]) yield* registry.setEnabled(bot.id, true);
         const group = yield* groups.create({
           name: "Release",
           memberBotIds: [chief.id, worker.id],
-          coordinatorBotId: chief.id,
-          maxAutoRounds: 1,
         });
+        yield* seedLegacyRelay(group.id, chief.id, 1);
+        yield* grantBotControl(chief.id);
         yield* groups.sendMessage({ groupId: group.id, text: "@Lead verify" });
         const caller = yield* Queue.take(opened);
         yield* groups.subscribeRoom(group.id).pipe(
@@ -1441,13 +1469,12 @@ it.effect(
           { kind: "user" },
         );
         for (const bot of [chief, worker, other]) yield* registry.setEnabled(bot.id, true);
-        yield* registry.update(chief.id, { canManageBots: true });
+        yield* grantBotControl(chief.id);
         const room = yield* groups.create({
           name: "Causes",
           memberBotIds: [chief.id, worker.id, other.id],
-          coordinatorBotId: chief.id,
-          maxAutoRounds: 20,
         });
+        yield* seedLegacyRelay(room.id, chief.id, 20);
         const principal = yield* runs.trigger(chief.id, manual);
         yield* Queue.take(opened);
         const thread = principal.threadId!;
@@ -1573,4 +1600,182 @@ it.effect("uses each Bot's configured runtimeMode when launching group member th
       expect(launches.at(-1)?.runtimeMode).toBe("full-access");
     }),
   ),
+);
+
+it.effect("creates and renames pure chatroom groups and projects legacy relay rows read-only", () =>
+  withFixture(() =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const groups = yield* Contract.BotGroups;
+      const sql = yield* BotDatabase.BotDatabase;
+      const create = (name: string) =>
+        registry.create({ name, from: { kind: "manual", prompt: name } }, { kind: "user" });
+      const chief = yield* create("Lead");
+      const worker = yield* create("Reviewer");
+      for (const bot of [chief, worker]) yield* registry.setEnabled(bot.id, true);
+
+      const room = yield* groups.create({ name: "Room", memberBotIds: [chief.id, worker.id] });
+      expect([...room.memberBotIds].sort()).toEqual([chief.id, worker.id].sort());
+      expect(room.legacyRelay).toBeUndefined();
+      const renamed = yield* groups.update({ groupId: room.id, name: "Renamed Room" });
+      expect(renamed.name).toBe("Renamed Room");
+      expect(renamed.legacyRelay).toBeUndefined();
+
+      yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds,used) VALUES(${room.id},${chief.id},7,3)`;
+      const projected = yield* groups.getRoom(room.id);
+      expect(projected?.group.legacyRelay).toEqual({
+        coordinatorBotId: chief.id,
+        usedRounds: 3,
+        maxRounds: 7,
+      });
+      // Rows without a coordinator or a positive round budget never formed a legacy relay.
+      yield* sql`UPDATE bot_group_relay SET max_rounds=0 WHERE group_id=${room.id}`;
+      expect((yield* groups.getRoom(room.id))?.group.legacyRelay).toBeUndefined();
+    }),
+  ),
+);
+
+it.effect(
+  "delivers a BotMail receipt into the room exactly once and wakes the original sender",
+  () =>
+    withFixture(({ opened, endThread, launches }) =>
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const groups = yield* Contract.BotGroups;
+        const sql = yield* BotDatabase.BotDatabase;
+        const create = (name: string) =>
+          registry.create({ name, from: { kind: "manual", prompt: name } }, { kind: "user" });
+        const chief = yield* create("Lead");
+        const worker = yield* create("Reviewer");
+        for (const bot of [chief, worker]) yield* registry.setEnabled(bot.id, true);
+        const room = yield* groups.create({ name: "Room", memberBotIds: [chief.id, worker.id] });
+        const receipt = {
+          groupId: room.id,
+          fromBotId: chief.id,
+          toBotId: worker.id,
+          mailId: "mail-1",
+          runId: "run-mail-1" as BotRunId,
+          status: "succeeded",
+          summary: "Review complete",
+        };
+        yield* groups.deliverMailReceipt(receipt);
+        const woke = yield* Queue.take(opened);
+        expect(isBotGroupThread(woke)).toBe(true);
+        expect(launches.at(-1)?.prompt).toContain("Review complete");
+        yield* endThread(woke, "completed");
+
+        const snapshot = yield* groups.getRoom(room.id);
+        const replies = snapshot?.messages.filter((m) => m.id === "mail-result:mail-1");
+        expect(replies).toHaveLength(1);
+        expect(replies?.[0]?.sender).toMatchObject({ kind: "bot", botId: worker.id });
+        expect(replies?.[0]?.mentions).toEqual([chief.id]);
+
+        const countMailTurns = Effect.map(
+          sql<{
+            count: number;
+          }>`SELECT count(*) AS count FROM bot_group_turns WHERE group_id=${room.id} AND id=${"mail:mail-1"}`,
+          (rows) => rows[0]!.count,
+        );
+        expect(yield* countMailTurns).toBe(1);
+        const launchCount = launches.length;
+        // Redelivering the same mail inserts nothing and wakes nobody.
+        yield* groups.deliverMailReceipt(receipt);
+        expect(yield* countMailTurns).toBe(1);
+        expect(launches).toHaveLength(launchCount);
+        expect((yield* groups.getRoom(room.id))?.messages).toHaveLength(1);
+
+        yield* groups.deliverMailReceipt({ ...receipt, mailId: "mail-2", summary: "" });
+        const fallback = (yield* groups.getRoom(room.id))?.messages.find(
+          (m) => m.id === "mail-result:mail-2",
+        );
+        expect(fallback?.text).toBe("BotMail reply (succeeded)");
+        yield* endThread(yield* Queue.take(opened), "completed");
+      }),
+    ),
+);
+
+const createMailTables = Effect.gen(function* () {
+  const sql = yield* BotDatabase.BotDatabase;
+  yield* sql`CREATE TABLE IF NOT EXISTS bot_mail (
+    id TEXT PRIMARY KEY NOT NULL,
+    from_bot_id TEXT NOT NULL,
+    to_bot_id TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    dispatch_key TEXT,
+    run_id TEXT,
+    state TEXT NOT NULL DEFAULT 'queued',
+    created_at TEXT NOT NULL
+  )`;
+  yield* sql`CREATE TABLE IF NOT EXISTS bot_mail_senders (
+    bot_id TEXT PRIMARY KEY NOT NULL,
+    mounted INTEGER NOT NULL DEFAULT 0,
+    max_rounds INTEGER NOT NULL DEFAULT 5,
+    used_rounds INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0,
+    tripped INTEGER NOT NULL DEFAULT 0
+  )`;
+});
+
+it.effect(
+  "reads groupless CEO activity and bot-mail follow-up without legacy group membership",
+  () =>
+    withFixture(() =>
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const sql = yield* BotDatabase.BotDatabase;
+        const create = (name: string) =>
+          registry.create({ name, from: { kind: "manual", prompt: name } }, { kind: "user" });
+        const chief = yield* registry.setEnabled((yield* create("Lead")).id, true);
+        const worker = yield* registry.setEnabled((yield* create("Reviewer")).id, true);
+        yield* createMailTables;
+        const projections = {
+          latestAssistantMessageAt: (_threadId: ThreadId) => Effect.succeed(null),
+        } as unknown as ProjectionStoreV2["Service"];
+        const evidence = makeCeoEvidence(sql, projections);
+
+        // An enabled bot with no groups and no relay authority is never-active, not absent.
+        expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: null });
+        const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+        yield* sql`INSERT INTO bot_mail_senders(bot_id,mounted,max_rounds) VALUES(${chief.id},1,5)`;
+        expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
+          status: "not_adopted",
+          nextEligibleAt: openedAt,
+          blocked: false,
+        });
+
+        const sentAt = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
+          VALUES('mail-run-1',${worker.id},${JSON.stringify({ kind: "manual", by: "user" })},${sentAt},'succeeded')`;
+        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,text,dispatch_key,run_id,state,created_at)
+          VALUES('mail-x',${chief.id},${worker.id},'Check',${followThroughKey("finding", openedAt, 0)},'mail-run-1','delivered',${sentAt})`;
+        expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
+          status: "fulfilled",
+        });
+        // Sent mail counts as CEO activity for a groupless bot.
+        expect(yield* evidence.readCeoActivity(chief.id)).toEqual({
+          lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(sentAt))),
+        });
+
+        // An undelivered dispatch keeps the cadence open under the sender's breaker state,
+        // with the next nudge eligible 45 minutes after the accepted receipt.
+        yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
+          VALUES('mail-run-2',${worker.id},${JSON.stringify({ kind: "manual", by: "user" })},${sentAt},'running')`;
+        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,text,dispatch_key,run_id,state,created_at)
+          VALUES('mail-y',${chief.id},${worker.id},'Check',${followThroughKey("still-open", openedAt, 0)},'mail-run-2','queued',${sentAt})`;
+        expect(yield* evidence.readCeoFollowUp(chief.id, "still-open", openedAt)).toEqual({
+          status: "open",
+          nextEligibleAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(sentAt) + 45 * 60_000)),
+          blocked: false,
+        });
+
+        // A live twin from the same template keeps the fail-closed ambiguity guard.
+        const peer = yield* registry.create(
+          { name: "Peer", from: { kind: "manual", prompt: "peer" } },
+          { kind: "user" },
+        );
+        yield* registry.setEnabled(peer.id, true);
+        yield* sql`UPDATE bots SET source_json=json_set(source_json,'$.templateId','chief') WHERE id IN (${chief.id},${peer.id})`;
+        expect(yield* evidence.readCeoActivity(chief.id)).toBeUndefined();
+      }),
+    ),
 );
