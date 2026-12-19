@@ -27,7 +27,7 @@ export const LEGACY_REFRESH_UPSTREAM_MIGRATIONS: ReadonlyArray<
   [165, "ScheduledTaskBotSchedules"],
 ];
 
-export function checkRefreshMigrationHistory(recorded: ReadonlyArray<RefreshMigrationRow>) {
+function checkRefreshMigrationHistory(recorded: ReadonlyArray<RefreshMigrationRow>) {
   const unknown = recorded.findLast(({ id }) => !refreshManifestNames.has(id));
   if (unknown) {
     return {
