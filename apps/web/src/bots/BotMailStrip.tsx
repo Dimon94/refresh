@@ -68,7 +68,11 @@ export function BotMailStrip({ environmentId, bot }: { environmentId: Environmen
                 void send({ action: "setMaxRounds", maxRounds: Number(value) });
               }}
             >
-              <SelectTrigger size="xs" aria-label={gt`Round limit`}>
+              <SelectTrigger
+                size="xs"
+                className="w-auto min-w-0 shrink-0"
+                aria-label={gt`Round limit`}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectPopup alignItemWithTrigger={false}>
