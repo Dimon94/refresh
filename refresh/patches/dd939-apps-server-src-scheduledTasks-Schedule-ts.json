@@ -1,0 +1,7 @@
+{
+  "id": "dd939-apps-server-src-scheduledTasks-Schedule-ts",
+  "upstreamPath": "apps/server/src/scheduledTasks/Schedule.ts",
+  "summary": "Support bot schedule evaluation fields in Schedule helpers.",
+  "reason": "Unify bot schedules into ScheduledTaskService and expose bot schedule metadata across clients (DD-939).",
+  "exitCondition": "Remove if Refresh drops bot schedules from ScheduledTaskService or upstream adopts an equivalent unified schedule contract."
+}

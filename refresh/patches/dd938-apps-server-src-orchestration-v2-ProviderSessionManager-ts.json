@@ -1,0 +1,7 @@
+{
+  "id": "dd938-apps-server-src-orchestration-v2-ProviderSessionManager-ts",
+  "upstreamPath": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+  "summary": "Pass bot-thread plugin mounting context when creating provider MCP sessions.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}
