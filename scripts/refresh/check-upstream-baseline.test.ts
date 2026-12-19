@@ -76,6 +76,7 @@ describe("refresh:check-upstream-baseline", () => {
           upstreamCommit,
           modifiedUpstreamPaths: [],
           ok: true,
+          summary: { totalModified: 0, brandOnly: 0, behavior: 0 },
         });
 
         yield* fs.writeFileString(path.join(root, upstreamPath), "modified\n");
@@ -85,8 +86,11 @@ describe("refresh:check-upstream-baseline", () => {
           upstreamCommit,
           modifiedUpstreamPaths: [upstreamPath],
           ok: false,
+          summary: { totalModified: 1, brandOnly: 0, behavior: 1 },
           unregistered: [upstreamPath],
           missingExitCondition: [],
+          stale: [],
+          behaviorBudgetExceeded: false,
         });
 
         const patchPath = path.join(root, patchesDir, "upstream.json");
@@ -103,8 +107,11 @@ describe("refresh:check-upstream-baseline", () => {
           upstreamCommit,
           modifiedUpstreamPaths: [upstreamPath],
           ok: false,
+          summary: { totalModified: 1, brandOnly: 0, behavior: 1 },
           unregistered: [],
           missingExitCondition: [upstreamPath],
+          stale: [],
+          behaviorBudgetExceeded: false,
         });
 
         yield* fs.writeFileString(
@@ -117,6 +124,7 @@ describe("refresh:check-upstream-baseline", () => {
           upstreamCommit,
           modifiedUpstreamPaths: [upstreamPath],
           ok: true,
+          summary: { totalModified: 1, brandOnly: 0, behavior: 1 },
         });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

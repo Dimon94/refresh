@@ -74,9 +74,12 @@ export function makePluginModuleRoute(options: PluginModuleRouteOptions) {
         ?.split(";", 1)[0]
         ?.trim()
         .toLowerCase();
+      // Chromium sends no Origin/Sec-Fetch-Site for same-origin custom-scheme fetches,
+      // so absence is the normal shape; a present value must still be correct. The
+      // custom header is the CSRF proof — cross-site simple requests cannot set it.
       if (
-        origin !== options.expectedOrigin ||
-        fetchSite !== "same-origin" ||
+        (origin !== null && origin !== options.expectedOrigin) ||
+        (fetchSite !== null && fetchSite !== "same-origin") ||
         moduleHeader !== "1" ||
         contentType !== "text/javascript"
       ) {

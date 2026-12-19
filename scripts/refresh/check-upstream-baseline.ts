@@ -15,7 +15,14 @@ import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-const decodeBaseline = Schema.decodeEffect(Schema.fromJsonString(UpstreamBaselineFile));
+const decodeBaseline = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...UpstreamBaselineFile.fields,
+      maxBehaviorPatches: Schema.optionalKey(Schema.Int),
+    }),
+  ),
+);
 const decodePatch = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({

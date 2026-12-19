@@ -1,0 +1,7 @@
+{
+  "id": "dd938-apps-web-src-components-settings-settingsLayout-tsx",
+  "upstreamPath": "apps/web/src/components/settings/settingsLayout.tsx",
+  "summary": "Expose bot plugin tool settings layout entry in web settings.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}

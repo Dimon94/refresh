@@ -52,9 +52,22 @@ Shared vocabulary across Refresh. Architecture and lifecycle constraints belong 
 
 | Term               | Meaning                                                                                                                                                   |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Extension Host     | An isolated runtime host that manages plugin lifecycles and capabilities so Refresh features evolve without modifying upstream core logic.                |
 | Contribution Point | A declarative manifest hook through which a plugin registers into a host-owned UI surface while the host retains layout authority.                        |
 | Opt-In Pinning     | Placement policy where plugins collapse into a secondary surface by default and occupy a prominent top slot only when explicitly declared and permitted.  |
 | Utility Navigation | The secondary icon-level navigation strip in the sidebar footer for auxiliary tools and collapsed extensions, separated from primary conversation chrome. |
+
+## Upstream sync
+
+| Term                         | Meaning                                                                                                                                                         |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Long-lived Soft Fork         | A downstream fork that continuously tracks an active upstream mainline while shipping its own product features without upstreaming them.                        |
+| Extension Seam               | A minimal, single-purpose hook point in an upstream file that delegates behavior to an isolated downstream module to minimize merge conflicts.                  |
+| Patch Stack                  | The bounded, auditable set of direct modifications to upstream files that cannot yet be moved into plugins or overlays.                                         |
+| Patch Justification          | The recorded reason a direct upstream patch exists together with the exit condition under which it can be retired.                                              |
+| Base / Overlay               | Separation between read-only upstream defaults or assets (Base) and composable downstream overrides for branding, configuration, or wiring (Overlay).           |
+| Stateful Namespace Isolation | Keeping downstream persisted state—migration tables, setting keys, and storage namespaces—separate from upstream sequences so syncs never collide on user data. |
+| Silent Semantic Drift        | A post-sync regression where an upstream refactor merges and compiles cleanly without conflicts, yet alters or breaks downstream behavior at runtime.           |
 
 ## Home
 

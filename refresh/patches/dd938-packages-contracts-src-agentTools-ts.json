@@ -1,0 +1,7 @@
+{
+  "id": "dd938-packages-contracts-src-agentTools-ts",
+  "upstreamPath": "packages/contracts/src/agentTools.ts",
+  "summary": "Extend agent tool contracts for per-bot progressive tool disclosure.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}

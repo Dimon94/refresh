@@ -142,8 +142,11 @@ describe("M1a scenarios index", () => {
     );
     expect(result).toEqual({
       ok: false,
+      summary: { totalModified: 1, brandOnly: 0, behavior: 1 },
       unregistered: ["apps/server/src/binCli.ts"],
       missingExitCondition: [],
+      stale: [],
+      behaviorBudgetExceeded: false,
     });
   });
 });
