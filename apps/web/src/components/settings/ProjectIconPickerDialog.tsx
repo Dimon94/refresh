@@ -1,21 +1,22 @@
 import { deriveProjectIdentity } from "../../projectIdentity";
 import { textDirection } from "~/textDirection";
 import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
+import { formatPluginIconLabel } from "@t3tools/shared/pluginIcon";
 import { T, useGT, useMessages } from "gt-react";
-import { SearchIcon } from "lucide-react";
-import { createElement, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  filterProjectIconNames,
   firstEmoji,
   isValidProjectMonogram,
-  PROJECT_EMOJI_CATEGORIES,
   PROJECT_EMOJIS,
-  PROJECT_ICON_CATEGORIES,
   PROJECT_ICON_COLORS,
   projectIconColorClassName,
 } from "../../projectIconOptions";
 import { cn } from "~/lib/utils";
-import { lucideIconByName } from "../../lib/lucideIconByName";
+import {
+  EmojiIconPickerPanel,
+  LucideIconPickerPanel,
+  PickerSectionLabel,
+} from "../iconPicker/IconPickerPanels";
 import { ProjectIconGlyph } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import {
@@ -28,15 +29,9 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 const DEFAULT_ICON = "folder-code";
-const OPTION_CLASS_NAME =
-  "flex size-9 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid forced-colors:aria-pressed:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-pressed:focus-visible:outline-4 forced-colors:aria-pressed:focus-visible:outline-double forced-colors:aria-pressed:focus-visible:-outline-offset-4";
-const SELECTED_OPTION_CLASS_NAME = "bg-accent ring-1 ring-inset ring-border";
-const GRID_CLASS_NAME = "grid grid-cols-[repeat(auto-fill,minmax(2.25rem,1fr))] gap-0.5";
 
 export interface ProjectIconDraft {
   readonly mode: ProjectIconOverride["kind"];
@@ -71,229 +66,6 @@ export function projectIconFromDraft(draft: ProjectIconDraft): ProjectIconOverri
   return isValidProjectMonogram(text) ? { kind: "monogram", text, color: draft.color } : null;
 }
 
-function PickerIcon({ name }: { name: string }) {
-  const icon = lucideIconByName(name);
-  return icon ? createElement(icon, { className: "size-4.5" }) : null;
-}
-
-function iconLabel(name: string): string {
-  return name
-    .split("-")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function PickerSectionLabel({ children }: { children: ReactNode }) {
-  return <div className="mb-1.5 text-xs font-medium text-muted-foreground">{children}</div>;
-}
-
-function IconGrid({
-  names,
-  selected,
-  colorClassName,
-  onSelect,
-}: {
-  readonly names: ReadonlyArray<string>;
-  readonly selected: string;
-  readonly colorClassName: string;
-  readonly onSelect: (name: string) => void;
-}) {
-  return (
-    <div className={GRID_CLASS_NAME}>
-      {names.map((name) => (
-        <button
-          key={name}
-          type="button"
-          aria-label={iconLabel(name)}
-          aria-pressed={selected === name}
-          className={cn(
-            OPTION_CLASS_NAME,
-            selected === name && [SELECTED_OPTION_CLASS_NAME, colorClassName],
-          )}
-          onClick={() => onSelect(name)}
-        >
-          <PickerIcon name={name} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function LucideIconPane({
-  draft,
-  savedIcon,
-  onDraftChange,
-}: {
-  readonly draft: ProjectIconDraft;
-  readonly savedIcon: string | null;
-  readonly onDraftChange: (draft: ProjectIconDraft) => void;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const [query, setQuery] = useState("");
-  const matches = filterProjectIconNames(query);
-  const colorClassName = projectIconColorClassName(draft.color);
-  const select = (iconName: string) => onDraftChange({ ...draft, iconName });
-  // A saved or picked icon outside the sections stays visible at the top.
-  const current = [...new Set([draft.iconName, savedIcon])].filter(
-    (name): name is string => name !== null && !matches.includes(name),
-  );
-
-  return (
-    <div className="space-y-3">
-      <InputGroup>
-        <InputGroupAddon>
-          <SearchIcon aria-hidden />
-        </InputGroupAddon>
-        {/* Native search inputs clear on Escape even during IME composition. */}
-        <InputGroupInput
-          type="text"
-          role="searchbox"
-          value={query}
-          aria-label={gt`Search Lucide icons`}
-          placeholder={gt`Search all Lucide icons`}
-          autoComplete="off"
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
-              return;
-            if (!query && !event.repeat) return;
-            event.stopPropagation();
-            setQuery("");
-          }}
-        />
-      </InputGroup>
-      {/* A fixed height keeps the centered dialog still as results change; the wrapper
-        sizes it because ScrollArea's own `size-full` beats a height class. */}
-      <div className="h-64">
-        <ScrollArea scrollFade>
-          <div className="space-y-3 p-0.5">
-            {query.trim() ? (
-              matches.length > 0 ? (
-                <IconGrid
-                  names={matches}
-                  selected={draft.iconName}
-                  colorClassName={colorClassName}
-                  onSelect={select}
-                />
-              ) : (
-                <p className="py-10 text-center text-sm text-muted-foreground">
-                  <T>No icons found.</T>
-                </p>
-              )
-            ) : (
-              <>
-                {current.length > 0 ? (
-                  <section>
-                    <PickerSectionLabel>
-                      <T>Current</T>
-                    </PickerSectionLabel>
-                    <IconGrid
-                      names={current}
-                      selected={draft.iconName}
-                      colorClassName={colorClassName}
-                      onSelect={select}
-                    />
-                  </section>
-                ) : null}
-                {PROJECT_ICON_CATEGORIES.map((category) => (
-                  <section key={category.icons[0]} aria-label={m(category.label)}>
-                    <PickerSectionLabel>{m(category.label)}</PickerSectionLabel>
-                    <IconGrid
-                      names={category.icons}
-                      selected={draft.iconName}
-                      colorClassName={colorClassName}
-                      onSelect={select}
-                    />
-                  </section>
-                ))}
-              </>
-            )}
-          </div>
-        </ScrollArea>
-      </div>
-    </div>
-  );
-}
-
-function EmojiPane({
-  draft,
-  pickedEmoji,
-  onDraftChange,
-  onPickedEmojiChange,
-  onKeyDown,
-}: {
-  readonly draft: ProjectIconDraft;
-  readonly pickedEmoji: string;
-  readonly onDraftChange: (draft: ProjectIconDraft) => void;
-  readonly onPickedEmojiChange: (emoji: string) => void;
-  readonly onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const [customEmoji, setCustomEmoji] = useState(
-    PROJECT_EMOJIS.some((option) => option.emoji === draft.emoji) ? "" : draft.emoji,
-  );
-  return (
-    <div className="space-y-3">
-      <div className="h-56">
-        <ScrollArea scrollFade>
-          <div className="space-y-3 p-0.5">
-            {PROJECT_EMOJI_CATEGORIES.map((category) => (
-              <section key={category.emojis[0]?.emoji} aria-label={m(category.label)}>
-                <PickerSectionLabel>{m(category.label)}</PickerSectionLabel>
-                <div className={GRID_CLASS_NAME}>
-                  {category.emojis.map((option) => (
-                    <button
-                      key={option.emoji}
-                      type="button"
-                      aria-label={m(option.label)}
-                      aria-pressed={draft.emoji === option.emoji}
-                      className={cn(
-                        OPTION_CLASS_NAME,
-                        "text-xl",
-                        draft.emoji === option.emoji && SELECTED_OPTION_CLASS_NAME,
-                      )}
-                      onClick={() => {
-                        setCustomEmoji("");
-                        onPickedEmojiChange(option.emoji);
-                        onDraftChange({ ...draft, emoji: option.emoji });
-                      }}
-                    >
-                      {option.emoji}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-        </ScrollArea>
-      </div>
-      <div>
-        <PickerSectionLabel>
-          <T>Or paste any emoji</T>
-        </PickerSectionLabel>
-        <Input
-          value={customEmoji}
-          aria-label={gt`Custom emoji`}
-          placeholder={gt`Paste an emoji`}
-          aria-invalid={customEmoji.trim() !== "" && firstEmoji(customEmoji) === null}
-          autoComplete="off"
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            setCustomEmoji(value);
-            onDraftChange({
-              ...draft,
-              emoji: value.trim() ? (firstEmoji(value) ?? value) : pickedEmoji,
-            });
-          }}
-          onKeyDown={onKeyDown}
-        />
-      </div>
-    </div>
-  );
-}
-
 /**
  * The icon, emoji, and monogram picker. It is controlled, so a dialog can embed it and save the
  * draft with its other fields; `preview` shows the result where it will render. `onEnter` runs on
@@ -314,10 +86,12 @@ export function ProjectIconPicker({
 }) {
   const gt = useGT();
   const m = useMessages();
-  // Emptying the custom emoji box falls back to the grid pick. It lives here, not in
-  // EmojiPane, because the pane remounts on every tab switch.
+  // Emptying the custom emoji box falls back to the grid pick.
   const [pickedEmoji, setPickedEmoji] = useState(() =>
     PROJECT_EMOJIS.some((option) => option.emoji === draft.emoji) ? draft.emoji : "",
+  );
+  const [customEmoji, setCustomEmoji] = useState(() =>
+    PROJECT_EMOJIS.some((option) => option.emoji === draft.emoji) ? "" : draft.emoji,
   );
   const validMonogram = isValidProjectMonogram(
     draft.letters.normalize("NFKC").trim().toUpperCase(),
@@ -390,14 +164,29 @@ export function ProjectIconPicker({
       ) : null}
 
       {draft.mode === "lucide" ? (
-        <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
+        <LucideIconPickerPanel
+          selected={draft.iconName}
+          currentIcons={[draft.iconName, savedIcon]}
+          selectedClassName={projectIconColorClassName(draft.color)}
+          onSelect={(iconName) => onDraftChange({ ...draft, iconName })}
+        />
       ) : draft.mode === "emoji" ? (
-        <EmojiPane
-          draft={draft}
-          pickedEmoji={pickedEmoji}
-          onDraftChange={onDraftChange}
-          onPickedEmojiChange={setPickedEmoji}
-          onKeyDown={enterKeyDown}
+        <EmojiIconPickerPanel
+          selectedEmoji={draft.emoji}
+          customEmoji={customEmoji}
+          onSelectEmoji={(emoji) => {
+            setCustomEmoji("");
+            setPickedEmoji(emoji);
+            onDraftChange({ ...draft, emoji });
+          }}
+          onCustomEmojiChange={(value) => {
+            setCustomEmoji(value);
+            onDraftChange({
+              ...draft,
+              emoji: value.trim() ? (firstEmoji(value) ?? value) : pickedEmoji,
+            });
+          }}
+          onCustomEmojiKeyDown={enterKeyDown}
         />
       ) : (
         <div className="space-y-1.5">
@@ -515,7 +304,7 @@ function ProjectIconPickerBody({
                 </div>
                 <div className="truncate text-xs text-muted-foreground">
                   {shown.kind === "lucide"
-                    ? iconLabel(shown.name)
+                    ? formatPluginIconLabel(shown.name)
                     : shown.kind === "emoji"
                       ? gt`Emoji`
                       : gt`Monogram`}

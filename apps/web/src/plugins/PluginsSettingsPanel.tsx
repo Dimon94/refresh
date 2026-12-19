@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { PinIcon, RefreshCwIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   SettingsPageContainer,
@@ -33,10 +33,7 @@ import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
 import { PluginIcon } from "./PluginIcon";
-
-const LazyPluginIconPickerDialog = lazy(() =>
-  import("./PluginIconPickerDialog").then((mod) => ({ default: mod.PluginIconPickerDialog })),
-);
+import { PluginIconPickerDialogHost } from "./PluginIconPickerDialogHost";
 import {
   pluginSlotProps,
   isPluginUnhealthy,
@@ -530,11 +527,6 @@ export function PluginsSettingsPanel() {
 
   useLoadPluginHost();
 
-  const editingPlugin =
-    editingIconPluginId === null
-      ? undefined
-      : plugins.find((plugin) => plugin.pluginId === editingIconPluginId);
-
   return (
     <SettingsPageContainer>
       <SettingsSection
@@ -611,14 +603,11 @@ export function PluginsSettingsPanel() {
           ))
         )}
       </SettingsSection>
-      {editingPlugin !== undefined ? (
-        <Suspense fallback={null}>
-          <LazyPluginIconPickerDialog
-            plugin={editingPlugin}
-            onClose={() => setEditingIconPluginId(null)}
-          />
-        </Suspense>
-      ) : null}
+      <PluginIconPickerDialogHost
+        pluginId={editingIconPluginId}
+        plugins={plugins}
+        onClose={() => setEditingIconPluginId(null)}
+      />
     </SettingsPageContainer>
   );
 }

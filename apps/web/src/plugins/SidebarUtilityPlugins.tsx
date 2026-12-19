@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { BlocksIcon, MoreHorizontalIcon, PaletteIcon, PinIcon } from "lucide-react";
-import { lazy, Suspense, type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup } from "../components/ui/menu";
@@ -15,16 +15,13 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginIcon } from "./PluginIcon";
+import { PluginIconPickerDialogHost } from "./PluginIconPickerDialogHost";
 import {
   isPluginUnhealthy,
   pluginSlotProps,
   recordPluginRenderError,
   usePluginHostSnapshot,
 } from "./pluginHostStore";
-
-const LazyPluginIconPickerDialog = lazy(() =>
-  import("./PluginIconPickerDialog").then((mod) => ({ default: mod.PluginIconPickerDialog })),
-);
 
 const UTILITY_ICON_SLOT_WIDTH_PX = 32;
 const UTILITY_DIVIDER_WIDTH_PX = 9;
@@ -77,10 +74,6 @@ export function SidebarUtilityPlugins({
     readonly anchor: HTMLElement;
   } | null>(null);
   const [editingIconPluginId, setEditingIconPluginId] = useState<string | null>(null);
-  const editingPlugin =
-    editingIconPluginId === null
-      ? undefined
-      : plugins.find((plugin) => plugin.pluginId === editingIconPluginId);
 
   const unpinnedPlugins = plugins.filter(
     (plugin) =>
@@ -345,14 +338,11 @@ export function SidebarUtilityPlugins({
           </MenuPopup>
         </Menu>
       ) : null}
-      {editingPlugin !== undefined ? (
-        <Suspense fallback={null}>
-          <LazyPluginIconPickerDialog
-            plugin={editingPlugin}
-            onClose={() => setEditingIconPluginId(null)}
-          />
-        </Suspense>
-      ) : null}
+      <PluginIconPickerDialogHost
+        pluginId={editingIconPluginId}
+        plugins={plugins}
+        onClose={() => setEditingIconPluginId(null)}
+      />
     </>
   );
 }
