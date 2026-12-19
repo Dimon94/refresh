@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-mobile-scheduled-task-draft",
+  "upstreamPath": "apps/mobile/src/features/settings/scheduledTaskDraft.ts",
+  "summary": "Update mobile scheduled task draft helpers for unified bot schedules.",
+  "reason": "Keep React Native mobile client compatible with extended ScheduledTask contracts.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent mobile scheduled task helpers."
+}

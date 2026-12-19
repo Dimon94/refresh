@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-shared-agent-tools",
+  "upstreamPath": "packages/shared/src/agentTools.ts",
+  "summary": "Update shared agent tool helpers for bot-thread progressive tool disclosure.",
+  "reason": "Share tool exposure resolution logic between server and client packages.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent agent tool exposure helpers."
+}

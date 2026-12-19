@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-server-scheduled-task-service-interval-test",
+  "upstreamPath": "apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts",
+  "summary": "Update interval tests for unified bot schedules in ScheduledTaskService.",
+  "reason": "Verify scheduled task interval execution after unifying bot schedules.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent ScheduledTaskService tests."
+}

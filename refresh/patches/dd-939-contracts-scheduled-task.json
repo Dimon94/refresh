@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-contracts-scheduled-task",
+  "upstreamPath": "packages/contracts/src/scheduledTask.ts",
+  "summary": "Extend scheduled task contracts to unify Refresh bot schedules into ScheduledTaskService.",
+  "reason": "Represent bot schedules with the shared ScheduledTask schema across server and clients.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent scheduled task contract extensions."
+}

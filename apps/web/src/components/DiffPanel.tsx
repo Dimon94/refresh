@@ -10,6 +10,7 @@ import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthSourceControlWriteScope,
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type ReviewBranchCommitsResult,
   type ScopedThreadRef,
@@ -23,6 +24,7 @@ import {
   FlaskConicalOffIcon,
   FolderTreeIcon,
   PilcrowIcon,
+  RotateCcwIcon,
   Rows3Icon,
   TextWrapIcon,
   ChevronRightIcon,
@@ -97,12 +99,26 @@ import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "./DiffWorkerPoolProvider";
 import { DiffStatLabel } from "./chat/DiffStatLabel";
-import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
+import {
+  AnnotatableCodeView,
+  type AnnotatableCodeViewHandle,
+  type HunkActionRequest,
+} from "./diffs/AnnotatableCodeView";
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
 import { Button, InlineButton } from "./ui/button";
+import { toastManager } from "./ui/toast";
 import { ToggleGroup, Toggle } from "./ui/toggle-group";
 import { Switch } from "./ui/switch";
 import {
@@ -128,6 +144,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
+import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { serverEnvironment } from "../state/server";
 import { reviewEnvironment } from "../state/review";
@@ -226,6 +243,9 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
   error,
   truncated,
   onRetry,
+  canDiscard,
+  discardPending,
+  onDiscard,
 }: {
   filePath: string;
   workspaceRoot: string | undefined;
@@ -233,12 +253,35 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
   error: boolean;
   truncated: boolean;
   onRetry: (path: string) => void;
+  canDiscard: boolean;
+  discardPending: boolean;
+  onDiscard?: () => void;
 }) {
+  const gt = useGT();
   return (
     <>
       <span data-diff-copy-path className="inline-flex">
         <DiffFilePathCopyButton filePath={filePath} workspaceRoot={workspaceRoot} />
       </span>
+      {canDiscard && onDiscard ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-micro"
+              variant="ghost-muted"
+              disabled={discardPending}
+              aria-label={gt`Discard changes in ${{ path: filePath }}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDiscard();
+              }}
+            />
+          }
+          label={gt`Discard changes`}
+        >
+          <RotateCcwIcon className="size-3" aria-hidden="true" />
+        </SharedTooltipTrigger>
+      ) : null}
       {hasStat && (error || truncated) ? (
         <DiffFileStatus error={error} retry={() => onRetry(filePath)} />
       ) : null}
@@ -358,6 +401,22 @@ export default function DiffPanel({
     availableEditors ?? [],
   );
   const getDiffFileContents = useAtomCommand(reviewEnvironment.diffFileContents);
+  const discardFilesCommand = useAtomCommand(vcsEnvironment.discardFiles, { reportFailure: false });
+  const applyHunkActionCommand = useAtomCommand(vcsEnvironment.applyHunkAction, {
+    reportFailure: false,
+  });
+  const undoDiffActionCommand = useAtomCommand(vcsEnvironment.undoDiffAction, {
+    reportFailure: false,
+  });
+  const canWriteSourceControl = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthSourceControlWriteScope,
+  );
+  const [pendingDiscardPath, setPendingDiscardPath] = useState<string | null>(null);
+  const [confirmUntrackedDiscardPath, setConfirmUntrackedDiscardPath] = useState<string | null>(
+    null,
+  );
+  const [pendingHunkKey, setPendingHunkKey] = useState<string | null>(null);
   const atomRegistry = useContext(RegistryContext);
   const gitStatusScopeKey =
     activeThread !== null && activeThread !== undefined && activeCwd != null
@@ -762,6 +821,149 @@ export default function DiffPanel({
     }
     refreshPreviewQuery();
   };
+
+  const canMutateWorkingTree =
+    diffSelection.kind === "unstaged" &&
+    canWriteSourceControl &&
+    activeThread !== null &&
+    gitCwd !== undefined;
+
+  const formatMutationError = (failure: unknown): string => {
+    const squashed = squashAtomCommandFailure(failure as never);
+    if (
+      squashed !== null &&
+      typeof squashed === "object" &&
+      "detail" in squashed &&
+      typeof squashed.detail === "string" &&
+      squashed.detail.length > 0
+    ) {
+      return squashed.detail;
+    }
+    if (squashed instanceof Error && squashed.message.length > 0) {
+      return squashed.message;
+    }
+    return gt`Could not update working tree.`;
+  };
+
+  const handleUndoDiffAction = useStableCallback(async (undoToken: string, targetCwd: string) => {
+    if (!activeThread) return;
+    const result = await undoDiffActionCommand({
+      environmentId: activeThread.environmentId,
+      input: { cwd: targetCwd, undoToken },
+    });
+    refreshDiffFromUserAction();
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not undo change`,
+        description: formatMutationError(result),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Restored discarded changes`,
+    });
+  });
+
+  const executeDiscardFile = useStableCallback(async (filePath: string) => {
+    if (!activeThread || !gitCwd || !canMutateWorkingTree) return;
+    const targetCwd = gitCwd;
+    setPendingDiscardPath(filePath);
+    const result = await discardFilesCommand({
+      environmentId: activeThread.environmentId,
+      input: { cwd: targetCwd, filePaths: [filePath] },
+    }).finally(() => {
+      setPendingDiscardPath((current) => (current === filePath ? null : current));
+    });
+    refreshDiffFromUserAction();
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not discard changes`,
+        description: formatMutationError(result),
+      });
+      return;
+    }
+    const undoToken = result.value.undoToken;
+    toastManager.add({
+      type: "success",
+      title: gt`Discarded changes in ${{ path: filePath }}`,
+      ...(undoToken
+        ? {
+            actionProps: {
+              children: gt`Undo`,
+              onClick: () => {
+                void handleUndoDiffAction(undoToken, targetCwd);
+              },
+            },
+          }
+        : {}),
+    });
+  });
+
+  const requestDiscardFile = useStableCallback((filePath: string, isUntracked: boolean) => {
+    if (!canMutateWorkingTree) return;
+    if (isUntracked) {
+      setConfirmUntrackedDiscardPath(filePath);
+      return;
+    }
+    void executeDiscardFile(filePath);
+  });
+
+  const executeHunkAction = useStableCallback(
+    async (action: "revert" | "stage", input: HunkActionRequest) => {
+      if (!activeThread || !gitCwd || !canMutateWorkingTree) return;
+      const targetCwd = gitCwd;
+      const { hunkKey } = input;
+      setPendingHunkKey(hunkKey);
+      const result = await applyHunkActionCommand({
+        environmentId: activeThread.environmentId,
+        input: {
+          cwd: targetCwd,
+          filePath: input.filePath,
+          action,
+          patch: input.patch,
+        },
+      }).finally(() => {
+        setPendingHunkKey((current) => (current === hunkKey ? null : current));
+      });
+      refreshDiffFromUserAction();
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        toastManager.add({
+          type: "error",
+          title: action === "revert" ? gt`Could not revert hunk` : gt`Could not stage hunk`,
+          description: formatMutationError(result),
+        });
+        return;
+      }
+      if (action === "stage") {
+        toastManager.add({
+          type: "success",
+          title: gt`Staged hunk in ${{ path: input.filePath }}`,
+        });
+        return;
+      }
+      const undoToken = result.value.undoToken;
+      toastManager.add({
+        type: "success",
+        title: gt`Reverted hunk in ${{ path: input.filePath }}`,
+        ...(undoToken
+          ? {
+              actionProps: {
+                children: gt`Undo`,
+                onClick: () => {
+                  void handleUndoDiffAction(undoToken, targetCwd);
+                },
+              },
+            }
+          : {}),
+      });
+    },
+  );
 
   const threadFolderName = activeProject?.title ?? gt`Project folder`;
   const gitDiff = selectedGitSource?.diff;
@@ -2020,6 +2222,12 @@ export default function DiffPanel({
                     if (!filePath) return;
                     event.preventDefault();
                     const repositoryFile = repositoryFileTarget(filePath);
+                    const matchedDiff = renderableFileEntries.find(
+                      (entry) => resolveFileDiffPath(entry.fileDiff) === filePath,
+                    )?.fileDiff;
+                    const discardHandler = canMutateWorkingTree
+                      ? () => requestDiscardFile(filePath, matchedDiff?.type === "new")
+                      : undefined;
                     onFileContextMenu(
                       repositoryFile?.cwd === undefined
                         ? {
@@ -2027,11 +2235,13 @@ export default function DiffPanel({
                             filePath,
                             workspaceRoot: activeCwd,
                             repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
+                            ...(discardHandler ? { onDiscardChanges: discardHandler } : {}),
                           }
                         : {
                             environmentId: activeThread?.environmentId ?? null,
                             filePath: repositoryFile.path,
                             workspaceRoot: repositoryFile.cwd,
+                            ...(discardHandler ? { onDiscardChanges: discardHandler } : {}),
                           },
                       event,
                     );
@@ -2062,9 +2272,27 @@ export default function DiffPanel({
                           error={state?.error ?? false}
                           truncated={state?.truncated ?? false}
                           onRetry={retry}
+                          canDiscard={canMutateWorkingTree}
+                          discardPending={pendingDiscardPath === path}
+                          onDiscard={() => requestDiscardFile(path, fileDiff.type === "new")}
                         />
                       );
                     }}
+                    {...(canMutateWorkingTree
+                      ? {
+                          hunkActions: {
+                            isFileTruncated: (path: string) =>
+                              fileStates.get(path)?.truncated ?? false,
+                            pendingHunkKey,
+                            onRevertHunk: (input: HunkActionRequest) => {
+                              void executeHunkAction("revert", input);
+                            },
+                            onStageHunk: (input: HunkActionRequest) => {
+                              void executeHunkAction("stage", input);
+                            },
+                          },
+                        }
+                      : {})}
                     {...(lazySource
                       ? {
                           unsafeCSSExtra:
@@ -2153,6 +2381,39 @@ export default function DiffPanel({
           </div>
         </>
       )}
+      <AlertDialog
+        open={confirmUntrackedDiscardPath !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmUntrackedDiscardPath(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Discard untracked file?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmUntrackedDiscardPath !== null
+                ? gt`This will remove ${{ path: confirmUntrackedDiscardPath }} from your working tree. You can still undo immediately after.`
+                : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+              {gt`Cancel`}
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                const path = confirmUntrackedDiscardPath;
+                setConfirmUntrackedDiscardPath(null);
+                if (path !== null) void executeDiscardFile(path);
+              }}
+            >
+              {gt`Discard file`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </DiffPanelShell>
   );
 }

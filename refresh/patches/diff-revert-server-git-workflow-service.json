@@ -1,0 +1,7 @@
+{
+  "id": "diff-revert-server-git-workflow-service",
+  "upstreamPath": "apps/server/src/git/GitWorkflowService.ts",
+  "summary": "Implement discardFiles, applyHunkAction, and undoDiffAction with checkout lease serialization and in-memory undo snapshots.",
+  "reason": "Support safe file/hunk discard and one-click undo directly from the Refresh diff panel.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent GitWorkflowService file/hunk revert and undo operations."
+}

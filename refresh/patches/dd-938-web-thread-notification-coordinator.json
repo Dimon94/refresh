@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-web-thread-notification-coordinator",
+  "upstreamPath": "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+  "summary": "Add readable approval summaries and inline approval toasts for bot threads.",
+  "reason": "Allow users to review and act on Refresh bot approval requests from notifications.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent inline approval notifications."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-server-scheduled-task-service",
+  "upstreamPath": "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
+  "summary": "Unify Refresh bot schedules into ScheduledTaskService execution and lifecycle.",
+  "reason": "Consolidate bot and user scheduled tasks onto a single scheduler service.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent ScheduledTaskService extensibility."
+}

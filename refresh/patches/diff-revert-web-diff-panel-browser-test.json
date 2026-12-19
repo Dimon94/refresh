@@ -1,0 +1,7 @@
+{
+  "id": "diff-revert-web-diff-panel-browser-test",
+  "upstreamPath": "apps/web/src/components/DiffPanel.browser.test.tsx",
+  "summary": "Add browser tests covering file-level discard and per-hunk Stage/Revert visibility and RPC dispatch.",
+  "reason": "Verify scope and permission gating for file and hunk revert controls in DiffPanel.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent DiffPanel revert browser tests."
+}

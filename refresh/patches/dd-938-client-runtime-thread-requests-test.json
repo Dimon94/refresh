@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-client-runtime-thread-requests-test",
+  "upstreamPath": "packages/client-runtime/src/state/threadRequests.test.ts",
+  "summary": "Test readable approval summaries and runtimeMode handling in threadRequests.",
+  "reason": "Verify client-runtime thread request projection for Refresh bot approvals.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent threadRequests tests."
+}

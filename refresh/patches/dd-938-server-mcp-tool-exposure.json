@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-server-mcp-tool-exposure",
+  "upstreamPath": "apps/server/src/mcp/McpToolExposure.ts",
+  "summary": "Close bot tool disclosure gaps and enforce per-bot MCP tool exposure rules.",
+  "reason": "Ensure bot threads only expose mounted plugin tools and deferred search proxies.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent MCP tool exposure rules."
+}

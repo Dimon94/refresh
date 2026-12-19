@@ -1,0 +1,7 @@
+{
+  "id": "diff-revert-server-vcs-status-broadcaster-test",
+  "upstreamPath": "apps/server/src/vcs/VcsStatusBroadcaster.test.ts",
+  "summary": "Add discardFiles, applyHunkAction, and undoDiffAction stubs to makeTestWorkflowService.",
+  "reason": "Keep the VcsStatusBroadcaster test mock aligned with the extended GitWorkflowService interface.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent GitWorkflowService methods."
+}

@@ -9,11 +9,17 @@ import type {
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { QuoteIcon } from "lucide-react";
+import { PlusIcon, QuoteIcon, RotateCcwIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  buildHunkPatch,
+  canShowHunkActions,
+  formatHunkHeader,
+  hunkActionAnchor,
+} from "~/lib/diffHunkPatch";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
@@ -25,8 +31,31 @@ import {
 } from "~/reviewCommentContext";
 
 import { nextFileCommentId } from "../files/fileCommentAnnotations";
+import { Button } from "../ui/button";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
 import { StyledDiffCodeView, type StyledDiffCodeViewOptions } from "./StyledDiffCodeView";
+
+export interface HunkActionRequest {
+  readonly hunkKey: string;
+  readonly filePath: string;
+  readonly hunkIndex: number;
+  readonly patch: string;
+}
+
+export interface AnnotatableCodeViewHunkActions {
+  readonly isFileTruncated?: (filePath: string) => boolean;
+  readonly pendingHunkKey?: string | null;
+  readonly onRevertHunk: (input: HunkActionRequest) => void;
+  readonly onStageHunk: (input: HunkActionRequest) => void;
+}
+
+interface DiffHunkActionMetadata {
+  readonly key: string;
+  readonly filePath: string;
+  readonly hunkIndex: number;
+  readonly header: string;
+  readonly patch: string;
+}
 
 interface DiffCommentAnnotationEntry {
   id: string;
@@ -39,6 +68,7 @@ interface DiffCommentAnnotationEntry {
 interface DiffCommentAnnotationGroup {
   entries: DiffCommentAnnotationEntry[];
   imagePath?: string;
+  hunkAction?: DiffHunkActionMetadata;
 }
 
 type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
@@ -121,6 +151,58 @@ function DiffCommentDraftComposer({
   );
 }
 
+function DiffHunkActionBar({
+  hunkAction,
+  disabled,
+  onStage,
+  onRevert,
+}: {
+  readonly hunkAction: DiffHunkActionMetadata;
+  readonly disabled: boolean;
+  readonly onStage: () => void;
+  readonly onRevert: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      data-diff-hunk-actions={hunkAction.key}
+      className="flex items-center justify-between gap-2 border-y border-border/40 bg-muted/35 px-2.5 py-1 font-sans text-2xs"
+    >
+      <span className="truncate font-mono text-2xs text-muted-foreground/80">
+        {hunkAction.header}
+      </span>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          disabled={disabled}
+          aria-label={gt`Stage hunk`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onStage();
+          }}
+        >
+          <PlusIcon className="size-3" aria-hidden="true" />
+          {gt({ context: "verb, stages a git diff hunk" })`Stage`}
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          disabled={disabled}
+          aria-label={gt`Revert hunk`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRevert();
+          }}
+        >
+          <RotateCcwIcon className="size-3" aria-hidden="true" />
+          {gt({ context: "verb, reverts a git diff hunk" })`Revert`}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function annotationSide(range: SelectedLineRange): AnnotationSide {
   return (range.endSide ?? range.side) === "deletions" ? "deletions" : "additions";
 }
@@ -189,6 +271,7 @@ interface AnnotatableCodeViewProps {
   /** Git sends no patch for an image, so its row can show the file at this path instead. */
   imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
   renderImagePreview?: (path: string) => ReactNode;
+  hunkActions?: AnnotatableCodeViewHunkActions;
 }
 
 interface DiffSelectionContext {
@@ -216,6 +299,7 @@ export function AnnotatableCodeView({
   onFileCollapsedChange,
   imagePreviewPath,
   renderImagePreview,
+  hunkActions,
 }: AnnotatableCodeViewProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -323,8 +407,19 @@ export function AnnotatableCodeView({
       const fileComments = commentsByFilePath?.get(filePath);
       const hasDraftForFile = draftEntry !== null && draft?.fileKey === fileKey;
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
+      const showHunkActions =
+        hunkActions !== undefined &&
+        canShowHunkActions(fileDiff, {
+          isImagePreview: imagePath !== null,
+          truncated: hunkActions.isFileTruncated?.(filePath) ?? false,
+        });
       let annotations: DiffCommentLineAnnotation[];
-      if (fileComments === undefined && !hasDraftForFile && imagePath === null) {
+      if (
+        fileComments === undefined &&
+        !hasDraftForFile &&
+        imagePath === null &&
+        !showHunkActions
+      ) {
         annotations = EMPTY_ANNOTATIONS;
       } else {
         annotations = [];
@@ -342,7 +437,38 @@ export function AnnotatableCodeView({
           }
         }
         if (hasDraftForFile && draftEntry !== null) {
-          annotations.push(draftEntry);
+          annotations.push({
+            ...draftEntry,
+            metadata: { entries: [...draftEntry.metadata.entries] },
+          });
+        }
+        if (showHunkActions) {
+          for (let hunkIndex = 0; hunkIndex < fileDiff.hunks.length; hunkIndex += 1) {
+            const hunk = fileDiff.hunks[hunkIndex]!;
+            const anchor = hunkActionAnchor(hunk);
+            const patch = buildHunkPatch(fileDiff, hunkIndex);
+            if (!anchor || patch === null) continue;
+            const hunkAction: DiffHunkActionMetadata = {
+              key: `${fileKey}:hunk:${hunkIndex}`,
+              filePath,
+              hunkIndex,
+              header: formatHunkHeader(hunk),
+              patch,
+            };
+            const existing = annotations.find(
+              (annotation) =>
+                annotation.side === anchor.side && annotation.lineNumber === anchor.lineNumber,
+            );
+            if (existing) {
+              existing.metadata.hunkAction = hunkAction;
+            } else {
+              annotations.push({
+                side: anchor.side,
+                lineNumber: anchor.lineNumber,
+                metadata: { entries: [], hunkAction },
+              });
+            }
+          }
         }
         if (imagePath !== null) {
           annotations.push({
@@ -352,7 +478,7 @@ export function AnnotatableCodeView({
           });
         }
       }
-      let versionInput = `${fileVersion}:${collapsed ? "1" : "0"}:${imagePath ?? ""}:`;
+      let versionInput = `${fileVersion}:${collapsed ? "1" : "0"}:${imagePath ?? ""}:${showHunkActions ? "1" : "0"}:${hunkActions?.pendingHunkKey ?? ""}:`;
       if (annotations.length > 0) {
         let firstEntry = true;
         for (const annotation of annotations) {
@@ -457,48 +583,78 @@ export function AnnotatableCodeView({
         if (annotation.metadata.imagePath !== undefined) {
           return renderImagePreview?.(annotation.metadata.imagePath) ?? null;
         }
+        const hunkAction = annotation.metadata.hunkAction;
+        const hasEntries = annotation.metadata.entries.length > 0;
         const hasDraft = annotation.metadata.entries.some((entry) => entry.kind === "draft");
         return (
-          <div
-            className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}
-          >
-            {annotation.metadata.entries.map((entry) => {
-              const ownerKey = JSON.stringify([
-                environmentId,
-                composerDraftTarget,
-                codeViewKey,
-                entry.id,
-              ]);
-              if (entry.kind === "draft") {
-                return (
-                  <DiffCommentDraftComposer
-                    key={entry.id}
-                    entryId={entry.id}
-                    draftTextStore={draftTextStore}
-                    environmentId={environmentId}
-                    projectId={projectId}
-                    ownerKey={ownerKey}
-                    rangeLabel={entry.rangeLabel}
-                    onCancel={removeEntryStable}
-                    onSubmit={submitEntryStable}
-                  />
-                );
-              }
-              return (
-                <DiffCommentAnnotation
-                  key={entry.id}
-                  environmentId={environmentId}
-                  projectId={projectId}
-                  ownerKey={ownerKey}
-                  kind="comment"
-                  rangeLabel={entry.rangeLabel}
-                  text={entry.text}
-                  onCancel={() => removeEntryStable(entry.id)}
-                  onComment={(text) => submitEntryStable(entry.id, text)}
-                  onDelete={() => removeEntryStable(entry.id)}
-                />
-              );
-            })}
+          <div>
+            {hunkAction && hunkActions ? (
+              <DiffHunkActionBar
+                hunkAction={hunkAction}
+                disabled={hunkActions.pendingHunkKey === hunkAction.key}
+                onStage={() =>
+                  hunkActions.onStageHunk({
+                    hunkKey: hunkAction.key,
+                    filePath: hunkAction.filePath,
+                    hunkIndex: hunkAction.hunkIndex,
+                    patch: hunkAction.patch,
+                  })
+                }
+                onRevert={() =>
+                  hunkActions.onRevertHunk({
+                    hunkKey: hunkAction.key,
+                    filePath: hunkAction.filePath,
+                    hunkIndex: hunkAction.hunkIndex,
+                    patch: hunkAction.patch,
+                  })
+                }
+              />
+            ) : null}
+            {hasEntries ? (
+              <div
+                className={
+                  hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"
+                }
+              >
+                {annotation.metadata.entries.map((entry) => {
+                  const ownerKey = JSON.stringify([
+                    environmentId,
+                    composerDraftTarget,
+                    codeViewKey,
+                    entry.id,
+                  ]);
+                  if (entry.kind === "draft") {
+                    return (
+                      <DiffCommentDraftComposer
+                        key={entry.id}
+                        entryId={entry.id}
+                        draftTextStore={draftTextStore}
+                        environmentId={environmentId}
+                        projectId={projectId}
+                        ownerKey={ownerKey}
+                        rangeLabel={entry.rangeLabel}
+                        onCancel={removeEntryStable}
+                        onSubmit={submitEntryStable}
+                      />
+                    );
+                  }
+                  return (
+                    <DiffCommentAnnotation
+                      key={entry.id}
+                      environmentId={environmentId}
+                      projectId={projectId}
+                      ownerKey={ownerKey}
+                      kind="comment"
+                      rangeLabel={entry.rangeLabel}
+                      text={entry.text}
+                      onCancel={() => removeEntryStable(entry.id)}
+                      onComment={(text) => submitEntryStable(entry.id, text)}
+                      onDelete={() => removeEntryStable(entry.id)}
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
         );
       }}
