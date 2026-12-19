@@ -6,6 +6,7 @@ import {
   verifyAcceptedRiskAtBoot,
   verifyCrossOriginClient,
   verifyHostUpgrade,
+  verifyHttpInstall,
   verifyPluginHostContext,
   verifyManagement,
   verifyPluginIsolation,
@@ -36,6 +37,10 @@ it("persists a render failure and ignores reports from before retry", verifyRend
 it(
   "boots CLI installs with accepted compatibility risk and still isolates activation errors",
   verifyAcceptedRiskAtBoot,
+);
+it(
+  "installs plugins over HTTP with auth, SSE catalog updates, incompatibility retry, and busy lock conflicts",
+  verifyHttpInstall,
 );
 
 it("validates manifest slots and checks the Refresh engine unless risk is accepted", () => {

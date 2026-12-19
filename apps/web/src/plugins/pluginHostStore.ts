@@ -1,12 +1,17 @@
 import {
   HOME_WIDGETS_CONTRACT_VERSION,
   PLUGIN_API_ROUTE_PREFIX,
+  PLUGIN_HOST_INSTALL_ROUTE,
   PluginConfigSchema,
   PluginConfigReadResponse,
   PluginFailureStage,
   PluginIconSuggestResponse,
+  PluginInstallErrorCode,
+  PluginInstallErrorResponse,
+  PluginInstallResponse,
   type PluginConfigValues,
   type PluginHostAction,
+  type PluginInstallRequest,
   type PluginMainNavigationTarget,
   type PluginRenderFailure,
   type EnvironmentId,
@@ -32,6 +37,7 @@ import {
 } from "./openThread";
 import {
   createPluginFetch,
+  fetchPluginResponse,
   fetchPluginText,
   importPluginModule,
   watchPluginCatalog,
@@ -105,6 +111,7 @@ export interface PluginHostOverrides {
   readonly readConfig?: (pluginId: string) => Promise<PluginConfigValues>;
   readonly writeConfig?: (pluginId: string, values: PluginConfigValues) => Promise<void>;
   readonly performAction?: (pluginId: string, action: PluginHostAction) => Promise<void>;
+  readonly installPlugin?: (request: PluginInstallRequest) => Promise<PluginInstallResponse>;
   readonly setIcon?: (pluginId: string, icon: string | null) => Promise<void>;
   readonly suggestIcon?: (
     pluginId: string,
@@ -113,6 +120,24 @@ export interface PluginHostOverrides {
   readonly reportRenderFailure?: (pluginId: string, failure: PluginRenderFailure) => Promise<void>;
   readonly readThreadShell?: OpenPluginThreadContext["readShell"];
 }
+
+export const PLUGIN_INSTALL_TIMEOUT_MS = 180_000;
+
+export class PluginInstallError extends Schema.TaggedError<PluginInstallError>()(
+  "PluginInstallError",
+  {
+    detail: Schema.String,
+    code: Schema.optionalKey(PluginInstallErrorCode),
+    incompatible: Schema.optionalKey(Schema.Boolean),
+    status: Schema.optionalKey(Schema.Number),
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export const isPluginInstallError = Schema.is(PluginInstallError);
 
 const INITIAL_SNAPSHOT: PluginHostSnapshot = {
   status: "idle",
@@ -464,6 +489,55 @@ const decodeReadConfig = Schema.decodeUnknownSync(Schema.fromJsonString(PluginCo
 const decodeSuggestIcon = Schema.decodeUnknownSync(
   Schema.fromJsonString(PluginIconSuggestResponse),
 );
+const decodeInstallResponse = Schema.decodeUnknownSync(
+  Schema.fromJsonString(PluginInstallResponse),
+);
+const decodeInstallErrorResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PluginInstallErrorResponse),
+);
+
+function parsePluginInstallError(status: number, bodyText: string): PluginInstallError {
+  const parsed = decodeInstallErrorResponse(bodyText);
+  if (Option.isSome(parsed)) {
+    return new PluginInstallError({
+      detail: parsed.value.detail,
+      ...(parsed.value.code === undefined ? {} : { code: parsed.value.code }),
+      incompatible:
+        parsed.value.incompatible === true || parsed.value.code === "incompatible_host_version",
+      status,
+    });
+  }
+  const fallback =
+    bodyText.trim().length > 0 ? bodyText.trim() : `Plugin installation failed (HTTP ${status}).`;
+  return new PluginInstallError({ detail: fallback, incompatible: false, status });
+}
+
+export async function installPluginFromSpec(
+  request: PluginInstallRequest,
+): Promise<PluginInstallResponse> {
+  const environmentId = hostEnvironmentId;
+  let result: PluginInstallResponse;
+  if (overrides.installPlugin) {
+    result = await overrides.installPlugin(request);
+  } else {
+    const response = await fetchPluginResponse(
+      connectedPluginEnvironment(),
+      HttpClientRequest.post(PLUGIN_HOST_INSTALL_ROUTE).pipe(
+        HttpClientRequest.bodyJsonUnsafe(request),
+      ),
+      { timeoutMs: PLUGIN_INSTALL_TIMEOUT_MS },
+    );
+    const text = await response.text();
+    if (!response.ok) {
+      throw parsePluginInstallError(response.status, text);
+    }
+    result = decodeInstallResponse(text);
+  }
+  if (environmentId === hostEnvironmentId) {
+    await reloadPlugins();
+  }
+  return result;
+}
 
 export async function setPluginIcon(pluginId: string, icon: string | null): Promise<void> {
   const environmentId = hostEnvironmentId;

@@ -31,6 +31,7 @@ import {
   clearPluginWidgetError,
   getPluginHostSnapshot,
   openPluginMainView,
+  PluginInstallError,
   pluginSlotProps,
   recordPluginRenderError,
   recordPluginWidgetError,
@@ -1378,6 +1379,192 @@ describe("Refresh web plugin host", () => {
         ),
       ).not.toBeNull(),
     );
+  });
+
+  it("opens PluginInstallDialog from empty state and installs a plugin without manual reload", async () => {
+    using _scope = pluginTestScope();
+    let installed = false;
+    const installCalls: Array<{
+      readonly spec: string;
+      readonly link?: boolean;
+      readonly acceptRisk?: boolean;
+    }> = [];
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: installed
+          ? [
+              {
+                pluginId: "fixture.installed",
+                title: "Installed Plugin",
+                slots: ["sidebar", "main"],
+                status: "enabled",
+              },
+            ]
+          : [],
+      }),
+      installPlugin: async (request) => {
+        installCalls.push(request);
+        installed = true;
+        return {
+          plugin: {
+            id: "fixture.installed",
+            packageName: "@refresh-fixtures/installed",
+            title: "Installed Plugin",
+            version: "1.0.0",
+            source: { kind: "npm", spec: request.spec },
+            status: "enabled",
+          },
+        };
+      },
+    });
+
+    const router = createPluginTestRouter("/settings/plugins");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    await expect.element(screen.getByText("No plugins installed.")).toBeVisible();
+    const emptyTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-plugin-install-trigger="empty"]',
+    );
+    expect(emptyTrigger).not.toBeNull();
+    await act(async () => {
+      emptyTrigger!.click();
+    });
+
+    const specInput = page.getByLabelText("Plugin source");
+    await expect.element(specInput).toBeVisible();
+    // Browse folder is hidden in plain web browsers without desktopBridge.
+    expect(document.body.textContent).not.toContain("Browse folder");
+
+    await specInput.fill("@refresh-fixtures/installed");
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+
+    await expect.element(screen.getByText("Installed Plugin")).toBeVisible();
+    expect(installCalls).toEqual([{ spec: "@refresh-fixtures/installed" }]);
+    await expect.element(specInput).not.toBeInTheDocument();
+  });
+
+  it("handles incompatibility retry, inline errors, duplicate submits, and desktop Browse folder", async () => {
+    using _scope = pluginTestScope();
+    const previousBridge = window.desktopBridge;
+    const pickFolder = vi.fn(async () => "/tmp/local-plugin");
+    window.desktopBridge = {
+      ...previousBridge,
+      pickFolder,
+    } as NonNullable<typeof window.desktopBridge>;
+    using _restoreBridge = {
+      [Symbol.dispose]() {
+        if (previousBridge === undefined) {
+          delete window.desktopBridge;
+        } else {
+          window.desktopBridge = previousBridge;
+        }
+      },
+    };
+
+    let installed = false;
+    let releasePending: (() => void) | undefined;
+    const calls: Array<{
+      readonly spec: string;
+      readonly link?: boolean;
+      readonly acceptRisk?: boolean;
+    }> = [];
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: installed
+          ? [
+              {
+                pluginId: "fixture.local",
+                title: "Local Plugin",
+                slots: ["main"],
+                status: "enabled",
+              },
+            ]
+          : [],
+      }),
+      installPlugin: async (request) => {
+        calls.push(request);
+        if (request.spec === "bad/spec") {
+          await new Promise<void>((resolve) => {
+            releasePending = resolve;
+          });
+          throw new PluginInstallError({
+            detail: "Could not resolve plugin source.",
+            code: "invalid_source",
+            status: 400,
+          });
+        }
+        if (!request.acceptRisk) {
+          throw new PluginInstallError({
+            detail: "Incompatible Refresh host version 0.1.15; plugin requires ^9.0.0.",
+            code: "incompatible_host_version",
+            incompatible: true,
+            status: 409,
+          });
+        }
+        installed = true;
+        return {
+          plugin: {
+            id: "fixture.local",
+            packageName: "@refresh-fixtures/local",
+            title: "Local Plugin",
+            version: "0.1.0",
+            source: { kind: "local", path: request.spec, link: request.link === true },
+            status: "enabled",
+            acceptedRisk: true,
+          },
+        };
+      },
+    });
+
+    const router = createPluginTestRouter("/settings/plugins");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    const headerTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-plugin-install-trigger="header"]',
+    );
+    expect(headerTrigger).not.toBeNull();
+    await act(async () => {
+      headerTrigger!.click();
+    });
+
+    const specInput = page.getByLabelText("Plugin source");
+    await expect.element(specInput).toBeVisible();
+
+    // Test invalid source error and duplicate submit guard.
+    await specInput.fill("bad/spec");
+    const installButton = page.getByRole("button", { name: "Install", exact: true });
+    await installButton.click();
+    await expect.element(page.getByText("Installing…")).toBeVisible();
+    expect(calls).toHaveLength(1);
+    releasePending?.();
+    await expect.element(page.getByText("Could not resolve plugin source.")).toBeVisible();
+
+    // Test desktop Browse folder + Link local directory + incompatibility retry.
+    const browseButton = page.getByRole("button", { name: "Browse folder" });
+    await expect.element(browseButton).toBeVisible();
+    await browseButton.click();
+    expect(pickFolder).toHaveBeenCalledTimes(1);
+    await expect.element(specInput).toHaveValue("/tmp/local-plugin");
+
+    await page.getByRole("switch", { name: "Link local directory" }).click();
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+
+    await expect.element(page.getByText("Incompatible Refresh host version")).toBeVisible();
+    await expect
+      .element(page.getByText("Incompatible Refresh host version 0.1.15; plugin requires ^9.0.0."))
+      .toBeVisible();
+
+    await page.getByRole("button", { name: "Install anyway" }).click();
+    await expect.element(screen.getByText("Local Plugin")).toBeVisible();
+    expect(calls).toEqual([
+      { spec: "bad/spec" },
+      { spec: "/tmp/local-plugin", link: true },
+      { spec: "/tmp/local-plugin", link: true, acceptRisk: true },
+    ]);
   });
 });
 

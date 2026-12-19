@@ -4,9 +4,13 @@ import {
   AuthTerminalOperateScope,
   PLUGIN_API_ROUTE_PREFIX,
   PLUGIN_CATALOG_EVENTS_ROUTE,
+  PLUGIN_HOST_INSTALL_ROUTE,
   PluginConfigWriteRequest,
   PluginIconOverrideRequest,
   PluginIconSuggestRequest,
+  PluginInstallRequest,
+  type PluginInstallErrorResponse,
+  type PluginInstallResponse,
   PluginRenderFailure,
   pluginConfigEndpointPath,
   pluginHostActionPath,
@@ -46,6 +50,57 @@ const contentHeaders = {
 
 const conflict = (detail: string) =>
   HttpServerResponse.jsonUnsafe({ detail }, { status: 409, headers: contentHeaders });
+
+const installError = (status: number, payload: PluginInstallErrorResponse) =>
+  HttpServerResponse.jsonUnsafe(payload, { status, headers: contentHeaders });
+
+const install = Effect.fn("PluginHost.install")(function* () {
+  yield* authenticateRawRouteWithScope(AuthTerminalOperateScope);
+  const body = yield* HttpServerRequest.schemaBodyJson(PluginInstallRequest).pipe(Effect.option);
+  if (Option.isNone(body)) {
+    return installError(400, {
+      detail: "Invalid plugin install request. Expected a non-empty plugin spec.",
+      code: "invalid_request",
+    });
+  }
+  const host = yield* PluginHost.PluginHost;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  return yield* host.install(body.value, baseDir).pipe(
+    Effect.map((plugin) =>
+      HttpServerResponse.jsonUnsafe({ plugin } satisfies PluginInstallResponse, {
+        headers: contentHeaders,
+      }),
+    ),
+    Effect.catchTags({
+      PluginSourceError: (error) =>
+        Effect.succeed(installError(400, { detail: error.message, code: "invalid_source" })),
+      PluginManifestError: (error) =>
+        Effect.succeed(
+          error.incompatible
+            ? installError(409, {
+                detail: error.message,
+                code: "incompatible_host_version",
+                incompatible: true,
+              })
+            : installError(422, { detail: error.message, code: "invalid_manifest" }),
+        ),
+      PluginDependencyInstallError: (error) =>
+        Effect.succeed(
+          installError(502, { detail: error.message, code: "dependency_install_failed" }),
+        ),
+      PluginStateBusyError: (error) =>
+        Effect.succeed(installError(409, { detail: error.message, code: "plugin_state_busy" })),
+      ConfigError: (error) =>
+        Effect.succeed(installError(500, { detail: error.message, code: "install_failed" })),
+      RefreshHomeInitializationError: (error) =>
+        Effect.succeed(installError(500, { detail: error.message, code: "install_failed" })),
+      PlatformError: (error) =>
+        Effect.succeed(installError(500, { detail: error.message, code: "install_failed" })),
+      SchemaError: (error) =>
+        Effect.succeed(installError(500, { detail: error.message, code: "install_failed" })),
+    }),
+  );
+});
 
 const listPlugins = Effect.gen(function* () {
   yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
@@ -241,6 +296,7 @@ const suggestIcon = Effect.fn("PluginHost.suggestIcon")(function* () {
 export const layer = Layer.mergeAll(
   HttpRouter.add("GET", PLUGIN_API_ROUTE_PREFIX, listPlugins),
   HttpRouter.add("GET", PLUGIN_CATALOG_EVENTS_ROUTE, streamPluginCatalog),
+  HttpRouter.add("POST", PLUGIN_HOST_INSTALL_ROUTE, install),
   HttpRouter.add("GET", pluginConfigEndpointPath(":pluginId"), manageConfig(false)),
   HttpRouter.add("POST", pluginConfigEndpointPath(":pluginId"), manageConfig(true)),
   HttpRouter.add("POST", pluginHostActionPath(":pluginId", "enable"), setEnabled(true)),
