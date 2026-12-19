@@ -224,11 +224,7 @@ import {
 import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import {
-  botRunEnvForThread,
-  isClaimThread,
-  isClaimToolApproved,
-} from "../../bots/run/botRunEnv.ts";
+import { ToolApprovalPolicy } from "../ToolApprovalPolicy.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -1645,6 +1641,7 @@ export const makeClaudeQueryRunner = (
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
     const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
+    const toolApprovals = yield* ToolApprovalPolicy;
     const platform = yield* HostProcess.Platform;
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
     // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
@@ -1824,7 +1821,7 @@ export const makeClaudeQueryRunner = (
               }
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
-          ...botRunEnvForThread(input.threadId),
+          ...toolApprovals.envForThread(input.threadId),
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,
@@ -6522,6 +6519,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   adapterOptions: ClaudeAdapterOptions,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const toolApprovals = yield* ToolApprovalPolicy;
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
       .read(threadId)
@@ -14633,7 +14631,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (context.input.runtimePolicy.runtimeMode === "approval-required" &&
               callbackOptions.matchedAskRule === undefined &&
               toolName.startsWith("mcp__t3-code__") &&
-              isClaimToolApproved(
+              toolApprovals.isToolApproved(
                 context.input.threadId,
                 toolName.slice("mcp__t3-code__".length),
                 toolInput,
@@ -15250,7 +15248,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }),
             );
           const mcpOverrides = claudeMcpQueryOverrides({
-            claim: isClaimThread(turnInput.threadId),
+            claim: toolApprovals.isClaimThread(turnInput.threadId),
             mcpSession,
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",

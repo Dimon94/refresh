@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
-import { registerBotRunThread } from "../../bots/run/botRunEnv.ts";
+import { botToolApprovalPolicyLayer, registerBotRunThread } from "../../bots/run/botRunEnv.ts";
 import { BotRunId } from "@t3tools/contracts";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -2383,7 +2383,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         yield* h.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "decline" });
       }
       assert.equal((yield* Fiber.join(pending))?.behavior, auto ? "allow" : "deny");
-    }).pipe(Effect.provide(layerAdapterTest)),
+    }).pipe(Effect.provide(layerAdapterTest.pipe(Layer.provideMerge(botToolApprovalPolicyLayer)))),
   );
 
   it.effect("answers an approval a held wake turn raises without waiting for the prompt echo", () =>

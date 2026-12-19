@@ -1,4 +1,7 @@
 import type { BotRunId, ThreadId } from "@t3tools/contracts";
+import * as Layer from "effect/Layer";
+
+import { ToolApprovalPolicy } from "../../orchestration-v2/ToolApprovalPolicy.ts";
 
 const runningByThread = new Map<
   ThreadId,
@@ -48,3 +51,9 @@ export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unkn
 export function isClaimThread(threadId: ThreadId) {
   return runningByThread.get(threadId)?.claimed === true;
 }
+
+export const botToolApprovalPolicyLayer = Layer.succeed(ToolApprovalPolicy, {
+  envForThread: botRunEnvForThread,
+  isToolApproved: isClaimToolApproved,
+  isClaimThread,
+});
