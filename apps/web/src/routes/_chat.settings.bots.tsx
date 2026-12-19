@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   AuthFilesystemReadScope,
   isBuiltInBotTemplateId,
@@ -13,7 +13,9 @@ import {
   FolderInputIcon,
   PaletteIcon,
   PlusIcon,
+  RefreshCwIcon,
   Settings2Icon,
+  UnplugIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -23,6 +25,7 @@ import { LiveBotAvatarCustomizer } from "../bots/BotAvatarCustomizer";
 import { BotModelSummary } from "../bots/BotModelField";
 import { botsMessages } from "../bots/messages";
 import { botEnvironment, openBotDialog } from "../bots/state";
+import { RecoveryState } from "../components/RecoveryState";
 import {
   SettingsPageContainer,
   SettingsRow,
@@ -43,6 +46,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Switch } from "../components/ui/switch";
 import { toastManager } from "../components/ui/toast";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -411,10 +415,26 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
         </Button>
       }
     >
-      {botsResult._tag !== "Success" ? (
-        <SettingsRow
-          title={m(botsResult._tag === "Failure" ? botsMessages.loadFailed : botsMessages.loading)}
+      {botsResult._tag === "Failure" ? (
+        <RecoveryState
+          size="compact"
+          tone="destructive"
+          title={m(botsMessages.loadFailed)}
+          description={m(botsMessages.loadFailedDescription)}
+          primaryAction={
+            <Button
+              size="sm"
+              onClick={() =>
+                appAtomRegistry.refresh(botEnvironment.list({ environmentId, input: {} }))
+              }
+            >
+              <RefreshCwIcon />
+              {m(botsMessages.retry)}
+            </Button>
+          }
         />
+      ) : botsResult._tag !== "Success" ? (
+        <SettingsRow title={m(botsMessages.loading)} />
       ) : bots.length === 0 ? (
         <Empty size="compact">
           <EmptyHeader>
@@ -440,6 +460,7 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
 }
 
 function BotSettings() {
+  const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
   return (
     <SettingsPageContainer>
@@ -448,7 +469,19 @@ function BotSettings() {
           <BotsAppearanceSettings key={`bots-${environmentId}`} environmentId={environmentId} />
           <TemplateSettings key={environmentId} environmentId={environmentId} />
         </>
-      ) : null}
+      ) : (
+        <RecoveryState
+          tone="neutral"
+          icon={<UnplugIcon />}
+          title={m(botsMessages.disconnectedTitle)}
+          description={m(botsMessages.disconnectedDescription)}
+          primaryAction={
+            <Button size="sm" render={<Link to="/settings/connections" />}>
+              {m(botsMessages.openConnections)}
+            </Button>
+          }
+        />
+      )}
     </SettingsPageContainer>
   );
 }
