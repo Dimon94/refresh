@@ -864,13 +864,17 @@ export const layerWithOptions = (
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
             const adapter = yield* registry.get(providerInstanceId).pipe(Effect.option);
-            const backgroundWait = Option.isSome(adapter)
+            const toolCapabilities = Option.isSome(adapter)
               ? yield* adapter.value.getCapabilities().pipe(
-                  Effect.map((caps) => caps.tools.supportsBackgroundWait === true),
+                  Effect.map((caps) => caps.tools),
                   Effect.option,
                 )
               : Option.none();
-            if (Option.getOrElse(backgroundWait, () => false)) {
+            const backgroundWait = Option.map(
+              toolCapabilities,
+              (tools) => tools.supportsBackgroundWait === true,
+            );
+            if (Option.exists(toolCapabilities, (tools) => tools.supportsBackgroundWait === true)) {
               capabilities.add("background-wait");
             }
             const subagent = yield* projectionStore.getThread(threadId).pipe(
@@ -883,13 +887,8 @@ export const layerWithOptions = (
                 Effect.map((bot) => bot !== null),
                 Effect.orElseSucceed(() => false),
               ));
-            const driver = Option.isSome(adapter) ? adapter.value.driver : undefined;
-            const toolExposure =
-              driver === "pi" || driver === undefined
-                ? false
-                : driver === "fx" || driver === "kiro"
-                  ? true
-                  : botThread;
+            const exposure = Option.getOrUndefined(toolCapabilities)?.mcpToolExposure;
+            const toolExposure = exposure === "always" || (exposure === "botThread" && botThread);
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.

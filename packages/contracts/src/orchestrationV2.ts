@@ -420,6 +420,8 @@ export const OrchestrationV2ToolCapabilities = Schema.Struct({
   supportsDynamicToolCallbacks: Schema.Boolean,
   /** The agent can mark background work it resumes from, so the thread holds as waiting. */
   supportsBackgroundWait: Schema.optional(Schema.Boolean),
+  /** When the agent sends the t3-tool-exposure header to Refresh MCP: on every thread, or only on Bot threads. Absent means never. */
+  mcpToolExposure: Schema.optional(Schema.Literals(["always", "botThread"])),
 });
 export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabilities.Type;
 

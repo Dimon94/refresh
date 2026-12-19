@@ -2793,12 +2793,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
 
+  const flavorCapabilities: OrchestrationV2ProviderCapabilities =
+    flavor.deferMcpTools === undefined || flavor.deferMcpTools === false
+      ? flavor.capabilities
+      : {
+          ...flavor.capabilities,
+          tools: { ...flavor.capabilities.tools, mcpToolExposure: "always" },
+        };
   const readCapabilities = Effect.gen(function* () {
-    if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
+    if (flavor.supportsNativeGoals === undefined) return flavorCapabilities;
     return {
-      ...flavor.capabilities,
+      ...flavorCapabilities,
       turns: {
-        ...flavor.capabilities.turns,
+        ...flavorCapabilities.turns,
         supportsNativeGoals: yield* flavor.supportsNativeGoals,
       },
     };

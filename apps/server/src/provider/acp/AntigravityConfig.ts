@@ -81,6 +81,7 @@ export const AntigravityProviderCapabilities = {
   tools: {
     ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
+    mcpToolExposure: "always",
     supportsBackgroundWait: true,
   },
   subagents: {
