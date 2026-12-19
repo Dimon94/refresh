@@ -28,7 +28,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useLocale, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -52,7 +52,6 @@ import { useQuietThreadShells } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-import { GroupRelay } from "./GroupRelay";
 import { BotAvatar } from "./BotAvatar";
 import { botsMessages } from "./messages";
 import { botEnvironment, openBotGroupDialog } from "./state";
@@ -142,6 +141,7 @@ function BotGroupWorkbenchView({
   presenceByBotId: ReadonlyMap<BotId, BotPresenceEntry>;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const locale = useLocale();
 
   const sendMessage = useAtomCommand(botEnvironment.groups.sendMessage);
@@ -744,11 +744,11 @@ function BotGroupWorkbenchView({
                 <XIcon />
               </Button>
             </div>
-            <GroupRelay
-              environmentId={environmentId}
-              group={group}
-              bot={group.coordinatorBotId ? botById.get(group.coordinatorBotId) : undefined}
-            />
+            {group.legacyRelay ? (
+              <p className="border-b pb-3 pl-2 text-xs text-muted-foreground">
+                {gt`This group used to relay through ${{ name: botById.get(group.legacyRelay.coordinatorBotId)?.name ?? group.legacyRelay.coordinatorBotId }} (${{ used: group.legacyRelay.usedRounds }} / ${{ max: group.legacyRelay.maxRounds }} rounds). Set BotMail on the Bot itself to relay again.`}
+              </p>
+            ) : null}
             <div className="flex items-center justify-between border-t pt-3 pl-2 text-xs text-muted-foreground">
               {m(botsMessages.groupMembersLabel)} · {memberBots.length}
               <Button
@@ -815,12 +815,7 @@ function BotGroupWorkbenchView({
                 <DialogHeader>
                   <DialogTitle>{member?.name}</DialogTitle>
                   <DialogDescription>
-                    {group.name} ·{" "}
-                    {m(
-                      member?.id === group.coordinatorBotId
-                        ? botsMessages.coordinator
-                        : botsMessages.groupMembersLabel,
-                    )}
+                    {group.name} · {m(botsMessages.groupMembersLabel)}
                   </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>

@@ -22,18 +22,9 @@ import {
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
-import { Switch } from "../components/ui/switch";
 import { toastManager } from "../components/ui/toast";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
-import { CoordinatorPermission } from "./GroupRelay";
 import { BotAvatar } from "./BotAvatar";
 import { botsMessages } from "./messages";
 import { botEnvironment, botGroupDialog, closeBotGroupDialog } from "./state";
@@ -57,7 +48,6 @@ export function BotGroupDialog() {
           key={`${dialog.mode}:${dialog.mode === "manage" ? dialog.groupId : "none"}`}
           environmentId={environmentId}
           mode={dialog.mode}
-          ownerOnly={dialog.mode === "manage" && dialog.ownerOnly === true}
           groupId={dialog.mode === "manage" ? dialog.groupId : null}
         />
       </DialogPopup>
@@ -68,11 +58,9 @@ export function BotGroupDialog() {
 function BotGroupDialogContent({
   environmentId,
   mode,
-  ownerOnly,
   groupId,
 }: {
   environmentId: EnvironmentId;
-  ownerOnly: boolean;
   mode: "create" | "manage" | "archived";
   groupId: BotGroup["id"] | null;
 }) {
@@ -106,7 +94,6 @@ function BotGroupDialogContent({
     );
   return (
     <BotGroupEditorForm
-      ownerOnly={ownerOnly}
       key={editingGroup?.id ?? "create"}
       environmentId={environmentId}
       editingGroup={editingGroup}
@@ -117,14 +104,12 @@ function BotGroupDialogContent({
 }
 
 function BotGroupEditorForm({
-  ownerOnly,
   environmentId,
   editingGroup,
   enabledBots,
   m,
 }: {
   environmentId: EnvironmentId;
-  ownerOnly: boolean;
   editingGroup: BotGroup | null;
   enabledBots: ReadonlyArray<Bot>;
   m: ReturnType<typeof useMessages>;
@@ -141,28 +126,9 @@ function BotGroupEditorForm({
   const [selectedBotIds, setSelectedBotIds] = useState<ReadonlyArray<BotId>>(
     editingGroup?.memberBotIds ?? enabledBots.slice(0, 2).map((bot) => bot.id),
   );
-  const [coordinator, setCoordinator] = useState(editingGroup?.coordinatorBotId ?? "");
-  const [relayEnabled, setRelayEnabled] = useState((editingGroup?.maxAutoRounds ?? 0) > 0);
-  const [limit, setLimit] = useState(String(editingGroup?.maxAutoRounds || 1));
-  const candidates = enabledBots.filter((bot) => selectedBotIds.includes(bot.id));
-  const selected = candidates.find((bot) => bot.id === coordinator);
-  const items = [
-    { label: m(botsMessages.noCoordinator), value: "" },
-    ...candidates.map((bot) => ({ label: bot.name, value: bot.id })),
-  ];
-  const rounds = relayEnabled ? Number(limit) : 0;
-  const invalidRelay =
-    (ownerOnly || !editingGroup) &&
-    relayEnabled &&
-    (!selected || !Number.isInteger(rounds) || rounds < 1 || rounds > 20);
-  const relay = { coordinatorBotId: selected?.id ?? null, maxAutoRounds: rounds };
   const [submitting, setSubmitting] = useState(false);
 
   const toggleBot = (botId: BotId) => {
-    if (coordinator === botId) {
-      setCoordinator("");
-      setRelayEnabled(false);
-    }
     setSelectedBotIds((prev) =>
       prev.includes(botId) ? prev.filter((id) => id !== botId) : [...prev, botId],
     );
@@ -171,14 +137,15 @@ function BotGroupEditorForm({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
-    if (invalidRelay || !canEdit || !trimmed || selectedBotIds.length === 0 || submitting) return;
+    if (!canEdit || !trimmed || selectedBotIds.length === 0 || submitting) return;
     setSubmitting(true);
     if (editingGroup) {
       const result = await updateGroup({
         environmentId,
         input: {
           groupId: editingGroup.id,
-          ...(ownerOnly ? relay : { name: trimmed, memberBotIds: [...selectedBotIds] }),
+          name: trimmed,
+          memberBotIds: [...selectedBotIds],
         },
       });
       setSubmitting(false);
@@ -199,7 +166,6 @@ function BotGroupEditorForm({
       input: {
         name: trimmed,
         memberBotIds: [...selectedBotIds],
-        ...relay,
       },
     });
     setSubmitting(false);
@@ -222,132 +188,49 @@ function BotGroupEditorForm({
     <form className="contents" onSubmit={handleSubmit}>
       <DialogHeader>
         <DialogTitle>
-          {ownerOnly
-            ? m(botsMessages.coordinator)
-            : editingGroup
-              ? m(botsMessages.manageGroupTitle)
-              : m(botsMessages.createGroupTitle)}
+          {editingGroup ? m(botsMessages.manageGroupTitle) : m(botsMessages.createGroupTitle)}
         </DialogTitle>
         <DialogDescription>
-          {ownerOnly
-            ? m(botsMessages.ownerHint)
-            : editingGroup
-              ? m(botsMessages.manageGroupDescription)
-              : m(botsMessages.createGroupDescription)}
+          {editingGroup
+            ? m(botsMessages.manageGroupDescription)
+            : m(botsMessages.createGroupDescription)}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         <div className="space-y-4">
-          {!ownerOnly && (
-            <>
-              <div className="grid gap-1.5">
-                <Label htmlFor="bot-group-name">{m(botsMessages.groupNameLabel)}</Label>
-                <Input
-                  id="bot-group-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder={m(botsMessages.groupNamePlaceholder)}
-                  autoFocus
-                  required
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <Label>{m(botsMessages.groupMembersLabel)}</Label>
-                {enabledBots.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    {m(botsMessages.groupNoEnabledBots)}
-                  </p>
-                ) : (
-                  <SettingsGroup className="max-h-56 overflow-y-auto">
-                    {enabledBots.map((bot) => {
-                      const checked = selectedBotIds.includes(bot.id);
-                      return (
-                        <label
-                          key={bot.id}
-                          className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-accent/40"
-                        >
-                          <Checkbox
-                            checked={checked}
-                            disabled={editingGroup?.coordinatorBotId === bot.id}
-                            onCheckedChange={() => toggleBot(bot.id)}
-                          />
-                          <BotAvatar avatar={bot.avatar} small />
-                          <span className="min-w-0 flex-1 truncate">{bot.name}</span>
-                        </label>
-                      );
-                    })}
-                  </SettingsGroup>
-                )}
-              </div>
-            </>
-          )}
-          {(ownerOnly || !editingGroup) && (
-            <>
-              <div className="grid gap-3">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="coordinator">{m(botsMessages.coordinator)}</Label>
-                  <Select
-                    items={items}
-                    value={selected?.id ?? ""}
-                    onValueChange={(value) => {
-                      setCoordinator(value ?? "");
-                      if (!value) setRelayEnabled(false);
-                    }}
-                  >
-                    <SelectTrigger id="coordinator">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {items.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-                {selected && (
-                  <label className="flex items-center justify-between text-sm">
-                    {m(botsMessages.relayOn)}
-                    <Switch checked={relayEnabled} onCheckedChange={setRelayEnabled} />
-                  </label>
-                )}
-                {selected && relayEnabled && (
-                  <label className="grid gap-1.5 text-xs">
-                    {m(botsMessages.roundLimit)}
-                    <Input
-                      type="number"
-                      min={1}
-                      max={20}
-                      step={1}
-                      required
-                      value={limit}
-                      onChange={(event) => setLimit(event.target.value)}
-                    />
-                  </label>
-                )}
-              </div>
-              {selected && relayEnabled && (
-                <p className="text-xs text-muted-foreground">{m(botsMessages.limitHint)}</p>
-              )}
-              {selected && (
-                <div className="flex items-center justify-between rounded-lg border p-3 text-xs">
-                  <span>
-                    {m(
-                      selected.canManageBots
-                        ? botsMessages.enabledControl
-                        : botsMessages.needsControl,
-                    )}
-                  </span>
-                  <CoordinatorPermission
-                    key={selected.id}
-                    environmentId={environmentId}
-                    bot={selected}
-                  />
-                </div>
-              )}
-            </>
-          )}
+          <div className="grid gap-1.5">
+            <Label htmlFor="bot-group-name">{m(botsMessages.groupNameLabel)}</Label>
+            <Input
+              id="bot-group-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={m(botsMessages.groupNamePlaceholder)}
+              autoFocus
+              required
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label>{m(botsMessages.groupMembersLabel)}</Label>
+            {enabledBots.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{m(botsMessages.groupNoEnabledBots)}</p>
+            ) : (
+              <SettingsGroup className="max-h-56 overflow-y-auto">
+                {enabledBots.map((bot) => {
+                  const checked = selectedBotIds.includes(bot.id);
+                  return (
+                    <label
+                      key={bot.id}
+                      className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-accent/40"
+                    >
+                      <Checkbox checked={checked} onCheckedChange={() => toggleBot(bot.id)} />
+                      <BotAvatar avatar={bot.avatar} small />
+                      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+                    </label>
+                  );
+                })}
+              </SettingsGroup>
+            )}
+          </div>
         </div>
       </DialogPanel>
       <DialogFooter>
@@ -357,11 +240,7 @@ function BotGroupEditorForm({
         <Button
           type="submit"
           disabled={
-            !canEdit ||
-            invalidRelay ||
-            submitting ||
-            name.trim().length === 0 ||
-            selectedBotIds.length === 0
+            !canEdit || submitting || name.trim().length === 0 || selectedBotIds.length === 0
           }
         >
           {editingGroup ? m(botsMessages.groupSaveAction) : m(botsMessages.groupCreateAction)}
