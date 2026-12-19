@@ -1,0 +1,7 @@
+{
+  "id": "dd938-web-settings-layout",
+  "upstreamPath": "apps/web/src/components/settings/settingsLayout.tsx",
+  "summary": "Adjust settings layout for bot plugin tool search and progressive disclosure settings.",
+  "reason": "DD-938 exposes bot plugin tool settings in the web settings layout.",
+  "exitCondition": "Remove when upstream settings layout incorporates equivalent plugin tool disclosure controls."
+}

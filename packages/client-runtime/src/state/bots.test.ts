@@ -1,6 +1,10 @@
 import {
+  applyBotGroupRoomStreamEvent,
   BotGroupId,
+  BotGroupMessageId,
+  BotGroupTurnId,
   BotId,
+  IsoDateTime,
   botConversationThreadId,
   botGroupThreadId,
   ProjectId,
@@ -8,12 +12,19 @@ import {
   RunId,
   ThreadId,
   type Bot,
+  type BotGroup,
+  type BotGroupMessage,
+  type BotGroupRoomStreamEvent,
+  type BotGroupSnapshot,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
   isEmptyBotConversationThread,
   projectBotPresence,
+  reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
   type BotConversationShellSummary,
   type BotPresenceThreadShell,
@@ -286,5 +297,104 @@ describe("projectBotPresence", () => {
     expect(projection.todos.visible.map((entry) => entry.bot.id)).toEqual([waitingBot.id]);
     expect(projection.todos.visible[0]?.todoKind).toBe("waiting");
     expect(projection.idle.visible.map((entry) => entry.bot.id)).toEqual([emptyBot.id]);
+  });
+});
+
+function makeGroup(overrides: Partial<BotGroup> = {}): BotGroup {
+  const id = BotGroupId.make("group-1");
+  const at = IsoDateTime.make("2026-12-16T12:00:00.000Z");
+  return {
+    id,
+    name: "Release Room",
+    epoch: 1,
+    status: "active",
+    memberBotIds: [botId],
+    members: [{ botId, threadId: null, joinedAt: at }],
+    activeTurn: null,
+    pendingQueue: [],
+    createdAt: at,
+    updatedAt: at,
+    ...overrides,
+  };
+}
+
+function makeGroupMessage(seq: number, text: string): BotGroupMessage {
+  return {
+    id: BotGroupMessageId.make(`bgm-${seq}`),
+    groupId: BotGroupId.make("group-1"),
+    seq,
+    sender: { kind: "user" },
+    text,
+    mentions: [],
+    turnId: null,
+    createdAt: IsoDateTime.make("2026-12-16T12:00:00.000Z"),
+  };
+}
+
+describe("reduceBotGroupRoomStream", () => {
+  it.effect(
+    "merges initial snapshot, metadata-only turn deltas, appended message deltas, reconnect duplicates, and null room states",
+    () =>
+      Effect.gen(function* () {
+        const initialGroup = makeGroup();
+        const runningGroup = makeGroup({
+          activeTurn: {
+            id: BotGroupTurnId.make("bgt-1"),
+            groupId: initialGroup.id,
+            botId,
+            sourceMessageId: BotGroupMessageId.make("bgm-1"),
+            threadId: null,
+            status: "running",
+            position: 0,
+            errorReason: null,
+            createdAt: IsoDateTime.make("2026-12-16T12:00:01.000Z"),
+            startedAt: IsoDateTime.make("2026-12-16T12:00:01.000Z"),
+            endedAt: null,
+          },
+        });
+        const settledGroup = makeGroup({
+          updatedAt: IsoDateTime.make("2026-12-16T12:00:05.000Z"),
+        });
+
+        const m1 = makeGroupMessage(1, "first");
+        const m2 = makeGroupMessage(2, "second");
+        const m3 = makeGroupMessage(3, "third");
+
+        const events: ReadonlyArray<BotGroupRoomStreamEvent> = [
+          { kind: "snapshot", snapshot: { group: initialGroup, messages: [m1] } },
+          { kind: "delta", group: runningGroup, appendedMessages: [] },
+          { kind: "delta", group: settledGroup, appendedMessages: [m2] },
+          { kind: "delta", group: settledGroup, appendedMessages: [m3, m2] },
+          { kind: "snapshot", snapshot: null },
+        ];
+
+        const results = yield* Stream.fromIterable(events).pipe(
+          reduceBotGroupRoomStream,
+          Stream.runCollect,
+        );
+
+        expect(results).toHaveLength(5);
+        expect(results[0]).toEqual({ group: initialGroup, messages: [m1] });
+        expect(results[1]?.group).toEqual(runningGroup);
+        expect(results[1]?.messages).toBe(results[0]?.messages);
+        expect(results[2]).toEqual({ group: settledGroup, messages: [m1, m2] });
+        expect(results[3]).toEqual({ group: settledGroup, messages: [m1, m2, m3] });
+        expect(results[4]).toBeNull();
+      }),
+  );
+
+  it("resets cleanly from null snapshot to fresh snapshot", () => {
+    const group = makeGroup();
+    const m1 = makeGroupMessage(1, "recreated");
+    const afterNull: BotGroupSnapshot | null = applyBotGroupRoomStreamEvent(null, {
+      kind: "snapshot",
+      snapshot: null,
+    });
+    expect(afterNull).toBeNull();
+    const recreated = applyBotGroupRoomStreamEvent(afterNull, {
+      kind: "snapshot",
+      snapshot: { group, messages: [m1] },
+    });
+    expect(recreated).toEqual({ group, messages: [m1] });
   });
 });

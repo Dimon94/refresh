@@ -1,0 +1,7 @@
+{
+  "id": "dd938-server-mcp-tool-search-tools",
+  "upstreamPath": "apps/server/src/mcp/toolkits/toolSearch/tools.ts",
+  "summary": "Update toolSearch tool definitions for mounted bot plugin tool disclosure.",
+  "reason": "DD-938 updates toolSearch schemas and descriptions to cover bot plugin tools.",
+  "exitCondition": "Remove when upstream toolSearch tool definitions natively include plugin tool discovery."
+}

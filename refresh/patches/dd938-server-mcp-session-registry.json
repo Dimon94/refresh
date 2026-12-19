@@ -1,0 +1,7 @@
+{
+  "id": "dd938-server-mcp-session-registry",
+  "upstreamPath": "apps/server/src/mcp/McpSessionRegistry.ts",
+  "summary": "Propagate per-bot plugin mount context in MCP session registration.",
+  "reason": "Per-bot plugin mounting and progressive tool disclosure (DD-938) requires session metadata to carry bot plugin exposure.",
+  "exitCondition": "Remove when upstream supports per-bot MCP plugin mounting and tool exposure in McpSessionRegistry."
+}

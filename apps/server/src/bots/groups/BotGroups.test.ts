@@ -8,7 +8,9 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import {
+  applyBotGroupRoomStreamEvent,
   BotDispatchHistory,
+  BotGroupId,
   BotId,
   IsoDateTime,
   MessageId,
@@ -19,6 +21,9 @@ import {
   botGroupThreadId,
   isBotGroupThread,
   parseBotGroupThreadId,
+  type BotGroup,
+  type BotGroupRoomStreamEvent,
+  type BotGroupSnapshot,
   type CreateBotInput,
   type OrchestrationV2ThreadShell,
   type Project,
@@ -27,9 +32,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "@effect/vitest";
 
@@ -47,7 +54,23 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import * as BotDatabase from "../BotDatabase.ts";
 import * as Contract from "../contract/services.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
-import { formatGroupTurnInput, parseGroupMentions } from "./BotGroups.ts";
+import { formatGroupTurnInput, make as makeBotGroups, parseGroupMentions } from "./BotGroups.ts";
+
+const ROOM_STREAM_INITIAL = Symbol("room-stream-initial");
+
+function subscribeRoomSnapshots(
+  groups: Pick<Contract.BotGroups["Service"], "subscribeRoom">,
+  groupId: BotGroupId,
+): Stream.Stream<BotGroupSnapshot | null> {
+  return groups.subscribeRoom(groupId).pipe(
+    Stream.scan(
+      (): BotGroupSnapshot | null | typeof ROOM_STREAM_INITIAL => ROOM_STREAM_INITIAL,
+      (state, event) =>
+        applyBotGroupRoomStreamEvent(state === ROOM_STREAM_INITIAL ? null : state, event),
+    ),
+    Stream.filter((state): state is BotGroupSnapshot | null => state !== ROOM_STREAM_INITIAL),
+  );
+}
 
 const now = IsoDateTime.make("2026-12-16T12:00:00.000Z");
 
@@ -450,7 +473,7 @@ it.effect(
         expect(harness.threadsById.size).toBe(0);
 
         // 3. Mention @Reviewer first, then @Architect -> serial ordered execution
-        const roomUpdates = groups.subscribeRoom(created.id);
+        const roomUpdates = subscribeRoomSnapshots(groups, created.id);
         const sent = yield* groups.sendMessage({
           groupId: created.id,
           text: "@Reviewer check first, then @Architect confirm.",
@@ -545,7 +568,7 @@ it.effect(
           memberBotIds: [arch.id, rev.id, third.id],
         });
         const afterClearCount = (yield* groups.getRoom(created.id))!.messages.length;
-        const roomAfterClear = groups.subscribeRoom(created.id);
+        const roomAfterClear = subscribeRoomSnapshots(groups, created.id);
         yield* groups.sendMessage({
           groupId: created.id,
           text: "@Third fresh epoch check",
@@ -600,7 +623,7 @@ it.effect(
         const room = yield* groups.create({ name: "Release", memberBotIds: [bot.id] });
         const send = (text: string) => groups.sendMessage({ groupId: room.id, text });
         const settled = () =>
-          groups.subscribeRoom(room.id).pipe(
+          subscribeRoomSnapshots(groups, room.id).pipe(
             Stream.filter((s) => s !== null && !s.group.activeTurn && !s.group.pendingQueue.length),
             Stream.runHead,
             Effect.map((opt) => Option.getOrThrow(opt)!.messages.map((m) => m.text)),
@@ -823,7 +846,7 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
       });
 
       // 1. Alpha fails launch -> Beta still runs and replies!
-      const updates1 = groups.subscribeRoom(group.id);
+      const updates1 = subscribeRoomSnapshots(groups, group.id);
       yield* groups.sendMessage({ groupId: group.id, text: "@Alpha fail then @Beta succeed" });
       const snap1 = Option.getOrThrow(
         yield* updates1.pipe(
@@ -843,7 +866,7 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
       // 2. Second turn for Beta produces no assistant message -> must NOT reuse "Reply 1"
       emptyNextReply = true;
       const beforeCount2 = snap1.messages.length;
-      const updates2 = groups.subscribeRoom(group.id);
+      const updates2 = subscribeRoomSnapshots(groups, group.id);
       yield* groups.sendMessage({ groupId: group.id, text: "@Beta silent turn" });
       const snap2 = Option.getOrThrow(
         yield* updates2.pipe(
@@ -864,7 +887,7 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
       emptyNextReply = false;
       timeoutNextWait = true;
       const beforeCount3 = snap2.messages.length;
-      const updates3 = groups.subscribeRoom(group.id);
+      const updates3 = subscribeRoomSnapshots(groups, group.id);
       yield* groups.sendMessage({ groupId: group.id, text: "@Alpha timeout then @Beta go" });
       yield* updates3.pipe(
         Stream.filter(
@@ -1312,7 +1335,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
         for (let round = 2; round <= 21; round++) {
           const caller = yield* Queue.take(opened);
           expect(isBotGroupThread(caller)).toBe(true);
-          const active = yield* recovered.subscribeRoom(room.id).pipe(
+          const active = yield* subscribeRoomSnapshots(recovered, room.id).pipe(
             Stream.filter((r) => r?.group.activeTurn?.threadId === caller),
             Stream.runHead,
           );
@@ -1384,7 +1407,7 @@ it.effect(
         });
         yield* groups.sendMessage({ groupId: group.id, text: "@Lead verify" });
         const caller = yield* Queue.take(opened);
-        yield* groups.subscribeRoom(group.id).pipe(
+        yield* subscribeRoomSnapshots(groups, group.id).pipe(
           Stream.filter((r) => r?.group.activeTurn?.threadId === caller),
           Stream.runHead,
         );
@@ -1554,6 +1577,239 @@ it.effect(
         expect(replayed.targets).toMatchObject(withDeleted ?? []);
       }),
     ),
+);
+
+it.effect(
+  "batches list into 3 SQLite queries and fans out one shared refresh across concurrent subscribers",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-groups-batch-" });
+      const harness = makeTestHarness(baseDir);
+
+      yield* Effect.gen(function* () {
+        const rawSql = yield* BotDatabase.BotDatabase;
+        const registry = yield* Contract.BotRegistry;
+        const runs = yield* Contract.BotRunService;
+        const bus = yield* Contract.TopicBus;
+
+        const recordedQueries: Array<{ readonly sql: string; readonly rowCount: number }> = [];
+        let recording = false;
+
+        const countedSql = new Proxy(rawSql, {
+          apply(target, thisArg, argArray) {
+            const strings = argArray[0] as TemplateStringsArray;
+            const sqlText = strings.join("?").replace(/\s+/g, " ").trim();
+            const statement = Reflect.apply(target, thisArg, argArray) as Effect.Effect<
+              ReadonlyArray<unknown>,
+              SqlError.SqlError
+            >;
+            if (!recording) return statement;
+            return statement.pipe(
+              Effect.tap((rows) =>
+                Effect.sync(() => {
+                  recordedQueries.push({
+                    sql: sqlText,
+                    rowCount: Array.isArray(rows) ? rows.length : 0,
+                  });
+                }),
+              ),
+            );
+          },
+        });
+
+        const groups = yield* makeBotGroups(runs, bus).pipe(
+          Effect.provideService(BotDatabase.BotDatabase, countedSql),
+        );
+
+        const chief = yield* registry.create(
+          { name: "Chief", from: { kind: "manual", prompt: "Chief" } },
+          { kind: "user" },
+        );
+        const worker = yield* registry.create(
+          { name: "Worker", from: { kind: "manual", prompt: "Worker" } },
+          { kind: "user" },
+        );
+        yield* registry.update(chief.id, { canManageBots: true });
+        yield* registry.setEnabled(chief.id, true);
+        yield* registry.setEnabled(worker.id, true);
+
+        const createdIds: Array<BotGroupId> = [];
+        for (let i = 0; i < 25; i++) {
+          const group = yield* groups.create({
+            name: `Group ${String(i).padStart(2, "0")}`,
+            memberBotIds: i % 2 === 0 ? [chief.id, worker.id] : [worker.id],
+            ...(i === 0 ? { coordinatorBotId: chief.id, maxAutoRounds: 3 } : {}),
+          });
+          if (i === 1) {
+            yield* groups.archive(group.id);
+          }
+          createdIds.push(group.id);
+        }
+
+        // Verify list() runs exactly 3 SQLite queries for N = 25 groups and matches getRoom().group.
+        recordedQueries.length = 0;
+        recording = true;
+        const listed = yield* groups.list();
+        recording = false;
+
+        expect(listed).toHaveLength(25);
+        expect(recordedQueries).toHaveLength(3);
+
+        for (const id of [createdIds[0]!, createdIds[1]!, createdIds[2]!]) {
+          const fromList = listed.find((group) => group.id === id);
+          const fromRoom = yield* groups.getRoom(id);
+          expect(fromList).toEqual(fromRoom?.group);
+        }
+
+        // Subscribe C = 5 concurrent clients and wait until all 5 have received their initial snapshot.
+        const initialReady = yield* Queue.unbounded<void>();
+        const updatedQueues = yield* Effect.all(
+          Array.from({ length: 5 }, () => Queue.unbounded<ReadonlyArray<BotGroup>>()),
+        );
+        const subscriberFibers = yield* Effect.forEach(updatedQueues, (queue) =>
+          groups.subscribe().pipe(
+            Stream.zipWithIndex,
+            Stream.runForEach(([snapshot, index]) =>
+              index === 0 ? Queue.offer(initialReady, undefined) : Queue.offer(queue, snapshot),
+            ),
+            Effect.forkScoped,
+          ),
+        );
+        for (let i = 0; i < 5; i++) {
+          yield* Queue.take(initialReady);
+        }
+
+        // Trigger a single notify via sendMessage (no @mentions) and count only SELECT queries from the fan-out.
+        const targetGroupId = createdIds[2]!;
+        yield* groups.sendMessage({ groupId: targetGroupId, text: "warmup" });
+        for (const queue of updatedQueues) {
+          yield* Queue.take(queue);
+        }
+
+        recordedQueries.length = 0;
+        recording = true;
+        yield* groups.update({ groupId: targetGroupId, name: "Group 02 Updated" });
+        const receivedByClients = yield* Effect.forEach(updatedQueues, (queue) =>
+          Queue.take(queue),
+        );
+        recording = false;
+
+        for (const fiber of subscriberFibers) {
+          yield* Fiber.interrupt(fiber);
+        }
+
+        // Every client received the updated shared snapshot.
+        for (const snapshot of receivedByClients) {
+          expect(snapshot).toHaveLength(25);
+          expect(snapshot.find((g) => g.id === targetGroupId)?.name).toBe("Group 02 Updated");
+        }
+
+        // List fan-out queries: only 1 batched list() (3 queries) ran for all 5 subscribers,
+        // NOT 5 * (1 + 4 * 25) = 505 queries.
+        const fanoutListQueries = recordedQueries.filter(
+          (entry) =>
+            entry.sql.includes(
+              "FROM bot_groups g LEFT JOIN bot_group_relay r ON r.group_id = g.id ORDER BY",
+            ) ||
+            entry.sql.includes("FROM bot_group_members ORDER BY") ||
+            entry.sql.includes(
+              "FROM bot_group_turns WHERE status IN ('running', 'queued') ORDER BY",
+            ),
+        );
+        expect(fanoutListQueries).toHaveLength(3);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "streams only newly appended messages on subscribeRoom after initial snapshot for M = 200 messages",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-groups-delta-" });
+      const harness = makeTestHarness(baseDir);
+
+      yield* Effect.gen(function* () {
+        const rawSql = yield* BotDatabase.BotDatabase;
+        const registry = yield* Contract.BotRegistry;
+        const runs = yield* Contract.BotRunService;
+        const bus = yield* Contract.TopicBus;
+
+        const messageQueries: Array<{ readonly sql: string; readonly rowCount: number }> = [];
+        let recording = false;
+
+        const countedSql = new Proxy(rawSql, {
+          apply(target, thisArg, argArray) {
+            const strings = argArray[0] as TemplateStringsArray;
+            const sqlText = strings.join("?").replace(/\s+/g, " ").trim();
+            const statement = Reflect.apply(target, thisArg, argArray) as Effect.Effect<
+              ReadonlyArray<unknown>,
+              SqlError.SqlError
+            >;
+            if (!recording || !sqlText.includes("FROM bot_group_messages")) return statement;
+            return statement.pipe(
+              Effect.tap((rows) =>
+                Effect.sync(() => {
+                  messageQueries.push({
+                    sql: sqlText,
+                    rowCount: Array.isArray(rows) ? rows.length : 0,
+                  });
+                }),
+              ),
+            );
+          },
+        });
+
+        const groups = yield* makeBotGroups(runs, bus).pipe(
+          Effect.provideService(BotDatabase.BotDatabase, countedSql),
+        );
+
+        const worker = yield* registry.create(
+          { name: "Worker", from: { kind: "manual", prompt: "Worker" } },
+          { kind: "user" },
+        );
+        yield* registry.setEnabled(worker.id, true);
+        const room = yield* groups.create({ name: "Long Room", memberBotIds: [worker.id] });
+
+        for (let i = 1; i <= 200; i++) {
+          yield* groups.sendMessage({ groupId: room.id, text: `History message ${i}` });
+        }
+
+        const events = yield* Queue.unbounded<BotGroupRoomStreamEvent>();
+        const fiber = yield* groups.subscribeRoom(room.id).pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+
+        const initialEvent = yield* Queue.take(events);
+        expect(initialEvent.kind).toBe("snapshot");
+        if (initialEvent.kind !== "snapshot" || initialEvent.snapshot === null) {
+          throw new Error("Expected non-null initial snapshot");
+        }
+        expect(initialEvent.snapshot.messages).toHaveLength(200);
+        const lastInitialSeq = initialEvent.snapshot.messages.at(-1)!.seq;
+
+        messageQueries.length = 0;
+        recording = true;
+        yield* groups.sendMessage({ groupId: room.id, text: "Message 201" });
+        const deltaEvent = yield* Queue.take(events);
+        recording = false;
+
+        yield* Fiber.interrupt(fiber);
+
+        expect(deltaEvent.kind).toBe("delta");
+        if (deltaEvent.kind !== "delta") {
+          throw new Error("Expected delta event");
+        }
+        expect(deltaEvent.appendedMessages).toHaveLength(1);
+        expect(deltaEvent.appendedMessages[0]?.text).toBe("Message 201");
+        expect(deltaEvent.appendedMessages[0]?.seq).toBeGreaterThan(lastInitialSeq);
+        expect(messageQueries).toHaveLength(1);
+        expect(messageQueries[0]?.sql).toContain("seq >");
+        expect(messageQueries[0]?.rowCount).toBe(1);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("uses each Bot's configured runtimeMode when launching group member threads", () =>

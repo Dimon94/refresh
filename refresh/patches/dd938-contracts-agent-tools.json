@@ -1,0 +1,7 @@
+{
+  "id": "dd938-contracts-agent-tools",
+  "upstreamPath": "packages/contracts/src/agentTools.ts",
+  "summary": "Extend agent tool contracts for bot plugin tool search exposure.",
+  "reason": "DD-938 adds contract fields supporting progressive disclosure of mounted plugin tools.",
+  "exitCondition": "Remove when upstream agentTools contracts include equivalent plugin tool exposure types."
+}

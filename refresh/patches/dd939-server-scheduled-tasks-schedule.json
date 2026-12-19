@@ -1,0 +1,7 @@
+{
+  "id": "dd939-server-scheduled-tasks-schedule",
+  "upstreamPath": "apps/server/src/scheduledTasks/Schedule.ts",
+  "summary": "Extend Schedule parsing and evaluation for unified bot schedules.",
+  "reason": "DD-939 adds schedule helpers needed to run bot schedules through ScheduledTaskService.",
+  "exitCondition": "Remove when upstream Schedule.ts natively supports the unified bot schedule semantics."
+}
