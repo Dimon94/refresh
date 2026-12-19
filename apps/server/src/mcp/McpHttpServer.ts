@@ -60,6 +60,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as McpGatewayToolIndex from "./McpGatewayToolIndex.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -1904,6 +1905,58 @@ const layerPluginTools = Layer.effectDiscard(
   }),
 ).pipe(Layer.provide(McpServer.McpServer.layer));
 
+/**
+ * The session's gateway-aggregated external MCP tools, listed as `mcp__<server>__<tool>` plus
+ * one `mcp_catalog` entry. Absent without progressive exposure: the upstreams' own listings
+ * already reach a fully listed client, so serving them again would double every tool.
+ */
+const layerExternalMcpTools = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const indexOption = yield* Effect.serviceOption(McpGatewayToolIndex.McpGatewayToolIndex);
+    if (Option.isNone(indexOption)) return;
+    const index = indexOption.value;
+    yield* McpServer.registerToolSource({
+      owns: (name) =>
+        name.startsWith(McpToolExposure.EXTERNAL_TOOL_PREFIX) ||
+        name === McpToolExposure.EXTERNAL_CATALOG_TOOL,
+      list: Effect.flatMap(McpInvocationContext.McpInvocationContext, (invocation) => {
+        const { client, thread, toolExposure } = invocation;
+        if (client !== undefined || thread === undefined || toolExposure === undefined) {
+          return Effect.succeed([]);
+        }
+        const scope = invocation as McpInvocationContext.McpThreadInvocationScope;
+        return Effect.map(
+          Effect.zip(index.cached(scope), index.servers(scope)),
+          ([cachedTools, servers]) => [
+            ...cachedTools.map(
+              ({ name, description, inputSchema }) =>
+                new McpSchema.Tool({ name, description, inputSchema }),
+            ),
+            ...(servers.length === 0
+              ? []
+              : [new McpSchema.Tool(McpToolExposure.externalCatalogEntry(servers))]),
+          ],
+        );
+      }),
+      call: Effect.fn("McpHttpServer.callExternalMcpTool")(function* (name, args) {
+        const invocation = yield* McpInvocationContext.McpInvocationContext;
+        if (invocation.client !== undefined || invocation.thread === undefined) {
+          return yield* new Cause.NoSuchElementError();
+        }
+        const scope = invocation as McpInvocationContext.McpThreadInvocationScope;
+        if (name === McpToolExposure.EXTERNAL_CATALOG_TOOL) {
+          const { servers } = yield* index.index(scope);
+          return new McpSchema.CallToolResult({
+            structuredContent: { servers },
+            content: [{ type: "text", text: encodeJsonText({ servers }) }],
+          });
+        }
+        return yield* index.call(scope, name, args as Record<string, unknown>);
+      }),
+    });
+  }),
+).pipe(Layer.provide(McpServer.McpServer.layer));
+
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
   capabilities: {},
@@ -2219,7 +2272,13 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerPluginTools).pipe(
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerPluginTools,
+    layerExternalMcpTools,
+  ).pipe(
     Layer.provide(provideRegistrationServices<BotThreadGuard>().layer),
     Layer.provide(ToolFailures.layer),
   ),
