@@ -6,6 +6,10 @@ import { PLUGIN_CATALOG_PREFIX, normalizePluginId } from "./pluginMounts.ts";
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
+/** Gateway-routed upstream tools T3 serves itself, as `mcp__<server>__<tool>`. */
+export const EXTERNAL_TOOL_PREFIX = "mcp__";
+/** The one tools/list entry standing in for every external MCP server a session reaches. */
+export const EXTERNAL_CATALOG_TOOL = "mcp_catalog";
 
 /** What a deferring client lists before it searches. Pi's extension declares the same three. */
 const DIRECT_TOOLS: ReadonlySet<string> = new Set([
