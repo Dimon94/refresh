@@ -1,0 +1,7 @@
+{
+  "id": "dd947-packages-provider-cursor-src-server-capabilities-ts",
+  "upstreamPath": "packages/provider-cursor/src/server/capabilities.ts",
+  "summary": "Declare the Cursor adapter's MCP tool exposure mode in its tool capabilities.",
+  "reason": "Provider sessions derive whether Refresh MCP tools are always exposed or only on bot threads from adapter capabilities (DD-947).",
+  "exitCondition": "Remove if Refresh drops bot-thread MCP tool exposure or upstream adds an equivalent per-adapter MCP exposure capability."
+}
