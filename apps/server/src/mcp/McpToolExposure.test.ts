@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
+import { BOT_MAIL_MOUNT_ID } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { BOT_MAIL_TOOLS } from "../bots/mail/BotMail.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 
 const tool = (
@@ -171,6 +173,37 @@ it.effect("deferred-proxy inlines schemas inside the byte budget without truncat
       }
     }
     assert.isTrue(hits.length >= 1);
+  }),
+);
+
+it.effect("bot-mail tools search only while the bot-mail plugin is mounted", () =>
+  Effect.gen(function* () {
+    const service = exposure([...BOT_MAIL_TOOLS, tool("t3_project_list", "List projects.")]);
+
+    for (const mountedPluginIds of [new Set<string>(), new Set(["venture-os"])]) {
+      const byKeyword = yield* service.search("session-1", "mail", { mountedPluginIds });
+      assert.deepStrictEqual(byKeyword, []);
+      const scoped = yield* service.search("session-1", "", {
+        scope: "plugin:bot-mail",
+        mountedPluginIds,
+      });
+      assert.deepStrictEqual(scoped, []);
+    }
+
+    const mountedPluginIds = new Set([BOT_MAIL_MOUNT_ID]);
+    const byKeyword = yield* service.search("session-1", "mail", { mountedPluginIds });
+    assert.isTrue(
+      byKeyword.some(({ name }) => name === "plugin_bot_mail_send") &&
+        byKeyword.some(({ name }) => name === "plugin_bot_mail_status"),
+    );
+    const scoped = yield* service.search("session-1", "", {
+      scope: "plugin:bot-mail",
+      mountedPluginIds,
+    });
+    assert.deepStrictEqual(
+      scoped.map(({ name }) => name),
+      ["plugin_bot_mail_send", "plugin_bot_mail_status"],
+    );
   }),
 );
 

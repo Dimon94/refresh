@@ -25,18 +25,21 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
       // With no way to resolve the thread's mounts the gate closes: every plugin tool
       // stays undiscoverable rather than leaking through a half-wired server.
       const mounted =
-        settings._tag === "Some" && projections._tag === "Some" && plugins._tag === "Some"
+        settings._tag === "Some" && projections._tag === "Some"
           ? (yield* resolveThreadPluginMounts({
               settings: settings.value,
               projections: projections.value,
-              activePluginIds: () => [
-                ...new Set(
-                  Array.from(
-                    Ref.getUnsafe(plugins.value.registry).values(),
-                    (entry) => entry.pluginId,
-                  ),
-                ),
-              ],
+              activePluginIds: () =>
+                plugins._tag === "Some"
+                  ? [
+                      ...new Set(
+                        Array.from(
+                          Ref.getUnsafe(plugins.value.registry).values(),
+                          (entry) => entry.pluginId,
+                        ),
+                      ),
+                    ]
+                  : [],
             })).mounted
           : new Set<string>();
       // Plugin tools answer only to their mounts: an unmounted plugin is undiscoverable

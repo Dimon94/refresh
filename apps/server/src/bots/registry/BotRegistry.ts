@@ -2,6 +2,7 @@ import {
   AvatarColor,
   AvatarEyes,
   AvatarShape,
+  BOT_MAIL_MOUNT_ID,
   Bot,
   BotId,
   BotModelPools,
@@ -37,7 +38,9 @@ import * as Stream from "effect/Stream";
 
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { BotDatabase, BotMailWake, BotScheduleResults } from "../BotDatabase.ts";
+import { applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
 import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
@@ -103,7 +106,6 @@ const avatars = AvatarEyes.literals.flatMap((eyes) =>
 );
 
 interface BotRow {
-  can_manage_bots: number;
   runtime_mode: RuntimeMode | null;
   id: string;
   name: string;
@@ -131,6 +133,26 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const providers = yield* ProviderInstanceRegistry;
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.sliding<void>(1);
+  const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
+  const mailWake = yield* Effect.serviceOption(BotMailWake);
+
+  const readMail = Effect.fn("BotRegistry.readMail")(function* (
+    botId: BotId,
+    homeProjectId: Bot["homeProjectId"],
+  ) {
+    const mounted =
+      serverSettings._tag === "Some"
+        ? yield* serverSettings.value.getSettings.pipe(
+            Effect.map(
+              (settings) =>
+                settings.projectSettingsOverrides[homeProjectId]?.plugins?.[BOT_MAIL_MOUNT_ID] ===
+                true,
+            ),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
+    return yield* readMailSender(sql, botId, mounted);
+  });
 
   const readRows = (id?: BotId) =>
     sql<BotRow>`
@@ -242,7 +264,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       Effect.gen(function* () {
         const bot = botFromRow(row);
         const schedules = yield* composeSchedules(bot, byBot.get(bot.id) ?? []);
-        return { ...bot, schedules };
+        const mail = yield* readMail(bot.id, bot.homeProjectId);
+        return { ...bot, mail, schedules };
       }),
     );
   });
@@ -252,7 +275,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     if (!row) return yield* new BotNotFoundError({ botId: id });
     const bot = botFromRow(row);
     const schedules = yield* composeSchedules(bot, yield* listBotTasksOrEmpty(id));
-    return { ...bot, schedules };
+    const mail = yield* readMail(bot.id, bot.homeProjectId);
+    return { ...bot, mail, schedules };
   });
 
   const projectPool = Effect.fn("BotRegistry.projectPool")(function* (
@@ -506,8 +530,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             ? yield* projectPool(pools, patch.schedules ?? bot.schedules)
             : (patch.modelSelection ?? bot.modelSelection);
         yield* sql`
-        UPDATE bots SET can_manage_bots = ${(patch.canManageBots ?? bot.canManageBots) ? 1 : 0},
-          runtime_mode = COALESCE(${patch.runtimeMode ?? null}, runtime_mode),
+        UPDATE bots SET runtime_mode = COALESCE(${patch.runtimeMode ?? null}, runtime_mode),
           name = ${patch.name?.trim() ?? bot.name},
           avatar_json = ${encodeAvatar(patch.avatar ?? bot.avatar)},
           model_selection_json = ${encodeModel(selection)},model_pools_json=${pools ? encodePools(pools) : null},
@@ -520,6 +543,34 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         return bot;
       }),
     );
+    if (patch.mail !== undefined) {
+      if (patch.mail.action === "setMounted") {
+        if (serverSettings._tag !== "Some") return yield* invalid("Server settings unavailable.");
+        const current = yield* serverSettings.value.getSettings.pipe(
+          Effect.mapError((error) => invalid(error.message)),
+        );
+        const existing = current.projectSettingsOverrides[created.homeProjectId];
+        yield* serverSettings.value
+          .updateSettings({
+            projectSettingsOverrides: {
+              [created.homeProjectId]: {
+                ...existing,
+                plugins: {
+                  ...existing?.plugins,
+                  [BOT_MAIL_MOUNT_ID]: patch.mail.mounted,
+                },
+              },
+            },
+          })
+          .pipe(Effect.mapError((error) => invalid(error.message)));
+      } else {
+        yield* applyMailSenderAction(sql, id, patch.mail);
+        if (patch.mail.action === "resume" && mailWake._tag === "Some") {
+          yield* PubSub.publish(mailWake.value, id);
+        }
+      }
+      yield* PubSub.publish(changes, undefined);
+    }
     if (patch.schedules !== undefined) {
       const unmatched = [...created.schedules];
       for (const definition of patch.schedules) {
@@ -634,7 +685,6 @@ function botFromRow(row: BotRow): Bot {
       : {}),
     ...(decoded.model_pools_json ? { modelPools: decoded.model_pools_json } : {}),
     credentialRefs: decoded.credential_refs_json,
-    canManageBots: row.can_manage_bots === 1,
     runtimeMode: decoded.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE,
     allowedTopics: decoded.allowed_topics_json,
     topicSubscriptions: decodeSubscriptions(row.subscriptions),
