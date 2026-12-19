@@ -13,6 +13,7 @@ import { CompassIcon, Loader2Icon, SearchIcon } from "lucide-react";
 import { createElement, useState } from "react";
 
 import { lucideIconByName } from "../lib/lucideIconByName";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
 import {
   filterProjectIconNames,
@@ -33,6 +34,7 @@ import {
 import { Input } from "../components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { ScrollArea } from "../components/ui/scroll-area";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "../components/ui/tabs";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { KubaiPluginIcon } from "./KubaiPluginIcon";
 import { PluginIcon } from "./PluginIcon";
@@ -177,9 +179,13 @@ export function PluginIconPickerDialog({
               onClick={() => void handleSmartMatch()}
             >
               {suggesting ? (
-                <Loader2Icon className="size-3.5 animate-spin" />
+                <Loader2Icon
+                  aria-hidden
+                  ref={observeVisibleAnimation}
+                  className="size-3.5 motion-safe:visible-animate-spin"
+                />
               ) : (
-                <CompassIcon className="size-3.5" />
+                <CompassIcon aria-hidden className="size-3.5" />
               )}
               <T>Smart match</T>
             </Button>
@@ -213,7 +219,7 @@ export function PluginIconPickerDialog({
                         aria-label={formatPluginIconLabel(item.name)}
                         aria-pressed={active}
                         className={cn(
-                          "inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-accent",
+                          "inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                           active && "ring-1 ring-inset ring-ring",
                         )}
                         onClick={() => {
@@ -235,152 +241,128 @@ export function PluginIconPickerDialog({
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <ToggleGroup
-                value={[tab]}
-                onValueChange={(next) => {
-                  const value = next[0];
-                  if (value === "kubai" || value === "lucide" || value === "emoji") {
-                    setTab(value);
-                  }
-                }}
-              >
-                <Toggle value="kubai" size="sm">
-                  <T>Kubai</T>
-                </Toggle>
-                <Toggle value="lucide" size="sm">
-                  <T>Lucide</T>
-                </Toggle>
-                <Toggle value="emoji" size="sm">
-                  <T>Emoji</T>
-                </Toggle>
-              </ToggleGroup>
+            <Tabs
+              value={tab}
+              onValueChange={(value) => {
+                if (value === "kubai" || value === "lucide" || value === "emoji") {
+                  setTab(value);
+                }
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <TabsList aria-label={gt`Icon type`} variant="segmented">
+                  <TabsTab value="kubai">
+                    <T>Kubai</T>
+                  </TabsTab>
+                  <TabsTab value="lucide">
+                    <T>Lucide</T>
+                  </TabsTab>
+                  <TabsTab value="emoji">
+                    <T>Emoji</T>
+                  </TabsTab>
+                </TabsList>
 
-              {tab === "kubai" ? (
-                <ToggleGroup
-                  value={[kubaiStyle]}
-                  onValueChange={(next) => {
-                    const value = next[0];
-                    if (value === "duotone" || value === "line" || value === "layered") {
-                      handleStyleChange(value);
-                    }
-                  }}
-                >
-                  {KUBAI_ICON_STYLES.map((style) => (
-                    <Toggle key={style} value={style} size="sm">
-                      {styleLabel(style)}
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
-              ) : null}
-            </div>
-
-            {tab !== "emoji" ? (
-              <InputGroup>
-                <InputGroupAddon>
-                  <SearchIcon className="size-3.5" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  size="sm"
-                  value={query}
-                  onChange={(event) => setQuery(event.currentTarget.value)}
-                  placeholder={
-                    tab === "kubai" ? gt`Search Kubai icons (EN / 中文)…` : gt`Search Lucide icons…`
-                  }
-                  aria-label={gt`Search icons`}
-                />
-              </InputGroup>
-            ) : (
-              <Input
-                size="sm"
-                value={emojiInput}
-                onChange={(event) => {
-                  const raw = event.currentTarget.value;
-                  setEmojiInput(raw);
-                  const parsed = firstEmoji(raw);
-                  if (parsed) setSelectedIcon(formatPluginIcon({ kind: "emoji", emoji: parsed }));
-                }}
-                placeholder={gt`Type or paste an emoji…`}
-                aria-label={gt`Custom emoji`}
-              />
-            )}
-
-            <div className="rounded-lg border border-border/70 p-2">
-              <ScrollArea className="h-64">
                 {tab === "kubai" ? (
-                  kubaiMatches.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-muted-foreground">
-                      <T>No matching icons.</T>
-                    </p>
-                  ) : (
-                    <div className={GRID_CLASS_NAME}>
-                      {kubaiMatches.map((entry) => {
-                        const active =
-                          parsedSelected?.kind === "kubai" && parsedSelected.name === entry.name;
-                        const label = formatPluginIconLabel(entry.name);
-                        return (
-                          <button
-                            key={entry.name}
-                            type="button"
-                            aria-label={label}
-                            aria-pressed={active}
-                            className={cn(OPTION_CLASS_NAME, active && SELECTED_OPTION_CLASS_NAME)}
-                            onClick={() => selectKubai(entry.name)}
-                          >
-                            <KubaiPluginIcon
-                              style={kubaiStyle}
-                              name={entry.name}
-                              className="size-4.5 shrink-0"
-                              trigger="parent"
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )
-                ) : tab === "lucide" ? (
-                  trimmedQuery ? (
-                    lucideMatches.length === 0 ? (
-                      <p className="py-8 text-center text-xs text-muted-foreground">
-                        <T>No matching icons.</T>
-                      </p>
-                    ) : (
-                      <div className={GRID_CLASS_NAME}>
-                        {lucideMatches.map((name) => {
-                          const active =
-                            parsedSelected?.kind === "lucide" && parsedSelected.name === name;
-                          const label = formatPluginIconLabel(name);
-                          return (
-                            <button
-                              key={name}
-                              type="button"
-                              aria-label={label}
-                              aria-pressed={active}
-                              className={cn(
-                                OPTION_CLASS_NAME,
-                                active && SELECTED_OPTION_CLASS_NAME,
-                              )}
-                              onClick={() =>
-                                setSelectedIcon(formatPluginIcon({ kind: "lucide", name }))
-                              }
-                            >
-                              <LucideOptionIcon name={name} />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )
-                  ) : (
-                    <div className="space-y-3">
-                      {PROJECT_ICON_CATEGORIES.map((category) => (
-                        <div key={category.icons[0]}>
-                          <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-                            {typeof category.label === "string"
-                              ? category.label
-                              : messages(category.label)}
-                          </div>
+                  <ToggleGroup
+                    aria-label={gt`Kubai icon style`}
+                    value={[kubaiStyle]}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value === "duotone" || value === "line" || value === "layered") {
+                        handleStyleChange(value);
+                      }
+                    }}
+                  >
+                    {KUBAI_ICON_STYLES.map((style) => (
+                      <Toggle key={style} value={style} size="sm">
+                        {styleLabel(style)}
+                      </Toggle>
+                    ))}
+                  </ToggleGroup>
+                ) : null}
+              </div>
+
+              <TabsPanel value="kubai">
+                <div className="mt-3 space-y-3">
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <SearchIcon className="size-3.5" />
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      size="sm"
+                      value={query}
+                      onChange={(event) => setQuery(event.currentTarget.value)}
+                      placeholder={gt`Search Kubai icons (EN / 中文)…`}
+                      aria-label={gt`Search icons`}
+                    />
+                  </InputGroup>
+
+                  <div className="rounded-lg border border-border/70 p-2">
+                    <ScrollArea className="h-64">
+                      {kubaiMatches.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-muted-foreground">
+                          <T>No matching icons.</T>
+                        </p>
+                      ) : (
+                        <div className={GRID_CLASS_NAME}>
+                          {kubaiMatches.map((entry) => {
+                            const active =
+                              parsedSelected?.kind === "kubai" &&
+                              parsedSelected.name === entry.name;
+                            const label = formatPluginIconLabel(entry.name);
+                            return (
+                              <button
+                                key={entry.name}
+                                type="button"
+                                aria-label={label}
+                                aria-pressed={active}
+                                className={cn(
+                                  OPTION_CLASS_NAME,
+                                  active && SELECTED_OPTION_CLASS_NAME,
+                                )}
+                                onClick={() => selectKubai(entry.name)}
+                              >
+                                <KubaiPluginIcon
+                                  style={kubaiStyle}
+                                  name={entry.name}
+                                  className="size-4.5 shrink-0"
+                                  trigger="parent"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </ScrollArea>
+                  </div>
+                </div>
+              </TabsPanel>
+
+              <TabsPanel value="lucide">
+                <div className="mt-3 space-y-3">
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <SearchIcon className="size-3.5" />
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      size="sm"
+                      value={query}
+                      onChange={(event) => setQuery(event.currentTarget.value)}
+                      placeholder={gt`Search Lucide icons…`}
+                      aria-label={gt`Search icons`}
+                    />
+                  </InputGroup>
+
+                  <div className="rounded-lg border border-border/70 p-2">
+                    <ScrollArea className="h-64">
+                      {trimmedQuery ? (
+                        lucideMatches.length === 0 ? (
+                          <p className="py-8 text-center text-xs text-muted-foreground">
+                            <T>No matching icons.</T>
+                          </p>
+                        ) : (
                           <div className={GRID_CLASS_NAME}>
-                            {category.icons.map((name) => {
+                            {lucideMatches.map((name) => {
                               const active =
                                 parsedSelected?.kind === "lucide" && parsedSelected.name === name;
                               const label = formatPluginIconLabel(name);
@@ -403,55 +385,116 @@ export function PluginIconPickerDialog({
                               );
                             })}
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                ) : (
-                  <div className="space-y-3">
-                    {PROJECT_EMOJI_CATEGORIES.map((category) => (
-                      <div key={category.emojis[0]?.emoji}>
-                        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-                          {typeof category.label === "string"
-                            ? category.label
-                            : messages(category.label)}
-                        </div>
-                        <div className={GRID_CLASS_NAME}>
-                          {category.emojis.map((item) => {
-                            const active =
-                              parsedSelected?.kind === "emoji" &&
-                              parsedSelected.emoji === item.emoji;
-                            const label =
-                              typeof item.label === "string" ? item.label : messages(item.label);
-                            return (
-                              <button
-                                key={item.emoji}
-                                type="button"
-                                aria-label={label}
-                                aria-pressed={active}
-                                className={cn(
-                                  OPTION_CLASS_NAME,
-                                  "text-base",
-                                  active && SELECTED_OPTION_CLASS_NAME,
-                                )}
-                                onClick={() => {
-                                  setEmojiInput(item.emoji);
-                                  setSelectedIcon(
-                                    formatPluginIcon({ kind: "emoji", emoji: item.emoji }),
+                        )
+                      ) : (
+                        <div className="space-y-3">
+                          {PROJECT_ICON_CATEGORIES.map((category) => (
+                            <div key={category.icons[0]}>
+                              <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+                                {typeof category.label === "string"
+                                  ? category.label
+                                  : messages(category.label)}
+                              </div>
+                              <div className={GRID_CLASS_NAME}>
+                                {category.icons.map((name) => {
+                                  const active =
+                                    parsedSelected?.kind === "lucide" &&
+                                    parsedSelected.name === name;
+                                  const label = formatPluginIconLabel(name);
+                                  return (
+                                    <button
+                                      key={name}
+                                      type="button"
+                                      aria-label={label}
+                                      aria-pressed={active}
+                                      className={cn(
+                                        OPTION_CLASS_NAME,
+                                        active && SELECTED_OPTION_CLASS_NAME,
+                                      )}
+                                      onClick={() =>
+                                        setSelectedIcon(formatPluginIcon({ kind: "lucide", name }))
+                                      }
+                                    >
+                                      <LucideOptionIcon name={name} />
+                                    </button>
                                   );
-                                }}
-                              >
-                                {item.emoji}
-                              </button>
-                            );
-                          })}
+                                })}
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                      </div>
-                    ))}
+                      )}
+                    </ScrollArea>
                   </div>
-                )}
-              </ScrollArea>
-            </div>
+                </div>
+              </TabsPanel>
+
+              <TabsPanel value="emoji">
+                <div className="mt-3 space-y-3">
+                  <Input
+                    size="sm"
+                    value={emojiInput}
+                    onChange={(event) => {
+                      const raw = event.currentTarget.value;
+                      setEmojiInput(raw);
+                      const parsed = firstEmoji(raw);
+                      if (parsed)
+                        setSelectedIcon(formatPluginIcon({ kind: "emoji", emoji: parsed }));
+                    }}
+                    placeholder={gt`Type or paste an emoji…`}
+                    aria-label={gt`Custom emoji`}
+                  />
+
+                  <div className="rounded-lg border border-border/70 p-2">
+                    <ScrollArea className="h-64">
+                      <div className="space-y-3">
+                        {PROJECT_EMOJI_CATEGORIES.map((category) => (
+                          <div key={category.emojis[0]?.emoji}>
+                            <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+                              {typeof category.label === "string"
+                                ? category.label
+                                : messages(category.label)}
+                            </div>
+                            <div className={GRID_CLASS_NAME}>
+                              {category.emojis.map((item) => {
+                                const active =
+                                  parsedSelected?.kind === "emoji" &&
+                                  parsedSelected.emoji === item.emoji;
+                                const label =
+                                  typeof item.label === "string"
+                                    ? item.label
+                                    : messages(item.label);
+                                return (
+                                  <button
+                                    key={item.emoji}
+                                    type="button"
+                                    aria-label={label}
+                                    aria-pressed={active}
+                                    className={cn(
+                                      OPTION_CLASS_NAME,
+                                      "text-base",
+                                      active && SELECTED_OPTION_CLASS_NAME,
+                                    )}
+                                    onClick={() => {
+                                      setEmojiInput(item.emoji);
+                                      setSelectedIcon(
+                                        formatPluginIcon({ kind: "emoji", emoji: item.emoji }),
+                                      );
+                                    }}
+                                  >
+                                    {item.emoji}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </ScrollArea>
+                  </div>
+                </div>
+              </TabsPanel>
+            </Tabs>
 
             {saveError !== null ? (
               <p role="alert" className="text-xs text-destructive-foreground">
