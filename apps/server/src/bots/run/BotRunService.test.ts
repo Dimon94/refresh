@@ -1999,21 +1999,16 @@ it.effect(
             nextEligibleAt: openedAt,
             blocked: false,
           });
-          // The legacy can_manage_bots flag no longer gates evidence authority. A bot
-          // coordinating no group reads the subject through bot-mail evidence instead, and
-          // with no mail receipts it is likewise demonstrably unadopted.
-          expect(yield* evidence.readCeoFollowUp(peer.id, "finding", openedAt)).toMatchObject({
-            status: "not_adopted",
-          });
+          // A bot that neither coordinates a legacy relay group nor has bot-mail mounted
+          // reads nothing.
+          expect(yield* evidence.readCeoFollowUp(peer.id, "finding", openedAt)).toBeUndefined();
           const revoked = yield* enabledBot("Revoked");
           yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${revoked.id}`;
           yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at) VALUES(${groupId},${revoked.id},${openedAt})`;
           yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds)
           VALUES(${groupId},${revoked.id},10)`.pipe(Effect.ignore);
           yield* sql`UPDATE bots SET can_manage_bots = 0 WHERE id = ${revoked.id}`;
-          expect(yield* evidence.readCeoFollowUp(revoked.id, "finding", openedAt)).toMatchObject({
-            status: "not_adopted",
-          });
+          expect(yield* evidence.readCeoFollowUp(revoked.id, "finding", openedAt)).toBeUndefined();
 
           // Evidence reads must not write: replaying every read leaves the durable tables untouched.
           const tableCount = (table: string) =>
@@ -2350,9 +2345,10 @@ it.effect(
           yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at)
           VALUES(${groupId},${chief.id},${at})`;
 
-          // Never active is explicitly null, for the coordinator and for any other enabled bot.
+          // Never active is explicitly null for the coordinator; a bot without coordinating
+          // authority reads nothing.
           expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: null });
-          expect(yield* evidence.readCeoActivity(peer.id)).toEqual({ lastActiveAt: null });
+          expect(yield* evidence.readCeoActivity(peer.id)).toBeUndefined();
 
           // Group speech authored by the CEO counts at its content time.
           yield* TestClock.adjust("2 minutes");

@@ -75,12 +75,8 @@ export const makeCeoEvidence = (
     Effect.orElseSucceed(() => false),
   );
 
-  const senderBlocked = (row: BotMailSenderRow | undefined, mounted: boolean) =>
-    row === undefined ||
-    !mounted ||
-    !!row.paused ||
-    !!row.tripped ||
-    row.used_rounds >= row.max_rounds;
+  const senderBlocked = (row: BotMailSenderRow | undefined) =>
+    row === undefined || !!row.paused || !!row.tripped || row.used_rounds >= row.max_rounds;
 
   // BotMail receipts carry the same cadence as legacy group dispatches: the mail row is
   // joined to its delivery run under both run and bot identity, so a receipt whose run is
@@ -91,14 +87,17 @@ export const makeCeoEvidence = (
       SELECT status FROM bots WHERE id = ${botId}
     `.pipe(Effect.orDie);
     if (!bot || bot.status !== "enabled") return { applicable: false as const };
+    // Bot-mail evidence requires the mail mount itself: an unmounted bot reads nothing
+    // through this channel regardless of what sender or receipt rows exist.
+    const mounted = yield* isMailMounted(botId);
+    if (!mounted) return { applicable: false as const };
     const sender = (yield* hasTable("bot_mail_senders"))
       ? (yield* sql<BotMailSenderRow>`
         SELECT bot_id, max_rounds, used_rounds, paused, tripped
         FROM bot_mail_senders WHERE bot_id = ${botId}
       `.pipe(Effect.orDie))[0]
       : undefined;
-    const mounted = yield* isMailMounted(botId);
-    const blocked = senderBlocked(sender, mounted);
+    const blocked = senderBlocked(sender);
     const receipts = yield* sql<MailReceiptRow>`
       SELECT bm.to_bot_id, bm.dispatch_key, bm.state, r.started_at,
         r.status AS run_status,
@@ -400,6 +399,8 @@ export const makeCeoEvidence = (
         FROM bots b WHERE b.id = ${botId}
       `.pipe(Effect.orDie);
     if (!bot || bot.status !== "enabled") return undefined;
+    const groups = yield* coordinatedGroups(botId);
+    if (groups.length === 0 && !(yield* isMailMounted(botId))) return undefined;
     // A second live bot from the same template makes "the CEO" ambiguous; the host fails closed
     // instead of letting the consumer pick one (F5).
     if (bot.template !== null) {

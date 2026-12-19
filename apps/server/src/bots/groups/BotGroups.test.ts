@@ -1732,7 +1732,7 @@ it.effect(
         } as unknown as ProjectionStoreV2["Service"];
         const evidence = makeCeoEvidence(sql, projections, () => Effect.succeed(true));
 
-        // An enabled bot with no groups and no relay authority is never-active, not absent.
+        // An enabled bot with bot-mail mounted and no groups is never-active, not absent.
         expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: null });
         const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
         yield* sql`INSERT INTO bot_mail_senders(bot_id,max_rounds) VALUES(${chief.id},5)`;
@@ -1775,6 +1775,12 @@ it.effect(
         yield* registry.setEnabled(peer.id, true);
         yield* sql`UPDATE bots SET source_json=json_set(source_json,'$.templateId','chief') WHERE id IN (${chief.id},${peer.id})`;
         expect(yield* evidence.readCeoActivity(chief.id)).toBeUndefined();
+
+        // With bot-mail unmounted and no legacy groups the same bot has no evidence
+        // authority at all: both reads fail closed to undefined.
+        const unmounted = makeCeoEvidence(sql, projections, () => Effect.succeed(false));
+        expect(yield* unmounted.readCeoActivity(chief.id)).toBeUndefined();
+        expect(yield* unmounted.readCeoFollowUp(chief.id, "finding", openedAt)).toBeUndefined();
       }),
     ),
 );
