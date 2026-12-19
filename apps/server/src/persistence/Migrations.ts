@@ -554,6 +554,8 @@ const makeMigrationLoader = (throughId?: number): Migrator.Loader<never> =>
   );
 
 const FIRST_V2_MIGRATION_ID = 55;
+const LEGACY_BOT_SCHEDULES_MIGRATION_ID = 152;
+const LEGACY_BOT_SCHEDULES_MIGRATION_NAME = "ScheduledTaskBotSchedules";
 const manifestNames = new Map<number, string>(migrationManifest);
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 type MigrationRow = { readonly id: number; readonly name: string };
@@ -574,14 +576,21 @@ export function checkMigrationHistory(
   }
 
   // Preview ids move before the migrator skips everything up to the highest recorded id.
-  const history =
+  const previewHistory =
     throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
-  if (history === null) {
+  if (previewHistory === null) {
     return {
       reason:
         "Cannot upgrade V2 preview with unexpected later migrations. Start the build that wrote this database.",
     };
   }
+  const lastPreviewRow = previewHistory.at(-1);
+  const renumberedBotSchedules =
+    throughId >= LEGACY_BOT_SCHEDULES_MIGRATION_ID &&
+    lastPreviewRow?.id === LEGACY_BOT_SCHEDULES_MIGRATION_ID &&
+    lastPreviewRow.name === LEGACY_BOT_SCHEDULES_MIGRATION_NAME &&
+    previewHistory.every((row) => row.id <= LEGACY_BOT_SCHEDULES_MIGRATION_ID);
+  const history = renumberedBotSchedules ? previewHistory.slice(0, -1) : previewHistory;
   const latest = history.at(-1)?.id ?? 0;
   const names = new Map(history.map(({ id, name }) => [id, name]));
   for (const [id, name] of migrationManifest) {
@@ -593,7 +602,7 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return { history, latest, preview: previewHistory !== recorded, renumberedBotSchedules };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
@@ -601,7 +610,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) return { latest: 0, preview: false, renumberedBotSchedules: false };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -618,7 +627,11 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  return {
+    latest: result.latest,
+    preview: result.preview,
+    renumberedBotSchedules: result.renumberedBotSchedules,
+  };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -654,12 +667,28 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    renumberedBotSchedules,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
+  if (
+    preview ||
+    renumberedBotSchedules ||
+    latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)
+  ) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
+  if (renumberedBotSchedules) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      DELETE FROM effect_sql_migrations
+      WHERE migration_id = ${LEGACY_BOT_SCHEDULES_MIGRATION_ID}
+        AND name = ${LEGACY_BOT_SCHEDULES_MIGRATION_NAME}
+    `;
+  }
   const pending = migrationEntries.filter(
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),

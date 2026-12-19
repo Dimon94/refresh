@@ -91,6 +91,21 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       previewDb.close();
       expect(preflight(preview).status).toBe("ready");
 
+      const legacyBotSchedules = path.join(path.dirname(databasePath), "legacy-bot.sqlite");
+      const legacyBotDb = new NodeSqlite.DatabaseSync(legacyBotSchedules);
+      legacyBotDb.exec(
+        "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      const insertLegacyBot = legacyBotDb.prepare(
+        "INSERT INTO effect_sql_migrations VALUES (?, ?)",
+      );
+      for (const [id, name] of migrationManifest.filter(([id]) => id <= 151)) {
+        insertLegacyBot.run(id, name);
+      }
+      insertLegacyBot.run(152, "ScheduledTaskBotSchedules");
+      legacyBotDb.close();
+      expect(preflight(legacyBotSchedules).status).toBe("ready");
+
       const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");
       db.close();
