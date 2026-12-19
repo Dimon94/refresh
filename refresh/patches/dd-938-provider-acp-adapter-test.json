@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-provider-acp-adapter-test",
+  "upstreamPath": "packages/provider-acp/src/server/adapter.test.ts",
+  "summary": "Test defaulting unset bot-thread MCP exposure to deferred-proxy in ACP adapter.",
+  "reason": "Ensure bot threads on ACP providers use progressive tool disclosure by default.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent ACP deferred-proxy defaults."
+}

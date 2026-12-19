@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-web-thread-automations-panel",
+  "upstreamPath": "apps/web/src/components/chat/ThreadAutomationsPanel.tsx",
+  "summary": "Support unified bot schedules in ThreadAutomationsPanel.",
+  "reason": "Display and manage bot schedules alongside thread automations in the web client.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent ThreadAutomationsPanel support."
+}

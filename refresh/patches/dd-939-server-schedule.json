@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-server-schedule",
+  "upstreamPath": "apps/server/src/scheduledTasks/Schedule.ts",
+  "summary": "Support unified bot schedule semantics in Schedule parsing and evaluation.",
+  "reason": "Allow ScheduledTaskService to evaluate Refresh bot schedules natively.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent Schedule capabilities."
+}

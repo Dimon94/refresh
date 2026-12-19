@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-mobile-nitro-scheduled-task-form",
+  "upstreamPath": "apps/mobile-nitro/src/features/settings/scheduledTaskForm.ts",
+  "summary": "Update mobile-nitro scheduled task form for unified bot schedules.",
+  "reason": "Keep Nitro UI mobile client compatible with extended ScheduledTask contracts.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent mobile-nitro scheduled task forms."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "diff-revert-server-git-workflow-service-test",
+  "upstreamPath": "apps/server/src/git/GitWorkflowService.test.ts",
+  "summary": "Add unit and integration tests for discardFiles, applyHunkAction, and undoDiffAction.",
+  "reason": "Verify file/hunk revert, staging, stale-hunk rejection, and HEAD-change undo invalidation.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent GitWorkflowService file/hunk revert tests."
+}

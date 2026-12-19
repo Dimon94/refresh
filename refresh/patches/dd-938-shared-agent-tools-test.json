@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-shared-agent-tools-test",
+  "upstreamPath": "packages/shared/src/agentTools.test.ts",
+  "summary": "Add unit tests for shared agent tool exposure helpers.",
+  "reason": "Verify progressive tool disclosure behavior for Refresh bot threads.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent agent tool exposure tests."
+}

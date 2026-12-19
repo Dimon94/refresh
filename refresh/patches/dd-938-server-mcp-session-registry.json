@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-server-mcp-session-registry",
+  "upstreamPath": "apps/server/src/mcp/McpSessionRegistry.ts",
+  "summary": "Track per-bot plugin mounts and tool exposure state in McpSessionRegistry.",
+  "reason": "Enable progressive tool disclosure for Refresh bot threads.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent MCP session registry extensions."
+}

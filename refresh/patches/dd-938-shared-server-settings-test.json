@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-shared-server-settings-test",
+  "upstreamPath": "packages/shared/src/serverSettings.test.ts",
+  "summary": "Add tests for Refresh bot tool exposure server settings.",
+  "reason": "Verify defaults and parsing of bot tool disclosure settings.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent server settings tests."
+}

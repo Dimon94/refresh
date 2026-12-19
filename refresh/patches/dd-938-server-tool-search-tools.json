@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-server-tool-search-tools",
+  "upstreamPath": "apps/server/src/mcp/toolkits/toolSearch/tools.ts",
+  "summary": "Extend toolSearch tool definitions for per-bot plugin mounting and progressive disclosure.",
+  "reason": "Expose deferred tool search capabilities to Refresh bot threads.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent toolSearch definitions."
+}

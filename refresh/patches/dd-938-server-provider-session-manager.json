@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-server-provider-session-manager",
+  "upstreamPath": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+  "summary": "Wire per-bot plugin mounts and progressive tool disclosure into ProviderSessionManager.",
+  "reason": "Pass bot-scoped MCP tool exposure configuration when starting provider sessions.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent ProviderSessionManager hooks."
+}
