@@ -174,6 +174,134 @@ it.effect("deferred-proxy inlines schemas inside the byte budget without truncat
   }),
 );
 
+it.effect("external tools passed via externalTools are found by keyword and by server name", () =>
+  Effect.gen(function* () {
+    const externalTools = [
+      tool("mcp__logs__tail", "Tail the most recent deploy log lines.", { server: "logs" }),
+      tool("query_range", "Query a metric range.", { server: "metrics" }),
+    ];
+    const service = exposure([tool("t3_project_list", "List projects.")]);
+
+    const byKeyword = yield* service.search("session-1", "tail", { externalTools });
+    assert.deepStrictEqual(
+      byKeyword.map(({ name }) => name),
+      ["mcp__logs__tail"],
+    );
+
+    // `query_range` never mentions "metrics" in its name or description: only the
+    // server field can score this hit.
+    const byServer = yield* service.search("session-1", "metrics", { externalTools });
+    assert.deepStrictEqual(
+      byServer.map(({ name }) => name),
+      ["query_range"],
+    );
+  }),
+);
+
+it.effect('scope "mcp" lists one entry per server and loads nothing', () =>
+  Effect.gen(function* () {
+    const externalTools = [
+      tool("mcp__logs__tail", "Tail logs.", { server: "logs" }),
+      tool("mcp__logs__search", "Search logs.", { server: "logs" }),
+      tool("mcp__metrics__query", "Query metrics.", { server: "metrics" }),
+    ];
+    const service = exposure([]);
+
+    const hits = yield* service.search("session-1", "ignored", {
+      scope: "mcp",
+      externalTools,
+    });
+    assert.deepStrictEqual(hits, [
+      { name: "mcp:logs", description: '2 tools. Browse with tool_search scope "mcp:logs".' },
+      {
+        name: "mcp:metrics",
+        description: '1 tools. Browse with tool_search scope "mcp:metrics".',
+      },
+    ]);
+
+    assert.isFalse(service.isListed("session-1", "mcp__logs__tail", "deferred"));
+    assert.isFalse(service.isListed("session-1", "mcp__logs__search", "deferred"));
+    assert.isFalse(service.isListed("session-1", "mcp__metrics__query", "deferred"));
+  }),
+);
+
+it.effect('scope "mcp:logs" lists only that server\'s tools and deferred mode loads them', () =>
+  Effect.gen(function* () {
+    const externalTools = [
+      tool("mcp__logs__tail", "Tail logs.", { server: "logs" }),
+      tool("mcp__logs__search", "Search logs.", { server: "logs" }),
+      tool("mcp__metrics__query", "Query metrics.", { server: "metrics" }),
+    ];
+    const service = exposure([]);
+
+    const hits = yield* service.search("session-1", "ignored", {
+      scope: "mcp:logs",
+      externalTools,
+    });
+    assert.deepStrictEqual(
+      hits.map(({ name }) => name),
+      ["mcp__logs__tail", "mcp__logs__search"],
+    );
+
+    assert.isTrue(service.isListed("session-1", "mcp__logs__tail", "deferred"));
+    assert.isTrue(service.isListed("session-1", "mcp__logs__search", "deferred"));
+    assert.isFalse(service.isListed("session-1", "mcp__metrics__query", "deferred"));
+  }),
+);
+
+it.effect("mcp_catalog never appears in results and is listed in every mode", () =>
+  Effect.gen(function* () {
+    const service = exposure([
+      tool("mcp_catalog", "External MCP catalog entry."),
+      tool("t3_project_list", "List projects."),
+    ]);
+    const externalTools = [
+      tool("mcp_catalog", "External catalog duplicate.", { server: "logs" }),
+      tool("mcp__logs__tail", "Tail logs.", { server: "logs" }),
+    ];
+
+    const hits = yield* service.search("session-1", "catalog entry duplicate", { externalTools });
+    assert.deepStrictEqual(hits, []);
+
+    const scoped = yield* service.search("session-1", "ignored", {
+      scope: "mcp:logs",
+      externalTools,
+    });
+    assert.deepStrictEqual(
+      scoped.map(({ name }) => name),
+      ["mcp__logs__tail"],
+    );
+
+    assert.isTrue(service.isListed("session-1", "mcp_catalog", "deferred"));
+    assert.isTrue(service.isListed("session-1", "mcp_catalog", "deferred-proxy"));
+  }),
+);
+
+it.effect("externalCatalogEntry names at most 8 servers and stays inside the byte budget", () =>
+  Effect.sync(() => {
+    const twelve = Array.from({ length: 12 }, (_, index) => `server-${index}`);
+    const entry = McpToolExposure.externalCatalogEntry(twelve);
+    assert.strictEqual(entry.name, "mcp_catalog");
+    assert.isTrue(entry.description.includes(twelve.slice(0, 8).join(", ")));
+    assert.isFalse(entry.description.includes("server-8"));
+    assert.isTrue(entry.description.includes("+4 more. Browse with"));
+    assert.isAtMost(
+      Buffer.byteLength(entry.description, "utf8"),
+      McpToolExposure.MAX_CATALOG_DESCRIPTION_BYTES,
+    );
+
+    const longNamed = Array.from(
+      { length: 200 },
+      (_, index) => `服务器-${index}-${"长".repeat(60)}`,
+    );
+    const big = McpToolExposure.externalCatalogEntry(longNamed);
+    assert.isAtMost(
+      Buffer.byteLength(big.description, "utf8"),
+      McpToolExposure.MAX_CATALOG_DESCRIPTION_BYTES,
+    );
+  }),
+);
+
 it.effect("isListed exposes catalog entries in every mode but tools only as loaded", () =>
   Effect.gen(function* () {
     const service = exposure([]);
