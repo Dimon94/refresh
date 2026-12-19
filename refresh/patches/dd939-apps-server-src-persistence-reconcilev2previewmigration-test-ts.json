@@ -1,7 +1,0 @@
-{
-  "id": "dd939-apps-server-src-persistence-reconcilev2previewmigration-test-ts",
-  "upstreamPath": "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
-  "summary": "Include renumbered migration 165_ScheduledTaskBotSchedules in the expected migration manifest.",
-  "reason": "Keep Refresh's ScheduledTaskBotSchedules migration after upstream migrations 152-164 (DD-939).",
-  "exitCondition": "Remove if Refresh drops ScheduledTaskBotSchedules or upstream adopts an equivalent migration."
-}
