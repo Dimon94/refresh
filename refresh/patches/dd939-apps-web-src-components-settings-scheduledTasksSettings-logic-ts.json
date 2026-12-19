@@ -1,0 +1,7 @@
+{
+  "id": "dd939-apps-web-src-components-settings-scheduledTasksSettings-logic-ts",
+  "upstreamPath": "apps/web/src/components/settings/scheduledTasksSettings.logic.ts",
+  "summary": "Handle bot schedule fields in web scheduled tasks settings logic.",
+  "reason": "Unify bot schedules into ScheduledTaskService and expose bot schedule metadata across clients (DD-939).",
+  "exitCondition": "Remove if Refresh drops bot schedules from ScheduledTaskService or upstream adopts an equivalent unified schedule contract."
+}

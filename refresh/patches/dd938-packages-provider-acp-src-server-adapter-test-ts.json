@@ -1,0 +1,7 @@
+{
+  "id": "dd938-packages-provider-acp-src-server-adapter-test-ts",
+  "upstreamPath": "packages/provider-acp/src/server/adapter.test.ts",
+  "summary": "Assert bot threads default to deferred-proxy MCP exposure when unset in acpMcpContext.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}
