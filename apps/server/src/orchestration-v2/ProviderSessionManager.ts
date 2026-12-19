@@ -806,7 +806,7 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.mcpGatewayEnabled),
             Effect.orElseSucceed(() => false),
           );
-      /** Labs: points servers T3 signed in to at /mcp/up/<name>; anything else is unchanged. */
+      /** Labs: points servers T3 signed in to at /mcp/up/<name>, or aggregates them into /mcp on progressive sessions. */
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
         function* (
           threadId: ThreadId,
@@ -817,6 +817,7 @@ export const layerWithOptions = (
             readonly authorizationHeader: string;
           },
           tools: McpProviderSessionTools,
+          toolExposure: boolean,
         ) {
           if (Option.isNone(mcpGateway)) return tools;
           return yield* mcpGateway.value.route({
@@ -827,6 +828,7 @@ export const layerWithOptions = (
             endpoint: credential.endpoint,
             authorizationHeader: credential.authorizationHeader,
             tools,
+            toolExposure,
           });
         },
       );
@@ -861,11 +863,13 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
-            const backgroundWait = yield* registry.get(providerInstanceId).pipe(
-              Effect.flatMap((adapter) => adapter.getCapabilities()),
-              Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
-              Effect.option,
-            );
+            const adapter = yield* registry.get(providerInstanceId).pipe(Effect.option);
+            const backgroundWait = Option.isSome(adapter)
+              ? yield* adapter.value.getCapabilities().pipe(
+                  Effect.map((caps) => caps.tools.supportsBackgroundWait === true),
+                  Effect.option,
+                )
+              : Option.none();
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
@@ -879,6 +883,13 @@ export const layerWithOptions = (
                 Effect.map((bot) => bot !== null),
                 Effect.orElseSucceed(() => false),
               ));
+            const driver = Option.isSome(adapter) ? adapter.value.driver : undefined;
+            const toolExposure =
+              driver === "pi" || driver === undefined
+                ? false
+                : driver === "fx" || driver === "kiro"
+                  ? true
+                  : botThread;
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -921,6 +932,7 @@ export const layerWithOptions = (
                       providerInstanceId,
                       existing,
                       tools,
+                      toolExposure,
                     ),
                   });
                 }).pipe(
@@ -963,6 +975,7 @@ export const layerWithOptions = (
                 providerInstanceId,
                 credential.config,
                 tools,
+                toolExposure,
               ),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])
