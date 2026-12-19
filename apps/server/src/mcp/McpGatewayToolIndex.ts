@@ -22,9 +22,9 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 import { EXTERNAL_TOOL_PREFIX } from "./McpToolExposure.ts";
 
 /** A fetched tool list holds this long; the call cache it feeds expires with it. */
-export const INDEX_TTL = Duration.minutes(10);
+const INDEX_TTL = Duration.minutes(10);
 /** One upstream gets no longer than this to answer a tool list. */
-export const UPSTREAM_TIMEOUT = Duration.seconds(10);
+const UPSTREAM_TIMEOUT = Duration.seconds(10);
 
 export interface ExternalTool {
   readonly name: string;

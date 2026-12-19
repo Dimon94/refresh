@@ -1,3 +1,10 @@
+import {
+  botGroupsLayer,
+  botThreadGuardLayer,
+  botManagementLayer,
+  botRunLayer,
+  topicBusLayer,
+} from "../bots/contract/services.ts";
 import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -17,6 +24,7 @@ import {
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -61,7 +69,77 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
+import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
+import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as PendingSettleScripts from "../orchestration-v2/PendingSettleScripts.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
+import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import * as ServerBrowser from "../preview/ServerBrowser.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
+import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
+import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as EnvironmentThemeService from "../environmentTheme.ts";
+import * as HomeWidgets from "../homeWidgets.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
+import * as HostVersion from "../plugins/hostVersion.ts";
+import * as PluginHost from "../plugins/host/PluginHost.ts";
+import * as PluginTools from "../plugins/tools/PluginTools.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as WorkflowForge from "../workflows/WorkflowForge.ts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
+import { HttpClientResponse } from "effect/http";
+import * as PubSub from "effect/PubSub";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as McpGatewayToolIndex from "./McpGatewayToolIndex.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -144,6 +222,212 @@ const makeLayerPullRequestsSupport = (
     WorkspaceFolders.layer,
   ).pipe(Layer.provideMerge(layerSupport));
 };
+
+const layerOfflineHttpClient = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))),
+  ),
+);
+
+const layerEmptyProviderInstanceRegistry = Layer.succeed(
+  ProviderInstanceRegistry.ProviderInstanceRegistry,
+  {
+    getInstance: () => Effect.undefined,
+    listInstances: Effect.succeed([]),
+    listUnavailable: Effect.succeed([]),
+    streamChanges: Stream.empty,
+    subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+  },
+);
+
+const layerHostPowerMonitorFake = Layer.succeed(
+  HostPowerMonitor.HostPowerMonitor,
+  HostPowerMonitor.HostPowerMonitor.of({
+    snapshot: Effect.succeed({
+      source: "unknown",
+      idle: "unknown",
+      idleSeconds: null,
+      locked: "unknown",
+      suspended: false,
+      onBattery: "unknown",
+      lowPowerMode: "unknown",
+      thermalState: "unknown",
+      stale: true,
+      updatedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
+    }),
+    report: () => Effect.void,
+    streamChanges: Stream.empty,
+  }),
+);
+
+const layerCloudManagedEndpointRuntime = Layer.succeed(
+  CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
+  CloudManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+    applyConfig: () => Effect.succeed({ status: "disabled" }),
+    inspectConnector: Effect.succeed(null),
+    readinessChanged: Stream.empty,
+    recoveryRequests: Stream.empty,
+    requestRecovery: () => Effect.void,
+    restartConnector: () => Effect.succeed(false),
+    tunnelConnected: Stream.empty,
+    withLinkStateLock: (effect) => effect,
+  }),
+);
+
+const layerFullServerRoot = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  layerOfflineHttpClient,
+  FeatureFlags.layer,
+  ManagedPolicy.layerTest(),
+  ServerSettings.layerTest(),
+  ModelManifest.layerTest,
+  ProviderRegistry.layerEmpty,
+  layerEmptyProviderInstanceRegistry,
+  ProviderInstallationGate.layer,
+  ThreadViewers.layer,
+  MilestoneHub.layer,
+  WorktreeSetupTracker.layer,
+  PortScanner.layerTest,
+  McpProviderSessions.layer,
+  NativeTelemetryClient.layerTest(),
+  layerCloudManagedEndpointRuntime,
+  layerSessionRegistry,
+  Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
+);
+
+const layerFullServerBase = Layer.mergeAll(
+  ProcessRunner.layer,
+  Sqlite.layerMemory,
+  BackgroundPolicy.layer.pipe(Layer.provide(layerHostPowerMonitorFake)),
+  SecretResolverCore.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-external-test-" }),
+).pipe(Layer.provideMerge(layerFullServerRoot));
+
+const layerFullServerSecrets = Layer.mergeAll(
+  ServerSecretStore.layer,
+  VcsProcess.layer,
+  WorkspacePaths.layer,
+  T3ProjectFileLoader.layer,
+).pipe(Layer.provideMerge(layerFullServerBase));
+
+const layerFullServerIdentityAndStores = Layer.mergeAll(
+  ServerEnvironment.layer,
+  AssetSigner.layer,
+  AnalyticsService.layer,
+  DocumentText.layer,
+  EnvironmentThemeService.layer,
+  HomeWidgets.layer,
+  HostResources.layer,
+  ProjectStore.layer,
+  ProjectionStore.layer,
+  PendingSettleScripts.layer,
+  ThreadSearch.layer,
+  PreviewManager.layer,
+  PreviewBrowser.layer,
+  PreviewAutomationBroker.layer,
+  DesktopBrowserChannel.layer,
+  PreviewAgentActivity.layer,
+  VcsProjectConfig.layer,
+  TaskFolderStore.layer,
+  LayoutCommandApprovals.layer,
+  SourceControlRateLimit.layer,
+  PullRequestFilesViewed.layer,
+  PullRequestReadCache.layer,
+  PullRequestReviewGuides.layer,
+  IssueTrackerBindings.layer,
+  ProjectFaviconResolver.layer,
+  RepositoryIdentityResolver.layer,
+).pipe(Layer.provideMerge(layerFullServerSecrets));
+
+const layerFullServerVcs = Layer.mergeAll(
+  ServerBrowser.layer,
+  GitVcsDriver.layer,
+  VcsDriverRegistry.layer,
+  Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())),
+  Layer.effect(
+    TerminalManager.TerminalManager,
+    Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+      TerminalManager.makeWithOptions({
+        logsDir: config.terminalLogsDir,
+        ptyAdapter: { spawn: () => Effect.die("unused pty") },
+      }),
+    ),
+  ),
+).pipe(Layer.provideMerge(layerFullServerIdentityAndStores));
+
+const layerFullServerSourceControlDrivers = Layer.mergeAll(
+  SourceControlBuiltInDrivers.layer,
+  ServerSourceControlHost.layer,
+  CheckpointStore.layer,
+  WorkspaceFolders.layer,
+).pipe(Layer.provideMerge(layerFullServerVcs));
+
+const layerFullServerSourceControl = Layer.mergeAll(
+  SourceControlProviderRegistry.layer,
+  PullRequestProviderRegistry.layer,
+  IssueTrackerRegistry.layer,
+  ProjectEnrichmentService.layer,
+).pipe(Layer.provideMerge(layerFullServerSourceControlDrivers));
+
+const layerFullServerRepos = Layer.mergeAll(
+  SourceControlRepositoryService.layer,
+  IssueTrackerConnections.layer,
+  TextGeneration.layer,
+).pipe(Layer.provideMerge(layerFullServerSourceControl));
+
+const layerFullServerProjectsAndGit = Layer.mergeAll(
+  ProjectCloneTracker.layer,
+  RuntimeLayer.layerProjectSetupScriptRunner,
+).pipe(Layer.provideMerge(layerFullServerRepos));
+
+const layerFullServerGitAndProjectService = RuntimeLayer.layerProjectService.pipe(
+  Layer.provideMerge(layerFullServerProjectsAndGit),
+);
+
+const layerFullServerPullRequestsAndIssues = Layer.mergeAll(
+  PullRequestService.layer,
+  IssueService.layer,
+).pipe(Layer.provideMerge(layerFullServerGitAndProjectService));
+
+const layerFullServerGit = Layer.mergeAll(
+  GitManager.layer,
+  PullRequestReviewGuideService.layer,
+).pipe(Layer.provideMerge(layerFullServerPullRequestsAndIssues));
+
+const layerFullServerGitWorkflow = GitWorkflowService.layer.pipe(
+  Layer.provideMerge(layerFullServerGit),
+);
+
+const layerFullServerVcsStatusAndTasks = Layer.mergeAll(
+  VcsStatusBroadcaster.layer.pipe(Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy)),
+  TaskFolders.layer,
+).pipe(Layer.provideMerge(layerFullServerGitWorkflow));
+
+const layerFullServerRuntime = RuntimeLayer.layerProduction.pipe(
+  Layer.provideMerge(layerFullServerVcsStatusAndTasks),
+);
+
+const layerFullServerPeerCore = Layer.mergeAll(PeerLinks.layer, HandoffGit.layer).pipe(
+  Layer.provideMerge(layerFullServerRuntime),
+);
+
+const layerFullServerPeerClients = PeerMcpClient.layer.pipe(
+  Layer.provideMerge(layerFullServerPeerCore),
+);
+
+const layerFullServerPeerForwarding = PeerForwarding.layer.pipe(
+  Layer.provideMerge(layerFullServerPeerClients),
+);
+
+const layerFullServerPeersAndHandoff = Layer.mergeAll(
+  PeerLinkRequests.layer,
+  RemoteDelegation.layer,
+  ThreadHandoff.layer,
+  HandoffImport.layer,
+  ThreadIssueService.layer,
+).pipe(Layer.provideMerge(layerFullServerPeerForwarding));
 
 const seedThread = (
   eventSink: EventSink.EventSinkV2["Service"],
@@ -2069,4 +2353,207 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "serves the catalog, scope search and proxied calls of a thread's aggregated external MCP tools over HTTP",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const registryContext = yield* Layer.build(layerSessionRegistry);
+        const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+        const issueFor = (name: string) =>
+          registry
+            .issue({
+              threadId: ThreadId.make(`thread-${name}`),
+              providerInstanceId: ProviderInstanceId.make("copilot"),
+              capabilities: new Set(["orchestration"]),
+            })
+            .pipe(
+              Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)),
+            );
+        const progressiveToken = yield* issueFor("progressiveToken");
+        const plainToken = yield* issueFor("plainToken");
+
+        let indexed = false;
+        const echoTool = {
+          name: "mcp__logs__echo",
+          description: "Echoes a message.",
+          inputSchema: {
+            type: "object",
+            properties: { text: { type: "string" } },
+          },
+          server: "logs",
+          upstreamName: "echo",
+        };
+        const fakeIndex = Layer.succeed(
+          McpGatewayToolIndex.McpGatewayToolIndex,
+          McpGatewayToolIndex.McpGatewayToolIndex.of({
+            index: () =>
+              Effect.sync(() => {
+                indexed = true;
+                return {
+                  tools: [echoTool],
+                  servers: [{ server: "logs", state: "ready" as const, toolCount: 1 }],
+                };
+              }),
+            cached: () => Effect.sync(() => (indexed ? [echoTool] : [])),
+            servers: () => Effect.succeed(["logs"]),
+            call: (_scope, name) =>
+              name === echoTool.name
+                ? Effect.succeed(
+                    new McpSchema.CallToolResult({
+                      content: [{ type: "text", text: "echo:hi" }],
+                    }),
+                  )
+                : Effect.fail(new Cause.NoSuchElementError()),
+          }),
+        );
+
+        const serverLayer = McpHttpServer.layer.pipe(
+          Layer.provideMerge(fakeIndex),
+          Layer.provideMerge(Layer.succeedContext(registryContext)),
+          Layer.provideMerge(
+            PluginHost.layerOffline.pipe(Layer.provide(HostVersion.layer("0.1.0"))),
+          ),
+          Layer.provideMerge(PluginTools.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              botManagementLayer,
+              botGroupsLayer,
+              botRunLayer,
+              botThreadGuardLayer,
+              topicBusLayer,
+            ),
+          ),
+          Layer.provide(layerFullServerPeersAndHandoff),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+              ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const rpc = (method: string, params: object) =>
+              httpClient
+                .post("/mcp", {
+                  headers: {
+                    ...headers,
+                    "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                    "mcp-protocol-version": "2025-06-18",
+                  },
+                  body: HttpBody.text(
+                    JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+                    "application/json",
+                  ),
+                })
+                .pipe(
+                  Effect.flatMap((response) => response.text),
+                  // tool_search answers over SSE, after its list_changed notification.
+                  Effect.map((text): unknown =>
+                    text
+                      .split("\n")
+                      .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+                      .map((line) => JSON.parse(line.replace(/^data: /u, "")) as { id?: number })
+                      .find((message) => message.id === 2),
+                  ),
+                );
+            return {
+              listed: rpc("tools/list", {}).pipe(
+                Effect.map((body) =>
+                  (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools.map(
+                    (listed) => listed.name,
+                  ),
+                ),
+              ),
+              call: (name: string, args: object) =>
+                rpc("tools/call", { name, arguments: args }).pipe(
+                  Effect.map(
+                    (body) =>
+                      body as {
+                        readonly result?: {
+                          readonly isError?: boolean;
+                          readonly structuredContent?: unknown;
+                          readonly content?: ReadonlyArray<{
+                            readonly type: string;
+                            readonly text?: string;
+                          }>;
+                        };
+                        readonly error?: { readonly message: string };
+                      },
+                  ),
+                ),
+            };
+          });
+
+        const progressive = yield* session(progressiveToken, "deferred-proxy");
+        const plain = yield* session(plainToken);
+
+        // Before anything indexes, the catalog entry stands in for the external servers and
+        // none of their tools is eagerly listed.
+        const beforeIndexing = yield* progressive.listed;
+        expect(indexed).toBe(false);
+        expect(beforeIndexing).toContain("mcp_catalog");
+        expect(beforeIndexing).not.toContain("mcp__logs__echo");
+
+        // Calling the catalog indexes the session's servers and reports their status.
+        const catalog = yield* progressive.call("mcp_catalog", {});
+        expect(catalog.result?.structuredContent).toEqual({
+          servers: [{ server: "logs", state: "ready", toolCount: 1 }],
+        });
+
+        // Scope "mcp" lists server entries without loading their tool schemas.
+        const scopeMcp = yield* progressive.call("tool_search", { query: "", scope: "mcp" });
+        expect(scopeMcp.result?.structuredContent).toEqual({
+          tools: [
+            {
+              name: "mcp:logs",
+              description: '1 tools. Browse with tool_search scope "mcp:logs".',
+            },
+          ],
+        });
+
+        // Scope "mcp:<server>" lists that server's tools with their input schemas inline.
+        const scopeLogs = yield* progressive.call("tool_search", {
+          query: "",
+          scope: "mcp:logs",
+        });
+        expect(scopeLogs.result?.structuredContent).toEqual({
+          tools: [
+            {
+              name: "mcp__logs__echo",
+              description: "Echoes a message.",
+              inputSchema: expect.objectContaining({ type: "object" }),
+            },
+          ],
+        });
+
+        // tool_call invokes the external tool through the gateway index.
+        const echo = yield* progressive.call("tool_call", {
+          name: "mcp__logs__echo",
+          arguments: { text: "hi" },
+        });
+        expect(echo.result?.isError).not.toBe(true);
+        expect(echo.result?.content).toEqual(
+          expect.arrayContaining([expect.objectContaining({ type: "text", text: "echo:hi" })]),
+        );
+
+        // A session without progressive exposure lists neither the catalog nor external tools.
+        const plainListed = yield* plain.listed;
+        expect(plainListed).not.toContain("mcp_catalog");
+        expect(plainListed).not.toContain("mcp__logs__echo");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

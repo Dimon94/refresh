@@ -175,7 +175,7 @@ const scopedPluginId = (scope: string): string | undefined => {
   return id.length > 0 ? id : undefined;
 };
 
-export const MAX_CATALOG_SERVERS = 8;
+const MAX_CATALOG_SERVERS = 8;
 export const MAX_CATALOG_DESCRIPTION_BYTES = 600;
 
 /**
