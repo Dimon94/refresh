@@ -56,3 +56,31 @@ impl.Bind(ref.invariant("bot_commitment_legacy_cadence")) {
         impl.file("apps/server/src/bots/run/BotRunService.test.ts", "S7 exclusive host adoption across relay resets and coordinator changes, first dispatch, three nudges and one escalation; skipped_precheck and skipped_gate budgets"),
     ]
 }
+
+ael.Decision("bot_mail_follow_up_host_owned") {
+    title = "Groupless follow-up is sent, paced and escalated by the host over BotMail"
+    statement = "A follow_up without groupId is routed to the bot-mail follow-through path: the sender is the enabled CEO Bot whose running Run owns the calling thread and whose bot-mail mount is active. The host persists one work row per (sender, subjectId, openedAt), sends each slot through BotMail with dispatch key [subjectId, openedAt, slot], and writes the escalation into refresh.inbox with dedupe key ['ceo-stall', senderBotId, subjectId, openedAt]. A follow_up with groupId keeps the legacy relay path unchanged."
+    rationale = "Dispatch, slot pacing and escalation are deterministic host policy (DD-929). Reusing BotMail send keeps budget, breaker, single-flight and receipt delivery in one owner, and reusing the slot key shape lets the existing bot-mail evidence reader verify cadence without a second format."
+    governs = [ref.component("server"), ref.component("contracts")]
+    rejected_alternatives = {
+        model_sends_mail = "Leaving the send to the CEO model via plugin_bot_mail_send makes dispatch non-deterministic and leaves escalation without an owner."
+        plugin_owned_slots = "A plugin-side slot ledger duplicates the host cadence and can diverge after restart or replay."
+        migrate_group_work = "Moving in-flight group work onto bot-mail would re-send slot 0 and rewrite terminal receipts; legacy work finishes on its original path."
+        subordinate_matrix = "An explicit A-to-B authorization matrix is retired by DD-937 decision 1; roles are prompt-driven and the host enforces mount, identity, enablement and budgets."
+    }
+}
+
+ael.Invariant("bot_mail_follow_up_cadence") {
+    title = "Groupless follow-up sends each slot once and escalates once"
+    category = "consistency"
+    scope = [ref.component("server"), ref.component("contracts")]
+    statement = "R1 the sender is derived from the calling thread's running Run, never from request fields; an unmounted bot-mail, a disabled, deleted or self target, or a thread with no running CEO Run is denied with zero mail, zero work row and zero Inbox item. R2 one work row per (sender, subjectId, openedAt) binds one target; a later request naming another target is denied. R3 each slot 0..3 is sent at most once: a slot is claimed durably before BotMail send, replay, restart and concurrent submissions return the existing receipt, and a busy target, paused or tripped sender, or exhausted round budget spends no slot. R4 slot n+1 is eligible no earlier than 45 minutes after slot n's accepted Run start. R5 45 minutes after the last accepted slot the host emits exactly one refresh.inbox item and records its id on the work row; further requests return wait. R6 readCeoFollowUp reads not_adopted, open with nextEligibleAt and blocked, fulfilled, cancelled when the bound target is disabled or deleted, and escalated with inboxItemId, and performs no writes. R7 requests carrying groupId, legacy relay receipts and legacy Inbox keys behave exactly as before. R8 before adopting a groupless slot 0 the host looks up legacy relay dispatch for the same subjectId and openedAt, archived groups included; an open or terminal legacy record denies the groupless request with zero side effects and readCeoFollowUp returns that legacy state; the caller having been a group coordinator is never by itself a reason to deny."
+}
+
+impl.Bind(ref.invariant("bot_mail_follow_up_cadence")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "M2c S1-S5 groupless follow_up admission, target binding, crash repair without a second send, busy and paused skips that keep the claimed slot, 45-minute pacing and single Inbox escalation; R8 legacy relay precedence including archived groups"),
+        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "M2c S6 readCeoFollowUp groupless not_adopted, open, fulfilled, cancelled and escalated readback without writes"),
+        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "R7 follow_up with groupId keeps relay receipts, cadence and Inbox keys unchanged"),
+    ]
+}

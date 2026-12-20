@@ -9,7 +9,10 @@ import {
   BotRunTrigger,
   ThreadId,
   type BotRun,
+  type EmitInput,
+  type MessageSource,
   type ProjectId,
+  type TopicEmitResult,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,17 +21,21 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as TestClock from "effect/testing/TestClock";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as NodeSqlite from "node:sqlite";
 
 import * as ServerConfig from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import * as BotDatabase from "../BotDatabase.ts";
+import { followThroughKey, followThroughMailInboxKey } from "../commitments/followThrough.ts";
+import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
   applyLegacyMailMounts,
   applyMailSenderAction,
   make,
   readMailSender,
+  type BotMailDeps,
   type BotMailReceipt,
   type BotMailRuns,
 } from "./BotMail.ts";
@@ -143,10 +150,34 @@ const setup = Effect.gen(function* () {
   const deliveries: BotMailReceipt[] = [];
   // Tests can flip this to make the run delivery adapter report a busy sender.
   const deliveryResult = { run: true };
+  const emitCalls: Array<{ source: MessageSource; input: EmitInput }> = [];
+  const emitIds = new Map<string, number>();
+  const emit = ((source: MessageSource, input: EmitInput) =>
+    Effect.sync((): TopicEmitResult => {
+      const key = `${input.topic}:${input.dedupeKey ?? ""}`;
+      let index = emitIds.get(key);
+      if (index === undefined) {
+        emitCalls.push({ source, input });
+        index = emitCalls.length;
+        emitIds.set(key, index);
+      }
+      return {
+        message: {
+          id: `inbox-${index}`,
+          seq: index,
+          topic: input.topic,
+          source,
+          dedupeKey: input.dedupeKey ?? "",
+          payload: input.payload,
+          createdAt: "",
+        },
+        duplicate: index !== emitCalls.length,
+      } as TopicEmitResult;
+    })) as BotMailDeps["bus"]["emit"];
   const mail = make({
     sql,
     runs: { trigger: fakeTrigger(sql) },
-    bus: { subscribe: () => Stream.never },
+    bus: { subscribe: () => Stream.never, emit },
     wake,
     delivery: {
       group: (receipt) =>
@@ -166,8 +197,59 @@ const setup = Effect.gen(function* () {
         }),
     },
   });
-  return { sql, mail, deliveries, deliveryResult };
+  return { sql, mail, deliveries, deliveryResult, emitCalls };
 });
+
+const insertRunningRun = (sql: SqlClient, bot: BotId, thread: ThreadId, runId: string) =>
+  Effect.gen(function* () {
+    const now = yield* isoNow;
+    yield* sql`
+      INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+      VALUES (${runId}, ${bot}, '{"kind":"manual","by":"user"}', NULL, ${thread}, ${now}, 'running')
+    `;
+  }).pipe(Effect.orDie);
+
+const OPENED_AT = "2026-01-01T00:00:00.000Z";
+
+const followUpInput = (target: BotId, subjectId: string) => ({
+  action: "follow_up",
+  botId: target,
+  subjectId,
+  openedAt: OPENED_AT,
+  input: "check on the subject",
+  escalation: {
+    title: "stalled subject",
+    detail: "no reply after repeated nudges",
+    basis: "follow-up slots exhausted",
+    proposedAction: "review the subject",
+  },
+});
+
+const deniedResult = { _tag: "BotValidationError", message: "Coordinator access denied." };
+
+const rowCounts = (sql: SqlClient) =>
+  Effect.gen(function* () {
+    const [mailRow] = yield* sql<{ count: number }>`
+      SELECT COUNT(*) AS count FROM bot_mail
+    `;
+    const [workRow] = yield* sql<{ count: number }>`
+      SELECT COUNT(*) AS count FROM bot_mail_follow_up_work
+    `;
+    const [slotRow] = yield* sql<{ count: number }>`
+      SELECT COUNT(*) AS count FROM bot_mail_follow_up_slots
+    `;
+    return { mail: mailRow?.count, work: workRow?.count, slots: slotRow?.count };
+  }).pipe(Effect.orDie);
+
+const sentResult = (outcome: { readonly action: string; readonly result?: unknown }) => {
+  if (!("result" in outcome) || outcome.result === undefined)
+    throw new Error(`expected a sent follow-up, got ${outcome.action}`);
+  return outcome.result as {
+    readonly mailId: string;
+    readonly runId: BotRunId;
+    readonly deduped: boolean;
+  };
+};
 
 const withBotDb = <A, E, R>(test: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -587,6 +669,381 @@ it.effect("reset restores the budget, bumps the generation and isolates late rec
       expect(fresh?.generation).toBe(1);
     }),
   ),
+);
+
+it.effect("M2c S1: admission requires a running enabled sender and an enabled peer target", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, emitCalls } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+
+      const expectEmpty = Effect.gen(function* () {
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+      });
+
+      // No running run on the caller thread: there is no sender to follow up as.
+      const noRun = yield* Effect.flip(
+        mail.followUp(caller, followUpInput(target, "subject-norun")),
+      );
+      expect(noRun).toMatchObject(deniedResult);
+      yield* expectEmpty;
+
+      yield* insertRunningRun(sql, sender, caller, "run-s1");
+
+      // The sender cannot follow up on itself.
+      const selfTarget = yield* Effect.flip(
+        mail.followUp(caller, followUpInput(sender, "subject-self")),
+      );
+      expect(selfTarget).toMatchObject(deniedResult);
+      yield* expectEmpty;
+
+      // A disabled target cannot receive follow-ups.
+      const disabled = botId("disabled");
+      yield* insertBot(sql, disabled, { status: "disabled" });
+      const disabledTarget = yield* Effect.flip(
+        mail.followUp(caller, followUpInput(disabled, "subject-disabled")),
+      );
+      expect(disabledTarget).toMatchObject(deniedResult);
+      yield* expectEmpty;
+    }),
+  ),
+);
+
+it.effect("M2c S2: an immediate second call waits and a retargeted request is denied", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, emitCalls } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const other = botId("other");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertBot(sql, other);
+      yield* insertRunningRun(sql, sender, caller, "run-s2");
+
+      const first = yield* mail.followUp(caller, followUpInput(target, "subject"));
+      expect(first.action).toBe("dispatch");
+      const firstResult = sentResult(first);
+
+      // The pacing window has not passed: the replay waits and writes nothing new.
+      const replay = yield* mail.followUp(caller, followUpInput(target, "subject"));
+      expect(replay).toEqual({ action: "wait" });
+      const mails = yield* sql<{ id: string }>`
+        SELECT id FROM bot_mail
+      `.pipe(Effect.orDie);
+      expect(mails).toHaveLength(1);
+      expect(mails[0]?.id).toBe(firstResult.mailId);
+
+      // The subject's target is fixed at adoption; steering it elsewhere is denied.
+      const retargeted = yield* Effect.flip(
+        mail.followUp(caller, { ...followUpInput(other, "subject"), botId: other }),
+      );
+      expect(retargeted).toMatchObject(deniedResult);
+      expect(emitCalls).toHaveLength(0);
+      expect(yield* rowCounts(sql)).toMatchObject({ mail: 1, work: 1 });
+    }),
+  ),
+);
+
+it.effect("M2c S3: a crash between triggering and receipt repair-joins the orphaned run", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, emitCalls } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-s3-sender");
+
+      // The first follow-up adopted the work, claimed slot 0 and triggered the target,
+      // then crashed before writing the bot_mail receipt: work, claim and orphaned run
+      // are all that remain.
+      const subjectId = "subject-crash";
+      const now = yield* isoNow;
+      yield* sql`
+        INSERT INTO bot_mail_follow_up_work (
+          sender_bot_id, subject_id, opened_at, target, inbox_id, created_at
+        ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, ${target}, NULL, ${now})
+      `.pipe(Effect.orDie);
+      yield* sql`
+        INSERT INTO bot_mail_follow_up_slots (
+          sender_bot_id, subject_id, opened_at, slot, mail_id, claimed_at
+        ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, 0, 'mail-crashed-slot-0', ${now})
+      `.pipe(Effect.orDie);
+      yield* sql`
+        INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status)
+        VALUES ('run-crashed-target', ${target},
+          ${encodeTrigger({ kind: "agent", threadId: caller, mailId: "mail-crashed-slot-0" })},
+          'check on the subject', ${now}, 'running')
+      `.pipe(Effect.orDie);
+
+      const outcome = yield* mail.followUp(caller, followUpInput(target, subjectId));
+      expect(outcome.action).toBe("dispatch");
+      const result = sentResult(outcome);
+      expect(result.mailId).toBe("mail-crashed-slot-0");
+      expect(result.runId).toBe(BotRunId.make("run-crashed-target"));
+
+      const targetRuns = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM bot_runs WHERE bot_id = ${target}
+      `.pipe(Effect.orDie);
+      expect(targetRuns[0]?.count).toBe(1);
+      const mails = yield* sql<{ id: string; run_id: string; dispatch_key: string | null }>`
+        SELECT id, run_id, dispatch_key FROM bot_mail
+      `.pipe(Effect.orDie);
+      expect(mails).toHaveLength(1);
+      expect(mails[0]).toEqual({
+        id: "mail-crashed-slot-0",
+        run_id: "run-crashed-target",
+        dispatch_key: followThroughKey(subjectId, OPENED_AT, 0),
+      });
+      expect(emitCalls).toHaveLength(0);
+    }),
+  ),
+);
+
+it.effect("M2c S4: a busy or paused gate waits and keeps the claimed slot for the retry", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, emitCalls } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-s4-sender");
+
+      const first = yield* mail.followUp(caller, followUpInput(target, "subject"));
+      expect(first.action).toBe("dispatch");
+
+      // The target is still busy with the first follow-up and the pacing window has
+      // passed: the slot-1 claim is written but no mail is sent and no round is taken.
+      yield* TestClock.adjust("45 minutes");
+      const busy = yield* mail.followUp(caller, followUpInput(target, "subject"));
+      expect(busy).toEqual({ action: "wait" });
+      expect(yield* rowCounts(sql)).toMatchObject({ mail: 1, slots: 2 });
+      const [claim] = yield* sql<{ mail_id: string }>`
+        SELECT mail_id FROM bot_mail_follow_up_slots WHERE slot = 1
+      `.pipe(Effect.orDie);
+      expect(claim).toBeDefined();
+
+      // Once the target is free the same claimed mail id finally goes out.
+      const [busyRun] = yield* sql<{ id: BotRunId }>`
+        SELECT id FROM bot_runs WHERE bot_id = ${target} AND status = 'running'
+      `.pipe(Effect.orDie);
+      yield* endRun(sql, busyRun!.id, "errored", { reason: "failed" });
+      const freed = yield* mail.followUp(caller, followUpInput(target, "subject"));
+      expect(freed.action).toBe("nudge");
+      const freedResult = sentResult(freed);
+      expect(freedResult.mailId).toBe(claim?.mail_id);
+      expect(freedResult.deduped).toBe(false);
+      expect(yield* rowCounts(sql)).toMatchObject({ mail: 2, slots: 2 });
+
+      // A paused sender waits without writing a mail, so its claim survives for resume.
+      yield* mail.applyAction(sender, { action: "pause" });
+      yield* TestClock.adjust("45 minutes");
+      const paused = yield* mail.followUp(caller, followUpInput(target, "subject"));
+      expect(paused).toEqual({ action: "wait" });
+      expect(yield* rowCounts(sql)).toMatchObject({ mail: 2 });
+      expect(emitCalls).toHaveLength(0);
+    }),
+  ),
+);
+
+it.effect("M2c S5: the paced slots dispatch, nudge three times, then escalate exactly once", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, emitCalls } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-s5-sender");
+      const subjectId = "subject-paced";
+
+      const endTargetRun = Effect.gen(function* () {
+        const [run] = yield* sql<{ id: BotRunId }>`
+          SELECT id FROM bot_runs WHERE bot_id = ${target} AND status = 'running'
+        `.pipe(Effect.orDie);
+        if (run) yield* endRun(sql, run.id, "errored", { reason: "still not done" });
+      });
+
+      const actions: Array<string> = [];
+      // Slots 0..3 go out 45 minutes apart; every target run ends errored without
+      // delivery, so the subject is never handled and the follow-ups keep pacing.
+      for (let slot = 0; slot <= 3; slot++) {
+        if (slot > 0) {
+          yield* endTargetRun;
+          yield* TestClock.adjust("45 minutes");
+        }
+        const outcome = yield* mail.followUp(caller, followUpInput(target, subjectId));
+        actions.push(outcome.action);
+        if (slot === 0) expect(outcome.action).toBe("dispatch");
+        else expect(outcome.action).toBe("nudge");
+      }
+      expect(actions).toEqual(["dispatch", "nudge", "nudge", "nudge"]);
+
+      // All four slots are spent and the pacing window is open: one Inbox escalation.
+      yield* endTargetRun;
+      yield* TestClock.adjust("45 minutes");
+      const escalated = yield* mail.followUp(caller, followUpInput(target, subjectId));
+      expect(escalated.action).toBe("escalate_inbox");
+      expect(emitCalls).toHaveLength(1);
+      expect(emitCalls[0]?.input.topic).toBe("refresh.inbox");
+      expect(emitCalls[0]?.input.dedupeKey).toBe(
+        followThroughMailInboxKey(sender, subjectId, OPENED_AT),
+      );
+      expect(emitCalls[0]?.input.payload).toEqual(followUpInput(target, subjectId).escalation);
+      const [work] = yield* sql<{ inbox_id: string | null }>`
+        SELECT inbox_id FROM bot_mail_follow_up_work
+        WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId}
+      `.pipe(Effect.orDie);
+      expect(work?.inbox_id).toBe("inbox-1");
+
+      // The escalation is recorded; further calls wait and never emit again.
+      const after = yield* mail.followUp(caller, followUpInput(target, subjectId));
+      expect(after).toEqual({ action: "wait" });
+      expect(emitCalls).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("M2c R8: legacy relay records for the subject take precedence over adoption", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, emitCalls } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-r8-sender");
+      const now = yield* isoNow;
+      yield* sql`
+        INSERT OR IGNORE INTO bot_groups (id, name, epoch, status, created_at, updated_at)
+        VALUES ('group-legacy', 'legacy', 1, 'archived', ${now}, ${now})
+      `.pipe(Effect.orDie);
+
+      // A legacy coordinator work row for the subject: adoption is denied with zero writes.
+      yield* sql`
+        INSERT INTO bot_commitment_coordinator_work (group_id, subject_id, opened_at, target, adopted_by)
+        VALUES ('group-legacy', 'subject-legacy-work', ${OPENED_AT}, ${target}, 'bot-legacy-coordinator')
+      `.pipe(Effect.orDie);
+      const deniedByWork = yield* Effect.flip(
+        mail.followUp(caller, followUpInput(target, "subject-legacy-work")),
+      );
+      expect(deniedByWork).toMatchObject(deniedResult);
+      expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+      expect(emitCalls).toHaveLength(0);
+
+      // A legacy relay dispatch on the subject's follow-through keys also takes precedence.
+      yield* sql`
+        INSERT INTO bot_group_dispatch (group_id, generation, dispatch_id, run_id, coordinator, target, state)
+        VALUES ('group-legacy', 0, ${followThroughKey("subject-legacy-dispatch", OPENED_AT, 0)},
+          'run-legacy-dispatch', 'bot-legacy-coordinator', ${target}, 'closed')
+      `.pipe(Effect.orDie);
+      const deniedByDispatch = yield* Effect.flip(
+        mail.followUp(caller, followUpInput(target, "subject-legacy-dispatch")),
+      );
+      expect(deniedByDispatch).toMatchObject(deniedResult);
+      expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+      expect(emitCalls).toHaveLength(0);
+
+      // A subject with no legacy footprint is adopted and dispatches normally.
+      const fresh = yield* mail.followUp(caller, followUpInput(target, "subject-fresh"));
+      expect(fresh.action).toBe("dispatch");
+      expect(yield* rowCounts(sql)).toMatchObject({ mail: 1, work: 1, slots: 1 });
+    }),
+  ),
+);
+
+it.effect(
+  "M2c R8 readback: legacy relay state in an archived group is read back, not not_adopted",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, emitCalls } = yield* setup;
+        const sender = botId("ceo");
+        const target = botId("target");
+        const caller = threadId("sender-run-thread");
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, target);
+        yield* insertRunningRun(sql, sender, caller, "run-r8-readback-sender");
+        const now = yield* isoNow;
+        yield* sql`
+          INSERT OR IGNORE INTO bot_groups (id, name, epoch, status, created_at, updated_at)
+          VALUES ('group-archived', 'archived', 1, 'archived', ${now}, ${now})
+        `.pipe(Effect.orDie);
+
+        // An escalated legacy work row in the archived group: adoption is denied, and the
+        // reader must read the escalation back even though no bot_group_relay row exists.
+        yield* sql`
+          INSERT INTO bot_commitment_coordinator_work (group_id, subject_id, opened_at, target, adopted_by, inbox_id)
+          VALUES ('group-archived', 'subject-escalated', ${OPENED_AT}, ${target}, ${sender}, 'legacy-inbox-1')
+        `.pipe(Effect.orDie);
+        const denied = yield* Effect.flip(
+          mail.followUp(caller, followUpInput(target, "subject-escalated")),
+        );
+        expect(denied).toMatchObject(deniedResult);
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        // followUp reads no projections, so the evidence reader needs no projection stub.
+        const evidence = makeCeoEvidence(sql, {} as never, () => Effect.succeed(true));
+        expect(yield* evidence.readCeoFollowUp(sender, "subject-escalated", OPENED_AT)).toEqual({
+          status: "escalated",
+          inboxItemId: "legacy-inbox-1",
+        });
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        // The same archived group without an escalation reads back as cancelled, since an
+        // archived group can no longer host the cadence.
+        yield* sql`
+          INSERT INTO bot_commitment_coordinator_work (group_id, subject_id, opened_at, target, adopted_by)
+          VALUES ('group-archived', 'subject-cancelled', ${OPENED_AT}, ${target}, ${sender})
+        `.pipe(Effect.orDie);
+        expect(yield* evidence.readCeoFollowUp(sender, "subject-cancelled", OPENED_AT)).toEqual({
+          status: "cancelled",
+        });
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        // A caller the bot-mail channel does not recognize fails closed to undefined before
+        // any legacy relay footprint is read, so the archived escalation cannot leak.
+        const reader = makeCeoEvidence(sql, {} as never, (id) =>
+          Effect.succeed(id !== "bot-unmounted"),
+        );
+        const unmounted = botId("unmounted");
+        yield* insertBot(sql, unmounted);
+        expect(yield* reader.readCeoFollowUp(unmounted, "subject-escalated", OPENED_AT)).toBe(
+          undefined,
+        );
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        const disabled = botId("disabled-caller");
+        yield* insertBot(sql, disabled, { status: "disabled" });
+        expect(yield* reader.readCeoFollowUp(disabled, "subject-escalated", OPENED_AT)).toBe(
+          undefined,
+        );
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        expect(yield* reader.readCeoFollowUp(botId("nobody"), "subject-escalated", OPENED_AT)).toBe(
+          undefined,
+        );
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+      }),
+    ),
 );
 
 const seedLegacyRelay = (file: string) => {

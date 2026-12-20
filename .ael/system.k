@@ -279,6 +279,7 @@ ael.Component("server") {
         ref.invariant("bot_commitment_legacy_cadence"),
         ref.invariant("bot_followup_evidence_integrity"),
         ref.invariant("bot_activity_evidence_authority"),
+        ref.invariant("bot_mail_follow_up_cadence"),
     ]
 }
 
