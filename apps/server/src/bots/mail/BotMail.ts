@@ -7,6 +7,7 @@ import {
   BotMailReplyTo,
   BotNotFoundError,
   BotValidationError,
+  CoordinatorMailFollowUp,
   type BotId,
   type BotMailAction,
   type BotMailSendInput,
@@ -18,15 +19,23 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { ServerSettingsService } from "../../serverSettings.ts";
+import {
+  followThroughDelay,
+  followThroughKey,
+  followThroughLimit,
+  followThroughMailInboxKey,
+} from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
@@ -250,15 +259,18 @@ export interface BotMailRuns {
 export interface BotMailDeps {
   readonly sql: SqlClient;
   readonly runs: BotMailRuns;
-  readonly bus: Pick<TopicBus["Service"], "subscribe">;
+  readonly bus: Pick<TopicBus["Service"], "subscribe" | "emit">;
   readonly wake: PubSub.PubSub<BotId>;
   readonly delivery: BotMailDeliveryAdapter;
 }
 
 const invalid = (message: string) => new BotValidationError({ message });
+const denied = () => invalid("Coordinator access denied.");
+const decodeMailFollowUp = Schema.decodeUnknownOption(CoordinatorMailFollowUp);
 
 export const make = (deps: BotMailDeps) => {
   const { sql, runs, bus, wake, delivery } = deps;
+  const followUpLock = Semaphore.makeUnsafe(1);
 
   /** The caller is always the thread the tool ran in; input never picks the sender. */
   const deriveCaller = Effect.fn("BotMail.deriveCaller")(function* (callerThreadId: ThreadId) {
@@ -308,20 +320,13 @@ export const make = (deps: BotMailDeps) => {
     return yield* invalid("BotMail can only be used from a Bot conversation, run or group.");
   });
 
-  const send = Effect.fn("BotMail.send")(function* (
+  const deliver = Effect.fn("BotMail.deliver")(function* (
+    fromBotId: BotId,
+    replyTo: BotMailReplyTo,
     callerThreadId: ThreadId,
     input: BotMailSendInput,
+    mailId: string,
   ) {
-    const { fromBotId, replyTo } = yield* deriveCaller(callerThreadId);
-    if (input.toBotId === fromBotId) return yield* invalid("A Bot cannot mail itself.");
-    const enabled = yield* sql<{ id: BotId }>`
-      SELECT id FROM bots WHERE id IN (${input.toBotId}, ${fromBotId}) AND status = 'enabled'
-    `.pipe(Effect.orDie);
-    if (!enabled.some((row) => row.id === input.toBotId))
-      return yield* new BotNotFoundError({ botId: input.toBotId });
-    if (!enabled.some((row) => row.id === fromBotId))
-      return yield* invalid("The sending Bot is not enabled.");
-
     if (input.dispatchKey !== undefined) {
       const [existing] = yield* sql<MailRow>`
         SELECT * FROM bot_mail
@@ -336,6 +341,31 @@ export const make = (deps: BotMailDeps) => {
           deduped: true,
         };
       }
+    }
+
+    // Crash repair: a run already carrying this mail id in its trigger means an earlier
+    // delivery crashed between triggering the run and writing the receipt. The receipt
+    // is re-inserted against that run instead of consuming a round or a new run.
+    const [orphan] = yield* sql<{ id: BotRunId }>`
+      SELECT id FROM bot_runs WHERE bot_id = ${input.toBotId}
+        AND json_extract(trigger_json, '$.mailId') = ${mailId} LIMIT 1
+    `.pipe(Effect.orDie);
+    if (orphan !== undefined) {
+      const [senderRow] = yield* sql<{ generation: number }>`
+        SELECT generation FROM bot_mail_senders WHERE bot_id = ${fromBotId}
+      `.pipe(Effect.orDie);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO bot_mail (
+          id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+          reply_to_json, text, state, created_at
+        ) VALUES (
+          ${mailId}, ${fromBotId}, ${input.toBotId}, ${senderRow?.generation ?? 0},
+          ${input.dispatchKey ?? null}, ${orphan.id}, ${encodeReplyTo(replyTo)},
+          ${input.text}, 'running', ${now}
+        )
+      `.pipe(Effect.orDie);
+      return { mailId, runId: orphan.id, replyTo, deduped: true };
     }
 
     // The budget reservation is the atomic authority: one UPDATE either claims a round
@@ -366,7 +396,6 @@ export const make = (deps: BotMailDeps) => {
     const refundRound = sql`UPDATE bot_mail_senders SET used_rounds = MAX(used_rounds - 1, 0)
       WHERE bot_id = ${fromBotId}`.pipe(Effect.orDie);
 
-    const mailId = SecureRandom.uuidV4Unsafe();
     const run = yield* runs
       .trigger(input.toBotId, { kind: "agent", threadId: callerThreadId, mailId }, input.text)
       .pipe(Effect.onError(() => refundRound));
@@ -392,6 +421,171 @@ export const make = (deps: BotMailDeps) => {
       );
     return { mailId, runId: run.id, replyTo, deduped: false };
   });
+
+  const send = Effect.fn("BotMail.send")(function* (
+    callerThreadId: ThreadId,
+    input: BotMailSendInput,
+  ) {
+    const { fromBotId, replyTo } = yield* deriveCaller(callerThreadId);
+    if (input.toBotId === fromBotId) return yield* invalid("A Bot cannot mail itself.");
+    const enabled = yield* sql<{ id: BotId }>`
+      SELECT id FROM bots WHERE id IN (${input.toBotId}, ${fromBotId}) AND status = 'enabled'
+    `.pipe(Effect.orDie);
+    if (!enabled.some((row) => row.id === input.toBotId))
+      return yield* new BotNotFoundError({ botId: input.toBotId });
+    if (!enabled.some((row) => row.id === fromBotId))
+      return yield* invalid("The sending Bot is not enabled.");
+    return yield* deliver(fromBotId, replyTo, callerThreadId, input, SecureRandom.uuidV4Unsafe());
+  });
+
+  const followUp = Effect.fn("BotMail.followUp")(
+    function* (callerThreadId: ThreadId, raw: unknown) {
+      const decoded = decodeMailFollowUp(raw);
+      if (decoded._tag === "None") return yield* denied();
+      const request = decoded.value;
+      const { botId: target, subjectId, openedAt } = request;
+
+      const [senderRun] = yield* sql<{ id: BotRunId; bot_id: BotId }>`
+        SELECT r.id, r.bot_id FROM bot_runs r JOIN bots b ON b.id = r.bot_id
+        WHERE r.thread_id = ${callerThreadId} AND r.status = 'running' AND b.status = 'enabled'
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      if (senderRun === undefined) return yield* denied();
+      const sender = senderRun.bot_id;
+      const senderRunId = senderRun.id;
+      if (target === sender) return yield* denied();
+      const [targetRow] = yield* sql<{ status: string }>`
+        SELECT status FROM bots WHERE id = ${target}
+      `.pipe(Effect.orDie);
+      if (targetRow === undefined || targetRow.status !== "enabled") return yield* denied();
+
+      const keys = Array.from({ length: followThroughLimit + 1 }, (_, slot) =>
+        followThroughKey(subjectId, openedAt, slot),
+      );
+
+      // Adopting the work row is the authority: the first writer owns the subject and
+      // every later caller must agree on the target. A legacy relay record for the same
+      // subject anywhere (any group, even archived) takes precedence over a fresh adoption.
+      const work = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [existing] = yield* sql<{ target: BotId; inbox_id: string | null }>`
+              SELECT target, inbox_id FROM bot_mail_follow_up_work
+              WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+            `;
+            if (existing === undefined) {
+              const [legacyWork] = yield* sql<{ found: number }>`
+                SELECT 1 AS found FROM bot_commitment_coordinator_work
+                WHERE subject_id = ${subjectId} AND opened_at = ${openedAt} LIMIT 1
+              `;
+              const [legacyDispatch] = yield* sql<{ found: number }>`
+                SELECT 1 AS found FROM bot_group_dispatch WHERE dispatch_id IN ${sql.in(keys)} LIMIT 1
+              `;
+              if (legacyWork !== undefined || legacyDispatch !== undefined) return yield* denied();
+              const now = DateTime.formatIso(yield* DateTime.now);
+              yield* sql`
+                INSERT INTO bot_mail_follow_up_work (
+                  sender_bot_id, subject_id, opened_at, target, inbox_id, created_at
+                ) VALUES (${sender}, ${subjectId}, ${openedAt}, ${target}, NULL, ${now})
+              `;
+              return { target, inbox_id: null };
+            }
+            if (existing.target !== target) return yield* denied();
+            return existing;
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: Effect.die }));
+
+      if (work.inbox_id !== null) return { action: "wait" } as const;
+
+      const receipts = yield* sql<{
+        dispatch_key: string | null;
+        state: string;
+        started_at: string | null;
+        run_status: string | null;
+      }>`
+        SELECT m.dispatch_key, m.state, r.started_at, r.status AS run_status FROM bot_mail m
+        LEFT JOIN bot_runs r ON r.id = m.run_id
+        WHERE m.from_bot_id = ${sender} AND m.to_bot_id = ${target}
+          AND m.dispatch_key IN ${sql.in(keys)}
+      `.pipe(Effect.orDie);
+      // Once one follow-up succeeded end to end the subject is handled; retrying it
+      // would only spend rounds on work the target already finished.
+      if (
+        receipts.some(
+          (receipt) => receipt.state === "delivered" && receipt.run_status === "succeeded",
+        )
+      )
+        return { action: "wait" } as const;
+      const n = receipts.length;
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (n > 0) {
+        const last = receipts.reduce<number | null>((latest, receipt) => {
+          if (receipt.started_at === null) return latest;
+          const at = Date.parse(receipt.started_at);
+          if (!Number.isFinite(at)) return latest;
+          return latest === null || at > latest ? at : latest;
+        }, null);
+        if (last !== null && nowMs < last + followThroughDelay) return { action: "wait" } as const;
+      }
+
+      if (n > followThroughLimit) {
+        const receipt = yield* bus
+          .emit(
+            { kind: "bot_run", botId: sender, botRunId: senderRunId },
+            {
+              topic: "refresh.inbox",
+              dedupeScope: "bot",
+              dedupeKey: followThroughMailInboxKey(sender, subjectId, openedAt),
+              payload: request.escalation,
+            },
+          )
+          .pipe(Effect.orDie);
+        yield* sql`
+          UPDATE bot_mail_follow_up_work SET inbox_id = ${receipt.message.id}
+          WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+        `.pipe(Effect.orDie);
+        return { action: "escalate_inbox", result: receipt } as const;
+      }
+
+      const slot = n;
+      const mailId = SecureRandom.uuidV4Unsafe();
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT OR IGNORE INTO bot_mail_follow_up_slots (
+          sender_bot_id, subject_id, opened_at, slot, mail_id, claimed_at
+        ) VALUES (${sender}, ${subjectId}, ${openedAt}, ${slot}, ${mailId}, ${now})
+      `.pipe(Effect.orDie);
+      const [claim] = yield* sql<{ mail_id: string }>`
+        SELECT mail_id FROM bot_mail_follow_up_slots
+        WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+          AND slot = ${slot}
+      `.pipe(Effect.orDie);
+      const claimedMailId = claim?.mail_id ?? mailId;
+      const result = yield* deliver(
+        sender,
+        { kind: "run", runId: senderRunId },
+        callerThreadId,
+        {
+          toBotId: target,
+          text: request.input,
+          dispatchKey: followThroughKey(subjectId, openedAt, slot),
+        },
+        claimedMailId,
+      ).pipe(
+        // The slot claim survives: nothing was mailed, so the next call reclaims the same
+        // mail id and the round is never consumed twice.
+        Effect.catchTags({
+          BotBusyError: () => Effect.succeed(null),
+          BotValidationError: () => Effect.succeed(null),
+          BotNotFoundError: () => Effect.fail(denied()),
+        }),
+      );
+      if (result === null) return { action: "wait" } as const;
+      return { action: slot === 0 ? "dispatch" : "nudge", result } as const;
+    },
+    (effect) => followUpLock.withPermits(1)(effect),
+  );
 
   const readSender = Effect.fn("BotMail.readSender")(function* (botId: BotId, mounted: boolean) {
     return yield* readMailSender(sql, botId, mounted);
@@ -533,5 +727,5 @@ export const make = (deps: BotMailDeps) => {
       ),
     ).pipe(Stream.runDrain);
 
-  return { send, status, readSender, applyAction, onRunEnded, reconcile, listen };
+  return { send, followUp, status, readSender, applyAction, onRunEnded, reconcile, listen };
 };
