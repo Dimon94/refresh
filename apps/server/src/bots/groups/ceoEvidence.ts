@@ -25,6 +25,23 @@ interface RelayRow {
   readonly max_rounds: number;
 }
 
+interface BotMailSenderRow {
+  readonly bot_id: string;
+  readonly max_rounds: number;
+  readonly used_rounds: number;
+  readonly paused: number;
+  readonly tripped: number;
+}
+
+interface MailReceiptRow {
+  readonly to_bot_id: string;
+  readonly dispatch_key: string;
+  readonly state: string;
+  readonly started_at: string | null;
+  readonly run_status: string | null;
+  readonly run_missing: number;
+}
+
 const iso = (time: number) => DateTime.formatIso(DateTime.makeUnsafe(time));
 
 const latestMs = (dates: ReadonlyArray<number | null>): number | null => {
@@ -44,7 +61,100 @@ const closed = <A>(effect: Effect.Effect<A>) =>
 export const makeCeoEvidence = (
   sql: BotDatabase["Service"],
   projections: ProjectionStoreV2["Service"],
+  isMailMounted: (botId: BotId) => Effect.Effect<boolean>,
 ) => {
+  // The bot-mail tables belong to the mail lifecycle slice; databases migrated before it
+  // simply have no mail evidence, which is not the same as unverifiable evidence.
+  const hasTable = Effect.fnUntraced(
+    function* (table: string) {
+      const [row] = yield* sql<{ name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${table}
+    `.pipe(Effect.orDie);
+      return row !== undefined;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  const senderBlocked = (row: BotMailSenderRow | undefined) =>
+    row === undefined || !!row.paused || !!row.tripped || row.used_rounds >= row.max_rounds;
+
+  // BotMail receipts carry the same cadence as legacy group dispatches: the mail row is
+  // joined to its delivery run under both run and bot identity, so a receipt whose run is
+  // missing or owned by another bot exposes a null start time and fails slot verification.
+  const mailEvidence = Effect.fnUntraced(function* (botId: BotId, keys: ReadonlyArray<string>) {
+    if (!(yield* hasTable("bot_mail"))) return { applicable: false as const };
+    const [bot] = yield* sql<{ status: string }>`
+      SELECT status FROM bots WHERE id = ${botId}
+    `.pipe(Effect.orDie);
+    if (!bot || bot.status !== "enabled") return { applicable: false as const };
+    // Bot-mail evidence requires the mail mount itself: an unmounted bot reads nothing
+    // through this channel regardless of what sender or receipt rows exist.
+    const mounted = yield* isMailMounted(botId);
+    if (!mounted) return { applicable: false as const };
+    const sender = (yield* hasTable("bot_mail_senders"))
+      ? (yield* sql<BotMailSenderRow>`
+        SELECT bot_id, max_rounds, used_rounds, paused, tripped
+        FROM bot_mail_senders WHERE bot_id = ${botId}
+      `.pipe(Effect.orDie))[0]
+      : undefined;
+    const blocked = senderBlocked(sender);
+    const receipts = yield* sql<MailReceiptRow>`
+      SELECT bm.to_bot_id, bm.dispatch_key, bm.state, r.started_at,
+        r.status AS run_status,
+        CASE WHEN bm.run_id IS NULL OR r.id IS NULL THEN 1 ELSE 0 END AS run_missing
+      FROM bot_mail bm
+      LEFT JOIN bot_runs r ON r.id = bm.run_id AND r.bot_id = bm.to_bot_id
+      WHERE bm.from_bot_id = ${botId} AND bm.dispatch_key IN ${sql.in(keys)}
+    `.pipe(Effect.orDie);
+    if (receipts.length === 0) return { applicable: true as const, blocked, receipts };
+    return { applicable: true as const, blocked, receipts };
+  });
+
+  // Slot-by-slot continuity mirrors the legacy group cadence: every slot from 0 must be
+  // present in order, target one subordinate, and land inside its elapsed window. Any gap,
+  // invalid time, or forged identity is ambiguous evidence, read as undefined.
+  const evaluateMailCadence = (
+    receipts: ReadonlyArray<MailReceiptRow>,
+    keys: ReadonlyArray<string>,
+    openedMs: number,
+    now: number,
+    blocked: boolean,
+  ): CeoFollowUpEvidence | undefined => {
+    if (receipts.some((receipt) => receipt.run_missing || receipt.started_at === null))
+      return undefined;
+    if (openedMs > now) return undefined;
+    let due = openedMs;
+    const verified: Array<{ target: string; at: number }> = [];
+    for (const key of keys) {
+      const prior = receipts.find((receipt) => receipt.dispatch_key === key);
+      if (!prior) break;
+      const at = prior.started_at === null ? NaN : Date.parse(prior.started_at);
+      if (!Number.isFinite(at) || at < due || at > now) return undefined;
+      if (verified.length > 0 && prior.to_bot_id !== verified[0]!.target) return undefined;
+      verified.push({ target: prior.to_bot_id, at });
+      due = at + followThroughDelay;
+    }
+    if (verified.length < receipts.length) return undefined;
+
+    const target = verified[0]?.target;
+    if (target !== undefined) {
+      // Completion evidence: a delivered mail whose run succeeded, matched to one of this
+      // work's accepted slots. Run end alone never counts.
+      const fulfilled = receipts.some(
+        (receipt) =>
+          receipt.to_bot_id === target &&
+          receipt.state === "delivered" &&
+          receipt.run_status === "succeeded",
+      );
+      if (fulfilled) return { status: "fulfilled" } satisfies CeoFollowUpEvidence;
+    }
+    return {
+      status: "open",
+      nextEligibleAt: iso(due),
+      blocked,
+    } satisfies CeoFollowUpEvidence;
+  };
+
   // Coordinator legitimacy follows the live authorization criteria minus the thread scope:
   // a scheduled-run probe has no thread yet. Archived groups stay in scope because accepted
   // work and its receipts survive resets, archival, and rotation; their readback is evidence.
@@ -53,7 +163,7 @@ export const makeCeoEvidence = (
       SELECT r.group_id FROM bot_group_relay r
       JOIN bots b ON b.id = r.coordinator
       JOIN bot_group_members m ON m.group_id = r.group_id AND m.bot_id = b.id
-      WHERE r.coordinator = ${botId} AND b.status = 'enabled' AND b.can_manage_bots = 1
+      WHERE r.coordinator = ${botId} AND b.status = 'enabled'
     `.pipe(Effect.orDie);
     return rows.map((row) => row.group_id);
   });
@@ -64,13 +174,29 @@ export const makeCeoEvidence = (
     openedAt: string,
   ) {
     const groups = yield* coordinatedGroups(botId);
-    if (groups.length === 0) return undefined;
     const now = yield* Clock.currentTimeMillis;
     // Canonical slots are the initial dispatch plus the nudges. Receipts for slots beyond
     // the cadence cannot exist, so scanning exactly these keys covers all valid evidence.
     const keys = Array.from({ length: followThroughLimit + 1 }, (_, slot) =>
       followThroughKey(subjectId, openedAt, slot),
     );
+
+    if (groups.length === 0) {
+      // A groupless bot has no legacy dispatch channel at all: bot-mail receipts are the
+      // only cadence evidence, and an enabled bot with none has simply not adopted the work.
+      const mail = yield* mailEvidence(botId, keys);
+      if (!mail.applicable) return undefined;
+      const openedMs = Date.parse(openedAt);
+      if (!Number.isFinite(openedMs)) return undefined;
+      if (mail.receipts === undefined || mail.receipts.length === 0) {
+        return {
+          status: "not_adopted",
+          nextEligibleAt: iso(openedMs),
+          blocked: mail.blocked,
+        } satisfies CeoFollowUpEvidence;
+      }
+      return evaluateMailCadence(mail.receipts, keys, openedMs, now, mail.blocked);
+    }
 
     interface Trace {
       readonly groupId: string;
@@ -172,6 +298,12 @@ export const makeCeoEvidence = (
           !!trace.relay.tripped ||
           trace.relay.used >= trace.relay.max_rounds,
       );
+      // Groups without a legacy trace fall through to bot-mail receipts under the same
+      // cadence rules; with no mail rows the work is unadopted either way.
+      const mail = yield* mailEvidence(botId, keys);
+      if (mail.applicable && mail.receipts !== undefined && mail.receipts.length > 0) {
+        return evaluateMailCadence(mail.receipts, keys, openedMs, now, mail.blocked);
+      }
       return {
         status: "not_adopted",
         // No accepted receipt anchors the cadence, so adoption is eligible from the moment
@@ -199,7 +331,7 @@ export const makeCeoEvidence = (
       const [legitimateAdopter] = yield* sql`
           SELECT 1 FROM bots b
           JOIN bot_group_members m ON m.bot_id = b.id AND m.group_id = ${trace.groupId}
-          WHERE b.id = ${work.adopted_by} AND b.status = 'enabled' AND b.can_manage_bots = 1
+          WHERE b.id = ${work.adopted_by} AND b.status = 'enabled'
         `.pipe(Effect.orDie);
       if (relay.status !== "active" || legitimateAdopter === undefined)
         return { status: "cancelled" } satisfies CeoFollowUpEvidence;
@@ -262,14 +394,13 @@ export const makeCeoEvidence = (
     const [bot] = yield* sql<{
       status: string;
       template: string | null;
-      can_manage_bots: number;
     }>`
-        SELECT b.status, json_extract(b.source_json, '$.templateId') AS template, b.can_manage_bots
+        SELECT b.status, json_extract(b.source_json, '$.templateId') AS template
         FROM bots b WHERE b.id = ${botId}
       `.pipe(Effect.orDie);
-    if (!bot || bot.status !== "enabled" || !bot.can_manage_bots) return undefined;
+    if (!bot || bot.status !== "enabled") return undefined;
     const groups = yield* coordinatedGroups(botId);
-    if (groups.length === 0) return undefined;
+    if (groups.length === 0 && !(yield* isMailMounted(botId))) return undefined;
     // A second live bot from the same template makes "the CEO" ambiguous; the host fails closed
     // instead of letting the consumer pick one (F5).
     if (bot.template !== null) {
@@ -290,6 +421,13 @@ export const makeCeoEvidence = (
         WHERE json_extract(source_json, '$.kind') = 'bot_run'
           AND json_extract(source_json, '$.botId') = ${botId}
       `.pipe(Effect.orDie);
+    const mailRows = (yield* hasTable("bot_mail"))
+      ? yield* sql<{ latest: string | null }>`
+        SELECT MAX(created_at) AS latest FROM bot_mail
+        WHERE from_bot_id = ${botId}
+      `.pipe(Effect.orDie)
+      : [];
+    const mail = mailRows[0];
 
     const threadIds = yield* sql<{ thread_id: string }>`
         SELECT DISTINCT thread_id FROM (
@@ -308,13 +446,17 @@ export const makeCeoEvidence = (
     const latest = latestMs([
       groupSpeech?.latest ? Date.parse(groupSpeech.latest) : null,
       published?.latest ? Date.parse(published.latest) : null,
+      mail?.latest ? Date.parse(mail.latest) : null,
       ...speech,
     ]);
     if (latest !== null) return { lastActiveAt: iso(latest) };
     // Never-active (null) is asserted only when no surface has any row. Rows that exist
     // but carry unparsable or missing times are evidence the host cannot interpret.
     const sawRows =
-      groupSpeech?.latest != null || published?.latest != null || speech.some((at) => at !== null);
+      groupSpeech?.latest != null ||
+      published?.latest != null ||
+      mail?.latest != null ||
+      speech.some((at) => at !== null);
     return sawRows ? undefined : { lastActiveAt: null };
   });
 

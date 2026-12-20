@@ -48,6 +48,9 @@ const botTables = [
   "bot_group_relay",
   "bot_group_turns",
   "bot_groups",
+  "bot_mail",
+  "bot_mail_mount_backfill",
+  "bot_mail_senders",
   "bot_runs",
   "bot_thread_links",
   "bot_topic_pending",
@@ -450,6 +453,9 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       );
       const { threadId: personal } = yield* launchUser("dd785-personal", "Personal notes");
       using bots = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "..", "bots.sqlite"));
+      // Writes inside the snapshot transaction below would hold the database write lock
+      // against the server; legacy column toggles go through an autocommitting connection.
+      using botsWriter = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "..", "bots.sqlite"));
       const seedBot = bots.prepare(`
             INSERT INTO bots (id, name, avatar_json, home_project_id, conversation_thread_id,
               model_selection_json, credential_refs_json, allowed_topics_json, source_json, status,
@@ -529,10 +535,13 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       const group = yield* user[WS_METHODS.botGroupsCreate]({
         name: "Review",
         memberBotIds: [botId, target],
-        coordinatorBotId: botId,
-        maxAutoRounds: 1,
       });
       const groupId = group.id;
+      // Legacy relay rows seed the coordinator contract; group creation no longer carries it.
+      bots
+        .prepare("INSERT INTO bot_group_relay(group_id,coordinator,max_rounds) VALUES(?,?,?)")
+        .run(groupId, botId, 1);
+
       const binding = bots.prepare(
         "SELECT thread_id FROM bot_group_members WHERE group_id=? AND bot_id=?",
       );
@@ -547,7 +556,7 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       const manage = (args: Record<string, unknown>) =>
         Effect.promise(() => coordinator(REFRESH_BOTS_MCP_TOOL, { ...args, groupId }));
       expect((yield* manage({ action: "list_bots" })).isError).toBe(true);
-      yield* user[WS_METHODS.botsUpdate]({ botId, patch: { canManageBots: true } });
+      botsWriter.prepare("UPDATE bots SET can_manage_bots=1 WHERE id=?").run(botId);
       expect((yield* manage({ action: "list_bots" })).isError).toBe(false);
       const assign = {
         action: "trigger_bot",
@@ -565,7 +574,7 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       expect((yield* manage(assign)).content).toEqual(accepted.content);
       expect((yield* manage({ ...assign, dispatchId: "second" })).isError).toBe(true);
       expect((yield* manage({ action: "list_runs", botId: target })).isError).toBe(false);
-      yield* user[WS_METHODS.botsUpdate]({ botId, patch: { canManageBots: false } });
+      botsWriter.prepare("UPDATE bots SET can_manage_bots=0 WHERE id=?").run(botId);
       expect((yield* manage({ action: "list_bots" })).isError).toBe(true);
       yield* Effect.promise(async () => {
         (await gates.group.promise).release();

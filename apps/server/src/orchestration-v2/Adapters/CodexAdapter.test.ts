@@ -1,4 +1,4 @@
-import { registerBotRunThread } from "../../bots/run/botRunEnv.ts";
+import { botToolApprovalPolicyLayer, registerBotRunThread } from "../../bots/run/botRunEnv.ts";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
@@ -1035,7 +1035,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* turn.awaitTerminal();
       if (auto) assert.isEmpty(harness.requests());
       assert.deepEqual(reply, auto ? { action: "accept", content: {} } : { action: "decline" });
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerAdapterTest.pipe(Layer.provideMerge(botToolApprovalPolicyLayer))),
+    ),
   );
   it.effect.each([
     {
@@ -1938,7 +1941,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           enabled_tools: ["t3_thread_wait", "delegate_task"],
           omit_tools_from: ["code_mode", "deferred"],
         });
-      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerAdapterTest.pipe(Layer.provideMerge(botToolApprovalPolicyLayer))),
+      ),
   );
 
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>

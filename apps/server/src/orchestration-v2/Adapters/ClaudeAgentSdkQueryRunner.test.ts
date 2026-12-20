@@ -24,7 +24,7 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { registerBotRunThread } from "../../bots/run/botRunEnv.ts";
+import { botToolApprovalPolicyLayer, registerBotRunThread } from "../../bots/run/botRunEnv.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkBindings,
@@ -963,5 +963,5 @@ it.effect.each([undefined, BotRunId.make("claude-bot-run")])(
       const env = queryCalls[0]?.options?.env;
       assert.equal(env?.T3CODE_THREAD_ID, threadId);
       assert.equal(env?.REFRESH_BOT_RUN_ID, runId);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.mergeAll(botToolApprovalPolicyLayer, NodeServices.layer))),
 );
