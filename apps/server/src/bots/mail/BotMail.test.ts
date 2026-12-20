@@ -1015,6 +1015,33 @@ it.effect(
         });
         expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
         expect(emitCalls).toHaveLength(0);
+
+        // A caller the bot-mail channel does not recognize fails closed to undefined before
+        // any legacy relay footprint is read, so the archived escalation cannot leak.
+        const reader = makeCeoEvidence(sql, {} as never, (id) =>
+          Effect.succeed(id !== "bot-unmounted"),
+        );
+        const unmounted = botId("unmounted");
+        yield* insertBot(sql, unmounted);
+        expect(yield* reader.readCeoFollowUp(unmounted, "subject-escalated", OPENED_AT)).toBe(
+          undefined,
+        );
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        const disabled = botId("disabled-caller");
+        yield* insertBot(sql, disabled, { status: "disabled" });
+        expect(yield* reader.readCeoFollowUp(disabled, "subject-escalated", OPENED_AT)).toBe(
+          undefined,
+        );
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        expect(yield* reader.readCeoFollowUp(botId("nobody"), "subject-escalated", OPENED_AT)).toBe(
+          undefined,
+        );
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
       }),
     ),
 );
