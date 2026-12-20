@@ -3,7 +3,7 @@
     "invariant.bot_activity_evidence_authority": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
@@ -13,7 +13,7 @@
           "content_hash": "c545add1ffb7c5bbaf7a716acda025453f06c2aa2b613dee18d92764a0afcfe5"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
@@ -23,7 +23,7 @@
           "content_hash": "81afd86e271c9b26a645d37052cb1c9f8802d46298e127cac73f11b170ba0277"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
@@ -33,7 +33,7 @@
           "content_hash": "4b43fbcb5109079f822573a9607feb20799bd34712a710fed1bd1df9968d5f57"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
@@ -43,7 +43,7 @@
           "content_hash": "4b43fbcb5109079f822573a9607feb20799bd34712a710fed1bd1df9968d5f57"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
@@ -63,7 +63,7 @@
           "content_hash": "050aa714804bdd0a64ef31446c261ddc6b4d7c065b1cf9a6b8f001b9431454e9"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
@@ -79,7 +79,7 @@
           "content_hash": "4b43fbcb5109079f822573a9607feb20799bd34712a710fed1bd1df9968d5f57"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
@@ -99,14 +99,14 @@
           "content_hash": "4b43fbcb5109079f822573a9607feb20799bd34712a710fed1bd1df9968d5f57"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         }
       }
     },
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "217d0dbfb75e6c4ff77d5b0f2cdb67950ab4aa5017aa282045a00dd90f16b3a2"
@@ -171,7 +171,7 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
+          "content_hash": "6a5ecc2dafedb6aa12a5c0f4778dac622d41af4012fb1d9c58f94d1b831e752e"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "217d0dbfb75e6c4ff77d5b0f2cdb67950ab4aa5017aa282045a00dd90f16b3a2"
