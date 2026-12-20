@@ -29,6 +29,7 @@ import * as ServerConfig from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import { followThroughKey, followThroughMailInboxKey } from "../commitments/followThrough.ts";
+import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
   applyLegacyMailMounts,
   applyMailSenderAction,
@@ -961,6 +962,61 @@ it.effect("M2c R8: legacy relay records for the subject take precedence over ado
       expect(yield* rowCounts(sql)).toMatchObject({ mail: 1, work: 1, slots: 1 });
     }),
   ),
+);
+
+it.effect(
+  "M2c R8 readback: legacy relay state in an archived group is read back, not not_adopted",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, emitCalls } = yield* setup;
+        const sender = botId("ceo");
+        const target = botId("target");
+        const caller = threadId("sender-run-thread");
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, target);
+        yield* insertRunningRun(sql, sender, caller, "run-r8-readback-sender");
+        const now = yield* isoNow;
+        yield* sql`
+          INSERT OR IGNORE INTO bot_groups (id, name, epoch, status, created_at, updated_at)
+          VALUES ('group-archived', 'archived', 1, 'archived', ${now}, ${now})
+        `.pipe(Effect.orDie);
+
+        // An escalated legacy work row in the archived group: adoption is denied, and the
+        // reader must read the escalation back even though no bot_group_relay row exists.
+        yield* sql`
+          INSERT INTO bot_commitment_coordinator_work (group_id, subject_id, opened_at, target, adopted_by, inbox_id)
+          VALUES ('group-archived', 'subject-escalated', ${OPENED_AT}, ${target}, ${sender}, 'legacy-inbox-1')
+        `.pipe(Effect.orDie);
+        const denied = yield* Effect.flip(
+          mail.followUp(caller, followUpInput(target, "subject-escalated")),
+        );
+        expect(denied).toMatchObject(deniedResult);
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        // followUp reads no projections, so the evidence reader needs no projection stub.
+        const evidence = makeCeoEvidence(sql, {} as never, () => Effect.succeed(true));
+        expect(yield* evidence.readCeoFollowUp(sender, "subject-escalated", OPENED_AT)).toEqual({
+          status: "escalated",
+          inboxItemId: "legacy-inbox-1",
+        });
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+
+        // The same archived group without an escalation reads back as cancelled, since an
+        // archived group can no longer host the cadence.
+        yield* sql`
+          INSERT INTO bot_commitment_coordinator_work (group_id, subject_id, opened_at, target, adopted_by)
+          VALUES ('group-archived', 'subject-cancelled', ${OPENED_AT}, ${target}, ${sender})
+        `.pipe(Effect.orDie);
+        expect(yield* evidence.readCeoFollowUp(sender, "subject-cancelled", OPENED_AT)).toEqual({
+          status: "cancelled",
+        });
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        expect(emitCalls).toHaveLength(0);
+      }),
+    ),
 );
 
 const seedLegacyRelay = (file: string) => {
