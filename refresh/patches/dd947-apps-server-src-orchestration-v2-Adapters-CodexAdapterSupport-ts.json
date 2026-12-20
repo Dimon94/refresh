@@ -1,0 +1,7 @@
+{
+  "id": "dd947-apps-server-src-orchestration-v2-Adapters-CodexAdapterSupport-ts",
+  "upstreamPath": "apps/server/src/orchestration-v2/Adapters/CodexAdapterSupport.ts",
+  "summary": "Declare the Codex adapter's MCP tool exposure mode in its tool capabilities.",
+  "reason": "Provider sessions derive whether Refresh MCP tools are always exposed or only on bot threads from adapter capabilities (DD-947).",
+  "exitCondition": "Remove if Refresh drops bot-thread MCP tool exposure or upstream adds an equivalent per-adapter MCP exposure capability."
+}

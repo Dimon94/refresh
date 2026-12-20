@@ -1,7 +1,0 @@
-{
-  "id": "dd938-apps-server-src-orchestration-v2-Adapters-OpenCode2Adapter-test-ts",
-  "upstreamPath": "apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts",
-  "summary": "Cover bot tool disclosure behavior in OpenCode2Adapter tests.",
-  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
-  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
-}

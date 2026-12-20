@@ -14,6 +14,7 @@ ignore = [
   ".coderabbit.config.ts",
   ".pnpmfile.cjs",
   "vite.config.ts",
+  "vite.i18n-audit.config.ts",
   "apps/*/vite.config.ts",
   "packages/*/vite.config.ts",
   "apps/marketing/src/env.d.ts",
