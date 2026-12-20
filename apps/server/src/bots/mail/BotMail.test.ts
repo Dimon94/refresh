@@ -33,6 +33,7 @@ import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
   applyLegacyMailMounts,
   applyMailSenderAction,
+  deliveryBusy,
   deliveryOk,
   deliveryTransient,
   make,
@@ -465,8 +466,8 @@ it.effect("a busy sender keeps the receipt pending and a later reconcile deliver
       const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
       yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
 
-      // The sender is busy: the delivery adapter reports a transient miss.
-      deliveryResult.run = deliveryTransient("Sender is busy.");
+      // The sender is busy: the delivery adapter reports a busy wait, not a miss.
+      deliveryResult.run = deliveryBusy("Sender is busy.");
       yield* mail.onRunEnded(sent.runId);
       const [pendingRow] = yield* sql<{ state: string }>`
           SELECT state FROM bot_mail WHERE id = ${sent.mailId}
@@ -474,12 +475,9 @@ it.effect("a busy sender keeps the receipt pending and a later reconcile deliver
       expect(pendingRow?.state).toBe("pending");
       expect(deliveries).toHaveLength(1);
 
-      // Once the sender is free the reconcile retries and delivers exactly once. The
-      // retry backoff is still in the future, so the test marks it due directly.
+      // Busy waits leave the receipt due immediately and consume no retry budget, so
+      // the sender's next run end — or any scan — retries without a backoff gate.
       deliveryResult.run = deliveryOk;
-      yield* sql`UPDATE bot_mail SET next_attempt_at = NULL WHERE id = ${sent.mailId}`.pipe(
-        Effect.orDie,
-      );
       yield* mail.reconcile(sender);
       const [deliveredRow] = yield* sql<{ state: string }>`
           SELECT state FROM bot_mail WHERE id = ${sent.mailId}
@@ -741,6 +739,52 @@ it.effect("DD-951: transient misses retry bounded times with backoff, then fail 
       expect(afterReset?.state).toBe("failed");
     }),
   ),
+);
+
+it.effect(
+  "DD-951 SPEC-P1-1: busy waits retry past the third scan without ever failing terminally",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries, deliveryResult } = yield* setup;
+        const sender = botId("sender");
+        const target = botId("target");
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, target);
+        const caller = threadId("caller-run");
+        const runNow = yield* isoNow;
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+          VALUES ('run-caller', ${sender}, '{"kind":"manual","by":"user"}', NULL, ${caller}, ${runNow}, 'running')
+        `.pipe(Effect.orDie);
+
+        // The sender stays busy across far more scans than the three-attempt miss
+        // budget: a wait is not a miss, so the receipt must stay pending and due.
+        deliveryResult.run = deliveryBusy("Sender is busy.");
+        const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+        yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+        yield* mail.onRunEnded(sent.runId);
+        for (const round of [1, 2, 3, 4, 5]) {
+          yield* mail.reconcile(sender);
+          expect(deliveries).toHaveLength(1 + round);
+          const [row] = yield* sql<{ state: string; failure_reason: string | null }>`
+          SELECT state, failure_reason FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+          expect(row?.state).toBe("pending");
+          expect(row?.failure_reason).toBeNull();
+        }
+
+        // Once the sender's run is free the receipt delivers, still within the same
+        // mail identity and without having burned the terminal-failure budget.
+        deliveryResult.run = deliveryOk;
+        yield* mail.reconcile(sender);
+        const [row] = yield* sql<{ state: string }>`
+        SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+      `.pipe(Effect.orDie);
+        expect(row?.state).toBe("delivered");
+        expect(deliveries).toHaveLength(7);
+      }),
+    ),
 );
 
 it.effect("DD-951: a permanent delivery error fails immediately without retries", () =>
