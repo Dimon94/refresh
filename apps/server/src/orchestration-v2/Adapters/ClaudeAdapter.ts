@@ -593,6 +593,16 @@ interface ClaudeProcessRow {
   readonly startTimeMicros?: number;
 }
 
+function isSameClaudeProcess(left: ClaudeProcessRow, right: ClaudeProcessRow) {
+  return (
+    left.pid === right.pid &&
+    left.startTimeSeconds === right.startTimeSeconds &&
+    (left.startTimeMicros === undefined ||
+      right.startTimeMicros === undefined ||
+      left.startTimeMicros === right.startTimeMicros)
+  );
+}
+
 const isClaudeProcessRow = Schema.is(
   Schema.Struct({
     pid: Schema.Int,
@@ -734,12 +744,7 @@ function makeClaudeDescendantTracker(cliPid: number) {
     const roots = cliRunning ? [cliPid] : [];
     for (const [pid, row] of tracked) {
       const current = table.byPid.get(pid);
-      if (
-        current?.startTimeSeconds === row.startTimeSeconds &&
-        (current.startTimeMicros === undefined ||
-          row.startTimeMicros === undefined ||
-          current.startTimeMicros === row.startTimeMicros)
-      ) {
+      if (current !== undefined && isSameClaudeProcess(current, row)) {
         roots.push(pid);
         // Preserve the finer identity across an intervening ps fallback.
         tracked.set(
@@ -762,8 +767,8 @@ function makeClaudeDescendantTracker(cliPid: number) {
         : [...table.byPid.values()].filter(
             (row) =>
               row.pid !== cliPid &&
-              !tracked.has(row.pid) &&
-              row.startTimeSeconds >= cliStartSeconds!,
+              row.startTimeSeconds >= cliStartSeconds! &&
+              ![...tracked.values()].some((observed) => isSameClaudeProcess(observed, row)),
           ),
   };
 }
