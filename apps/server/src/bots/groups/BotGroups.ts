@@ -985,6 +985,16 @@ export const make = Effect.fn("BotGroups.make")(function* (
     return (yield* readGroupById(groupId))!;
   });
 
+  const revokeLegacyRelay = Effect.fn("BotGroups.revokeLegacyRelay")(function* (
+    groupId: BotGroupId,
+  ) {
+    const existing = yield* readGroupById(groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
+    yield* relay.revokeLegacyRelay(groupId);
+    yield* notify(groupId);
+    return (yield* readGroupById(groupId))!;
+  });
+
   const unarchive = Effect.fn("BotGroups.unarchive")(function* (groupId: BotGroupId) {
     const existing = yield* readGroupById(groupId);
     if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
@@ -1225,6 +1235,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     dispatchReceipts: relay.dispatchReceipts,
     executeCoordinatorAction: relay.executeCoordinatorAction,
     onRunEnded: relay.onRunEnded,
+    revokeLegacyRelay,
     list,
     getRoom,
     create,

@@ -1,5 +1,6 @@
 import {
   BotGroupId,
+  BotGroupNotFoundError,
   BotRunEndedNotification,
   type BotRunId,
   BotValidationError,
@@ -36,16 +37,21 @@ export const makeRelay = (
   notify: (id: BotGroupId) => Effect.Effect<void>,
   drain: (id: BotGroupId) => Effect.Effect<void>,
 ) => {
-  // Legacy relay state is read-only history: rows written before the coordinator relay was
-  // retired still project onto the group, but nothing here mutates them.
+  // Legacy relay state is read-only history: rows written before the coordinator relay
+  // was retired still project onto the group while unrevoked. Revocation is the one write
+  // DD-951 adds, and it is recorded on the row so accepted work and receipts keep their
+  // identity and stay readable through the evidence queries.
   const read = Effect.fn("BotGroups.readRelay")(function* (id: BotGroupId) {
     const [r] = yield* sql<{
       coordinator: BotId | null;
       max_rounds: number;
       used: number;
+      revoked: number;
     }>`
- SELECT coordinator,max_rounds,used FROM bot_group_relay r WHERE group_id=${id}`.pipe(Effect.orDie);
-    return r !== undefined && r.coordinator !== null && r.max_rounds > 0
+ SELECT coordinator,max_rounds,used,revoked FROM bot_group_relay r WHERE group_id=${id}`.pipe(
+      Effect.orDie,
+    );
+    return r !== undefined && r.coordinator !== null && r.max_rounds > 0 && r.revoked === 0
       ? {
           legacyRelay: {
             coordinatorBotId: r.coordinator,
@@ -55,17 +61,42 @@ export const makeRelay = (
         }
       : {};
   });
+  // DD-951: explicit revocation of the legacy relay. Atomic with generation invalidation,
+  // so a revoked coordinator can never dispatch through the old relay again, while the
+  // dispatch rows it already accepted close as historical evidence rather than vanishing.
+  // Idempotent: a group without an unrevoked relay is already in the end state.
+  const revokeLegacyRelay = Effect.fn("BotGroups.revokeLegacyRelay")(function* (id: BotGroupId) {
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [group] = yield* sql`SELECT 1 FROM bot_groups WHERE id = ${id}`;
+          if (group === undefined) return yield* new BotGroupNotFoundError({ groupId: id });
+          const [row] = yield* sql<{ coordinator: BotId | null; revoked: number }>`
+            SELECT coordinator, revoked FROM bot_group_relay WHERE group_id = ${id}
+          `;
+          if (row === undefined || row.coordinator === null || row.revoked !== 0) return;
+          yield* sql`UPDATE bot_group_relay SET revoked = 1, generation = generation + 1 WHERE group_id = ${id}`;
+          yield* sql`UPDATE bot_group_turns SET status = 'cancelled' WHERE group_id = ${id} AND status = 'queued' AND id IN (SELECT 'relay:'||run_id FROM bot_group_dispatch WHERE group_id = ${id})`;
+          yield* sql`UPDATE bot_group_dispatch SET state = 'closed' WHERE group_id = ${id} AND state != 'closed'`;
+        }),
+      )
+      .pipe(Effect.orDie);
+  });
   const invalidate = Effect.fn("BotGroups.invalidate")(function* (id: BotGroupId) {
     yield* sql`UPDATE bot_group_relay SET generation=generation+1 WHERE group_id=${id}`;
     yield* sql`UPDATE bot_group_turns SET status='cancelled' WHERE group_id=${id} AND status='queued' AND id IN (SELECT 'relay:'||run_id FROM bot_group_dispatch WHERE group_id=${id})`;
     yield* sql`UPDATE bot_group_dispatch SET state='closed' WHERE group_id=${id} AND state!='closed'`;
   });
   const claimReturn = Effect.fn("BotGroups.claimReturn")(function* (turnId: string) {
+    // Same authority predicate as authorize: active group, enabled coordinator holding
+    // bot management rights, unrevoked relay. A coordinator whose can_manage_bots grant
+    // was withdrawn can no longer claim return turns for dispatches it already accepted.
     const [match] = yield* sql`SELECT 1 FROM bot_group_dispatch d
       JOIN bot_group_relay r ON r.group_id=d.group_id AND r.generation=d.generation
       JOIN bots b ON b.id=r.coordinator
       JOIN bot_groups g ON g.id=d.group_id
       WHERE d.run_id=${turnId.slice(6)} AND d.state='queued' AND b.status='enabled'
+      AND b.can_manage_bots=1 AND r.revoked=0
       AND r.tripped=0 AND r.paused=0 AND g.status='active'`;
     yield* sql`UPDATE bot_group_dispatch SET state='closed' WHERE run_id=${turnId.slice(6)} AND state='queued'`;
     if (!match)
@@ -86,7 +117,7 @@ export const makeRelay = (
     }>`
  SELECT r.* FROM bot_group_relay r JOIN bot_groups g ON r.group_id=g.id JOIN bots b ON r.coordinator=b.id
  JOIN bot_group_members m ON m.bot_id=b.id AND m.group_id=g.id
- WHERE g.id=${req.groupId} AND g.status='active' AND b.status='enabled' AND b.can_manage_bots=1
+ WHERE g.id=${req.groupId} AND g.status='active' AND b.status='enabled' AND b.can_manage_bots=1 AND r.revoked=0
  AND (EXISTS(SELECT 1 FROM bot_group_turns t WHERE t.group_id=g.id AND t.bot_id=b.id AND t.thread_id=${thread} AND t.thread_id=m.thread_id AND t.status='running')
  OR EXISTS(SELECT 1 FROM bot_runs WHERE bot_id=b.id AND thread_id=${thread} AND status='running'))`.pipe(
       Effect.orDie,
@@ -315,7 +346,7 @@ export const makeRelay = (
             state: string;
             allowed: number;
           }>`
- SELECT r.coordinator,r.paused,r.tripped,d.state,b.can_manage_bots AND b.status='enabled' AS allowed
+ SELECT r.coordinator,r.paused,r.tripped,d.state,b.can_manage_bots AND b.status='enabled' AND r.revoked=0 AS allowed
  FROM bot_group_dispatch d JOIN bot_group_relay r ON r.group_id=d.group_id AND r.generation=d.generation
  JOIN bot_groups g ON g.id=r.group_id JOIN bots b ON b.id=r.coordinator
  JOIN bot_group_members m ON m.group_id=g.id AND m.bot_id=d.target
@@ -491,6 +522,7 @@ export const makeRelay = (
     claimReturn,
     read,
     invalidate,
+    revokeLegacyRelay,
     control: (thread: ThreadId, request: BotControlRequest) => control(thread, request),
     dispatchReceipts,
     onRunEnded,

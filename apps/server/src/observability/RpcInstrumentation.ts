@@ -156,6 +156,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botGroupsSendMessage]: "bots",
   [WS_METHODS.botGroupsCancelQueue]: "bots",
   [WS_METHODS.botGroupsClearContext]: "bots",
+  [WS_METHODS.botGroupsRevokeLegacyRelay]: "bots",
   [WS_METHODS.botTemplatesList]: "botTemplates",
   [WS_METHODS.botTemplatesGet]: "botTemplates",
   [WS_METHODS.botTemplatesImport]: "botTemplates",

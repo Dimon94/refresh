@@ -40,6 +40,7 @@ interface MailReceiptRow {
   readonly started_at: string | null;
   readonly run_status: string | null;
   readonly run_missing: number;
+  readonly failure_reason: string | null;
 }
 
 const iso = (time: number) => DateTime.formatIso(DateTime.makeUnsafe(time));
@@ -100,7 +101,7 @@ export const makeCeoEvidence = (
     const blocked = senderBlocked(sender);
     const receipts = yield* sql<MailReceiptRow>`
       SELECT bm.to_bot_id, bm.dispatch_key, bm.state, r.started_at,
-        r.status AS run_status,
+        r.status AS run_status, bm.failure_reason,
         CASE WHEN bm.run_id IS NULL OR r.id IS NULL THEN 1 ELSE 0 END AS run_missing
       FROM bot_mail bm
       LEFT JOIN bot_runs r ON r.id = bm.run_id AND r.bot_id = bm.to_bot_id
@@ -165,6 +166,18 @@ export const makeCeoEvidence = (
           receipt.run_status === "succeeded",
       );
       if (fulfilled) return { status: "fulfilled" } satisfies CeoFollowUpEvidence;
+      // A terminally failed receipt is visible evidence, not pending cadence work: the
+      // dispatch was accepted and the delivery can never complete, so the follow-up reads
+      // as failed with its recorded reason instead of aging out as silently blocked.
+      const failed = receipts.find(
+        (receipt) => receipt.to_bot_id === target && receipt.state === "failed",
+      );
+      if (failed !== undefined) {
+        return {
+          status: "failed",
+          reason: failed.failure_reason ?? "Delivery failed.",
+        } satisfies CeoFollowUpEvidence;
+      }
     }
     return {
       status: "open",
@@ -177,11 +190,14 @@ export const makeCeoEvidence = (
   // a scheduled-run probe has no thread yet. Archived groups stay in scope because accepted
   // work and its receipts survive resets, archival, and rotation; their readback is evidence.
   const coordinatedGroups = Effect.fn("BotEvidence.coordinatedGroups")(function* (botId: BotId) {
+    // Same predicate as the relay authorization paths: the coordinator must be an enabled
+    // member holding the bot-management grant. Evidence for groups the bot no longer
+    // coordinates reads back through the archived/rotated footprint instead.
     const rows = yield* sql<{ group_id: string }>`
       SELECT r.group_id FROM bot_group_relay r
       JOIN bots b ON b.id = r.coordinator
       JOIN bot_group_members m ON m.group_id = r.group_id AND m.bot_id = b.id
-      WHERE r.coordinator = ${botId} AND b.status = 'enabled'
+      WHERE r.coordinator = ${botId} AND b.status = 'enabled' AND b.can_manage_bots = 1
     `.pipe(Effect.orDie);
     return rows.map((row) => row.group_id);
   });
