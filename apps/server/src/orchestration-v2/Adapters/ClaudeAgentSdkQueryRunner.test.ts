@@ -573,7 +573,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '/bin/sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `sh -c '/bin/sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
