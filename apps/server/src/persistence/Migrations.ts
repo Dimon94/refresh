@@ -18,6 +18,12 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
+import {
+  checkRefreshMigrations,
+  LEGACY_REFRESH_UPSTREAM_MIGRATIONS,
+  REFRESH_MIGRATION_HEAD,
+  runRefreshMigrations,
+} from "./RefreshMigrations.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
@@ -481,7 +487,6 @@ const migrationEntries = [
     "ProviderThreadNativeIdIndex",
     () => import("./Migrations/164_ProviderThreadNativeIdIndex.ts"),
   ],
-  [165, "ScheduledTaskBotSchedules", () => import("./Migrations/165_ScheduledTaskBotSchedules.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -564,7 +569,19 @@ export function checkMigrationHistory(
   recorded: ReadonlyArray<MigrationRow>,
   throughId = BUILD_MIGRATION_HEAD,
 ) {
-  const unknown = recorded.findLast(
+  const lastRecorded = recorded.at(-1);
+  const legacyRefreshMigration =
+    lastRecorded !== undefined &&
+    throughId >= Math.min(lastRecorded.id, BUILD_MIGRATION_HEAD) &&
+    LEGACY_REFRESH_UPSTREAM_MIGRATIONS.some(
+      ([id, name]) => id === lastRecorded.id && name === lastRecorded.name,
+    ) &&
+    recorded.every((row) => row.id <= lastRecorded.id)
+      ? lastRecorded
+      : undefined;
+  const upstreamRecorded = legacyRefreshMigration ? recorded.slice(0, -1) : recorded;
+
+  const unknown = upstreamRecorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
   if (unknown) {
@@ -575,7 +592,9 @@ export function checkMigrationHistory(
 
   // Preview ids move before the migrator skips everything up to the highest recorded id.
   const history =
-    throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
+    throughId < FIRST_V2_MIGRATION_ID
+      ? upstreamRecorded
+      : reconciledV2PreviewHistory(upstreamRecorded);
   if (history === null) {
     return {
       reason:
@@ -593,7 +612,12 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return {
+    history,
+    latest,
+    preview: history !== upstreamRecorded,
+    legacyRefreshMigration,
+  };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
@@ -601,7 +625,14 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) {
+    return {
+      latest: 0,
+      preview: false,
+      legacyRefreshMigration: undefined,
+      needsMigration: true,
+    };
+  }
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -618,7 +649,19 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  const refreshLatest =
+    throughId === undefined ? (yield* checkRefreshMigrations()).latest : REFRESH_MIGRATION_HEAD;
+  const needsMigration =
+    result.preview ||
+    result.legacyRefreshMigration !== undefined ||
+    result.latest < (throughId ?? BUILD_MIGRATION_HEAD) ||
+    refreshLatest < REFRESH_MIGRATION_HEAD;
+  return {
+    latest: result.latest,
+    preview: result.preview,
+    legacyRefreshMigration: result.legacyRefreshMigration,
+    needsMigration,
+  };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -654,12 +697,25 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    legacyRefreshMigration,
+    needsMigration,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
+  if (needsMigration) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
+  if (legacyRefreshMigration !== undefined) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      DELETE FROM effect_sql_migrations
+      WHERE migration_id = ${legacyRefreshMigration.id}
+        AND name = ${legacyRefreshMigration.name}
+    `;
+  }
   const pending = migrationEntries.filter(
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
@@ -696,7 +752,11 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  const refreshMigrations = toMigrationInclusive === undefined ? yield* runRefreshMigrations() : [];
+  const migrations = [
+    ...executedMigrations.map(([id, name]) => `${id}_${name}`),
+    ...refreshMigrations.map(([id, name]) => `refresh_${id}_${name}`),
+  ];
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));

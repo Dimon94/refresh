@@ -129,11 +129,13 @@ function createPluginTestRouter(
 }
 
 function pluginTestScope(): Disposable {
+  localStorage.removeItem("refresh.pluginSidebarPinOverrides");
   localStorage.removeItem("t3code.pluginSidebarPinOverrides");
   resetPluginKeepAliveForTests();
   resetPluginHostForTests();
   return {
     [Symbol.dispose]() {
+      localStorage.removeItem("refresh.pluginSidebarPinOverrides");
       localStorage.removeItem("t3code.pluginSidebarPinOverrides");
       resetPluginKeepAliveForTests();
       resetPluginHostForTests();

@@ -34,6 +34,8 @@ interface ThreadBinding {
   readonly candidates: ReadonlyMap<string, McpGatewayUpstream>;
   /** The subset the session was pointed at the gateway for. */
   readonly routed: ReadonlySet<string>;
+  /** Routed servers the session lists through T3's tools instead of its provider config. */
+  readonly aggregated: ReadonlySet<string>;
   /** Upstream MCP session ids each routed server issued to this credential. */
   readonly sessions: Map<string, Set<string>>;
   /** Routed servers T3 holds no usable grant for, as the relay last found. */
@@ -50,6 +52,11 @@ export interface McpGatewayRouteInput {
   /** Refresh's own MCP endpoint, `…/mcp`, as the session reaches it. */
   readonly endpoint: string;
   readonly authorizationHeader: string;
+  /**
+   * The session lists T3's tools progressively, so servers T3 holds a sign-in for are served
+   * through T3's own endpoint instead of the provider config.
+   */
+  readonly toolExposure?: boolean | undefined;
   readonly tools: McpProviderSessionTools;
 }
 
@@ -85,6 +92,13 @@ export class McpGateway extends Context.Service<
       scope: McpThreadInvocationScope,
       name: string,
     ) => Effect.Effect<McpGatewayRoute | undefined>;
+    /**
+     * The routes of a progressive-exposure session, served through T3's own endpoint; the relay
+     * never reaches them. Empty without a binding or once the credential is replaced.
+     */
+    readonly aggregated: (
+      scope: McpThreadInvocationScope,
+    ) => Effect.Effect<ReadonlyArray<McpGatewayRoute>>;
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
@@ -158,6 +172,7 @@ const make = Effect.gen(function* () {
     }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
+    const aggregated = new Set<string>();
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
@@ -171,6 +186,10 @@ const make = Effect.gen(function* () {
         continue;
       }
       routed.add(server.name);
+      if (input.toolExposure === true) {
+        aggregated.add(server.name);
+        continue;
+      }
       servers.push({
         name: server.name,
         transport: {
@@ -187,13 +206,14 @@ const make = Effect.gen(function* () {
         previous !== undefined &&
         previous.credentialId === input.credentialId &&
         previous.providerInstanceId === input.providerInstanceId &&
-        sameUpstreams(previous, candidates, routed);
+        sameUpstreams(previous, candidates, routed, aggregated);
       if (same) return [undefined, map] as const;
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
+        aggregated,
         sessions: new Map(),
         signInRequired: new Set(),
         revoked: freshRevoked,
@@ -218,15 +238,7 @@ const make = Effect.gen(function* () {
     return binding.candidates.get(name);
   });
 
-  const upstream = Effect.fn("McpGateway.upstream")(function* (
-    scope: McpThreadInvocationScope,
-    name: string,
-  ) {
-    const binding = (yield* Ref.get(bindings)).get(scope.thread.threadId);
-    if (binding === undefined) return undefined;
-    // A credential the thread has since replaced reaches nothing, even while it still resolves.
-    if (binding.credentialId !== scope.thread.providerSessionId) return undefined;
-    if (!binding.routed.has(name)) return undefined;
+  const routeFor = Effect.fnUntraced(function* (binding: ThreadBinding, name: string) {
     const target = binding.candidates.get(name);
     if (target === undefined) return undefined;
     const epoch = yield* Ref.get(policyEpoch);
@@ -253,6 +265,34 @@ const make = Effect.gen(function* () {
     } satisfies McpGatewayRoute;
   });
 
+  const upstream = Effect.fn("McpGateway.upstream")(function* (
+    scope: McpThreadInvocationScope,
+    name: string,
+  ) {
+    const binding = (yield* Ref.get(bindings)).get(scope.thread.threadId);
+    if (binding === undefined) return undefined;
+    // A credential the thread has since replaced reaches nothing, even while it still resolves.
+    if (binding.credentialId !== scope.thread.providerSessionId) return undefined;
+    if (!binding.routed.has(name)) return undefined;
+    // A progressive-exposure session reaches aggregated servers through T3's own endpoint.
+    if (binding.aggregated.has(name)) return undefined;
+    return yield* routeFor(binding, name);
+  });
+
+  const aggregated = Effect.fn("McpGateway.aggregated")(function* (
+    scope: McpThreadInvocationScope,
+  ) {
+    const binding = (yield* Ref.get(bindings)).get(scope.thread.threadId);
+    if (binding === undefined) return [];
+    if (binding.credentialId !== scope.thread.providerSessionId) return [];
+    const routes: Array<McpGatewayRoute> = [];
+    for (const name of [...binding.aggregated].sort()) {
+      const route = yield* routeFor(binding, name);
+      if (route !== undefined) routes.push(route);
+    }
+    return routes;
+  });
+
   const policyChanged = Effect.gen(function* () {
     const fresh = yield* Deferred.make<void>();
     const ended = yield* Ref.getAndSet(policyEpoch, fresh);
@@ -263,6 +303,7 @@ const make = Effect.gen(function* () {
     route,
     signInTarget,
     upstream,
+    aggregated,
     signInRequired: Effect.fn("McpGateway.signInRequired")(function* (
       threadId: ThreadId,
       name: string,
@@ -300,11 +341,17 @@ function sameUpstreams(
   binding: ThreadBinding,
   candidates: ReadonlyMap<string, McpGatewayUpstream>,
   routed: ReadonlySet<string>,
+  aggregated: ReadonlySet<string>,
 ) {
-  if (binding.routed.size !== routed.size || binding.candidates.size !== candidates.size) {
+  if (
+    binding.routed.size !== routed.size ||
+    binding.aggregated.size !== aggregated.size ||
+    binding.candidates.size !== candidates.size
+  ) {
     return false;
   }
   for (const name of routed) if (!binding.routed.has(name)) return false;
+  for (const name of aggregated) if (!binding.aggregated.has(name)) return false;
   for (const [name, upstream] of candidates) {
     const known = binding.candidates.get(name);
     if (known === undefined || JSON.stringify(known) !== JSON.stringify(upstream)) return false;

@@ -1,0 +1,7 @@
+{
+  "id": "dd947-apps-server-src-mcp-McpGateway-test-ts",
+  "upstreamPath": "apps/server/src/mcp/McpGateway.test.ts",
+  "summary": "Cover Refresh MCP gateway tool index and deferred tool disclosure.",
+  "reason": "Tests for the Refresh MCP gateway tool index and capability-derived tool exposure (DD-947).",
+  "exitCondition": "Remove with the Refresh MCP gateway tool index and deferred tool exposure, or when upstream ships equivalent behavior and tests."
+}

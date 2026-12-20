@@ -32,6 +32,7 @@
     "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "refresh:check-upstream-baseline": "node apps/server/src/plugins/baseline/checkUpstreamBaseline.ts",
+    "refresh:setup-sync-drivers": "node scripts/refresh/setup-sync-drivers.ts",
     "check": "vp run --filter @t3tools/marketing typecheck && effect-tsgo vp check",
     "check:changed": "node scripts/check-changed.ts",
     "report:server": "node scripts/metrics/server/server-metrics.ts",

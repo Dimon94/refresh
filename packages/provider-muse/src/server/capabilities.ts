@@ -56,6 +56,7 @@ export const MuseProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: false,
+    mcpToolExposure: "botThread",
   },
   approvals: {
     supportsCommandApproval: true,
