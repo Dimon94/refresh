@@ -7,6 +7,7 @@ import {
   BotNotFoundError,
   BotRunId,
   BotRunTrigger,
+  CommandId,
   ThreadId,
   type BotRun,
   type EmitInput,
@@ -27,18 +28,28 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as ServerConfig from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import {
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorCommandRejectedError,
+  OrchestratorDispatchError,
+} from "../../orchestration-v2/Orchestrator.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import { followThroughKey, followThroughMailInboxKey } from "../commitments/followThrough.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
   applyLegacyMailMounts,
   applyMailSenderAction,
+  deliveryBusy,
+  deliveryOk,
+  deliveryTransient,
   make,
   readMailSender,
+  type BotMailDeliveryOutcome,
   type BotMailDeps,
   type BotMailReceipt,
   type BotMailRuns,
 } from "./BotMail.ts";
+import { makeThreadDelivery } from "./threadDelivery.ts";
 
 const encodeTrigger = Schema.encodeSync(Schema.fromJsonString(BotRunTrigger));
 
@@ -148,8 +159,9 @@ const setup = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
   const wake = yield* BotDatabase.BotMailWake;
   const deliveries: BotMailReceipt[] = [];
-  // Tests can flip this to make the run delivery adapter report a busy sender.
-  const deliveryResult = { run: true };
+  // Tests can flip this to make the run delivery adapter report a transient
+  // miss (busy sender) or a permanent failure.
+  const deliveryResult: { run: BotMailDeliveryOutcome } = { run: deliveryOk };
   const emitCalls: Array<{ source: MessageSource; input: EmitInput }> = [];
   const emitIds = new Map<string, number>();
   const emit = ((source: MessageSource, input: EmitInput) =>
@@ -183,12 +195,12 @@ const setup = Effect.gen(function* () {
       group: (receipt) =>
         Effect.sync(() => {
           deliveries.push(receipt);
-          return true;
+          return deliveryOk;
         }),
       thread: (receipt) =>
         Effect.sync(() => {
           deliveries.push(receipt);
-          return true;
+          return deliveryOk;
         }),
       run: (receipt) =>
         Effect.sync(() => {
@@ -461,8 +473,8 @@ it.effect("a busy sender keeps the receipt pending and a later reconcile deliver
       const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
       yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
 
-      // The sender is busy: the delivery adapter cannot deliver and reports false.
-      deliveryResult.run = false;
+      // The sender is busy: the delivery adapter reports a busy wait, not a miss.
+      deliveryResult.run = deliveryBusy("Sender is busy.");
       yield* mail.onRunEnded(sent.runId);
       const [pendingRow] = yield* sql<{ state: string }>`
           SELECT state FROM bot_mail WHERE id = ${sent.mailId}
@@ -470,8 +482,9 @@ it.effect("a busy sender keeps the receipt pending and a later reconcile deliver
       expect(pendingRow?.state).toBe("pending");
       expect(deliveries).toHaveLength(1);
 
-      // Once the sender is free the reconcile retries and delivers exactly once.
-      deliveryResult.run = true;
+      // Busy waits leave the receipt due immediately and consume no retry budget, so
+      // the sender's next run end — or any scan — retries without a backoff gate.
+      deliveryResult.run = deliveryOk;
       yield* mail.reconcile(sender);
       const [deliveredRow] = yield* sql<{ state: string }>`
           SELECT state FROM bot_mail WHERE id = ${sent.mailId}
@@ -667,6 +680,506 @@ it.effect("reset restores the budget, bumps the generation and isolates late rec
         SELECT generation FROM bot_mail WHERE id = ${next.mailId}
       `.pipe(Effect.orDie);
       expect(fresh?.generation).toBe(1);
+    }),
+  ),
+);
+
+it.effect("DD-951: transient misses retry bounded times with backoff, then fail terminally", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries, deliveryResult } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      const caller = threadId("caller-run");
+      const runNow = yield* isoNow;
+      yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+          VALUES ('run-caller', ${sender}, '{"kind":"manual","by":"user"}', NULL, ${caller}, ${runNow}, 'running')
+        `.pipe(Effect.orDie);
+
+      // The transient outcome is flipped before the send so every attempt — including
+      // the inline post-persist pass — misses delivery.
+      deliveryResult.run = deliveryTransient("Sender is busy.");
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+      yield* mail.onRunEnded(sent.runId);
+
+      // Attempt one happened inline. Backoff is exponential in wall-clock time, so the
+      // test advances the clock rather than waiting.
+      expect(deliveries).toHaveLength(1);
+      for (const attempt of [2, 3]) {
+        yield* TestClock.adjust(`${10 * 2 ** (attempt - 2)} seconds`);
+        yield* mail.reconcile(sender);
+        expect(deliveries).toHaveLength(attempt);
+      }
+      // After three attempts the receipt is terminally failed with a visible reason,
+      // never delivered again, and reset keeps it terminal.
+      yield* TestClock.adjust("40 seconds");
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(3);
+      const [row] = yield* sql<{
+        state: string;
+        attempts: number;
+        failure_reason: string | null;
+        lease_owner: string | null;
+      }>`
+        SELECT state, attempts, failure_reason, lease_owner FROM bot_mail WHERE id = ${sent.mailId}
+      `.pipe(Effect.orDie);
+      expect(row).toMatchObject({
+        state: "failed",
+        attempts: 3,
+        failure_reason: "Sender is busy.",
+        lease_owner: null,
+      });
+      const status = yield* mail.status(caller, sent.mailId);
+      expect(status.mail).toMatchObject({ state: "failed", failureReason: "Sender is busy." });
+
+      deliveryResult.run = deliveryOk;
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(3);
+      yield* mail.applyAction(sender, { action: "reset" });
+      const [afterReset] = yield* sql<{ state: string }>`
+        SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+      `.pipe(Effect.orDie);
+      expect(afterReset?.state).toBe("failed");
+    }),
+  ),
+);
+
+it.effect(
+  "DD-951 SPEC-P1-1: busy waits retry past the third scan without ever failing terminally",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries, deliveryResult } = yield* setup;
+        const sender = botId("sender");
+        const target = botId("target");
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, target);
+        const caller = threadId("caller-run");
+        const runNow = yield* isoNow;
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+          VALUES ('run-caller', ${sender}, '{"kind":"manual","by":"user"}', NULL, ${caller}, ${runNow}, 'running')
+        `.pipe(Effect.orDie);
+
+        // The sender stays busy across far more scans than the three-attempt miss
+        // budget: a wait is not a miss, so the receipt must stay pending and due.
+        deliveryResult.run = deliveryBusy("Sender is busy.");
+        const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+        yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+        yield* mail.onRunEnded(sent.runId);
+        for (const round of [1, 2, 3, 4, 5]) {
+          yield* mail.reconcile(sender);
+          expect(deliveries).toHaveLength(1 + round);
+          const [row] = yield* sql<{ state: string; failure_reason: string | null }>`
+          SELECT state, failure_reason FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+          expect(row?.state).toBe("pending");
+          expect(row?.failure_reason).toBeNull();
+        }
+
+        // Once the sender's run is free the receipt delivers, still within the same
+        // mail identity and without having burned the terminal-failure budget.
+        deliveryResult.run = deliveryOk;
+        yield* mail.reconcile(sender);
+        const [row] = yield* sql<{ state: string }>`
+        SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+      `.pipe(Effect.orDie);
+        expect(row?.state).toBe("delivered");
+        expect(deliveries).toHaveLength(7);
+      }),
+    ),
+);
+
+it.effect(
+  "DD-951 repair: busy waits consume no attempts, so a transient miss after repeated busy stays pending",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries, deliveryResult } = yield* setup;
+        const sender = botId("sender");
+        const target = botId("target");
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, target);
+        const caller = threadId("caller-run");
+        const runNow = yield* isoNow;
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+          VALUES ('run-caller', ${sender}, '{"kind":"manual","by":"user"}', NULL, ${caller}, ${runNow}, 'running')
+        `.pipe(Effect.orDie);
+
+        // Five busy scans: none of them may count toward the three-attempt
+        // terminal-failure budget.
+        deliveryResult.run = deliveryBusy("Sender is busy.");
+        const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+        yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+        yield* mail.onRunEnded(sent.runId);
+        for (const round of [1, 2, 3, 4, 5]) {
+          yield* mail.reconcile(sender);
+          expect(deliveries).toHaveLength(1 + round);
+          const [row] = yield* sql<{ state: string; attempts: number }>`
+            SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+          `.pipe(Effect.orDie);
+          expect(row).toMatchObject({ state: "pending", attempts: 0 });
+        }
+
+        // The first genuine miss after the busy stretch is attempt one: the receipt
+        // stays pending behind its backoff instead of failing terminally.
+        deliveryResult.run = deliveryTransient("SQL contention.");
+        yield* mail.reconcile(sender);
+        expect(deliveries).toHaveLength(7);
+        const [firstMiss] = yield* sql<{ state: string; attempts: number }>`
+          SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+        expect(firstMiss).toMatchObject({ state: "pending", attempts: 1 });
+
+        // The bounded budget still applies to genuine misses: the third one is
+        // terminally failed, exactly as without any busy stretch.
+        yield* TestClock.adjust("10 seconds");
+        yield* mail.reconcile(sender);
+        yield* TestClock.adjust("20 seconds");
+        yield* mail.reconcile(sender);
+        expect(deliveries).toHaveLength(9);
+        const [row] = yield* sql<{ state: string; attempts: number }>`
+          SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+        expect(row).toMatchObject({ state: "failed", attempts: 3 });
+      }),
+    ),
+);
+
+it.effect("DD-951: a permanent delivery error fails immediately without retries", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries, deliveryResult } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      const caller = threadId("caller-run");
+      const runNow = yield* isoNow;
+      yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+          VALUES ('run-caller', ${sender}, '{"kind":"manual","by":"user"}', NULL, ${caller}, ${runNow}, 'running')
+        `.pipe(Effect.orDie);
+
+      // The permanent target is known before the mail is sent, so the very first
+      // attempt — including the post-persist pass — fails terminally.
+      deliveryResult.run = {
+        ok: false,
+        permanent: true,
+        reason: "The target thread no longer exists.",
+      };
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+      yield* mail.onRunEnded(sent.runId);
+
+      expect(deliveries).toHaveLength(1);
+      const [row] = yield* sql<{ state: string; attempts: number }>`
+        SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+      `.pipe(Effect.orDie);
+      expect(row).toMatchObject({ state: "failed", attempts: 1 });
+
+      // Terminal failure means no further attempts, even after backoff windows pass.
+      yield* TestClock.adjust("10 minutes");
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(1);
+      const status = yield* mail.status(caller, sent.mailId);
+      expect(status.mail).toMatchObject({
+        state: "failed",
+        failureReason: "The target thread no longer exists.",
+      });
+    }),
+  ),
+);
+
+// DD-951 P1-2: the real thread adapter must not read every dispatch error as a
+// permanent unwritable target. Only explicit deleted/archived refusals are permanent;
+// infrastructure causes (SQL contention, id allocation, provider lookups) and the
+// recoverable queue refusals keep the bounded retry path instead of losing the receipt.
+const threadReceipt = (mailId: string): BotMailReceipt => ({
+  mailId,
+  fromBotId: botId("sender"),
+  toBotId: botId("target"),
+  runId: BotRunId.make(`run-${mailId}`),
+  replyTo: { kind: "thread", threadId: threadId("target-chat") },
+  status: "succeeded",
+  summary: "done",
+});
+
+const dispatchError = (cause: unknown) =>
+  new OrchestratorDispatchError({
+    commandId: CommandId.make("cmd-test"),
+    commandType: "message.dispatch",
+    cause,
+  });
+
+const deliverWithError = (
+  error:
+    | OrchestratorDispatchError
+    | OrchestratorCommandRejectedError
+    | OrchestratorCommandPreviouslyRejectedError,
+) => makeThreadDelivery((() => Effect.fail(error)) as never)(threadReceipt("mail-err"));
+
+it.effect("DD-951 P1-2: deleted or archived thread refusals fail the receipt permanently", () =>
+  Effect.gen(function* () {
+    for (const refusal of [
+      `Thread ${threadId("target-chat")} is deleted.`,
+      `Thread ${threadId("target-chat")} is archived.`,
+      `Thread ${threadId("target-chat")} is archived or deleted.`,
+    ]) {
+      const outcome = yield* deliverWithError(dispatchError(refusal));
+      expect(outcome).toMatchObject({ ok: false, permanent: true });
+    }
+    // The refusal may arrive under however many dispatch errors wrapped it on the way out.
+    const nested = yield* deliverWithError(
+      dispatchError(dispatchError(`Thread ${threadId("target-chat")} is deleted.`)),
+    );
+    expect(nested).toMatchObject({ ok: false, permanent: true });
+  }),
+);
+
+it.effect("DD-951 P1-2: infrastructure dispatch failures stay transient and retryable", () =>
+  Effect.gen(function* () {
+    const infraCauses = [
+      new Error("SqlError: database is locked"),
+      new Error("failed to allocate an id"),
+      new Error("provider instance lookup failed"),
+    ];
+    for (const cause of infraCauses) {
+      const outcome = yield* deliverWithError(dispatchError(cause));
+      expect(outcome).toMatchObject({ ok: false, permanent: false });
+    }
+    // Nested wrapping must not turn infrastructure into a permanent refusal either.
+    const nested = yield* deliverWithError(
+      dispatchError(dispatchError(new Error("SqlError: database is locked"))),
+    );
+    expect(nested).toMatchObject({ ok: false, permanent: false });
+    // Refusal strings that resolve on retry are waits, not permanent targets.
+    for (const refusal of [
+      `Thread ${threadId("target-chat")} is still preparing its worktree. Send the message once its worktree is set up.`,
+      "Continue the limited thread before resuming its queue.",
+      `Thread ${threadId("target-chat")} is already archived.`,
+    ]) {
+      const outcome = yield* deliverWithError(dispatchError(refusal));
+      expect(outcome).toMatchObject({ ok: false, permanent: false });
+    }
+  }),
+);
+
+it.effect("DD-951 P1-2: rejected receipts stay permanent", () =>
+  Effect.gen(function* () {
+    const rejected = yield* deliverWithError(
+      new OrchestratorCommandRejectedError({
+        commandId: CommandId.make("cmd-test"),
+        commandType: "message.dispatch",
+        cause: "rejected",
+      }),
+    );
+    expect(rejected).toMatchObject({ ok: false, permanent: true });
+    const previouslyRejected = yield* deliverWithError(
+      new OrchestratorCommandPreviouslyRejectedError({
+        commandId: CommandId.make("cmd-test"),
+        commandType: "message.dispatch",
+        detail: "the target thread is deleted",
+      }),
+    );
+    expect(previouslyRejected).toMatchObject({ ok: false, permanent: true });
+  }),
+);
+
+it.effect(
+  "DD-951 P1-2: the wired adapter dispatches the receipt command and confirms delivery",
+  () =>
+    Effect.gen(function* () {
+      const commands: Array<{ type: string; commandId: string; threadId: string }> = [];
+      const deliver = makeThreadDelivery(((command: {
+        type: string;
+        commandId: string;
+        threadId: string;
+      }) => {
+        commands.push(command);
+        return Effect.succeed({ sequence: 1, storedEvents: [] });
+      }) as never);
+      const outcome = yield* deliver(threadReceipt("mail-ok"));
+      expect(outcome).toEqual({ ok: true });
+      expect(commands).toHaveLength(1);
+      expect(commands[0]).toMatchObject({
+        type: "message.dispatch",
+        commandId: "bot-mail-receipt:mail-ok",
+        threadId: threadId("target-chat"),
+      });
+    }),
+);
+
+it.effect("DD-951: a dead worker's expired lease is reclaimed; a live lease is not", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      yield* insertBot(sql, sender, { conversationThreadId: threadId("sender-chat") });
+      yield* insertBot(sql, target);
+      const caller = threadId("sender-chat");
+
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+
+      // The worker died mid-attempt: the lease is still owned, but already expired.
+      const now = yield* isoNow;
+      yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = 'succeeded',
+        attempts = 1, lease_owner = 'dead-worker', lease_expires_at = ${now},
+        next_attempt_at = ${now}
+        WHERE id = ${sent.mailId}`.pipe(Effect.orDie);
+
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(1);
+      const [row] = yield* sql<{ state: string; attempts: number; lease_owner: string | null }>`
+        SELECT state, attempts, lease_owner FROM bot_mail WHERE id = ${sent.mailId}
+      `.pipe(Effect.orDie);
+      expect(row).toMatchObject({ state: "delivered", attempts: 2, lease_owner: null });
+
+      // A live lease from a still-working owner is left alone until the lease expires.
+      const second = yield* mail.send(caller, {
+        toBotId: target,
+        text: "again",
+        dispatchKey: "second",
+      });
+      yield* endRun(sql, second.runId, "succeeded", { summary: "done" });
+      const later = yield* isoNow;
+      yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = 'succeeded',
+        attempts = 1, lease_owner = 'live-worker',
+        lease_expires_at = '2999-01-01T00:00:00.000Z', next_attempt_at = ${later}
+        WHERE id = ${second.mailId}`.pipe(Effect.orDie);
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(1);
+
+      // Startup reconciliation treats every lease as belonging to a dead owner and
+      // reclaims it immediately.
+      yield* mail.reconcile(sender, { resetLeases: true });
+      expect(deliveries).toHaveLength(2);
+      const [secondRow] = yield* sql<{ state: string }>`
+        SELECT state FROM bot_mail WHERE id = ${second.mailId}
+      `.pipe(Effect.orDie);
+      expect(secondRow?.state).toBe("delivered");
+    }),
+  ),
+);
+
+it.effect("DD-951: a run that ended before its mail commits is delivered exactly once", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const sql = yield* BotDatabase.BotDatabase;
+      const wake = yield* BotDatabase.BotMailWake;
+      const deliveries: BotMailReceipt[] = [];
+      const baseTrigger = fakeTrigger(sql);
+      // The race: the target run finishes between the trigger and the receipt insert,
+      // so no run-end event can ever carry this receipt. The post-persist pass must
+      // record and deliver it against the same mail identity.
+      const runs: BotMailRuns = {
+        trigger: (bot, trigger, input) =>
+          baseTrigger(bot, trigger, input).pipe(
+            Effect.tap((run) =>
+              endRun(sql, run.id, "succeeded", { summary: "done before persist" }),
+            ),
+          ),
+      };
+      const mail = make({
+        sql,
+        runs,
+        bus: {
+          subscribe: () => Stream.never,
+          emit: () => Effect.die("no escalation expected"),
+        },
+        wake,
+        delivery: {
+          group: (receipt) =>
+            Effect.sync(() => {
+              deliveries.push(receipt);
+              return deliveryOk;
+            }),
+          thread: (receipt) =>
+            Effect.sync(() => {
+              deliveries.push(receipt);
+              return deliveryOk;
+            }),
+          run: (receipt) =>
+            Effect.sync(() => {
+              deliveries.push(receipt);
+              return deliveryOk;
+            }),
+        },
+      });
+
+      const sender = botId("sender");
+      const target = botId("target");
+      yield* insertBot(sql, sender, { conversationThreadId: threadId("sender-chat") });
+      yield* insertBot(sql, target);
+      const caller = threadId("sender-chat");
+
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]).toMatchObject({
+        mailId: sent.mailId,
+        runId: sent.runId,
+        summary: "done before persist",
+      });
+      const rows = yield* sql<{ id: string; state: string }>`
+        SELECT id, state FROM bot_mail
+      `.pipe(Effect.orDie);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ state: "delivered" });
+
+      // No phantom delivery appears later: the terminal row is not scanned again.
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("DD-951: CEO evidence exposes a terminally failed receipt with its reason", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveryResult } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-ceo");
+
+      // The permanent target failure is in place before adoption, so the first
+      // dispatch attempt — inline or driven by the run end — fails terminally.
+      deliveryResult.run = {
+        ok: false,
+        permanent: true,
+        reason: "The target Bot no longer exists.",
+      };
+      // The test clock starts at the epoch, so the subject's opened-at is pinned to
+      // it: cadence validation fails closed when the window is in the future.
+      const openedAt = yield* isoNow;
+      const first = yield* mail.followUp(caller, {
+        ...followUpInput(target, "subject"),
+        openedAt,
+      });
+      expect(first.action).toBe("dispatch");
+      const result = sentResult(first);
+
+      yield* endRun(sql, result.runId, "succeeded", { summary: "done" });
+      yield* mail.onRunEnded(result.runId);
+      const [row] = yield* sql<{ state: string }>`
+        SELECT state FROM bot_mail WHERE id = ${result.mailId}
+      `.pipe(Effect.orDie);
+      expect(row?.state).toBe("failed");
+
+      const evidence = makeCeoEvidence(sql, {} as never, () => Effect.succeed(true));
+      expect(yield* evidence.readCeoFollowUp(sender, "subject", openedAt)).toEqual({
+        status: "failed",
+        reason: "The target Bot no longer exists.",
+      });
     }),
   ),
 );
