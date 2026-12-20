@@ -49,6 +49,7 @@ const botTables = [
   "bot_group_turns",
   "bot_groups",
   "bot_mail",
+  "bot_mail_mount_backfill",
   "bot_mail_senders",
   "bot_runs",
   "bot_thread_links",
