@@ -2033,9 +2033,9 @@ const layerExternalMcpTools = Layer.effectDiscard(
         }
         const scope = invocation as McpInvocationContext.McpThreadInvocationScope;
         return Effect.map(
-          Effect.zip(index.cached(scope), index.servers(scope)),
-          ([cachedTools, servers]) => [
-            ...cachedTools.map(
+          Effect.zip(index.listed(scope), index.servers(scope)),
+          ([listedTools, servers]) => [
+            ...listedTools.map(
               ({ name, description, inputSchema }) =>
                 new McpSchema.Tool({ name, description, inputSchema }),
             ),

@@ -79,8 +79,12 @@ export class McpGatewayToolIndex extends Context.Service<
       readonly tools: ReadonlyArray<ExternalTool>;
       readonly servers: ReadonlyArray<ExternalServerStatus>;
     }>;
-    /** The tools the unexpired index already holds, without contacting anything. */
-    readonly cached: (
+    /**
+     * What tools/list serves: every unexpired entry as-is, plus an active refetch of the
+     * routes an upstream notification invalidated. A route never indexed stays untouched —
+     * listing it for the first time is the tool_search path's work, not this one's.
+     */
+    readonly listed: (
       scope: McpThreadInvocationScope,
     ) => Effect.Effect<ReadonlyArray<ExternalTool>>;
     /** The aggregated server names current settings allow, without contacting anything. */
@@ -107,6 +111,13 @@ const make = Effect.gen(function* () {
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const http = yield* HttpClient.HttpClient;
   const cache = new Map<string, CacheEntry>();
+  /**
+   * How many times each route has been invalidated. Presence means tools/list owes the
+   * upstream a refetch; a fetch records the count it started under and presence drops only
+   * when it finishes without another invalidation, so a notification landing mid-refetch is
+   * never mistaken for the one that fetch already answers.
+   */
+  const dirtyEpochs = new Map<string, number>();
 
   /**
    * The credential generation an entry belongs to. No credential carries a version today, so
@@ -125,9 +136,11 @@ const make = Effect.gen(function* () {
 
   /** Forgets every entry one route holds, whichever generation they were listed under. */
   const invalidateRoute = (route: McpGateway.McpGatewayRoute) => {
-    const prefix = `${routeKey(route)}\u0000`;
-    for (const key of cache.keys()) {
-      if (key.startsWith(prefix)) cache.delete(key);
+    const key = routeKey(route);
+    dirtyEpochs.set(key, (dirtyEpochs.get(key) ?? 0) + 1);
+    const prefix = `${key}\u0000`;
+    for (const entry of cache.keys()) {
+      if (entry.startsWith(prefix)) cache.delete(entry);
     }
   };
 
@@ -348,11 +361,13 @@ const make = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const key = cacheKey(route, identityOf(token));
         const entry = cache.get(key);
-        if (entry !== undefined && now < entry.expiresAt) {
+        // A dirty entry is suspect even inside its TTL: it may predate a change the
+        // notification mid-fetch announced, so warmth alone never answers for it.
+        if (entry !== undefined && now < entry.expiresAt && !dirtyEpochs.has(routeKey(route))) {
           return entry;
         }
         // Connect, initialize and list count as one upstream operation against one deadline.
-        const listed = withClient(route, token, (client) =>
+        const fetching = withClient(route, token, (client) =>
           Effect.gen(function* () {
             const tools = yield* client.listTools();
             const fresh: CacheEntry = {
@@ -363,7 +378,8 @@ const make = Effect.gen(function* () {
             return fresh;
           }),
         );
-        return yield* listed.pipe(
+        const epoch = dirtyEpochs.get(routeKey(route)) ?? 0;
+        const done = yield* fetching.pipe(
           Effect.timeoutOrElse({
             duration: UPSTREAM_TIMEOUT,
             orElse: () =>
@@ -376,6 +392,8 @@ const make = Effect.gen(function* () {
               ),
           }),
         );
+        if ((dirtyEpochs.get(routeKey(route)) ?? 0) === epoch) dirtyEpochs.delete(routeKey(route));
+        return done;
       }),
     );
     return { route, outcome };
@@ -418,11 +436,13 @@ const make = Effect.gen(function* () {
     return { tools, servers };
   });
 
-  const cached = Effect.fn("McpGatewayToolIndex.cached")(function* (
+  const listed = Effect.fn("McpGatewayToolIndex.listed")(function* (
     scope: McpThreadInvocationScope,
   ) {
     const routes = yield* allowedRoutes(scope);
     const keyed = yield* keysFor(routes);
+    const invalidated = keyed.filter(({ route }) => dirtyEpochs.has(routeKey(route)));
+    yield* Effect.forEach(invalidated, ({ route }) => fetchOne(route), { concurrency: 4 });
     const now = yield* Clock.currentTimeMillis;
     return resolveExposed(keyed, now).map(({ external }) => external);
   });
@@ -487,7 +507,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  return McpGatewayToolIndex.of({ index, cached, servers, call });
+  return McpGatewayToolIndex.of({ index, listed, servers, call });
 });
 
 export const layer = Layer.effect(McpGatewayToolIndex, make).pipe(
