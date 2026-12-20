@@ -794,6 +794,63 @@ it.effect(
     ),
 );
 
+it.effect(
+  "DD-951 repair: busy waits consume no attempts, so a transient miss after repeated busy stays pending",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries, deliveryResult } = yield* setup;
+        const sender = botId("sender");
+        const target = botId("target");
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, target);
+        const caller = threadId("caller-run");
+        const runNow = yield* isoNow;
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, thread_id, started_at, status)
+          VALUES ('run-caller', ${sender}, '{"kind":"manual","by":"user"}', NULL, ${caller}, ${runNow}, 'running')
+        `.pipe(Effect.orDie);
+
+        // Five busy scans: none of them may count toward the three-attempt
+        // terminal-failure budget.
+        deliveryResult.run = deliveryBusy("Sender is busy.");
+        const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+        yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+        yield* mail.onRunEnded(sent.runId);
+        for (const round of [1, 2, 3, 4, 5]) {
+          yield* mail.reconcile(sender);
+          expect(deliveries).toHaveLength(1 + round);
+          const [row] = yield* sql<{ state: string; attempts: number }>`
+            SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+          `.pipe(Effect.orDie);
+          expect(row).toMatchObject({ state: "pending", attempts: 0 });
+        }
+
+        // The first genuine miss after the busy stretch is attempt one: the receipt
+        // stays pending behind its backoff instead of failing terminally.
+        deliveryResult.run = deliveryTransient("SQL contention.");
+        yield* mail.reconcile(sender);
+        expect(deliveries).toHaveLength(7);
+        const [firstMiss] = yield* sql<{ state: string; attempts: number }>`
+          SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+        expect(firstMiss).toMatchObject({ state: "pending", attempts: 1 });
+
+        // The bounded budget still applies to genuine misses: the third one is
+        // terminally failed, exactly as without any busy stretch.
+        yield* TestClock.adjust("10 seconds");
+        yield* mail.reconcile(sender);
+        yield* TestClock.adjust("20 seconds");
+        yield* mail.reconcile(sender);
+        expect(deliveries).toHaveLength(9);
+        const [row] = yield* sql<{ state: string; attempts: number }>`
+          SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+        `.pipe(Effect.orDie);
+        expect(row).toMatchObject({ state: "failed", attempts: 3 });
+      }),
+    ),
+);
+
 it.effect("DD-951: a permanent delivery error fails immediately without retries", () =>
   withBotDb(
     Effect.gen(function* () {

@@ -792,10 +792,12 @@ export const make = (deps: BotMailDeps) => {
       return;
     }
     if ("busy" in outcome) {
-      // A busy target is not a miss: the receipt stays pending and due, so the
-      // sender's next run end or the periodic scan retries it — without consuming
-      // the bounded terminal-failure budget or deferring it behind a backoff.
-      yield* sql`UPDATE bot_mail SET lease_owner = NULL, lease_expires_at = NULL
+      // A busy target is not a miss: the claim's attempt increment is refunded in
+      // the same keyed write, so attempts counts genuine misses only. A stale
+      // worker's refund matches no row because any live re-claim has already moved
+      // the count forward.
+      yield* sql`UPDATE bot_mail SET lease_owner = NULL, lease_expires_at = NULL,
+        attempts = attempts - 1
         WHERE id = ${mailId} AND lease_owner = ${instanceId}
           AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
       return;
