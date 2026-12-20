@@ -106,7 +106,7 @@ ael.Invariant("bot_mail_delivery_terminal_state") {
 
 impl.Bind(ref.invariant("bot_mail_delivery_terminal_state")) {
     verified_by = [
-        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "DD-951 lease recovery after expiry and startup, three-attempt backoff then terminal failed, immediate permanent failure, delivered only after adapter confirmation, stale claim finalization discarded, Run-before-mail immediate delivery without duplicates"),
+        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "DD-951 lease recovery after expiry and startup, three-attempt backoff then terminal failed, immediate permanent failure, delivered only after adapter confirmation, stale claim finalization discarded, Run-before-mail immediate delivery without duplicates, thread dispatch errors fail permanently only on deleted or archived refusals while infrastructure causes stay transient"),
     ]
 }
 
