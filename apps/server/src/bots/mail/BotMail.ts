@@ -98,9 +98,17 @@ export interface BotMailReceipt {
 // transient errors retry under the bounded-attempt lease.
 export type BotMailDeliveryOutcome =
   | { readonly ok: true }
+  // A busy target is not a delivery miss: the receipt waits for the next run end
+  // or scan without consuming the bounded terminal-failure retry budget.
+  | { readonly ok: false; readonly busy: true; readonly reason: string }
   | { readonly ok: false; readonly permanent: boolean; readonly reason: string };
 
 export const deliveryOk: BotMailDeliveryOutcome = { ok: true };
+export const deliveryBusy = (reason: string): BotMailDeliveryOutcome => ({
+  ok: false,
+  busy: true,
+  reason,
+});
 export const deliveryTransient = (reason: string): BotMailDeliveryOutcome => ({
   ok: false,
   permanent: false,
@@ -779,6 +787,15 @@ export const make = (deps: BotMailDeps) => {
     if (outcome.ok) {
       yield* sql`UPDATE bot_mail SET state = 'delivered', lease_owner = NULL,
         lease_expires_at = NULL, next_attempt_at = NULL, failure_reason = NULL
+        WHERE id = ${mailId} AND lease_owner = ${instanceId}
+          AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
+      return;
+    }
+    if ("busy" in outcome) {
+      // A busy target is not a miss: the receipt stays pending and due, so the
+      // sender's next run end or the periodic scan retries it — without consuming
+      // the bounded terminal-failure budget or deferring it behind a backoff.
+      yield* sql`UPDATE bot_mail SET lease_owner = NULL, lease_expires_at = NULL
         WHERE id = ${mailId} AND lease_owner = ${instanceId}
           AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
       return;

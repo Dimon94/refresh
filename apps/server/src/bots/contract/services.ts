@@ -378,7 +378,9 @@ const botMailLayer = Layer.effect(
           return yield* runs.trigger(receipt.fromBotId, trigger, text).pipe(
             Effect.as(Mail.deliveryOk),
             Effect.catchTags({
-              BotBusyError: () => Effect.succeed(Mail.deliveryTransient("The sender Bot is busy.")),
+              // Busy is a wait, not a miss: the receipt is retried after the sender's
+              // run ends or on the next scan, and never consumes the retry budget.
+              BotBusyError: () => Effect.succeed(Mail.deliveryBusy("The sender Bot is busy.")),
               // A deleted sender Bot is exactly the permanent target DD-951 makes visible:
               // the receipt cannot be retried into existence, so it fails terminally.
               BotNotFoundError: () =>
