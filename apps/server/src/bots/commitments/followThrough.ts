@@ -14,6 +14,13 @@ export const followThroughKey = (subjectId: string, openedAt: string, slot: numb
 export const followThroughInboxKey = (groupId: string, subjectId: string, openedAt: string) =>
   JSON.stringify(["ceo-stall", groupId, subjectId, openedAt]);
 
+// DD-955: groupless follow-up escalations are scoped to the sending CEO Bot.
+export const followThroughMailInboxKey = (
+  senderBotId: string,
+  subjectId: string,
+  openedAt: string,
+) => JSON.stringify(["ceo-stall", senderBotId, subjectId, openedAt]);
+
 function readFollowThroughKey(key: string, groupId: string, kind: "dispatch" | "inbox") {
   try {
     const parsed: unknown = JSON.parse(key);

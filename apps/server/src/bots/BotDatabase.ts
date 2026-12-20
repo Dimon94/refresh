@@ -308,6 +308,33 @@ const make = Effect.gen(function* () {
           PRIMARY KEY (group_id, subject_id, opened_at)
         )
       `;
+      // DD-955: groupless follow-up work is keyed by its sender, not a group. Each slot row is
+      // claimed before BotMail places it, and its mail id is fixed at claim time so a restart
+      // can find a run that was triggered before its bot_mail receipt was written.
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_mail_follow_up_work (
+          sender_bot_id TEXT NOT NULL REFERENCES bots(id),
+          subject_id TEXT NOT NULL,
+          opened_at TEXT NOT NULL,
+          target TEXT NOT NULL REFERENCES bots(id),
+          inbox_id TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (sender_bot_id, subject_id, opened_at)
+        )
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_mail_follow_up_slots (
+          sender_bot_id TEXT NOT NULL,
+          subject_id TEXT NOT NULL,
+          opened_at TEXT NOT NULL,
+          slot INTEGER NOT NULL CHECK (slot >= 0),
+          mail_id TEXT UNIQUE NOT NULL,
+          claimed_at TEXT NOT NULL,
+          PRIMARY KEY (sender_bot_id, subject_id, opened_at, slot),
+          FOREIGN KEY (sender_bot_id, subject_id, opened_at)
+            REFERENCES bot_mail_follow_up_work (sender_bot_id, subject_id, opened_at)
+        )
+      `;
       const groupColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_groups)`;
       if (!groupColumns.some(({ name }) => name === "context_floor_seq")) {
         yield* sql`ALTER TABLE bot_groups ADD COLUMN context_floor_seq INTEGER NOT NULL DEFAULT 0`;
