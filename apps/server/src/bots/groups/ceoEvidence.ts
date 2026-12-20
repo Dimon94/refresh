@@ -199,6 +199,12 @@ export const makeCeoEvidence = (
       followThroughKey(subjectId, openedAt, slot),
     );
 
+    // A caller coordinating no group must pass the bot-mail caller check before any legacy
+    // relay footprint is read: a caller the mail channel does not recognize is unauthorized
+    // and fails closed here, whatever the archived record says.
+    const mail = groups.length === 0 ? yield* mailEvidence(botId, keys) : undefined;
+    if (mail !== undefined && !mail.applicable) return undefined;
+
     // Legacy records outside the coordinated set (archived groups, rotated or missing
     // coordinators) still own the subject and read back through the same cadence evidence.
     const legacyFootprint = Effect.fnUntraced(function* (
@@ -220,8 +226,9 @@ export const makeCeoEvidence = (
     if (groups.length === 0 && footprint.length === 0) {
       // A groupless bot has no legacy dispatch channel at all: bot-mail receipts are the
       // only cadence evidence, and an enabled bot with none has simply not adopted the work.
-      const mail = yield* mailEvidence(botId, keys);
-      if (!mail.applicable) return undefined;
+      // The mail evidence was computed and its caller check passed before the footprint
+      // scan, so it is non-null and applicable on this path.
+      const applicableMail = mail!;
       const work = yield* mailWork(botId, subjectId, openedAt);
       if (work?.inbox_id)
         return { status: "escalated", inboxItemId: work.inbox_id } satisfies CeoFollowUpEvidence;
@@ -229,14 +236,20 @@ export const makeCeoEvidence = (
         return { status: "cancelled" } satisfies CeoFollowUpEvidence;
       const openedMs = Date.parse(openedAt);
       if (!Number.isFinite(openedMs)) return undefined;
-      if (mail.receipts === undefined || mail.receipts.length === 0) {
+      if (applicableMail.receipts === undefined || applicableMail.receipts.length === 0) {
         return {
           status: "not_adopted",
           nextEligibleAt: iso(openedMs),
-          blocked: mail.blocked,
+          blocked: applicableMail.blocked,
         } satisfies CeoFollowUpEvidence;
       }
-      return evaluateMailCadence(mail.receipts, keys, openedMs, now, mail.blocked);
+      return evaluateMailCadence(
+        applicableMail.receipts,
+        keys,
+        openedMs,
+        now,
+        applicableMail.blocked,
+      );
     }
 
     interface Trace {
