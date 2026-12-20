@@ -5,16 +5,16 @@ import {
   type ActivityUndoneNotification,
   type ActivitySummary,
   BotGroupId,
-  CommandId,
+  type BotBusyError,
+  type BotNotFoundError,
+  type BotValidationError,
   MessageId,
   type Bot,
-  type BotBusyError,
   type BotConversation,
   type BotConversationClearResult,
   type BotConversationResetError,
   type BotDeletedError,
   type BotId,
-  type BotNotFoundError,
   type BotPatch,
   type BotRun,
   type BotRunEndedError,
@@ -26,7 +26,6 @@ import {
   type BotScheduleProbe,
   type BotStillEnabledError,
   type BotThreadLink,
-  type BotValidationError,
   type CreateBotInput,
   type DecideInboxInput,
   type DeskFilter,
@@ -65,6 +64,7 @@ import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
 import * as Groups from "../groups/BotGroups.ts";
 import * as Mail from "../mail/BotMail.ts";
+import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
@@ -297,7 +297,7 @@ const botMailLayer = Layer.effect(
     const delivery: Mail.BotMailDeliveryAdapter = {
       group: (receipt) => {
         const replyTo = receipt.replyTo;
-        if (replyTo.kind !== "group") return Effect.succeed(true);
+        if (replyTo.kind !== "group") return Effect.succeed(Mail.deliveryOk);
         return groups
           .deliverMailReceipt({
             groupId: BotGroupId.make(replyTo.groupId),
@@ -309,39 +309,26 @@ const botMailLayer = Layer.effect(
             summary: receipt.summary ?? "",
           })
           .pipe(
-            Effect.as(true),
+            Effect.as(Mail.deliveryOk),
+            Effect.catchTags({
+              // Deleted or archived groups can never receive the receipt again.
+              BotGroupNotFoundError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The target group no longer exists.")),
+              BotGroupArchivedError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The target group is archived.")),
+              BotValidationError: (error) => Effect.succeed(Mail.deliveryPermanent(error.message)),
+            }),
             Effect.catchCause((cause) =>
-              Effect.logError("BotMail group delivery failed", cause).pipe(Effect.as(false)),
+              Effect.logError("BotMail group delivery failed", cause).pipe(
+                Effect.as(Mail.deliveryTransient("Group delivery failed unexpectedly.")),
+              ),
             ),
           );
       },
-      thread: (receipt) => {
-        const replyTo = receipt.replyTo;
-        if (replyTo.kind !== "thread") return Effect.succeed(true);
-        return threads
-          .dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
-            threadId: replyTo.threadId,
-            messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
-            text:
-              `BotMail reply from your mail ${receipt.mailId} (${receipt.status}):\n` +
-              (receipt.summary ?? "The Run ended without a summary."),
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-            createdBy: "system",
-            creationSource: "server",
-          })
-          .pipe(
-            Effect.as(true),
-            Effect.catchCause((cause) =>
-              Effect.logError("BotMail thread delivery failed", cause).pipe(Effect.as(false)),
-            ),
-          );
-      },
+      thread: MailThreadDelivery.makeThreadDelivery((command) => threads.dispatch(command)),
       run: (receipt) => {
         const replyTo = receipt.replyTo;
-        if (replyTo.kind !== "run") return Effect.succeed(true);
+        if (replyTo.kind !== "run") return Effect.succeed(Mail.deliveryOk);
         return Effect.gen(function* () {
           const [row] = yield* sql<{ thread_id: ThreadId | null }>`
             SELECT thread_id FROM bot_runs WHERE id = ${replyTo.runId}
@@ -354,14 +341,21 @@ const botMailLayer = Layer.effect(
             `Your BotMail ${receipt.mailId} finished (${receipt.status}).\n` +
             (receipt.summary ?? "The Run ended without a summary.");
           return yield* runs.trigger(receipt.fromBotId, trigger, text).pipe(
-            Effect.as(true),
+            Effect.as(Mail.deliveryOk),
             Effect.catchTags({
-              BotBusyError: () => Effect.succeed(false),
-              // A missing sender Bot is permanent, so it is treated as delivered (dropped)
-              // to avoid retrying forever.
-              BotNotFoundError: (error) =>
-                Effect.logError("BotMail run delivery failed", error).pipe(Effect.as(true)),
+              // Busy is a wait, not a miss: the receipt is retried after the sender's
+              // run ends or on the next scan, and never consumes the retry budget.
+              BotBusyError: () => Effect.succeed(Mail.deliveryBusy("The sender Bot is busy.")),
+              // A deleted sender Bot is exactly the permanent target DD-951 makes visible:
+              // the receipt cannot be retried into existence, so it fails terminally.
+              BotNotFoundError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The sender Bot no longer exists.")),
             }),
+            Effect.catchCause((cause) =>
+              Effect.logError("BotMail run delivery failed", cause).pipe(
+                Effect.as(Mail.deliveryTransient("Run delivery failed unexpectedly.")),
+              ),
+            ),
           );
         });
       },
@@ -373,7 +367,9 @@ const botMailLayer = Layer.effect(
       yield* Effect.scope,
     );
     yield* Deferred.await(ready);
-    yield* mail.reconcile();
+    // Startup scanning: this process is the only live lease owner on the database, so any
+    // lease it finds belongs to a crashed worker and the receipt is reclaimed immediately.
+    yield* mail.reconcile(undefined, { resetLeases: true });
     return mail;
   }),
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, botGroupsLayer, topicBusLayer)));

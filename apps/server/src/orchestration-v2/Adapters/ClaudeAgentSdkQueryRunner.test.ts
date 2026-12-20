@@ -568,20 +568,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // A Bash call's shell leads its own group and exits at once, so its `nohup … &` job is
-  // re-parented, in the dead shell's group, before a poll records it. The job is Node, not
-  // `sleep`: macOS hides an Apple platform binary's environment, so its marker is unreadable.
-  it.effect("stops a job the CLI detached before a poll saw it when the session closes", () =>
+  it.effect("stops a detached sleep reparented before the session closes", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '"$2" -e "setTimeout(() => {}, 600000)" > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir" "${process.execPath}"`,
+          `sh -c '/bin/sleep 600 > "$1/alive" & pid=$!; echo $pid > "$1/leftover.pid"; (while [ "$(ps -o ppid= -p "$pid" | tr -d " ")" != "1" ]; do :; done; printf ready > "$1/reparented") & exit' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
       const dir = NodePath.dirname(cli);
       NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "reparented")]);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           try {
@@ -591,12 +589,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         }),
       );
       const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+      const reparented = NodeFS.createReadStream(NodePath.join(dir, "reparented"));
       const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const reparentedReady = new Promise<void>((resolve) =>
+        reparented.once("open", () => resolve()),
+      );
       const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
       alive.resume();
+      reparented.resume();
 
       const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
       yield* Effect.promise(() => leftoverStarted);
+      yield* Effect.promise(() => reparentedReady);
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
     }),

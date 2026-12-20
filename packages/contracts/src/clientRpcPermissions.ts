@@ -39,6 +39,7 @@ export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botGroupsSendMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.botGroupsCancelQueue]: AuthOrchestrationOperateScope,
   [WS_METHODS.botGroupsClearContext]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botGroupsRevokeLegacyRelay]: AuthOrchestrationOperateScope,
 } as const;
 
 /** Incremental client enforcement; the server still authorizes every request. */

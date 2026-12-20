@@ -264,6 +264,12 @@ export const botsMessages = {
   groupQueueQueued: msg("Queued"),
   groupQueueStop: msg("Stop queue"),
   groupQueueCancelFailed: msg("Could not stop turn queue."),
+  groupRevokeRelayAction: msg("Revoke legacy relay"),
+  groupRevokeRelayHint: msg(
+    "The legacy coordinator relay will stop permanently. Dispatch history and receipts stay readable. This cannot be undone.",
+  ),
+  groupRevokeRelaySuccess: msg("Legacy relay revoked."),
+  groupRevokeRelayFailed: msg("Could not revoke the legacy relay."),
   groupSendFailed: msg("Could not send group message."),
   groupComposerLabel: msg("Message room"),
   groupComposerPlaceholder: msg("Message room… use @BotName or @all to queue ordered replies"),

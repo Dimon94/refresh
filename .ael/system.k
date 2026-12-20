@@ -283,6 +283,8 @@ ael.Component("server") {
         ref.invariant("external_mcp_list_changed_invalidates"),
         ref.invariant("external_mcp_token_generation_cache"),
         ref.invariant("external_mcp_fetch_bounds"),
+        ref.invariant("bot_mail_delivery_terminal_state"),
+        ref.invariant("legacy_coordinator_revocation"),
     ]
 }
 
