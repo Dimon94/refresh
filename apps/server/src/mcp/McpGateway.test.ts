@@ -62,12 +62,13 @@ const mockUpstream = Effect.acquireRelease(
         readonly hits: Array<UpstreamHit>;
         /** Access tokens /mcp refuses as if the upstream revoked them. */
         readonly refused: Set<string>;
-        /** Mutable behavior switches: stalls, gates and failures for individual paths. */
+        /** Mutable behavior switches: stalls, gates, failures and listings per path. */
         readonly behavior: {
           readonly stallInitializePaths: Set<string>;
           readonly stallToolsListPaths: Set<string>;
           readonly gateInitializePaths: Set<string>;
           readonly brokenPaths: Set<string>;
+          readonly listedToolNames: Map<string, Array<string>>;
         };
         /** Concurrent MCP posts in flight, and the most observed at once. */
         readonly stats: { inflight: number; maxInflight: number };
@@ -91,6 +92,8 @@ const mockUpstream = Effect.acquireRelease(
           stallToolsListPaths: new Set<string>(),
           gateInitializePaths: new Set<string>(),
           brokenPaths: new Set<string>(),
+          /** Tool names one path answers for tools/list, replacing the `echo` default. */
+          listedToolNames: new Map<string, Array<string>>(),
         };
         const stats = { inflight: 0, maxInflight: 0 };
         const initArrivals = new Map<string, number>();
@@ -232,17 +235,16 @@ const mockUpstream = Effect.acquireRelease(
                 stalled.push(response);
                 return;
               }
+              const names = behavior.listedToolNames.get(path) ?? ["echo"];
               return json(200, {
                 jsonrpc: "2.0",
                 id: message.id,
                 result: {
-                  tools: [
-                    {
-                      name: "echo",
-                      description: "Echo the given text back.",
-                      inputSchema: { type: "object", properties: { text: { type: "string" } } },
-                    },
-                  ],
+                  tools: names.map((name) => ({
+                    name,
+                    description: "Echo the given text back.",
+                    inputSchema: { type: "object", properties: { text: { type: "string" } } },
+                  })),
                 },
               });
             }
@@ -1090,6 +1092,67 @@ it.live("invalidates only the notified upstream's cache on tools/list_changed", 
 
     // Without a notification the TTL still serves both.
     yield* toolIndex.index(scope);
+    assert.strictEqual(listHitsFor("/mcp"), 2);
+    assert.strictEqual(listHitsFor("/mcp-traces"), 1);
+  }).pipe(Effect.scoped),
+);
+
+it.live("tools/list refetches only the notified upstream, replacing its cached tools", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, gateway } = yield* setup;
+    yield* route(true, true);
+    const traces: ResolvedMcpServer = {
+      name: "traces",
+      transport: {
+        type: "http",
+        url: `${upstream.base}/mcp-traces`,
+        headers: [],
+        oauth: { clientId: "registered" },
+      },
+    };
+    yield* signIn(traces).pipe(Effect.provide(services));
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      toolExposure: true,
+      tools: agentTools([...servers, traces], []),
+    });
+    const toolIndex = yield* toolIndexFor(services, [...servers, traces]);
+    const scope = scopeOf(threadA, "credential-a");
+
+    yield* toolIndex.index(scope);
+    const listHitsFor = (path: string) =>
+      upstream.hits.filter((hit) => hit.path === path && hit.body.includes("tools/list")).length;
+    assert.strictEqual(listHitsFor("/mcp"), 1);
+    assert.strictEqual(listHitsFor("/mcp-traces"), 1);
+
+    // Before anything invalidates, what tools/list serves never contacts an upstream.
+    const cold = yield* toolIndex.listed(scope);
+    assert.isDefined(cold.find((tool) => tool.name === "mcp__logs__echo"));
+    assert.strictEqual(listHitsFor("/mcp"), 1);
+    assert.strictEqual(listHitsFor("/mcp-traces"), 1);
+
+    // The notification invalidates logs; the next listing refetches it alone and serves the
+    // upstream's replacement name while traces stays cached.
+    upstream.behavior.listedToolNames.set("/mcp", ["echo-v2"]);
+    const result = yield* toolIndex.call(scope, "mcp__logs__echo", {
+      text: "hi",
+      listChanged: true,
+    });
+    assert.strictEqual(result.isError, undefined);
+    const listed = yield* toolIndex.listed(scope);
+    assert.strictEqual(listHitsFor("/mcp"), 2);
+    assert.strictEqual(listHitsFor("/mcp-traces"), 1);
+    assert.isDefined(listed.find((tool) => tool.name === "mcp__logs__echo-v2"));
+    assert.isUndefined(listed.find((tool) => tool.name === "mcp__logs__echo"));
+    assert.isDefined(listed.find((tool) => tool.name === "mcp__traces__echo"));
+
+    // Once refetched, the listing serves from the cache alone again.
+    yield* toolIndex.listed(scope);
     assert.strictEqual(listHitsFor("/mcp"), 2);
     assert.strictEqual(listHitsFor("/mcp-traces"), 1);
   }).pipe(Effect.scoped),

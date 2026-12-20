@@ -2447,7 +2447,7 @@ it.effect(
                   servers: [{ server: "logs", state: "ready" as const, toolCount: 1 }],
                 };
               }),
-            cached: () => Effect.sync(() => (indexed ? [echoTool] : [])),
+            listed: () => Effect.sync(() => (indexed ? [echoTool] : [])),
             servers: () => Effect.succeed(["logs"]),
             call: (_scope, name) =>
               name === echoTool.name
