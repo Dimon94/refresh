@@ -8,7 +8,6 @@ import {
   type BotBusyError,
   type BotNotFoundError,
   type BotValidationError,
-  CommandId,
   MessageId,
   type Bot,
   type BotConversation,
@@ -65,6 +64,7 @@ import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
 import * as Groups from "../groups/BotGroups.ts";
 import * as Mail from "../mail/BotMail.ts";
+import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
@@ -325,42 +325,7 @@ const botMailLayer = Layer.effect(
             ),
           );
       },
-      thread: (receipt) => {
-        const replyTo = receipt.replyTo;
-        if (replyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
-        return threads
-          .dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
-            threadId: replyTo.threadId,
-            messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
-            text:
-              `BotMail reply from your mail ${receipt.mailId} (${receipt.status}):\n` +
-              (receipt.summary ?? "The Run ended without a summary."),
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-            createdBy: "system",
-            creationSource: "server",
-          })
-          .pipe(
-            Effect.as(Mail.deliveryOk),
-            Effect.catchTags({
-              // A rejected dispatch commits nothing: the target thread is deleted or
-              // unwritable for this exact command id, and retrying it cannot change that.
-              OrchestratorDispatchError: () =>
-                Effect.succeed(Mail.deliveryPermanent("The target thread is unwritable.")),
-              OrchestratorCommandRejectedError: () =>
-                Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
-              OrchestratorCommandPreviouslyRejectedError: () =>
-                Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
-            }),
-            Effect.catchCause((cause) =>
-              Effect.logError("BotMail thread delivery failed", cause).pipe(
-                Effect.as(Mail.deliveryTransient("Thread delivery failed unexpectedly.")),
-              ),
-            ),
-          );
-      },
+      thread: MailThreadDelivery.makeThreadDelivery((command) => threads.dispatch(command)),
       run: (receipt) => {
         const replyTo = receipt.replyTo;
         if (replyTo.kind !== "run") return Effect.succeed(Mail.deliveryOk);

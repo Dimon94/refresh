@@ -7,6 +7,7 @@ import {
   BotNotFoundError,
   BotRunId,
   BotRunTrigger,
+  CommandId,
   ThreadId,
   type BotRun,
   type EmitInput,
@@ -27,6 +28,11 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as ServerConfig from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import {
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorCommandRejectedError,
+  OrchestratorDispatchError,
+} from "../../orchestration-v2/Orchestrator.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import { followThroughKey, followThroughMailInboxKey } from "../commitments/followThrough.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
@@ -43,6 +49,7 @@ import {
   type BotMailReceipt,
   type BotMailRuns,
 } from "./BotMail.ts";
+import { makeThreadDelivery } from "./threadDelivery.ts";
 
 const encodeTrigger = Schema.encodeSync(Schema.fromJsonString(BotRunTrigger));
 
@@ -830,6 +837,125 @@ it.effect("DD-951: a permanent delivery error fails immediately without retries"
       });
     }),
   ),
+);
+
+// DD-951 P1-2: the real thread adapter must not read every dispatch error as a
+// permanent unwritable target. Only explicit deleted/archived refusals are permanent;
+// infrastructure causes (SQL contention, id allocation, provider lookups) and the
+// recoverable queue refusals keep the bounded retry path instead of losing the receipt.
+const threadReceipt = (mailId: string): BotMailReceipt => ({
+  mailId,
+  fromBotId: botId("sender"),
+  toBotId: botId("target"),
+  runId: BotRunId.make(`run-${mailId}`),
+  replyTo: { kind: "thread", threadId: threadId("target-chat") },
+  status: "succeeded",
+  summary: "done",
+});
+
+const dispatchError = (cause: unknown) =>
+  new OrchestratorDispatchError({
+    commandId: CommandId.make("cmd-test"),
+    commandType: "message.dispatch",
+    cause,
+  });
+
+const deliverWithError = (
+  error:
+    | OrchestratorDispatchError
+    | OrchestratorCommandRejectedError
+    | OrchestratorCommandPreviouslyRejectedError,
+) => makeThreadDelivery((() => Effect.fail(error)) as never)(threadReceipt("mail-err"));
+
+it.effect("DD-951 P1-2: deleted or archived thread refusals fail the receipt permanently", () =>
+  Effect.gen(function* () {
+    for (const refusal of [
+      `Thread ${threadId("target-chat")} is deleted.`,
+      `Thread ${threadId("target-chat")} is archived.`,
+      `Thread ${threadId("target-chat")} is archived or deleted.`,
+    ]) {
+      const outcome = yield* deliverWithError(dispatchError(refusal));
+      expect(outcome).toMatchObject({ ok: false, permanent: true });
+    }
+    // The refusal may arrive under however many dispatch errors wrapped it on the way out.
+    const nested = yield* deliverWithError(
+      dispatchError(dispatchError(`Thread ${threadId("target-chat")} is deleted.`)),
+    );
+    expect(nested).toMatchObject({ ok: false, permanent: true });
+  }),
+);
+
+it.effect("DD-951 P1-2: infrastructure dispatch failures stay transient and retryable", () =>
+  Effect.gen(function* () {
+    const infraCauses = [
+      new Error("SqlError: database is locked"),
+      new Error("failed to allocate an id"),
+      new Error("provider instance lookup failed"),
+    ];
+    for (const cause of infraCauses) {
+      const outcome = yield* deliverWithError(dispatchError(cause));
+      expect(outcome).toMatchObject({ ok: false, permanent: false });
+    }
+    // Nested wrapping must not turn infrastructure into a permanent refusal either.
+    const nested = yield* deliverWithError(
+      dispatchError(dispatchError(new Error("SqlError: database is locked"))),
+    );
+    expect(nested).toMatchObject({ ok: false, permanent: false });
+    // Refusal strings that resolve on retry are waits, not permanent targets.
+    for (const refusal of [
+      `Thread ${threadId("target-chat")} is still preparing its worktree. Send the message once its worktree is set up.`,
+      "Continue the limited thread before resuming its queue.",
+      `Thread ${threadId("target-chat")} is already archived.`,
+    ]) {
+      const outcome = yield* deliverWithError(dispatchError(refusal));
+      expect(outcome).toMatchObject({ ok: false, permanent: false });
+    }
+  }),
+);
+
+it.effect("DD-951 P1-2: rejected receipts stay permanent", () =>
+  Effect.gen(function* () {
+    const rejected = yield* deliverWithError(
+      new OrchestratorCommandRejectedError({
+        commandId: CommandId.make("cmd-test"),
+        commandType: "message.dispatch",
+        cause: "rejected",
+      }),
+    );
+    expect(rejected).toMatchObject({ ok: false, permanent: true });
+    const previouslyRejected = yield* deliverWithError(
+      new OrchestratorCommandPreviouslyRejectedError({
+        commandId: CommandId.make("cmd-test"),
+        commandType: "message.dispatch",
+        detail: "the target thread is deleted",
+      }),
+    );
+    expect(previouslyRejected).toMatchObject({ ok: false, permanent: true });
+  }),
+);
+
+it.effect(
+  "DD-951 P1-2: the wired adapter dispatches the receipt command and confirms delivery",
+  () =>
+    Effect.gen(function* () {
+      const commands: Array<{ type: string; commandId: string; threadId: string }> = [];
+      const deliver = makeThreadDelivery(((command: {
+        type: string;
+        commandId: string;
+        threadId: string;
+      }) => {
+        commands.push(command);
+        return Effect.succeed({ sequence: 1, storedEvents: [] });
+      }) as never);
+      const outcome = yield* deliver(threadReceipt("mail-ok"));
+      expect(outcome).toEqual({ ok: true });
+      expect(commands).toHaveLength(1);
+      expect(commands[0]).toMatchObject({
+        type: "message.dispatch",
+        commandId: "bot-mail-receipt:mail-ok",
+        threadId: threadId("target-chat"),
+      });
+    }),
 );
 
 it.effect("DD-951: a dead worker's expired lease is reclaimed; a live lease is not", () =>
