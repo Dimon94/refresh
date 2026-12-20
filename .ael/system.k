@@ -280,6 +280,9 @@ ael.Component("server") {
         ref.invariant("bot_followup_evidence_integrity"),
         ref.invariant("bot_activity_evidence_authority"),
         ref.invariant("bot_mail_follow_up_cadence"),
+        ref.invariant("external_mcp_list_changed_invalidates"),
+        ref.invariant("external_mcp_token_generation_cache"),
+        ref.invariant("external_mcp_fetch_bounds"),
     ]
 }
 
@@ -824,4 +827,43 @@ impl.Bind(ref.invariant("bot_memory_reversal")) {
     verified_by = [
         impl.file("apps/server/src/bots/contract/services.test.ts", "DD-927 S4-S6 home readback, concurrent changes, restart, undo and clock boundaries"),
     ]
+}
+
+# DD-949 M4-follow: external MCP gateway index lifecycle.
+ael.Decision("external_mcp_index_lifecycle") {
+    title = "External MCP index lifecycle is upstream- and credential-aware"
+    statement = "The server-owned external MCP tool index invalidates one upstream cache entry when that upstream emits notifications/tools/list_changed, keys entries by upstream route and token generation, and applies one 10-second timeout policy to both initialize and listTools, with a fixed multi-upstream concurrency limit of 4."
+    rationale = "An index is current only for the upstream notification stream and credential generation that produced it. Bounded, isolated fetches keep one unhealthy upstream from delaying the rest."
+    governs = [ref.component("server")]
+}
+
+ael.Invariant("external_mcp_list_changed_invalidates") {
+    title = "Upstream tool-list change invalidates only its index"
+    category = "consistency"
+    scope = [ref.component("server")]
+    statement = "After an upstream notifications/tools/list_changed event is observed, the corresponding route's external tool index cache is absent or stale before the next tool_search or tools/list fetch. Other upstream entries remain usable."
+}
+
+ael.Invariant("external_mcp_token_generation_cache") {
+    title = "Credential generations never share index or call cache"
+    category = "security"
+    scope = [ref.component("server")]
+    statement = "The cache identity includes the existing credential generation or version identifier, falling back to the token hash when no generation identifier exists, and adds no persistent field. A token rotation, logout or revocation cannot reuse an index or call result produced under an older generation in either listing or invocation resolution."
+}
+
+ael.Invariant("external_mcp_fetch_bounds") {
+    title = "Bounded isolated upstream fetches"
+    category = "liveness"
+    scope = [ref.component("server")]
+    statement = "Each upstream initialize and listTools operation is covered by the same 10-second timeout. Multi-upstream indexing uses a fixed concurrency limit of 4. A timeout or failure records that upstream as unavailable while remaining upstreams complete and remain exposed."
+}
+
+impl.Bind(ref.invariant("external_mcp_list_changed_invalidates")) {
+    verified_by = [impl.file("apps/server/src/mcp/McpGateway.test.ts", "Route-scoped tools/list_changed invalidation")]
+}
+impl.Bind(ref.invariant("external_mcp_token_generation_cache")) {
+    verified_by = [impl.file("apps/server/src/mcp/McpGateway.test.ts", "Listing and invocation token rotation cache separation")]
+}
+impl.Bind(ref.invariant("external_mcp_fetch_bounds")) {
+    verified_by = [impl.file("apps/server/src/mcp/McpGateway.test.ts", "Initialize/listTools timeout, concurrency 4 and failure isolation")]
 }

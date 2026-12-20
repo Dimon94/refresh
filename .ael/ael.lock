@@ -116,6 +116,27 @@
         }
       }
     },
+    "invariant.external_mcp_fetch_bounds": {
+      "verifier_files": {
+        "apps/server/src/mcp/McpGateway.test.ts": {
+          "content_hash": "43bd8368499c515b2e2b773590fd57580e8343b1a493f25d0303f6b464f90d0d"
+        }
+      }
+    },
+    "invariant.external_mcp_list_changed_invalidates": {
+      "verifier_files": {
+        "apps/server/src/mcp/McpGateway.test.ts": {
+          "content_hash": "43bd8368499c515b2e2b773590fd57580e8343b1a493f25d0303f6b464f90d0d"
+        }
+      }
+    },
+    "invariant.external_mcp_token_generation_cache": {
+      "verifier_files": {
+        "apps/server/src/mcp/McpGateway.test.ts": {
+          "content_hash": "43bd8368499c515b2e2b773590fd57580e8343b1a493f25d0303f6b464f90d0d"
+        }
+      }
+    },
     "invariant.no_io_in_orchestrator_decision": {
       "verifier_files": {
         "apps/server/src/orchestration-v2/ProjectionStore.test.ts": {
