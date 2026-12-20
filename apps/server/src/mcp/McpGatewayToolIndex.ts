@@ -9,6 +9,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -78,8 +79,12 @@ export class McpGatewayToolIndex extends Context.Service<
       readonly tools: ReadonlyArray<ExternalTool>;
       readonly servers: ReadonlyArray<ExternalServerStatus>;
     }>;
-    /** The tools the unexpired index already holds, without contacting anything. */
-    readonly cached: (
+    /**
+     * What tools/list serves: every unexpired entry as-is, plus an active refetch of the
+     * routes an upstream notification invalidated. A route never indexed stays untouched —
+     * listing it for the first time is the tool_search path's work, not this one's.
+     */
+    readonly listed: (
       scope: McpThreadInvocationScope,
     ) => Effect.Effect<ReadonlyArray<ExternalTool>>;
     /** The aggregated server names current settings allow, without contacting anything. */
@@ -94,7 +99,6 @@ export class McpGatewayToolIndex extends Context.Service<
 >()("t3/mcp/McpGatewayToolIndex") {}
 
 interface CacheEntry {
-  readonly tokenHash: string;
   readonly expiresAt: number;
   readonly tools: ReadonlyArray<McpSchema.Tool>;
 }
@@ -107,10 +111,38 @@ const make = Effect.gen(function* () {
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const http = yield* HttpClient.HttpClient;
   const cache = new Map<string, CacheEntry>();
+  /**
+   * How many times each route has been invalidated. Presence means tools/list owes the
+   * upstream a refetch; a fetch records the count it started under and presence drops only
+   * when it finishes without another invalidation, so a notification landing mid-refetch is
+   * never mistaken for the one that fetch already answers.
+   */
+  const dirtyEpochs = new Map<string, number>();
 
-  // Keyed past the name: a server whose transport configuration changed indexes anew.
-  const cacheKey = (route: McpGateway.McpGatewayRoute) =>
+  /**
+   * The credential generation an entry belongs to. No credential carries a version today, so
+   * the access token's hash stands in: a refreshed grant can never reuse what an older token
+   * listed, and listing and call resolution key on the same identity.
+   */
+  const identityOf = (token: string) => sha256Hex(token);
+
+  const routeKey = (route: McpGateway.McpGatewayRoute) =>
     `${route.upstream.name}\u0000${sha256Hex(JSON.stringify(route.upstream.transport))}`;
+
+  // Keyed past the name: a server whose transport configuration changed indexes anew, and each
+  // credential generation keeps its own entry.
+  const cacheKey = (route: McpGateway.McpGatewayRoute, identity: string) =>
+    `${routeKey(route)}\u0000${identity}`;
+
+  /** Forgets every entry one route holds, whichever generation they were listed under. */
+  const invalidateRoute = (route: McpGateway.McpGatewayRoute) => {
+    const key = routeKey(route);
+    dirtyEpochs.set(key, (dirtyEpochs.get(key) ?? 0) + 1);
+    const prefix = `${key}\u0000`;
+    for (const entry of cache.keys()) {
+      if (entry.startsWith(prefix)) cache.delete(entry);
+    }
+  };
 
   /**
    * Whether current settings still give the thread this server at the routed address. Routes are
@@ -141,6 +173,50 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * The upstream's `notifications/tools/list_changed` never reaches the MCP client: its transport
+   * only matches responses to requests. Every response stream is scanned instead, and one such
+   * notification forgets only this route's entries, so the next index lists it anew while other
+   * upstreams keep theirs.
+   */
+  const watchListChanged = <E, R>(
+    route: McpGateway.McpGatewayRoute,
+    stream: Stream.Stream<Uint8Array, E, R>,
+  ): Stream.Stream<Uint8Array, E, R> => {
+    const decoder = new TextDecoder();
+    let pending = "";
+    let data = "";
+    const scan = (chunk: Uint8Array) => {
+      pending += decoder.decode(chunk, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (line.trim() === "") {
+          // A complete SSE event: parse it, then start the next one empty.
+          if (data !== "") {
+            try {
+              const message: unknown = JSON.parse(data);
+              if (
+                typeof message === "object" &&
+                message !== null &&
+                (message as { readonly method?: unknown }).method ===
+                  "notifications/tools/list_changed"
+              ) {
+                invalidateRoute(route);
+              }
+            } catch {
+              // An incomplete message is no notification; the stream keeps flowing either way.
+            }
+          }
+          data = "";
+        } else if (line.startsWith("data:")) {
+          data += line.slice(5).trimStart();
+        }
+      }
+    };
+    return Stream.tap(stream, (chunk) => Effect.sync(() => scan(chunk)));
+  };
+
+  /**
    * A client connected to the upstream with T3's token, scoped to the work it runs. The
    * configured Authorization never outlives the token; the other configured headers pass through.
    */
@@ -153,6 +229,14 @@ const make = Effect.gen(function* () {
       Object.entries(mcpServerVariableRecord(route.upstream.transport.headers)).filter(
         ([header]) => header.toLowerCase() !== "authorization",
       ),
+    );
+    const watching = HttpClient.transformResponse(http, (effect) =>
+      Effect.map(effect, (response) => {
+        Object.defineProperty(response, "stream", {
+          value: watchListChanged(route, response.stream),
+        });
+        return response;
+      }),
     );
     return Effect.scoped(
       Effect.gen(function* () {
@@ -168,7 +252,7 @@ const make = Effect.gen(function* () {
         return yield* work(client);
       }),
     ).pipe(
-      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.provideService(HttpClient.HttpClient, watching),
       // A redirect would carry the token to an address nobody configured.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
@@ -212,11 +296,28 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * The entry key each route resolves under right now: the generation of the token the local
+   * store holds. A route T3 can't sign in for resolves nothing, because the call its tools are
+   * for could never carry a token either.
+   */
+  const keysFor = Effect.fn("McpGatewayToolIndex.keysFor")(function* (
+    routes: ReadonlyArray<McpGateway.McpGatewayRoute>,
+  ) {
+    const keyed: Array<{ readonly route: McpGateway.McpGatewayRoute; readonly key: string }> = [];
+    for (const route of routes) {
+      const token = yield* oauth.accessToken(route.upstream);
+      if (token === undefined) continue;
+      keyed.push({ route, key: cacheKey(route, identityOf(token)) });
+    }
+    return keyed;
+  });
+
+  /**
    * The externally named tools of the unexpired entries alone, assigned deterministically: routes
    * in server order, each upstream's tools in its own order, sharing one `taken` set.
    */
   const resolveExposed = (
-    routes: ReadonlyArray<McpGateway.McpGatewayRoute>,
+    keyed: ReadonlyArray<{ readonly route: McpGateway.McpGatewayRoute; readonly key: string }>,
     now: number,
   ): Array<{
     readonly external: ExternalTool;
@@ -229,8 +330,8 @@ const make = Effect.gen(function* () {
       readonly route: McpGateway.McpGatewayRoute;
       readonly tool: McpSchema.Tool;
     }> = [];
-    for (const route of routes) {
-      const entry = cache.get(cacheKey(route));
+    for (const { route, key } of keyed) {
+      const entry = cache.get(key);
       if (entry === undefined || now >= entry.expiresAt) continue;
       for (const tool of entry.tools) {
         const name = externalToolName(route.upstream.name, tool.name, taken);
@@ -258,17 +359,18 @@ const make = Effect.gen(function* () {
     const outcome = yield* withToken(route, (token) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const key = cacheKey(route);
+        const key = cacheKey(route, identityOf(token));
         const entry = cache.get(key);
-        const tokenHash = sha256Hex(token);
-        if (entry !== undefined && now < entry.expiresAt && entry.tokenHash === tokenHash) {
+        // A dirty entry is suspect even inside its TTL: it may predate a change the
+        // notification mid-fetch announced, so warmth alone never answers for it.
+        if (entry !== undefined && now < entry.expiresAt && !dirtyEpochs.has(routeKey(route))) {
           return entry;
         }
-        return yield* withClient(route, token, (client) =>
+        // Connect, initialize and list count as one upstream operation against one deadline.
+        const fetching = withClient(route, token, (client) =>
           Effect.gen(function* () {
-            const tools = yield* client.listTools({ timeout: UPSTREAM_TIMEOUT });
+            const tools = yield* client.listTools();
             const fresh: CacheEntry = {
-              tokenHash,
               expiresAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(INDEX_TTL),
               tools,
             };
@@ -276,6 +378,22 @@ const make = Effect.gen(function* () {
             return fresh;
           }),
         );
+        const epoch = dirtyEpochs.get(routeKey(route)) ?? 0;
+        const done = yield* fetching.pipe(
+          Effect.timeoutOrElse({
+            duration: UPSTREAM_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new McpClientError.McpClientError({
+                  reason: new McpClientError.TimeoutError({
+                    operation: "initialize and tools/list",
+                  }),
+                }),
+              ),
+          }),
+        );
+        if ((dirtyEpochs.get(routeKey(route)) ?? 0) === epoch) dirtyEpochs.delete(routeKey(route));
+        return done;
       }),
     );
     return { route, outcome };
@@ -284,7 +402,7 @@ const make = Effect.gen(function* () {
   const index = Effect.fn("McpGatewayToolIndex.index")(function* (scope: McpThreadInvocationScope) {
     const routes = yield* allowedRoutes(scope);
     const fetched = yield* Effect.forEach(routes, (route) => fetchOne(route), {
-      concurrency: "unbounded",
+      concurrency: 4,
     });
     const taken = new Set<string>();
     const tools: Array<ExternalTool> = [];
@@ -318,12 +436,15 @@ const make = Effect.gen(function* () {
     return { tools, servers };
   });
 
-  const cached = Effect.fn("McpGatewayToolIndex.cached")(function* (
+  const listed = Effect.fn("McpGatewayToolIndex.listed")(function* (
     scope: McpThreadInvocationScope,
   ) {
     const routes = yield* allowedRoutes(scope);
+    const keyed = yield* keysFor(routes);
+    const invalidated = keyed.filter(({ route }) => dirtyEpochs.has(routeKey(route)));
+    yield* Effect.forEach(invalidated, ({ route }) => fetchOne(route), { concurrency: 4 });
     const now = yield* Clock.currentTimeMillis;
-    return resolveExposed(routes, now).map(({ external }) => external);
+    return resolveExposed(keyed, now).map(({ external }) => external);
   });
 
   const servers = Effect.fn("McpGatewayToolIndex.servers")(function* (
@@ -339,8 +460,9 @@ const make = Effect.gen(function* () {
   ) {
     const lookup = Effect.gen(function* () {
       const routes = yield* allowedRoutes(scope);
+      const keyed = yield* keysFor(routes);
       const now = yield* Clock.currentTimeMillis;
-      return resolveExposed(routes, now).find((exposed) => exposed.external.name === name);
+      return resolveExposed(keyed, now).find((exposed) => exposed.external.name === name);
     });
     let resolved = yield* lookup;
     if (resolved === undefined) {
@@ -371,7 +493,7 @@ const make = Effect.gen(function* () {
       });
     }
     // The upstream's tool list may have changed with whatever broke here.
-    cache.delete(cacheKey(route));
+    invalidateRoute(route);
     yield* Effect.logWarning("mcp-gateway.index-call-failed", {
       threadId: scope.thread.threadId,
       server: route.upstream.name,
@@ -385,7 +507,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  return McpGatewayToolIndex.of({ index, cached, servers, call });
+  return McpGatewayToolIndex.of({ index, listed, servers, call });
 });
 
 export const layer = Layer.effect(McpGatewayToolIndex, make).pipe(

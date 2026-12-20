@@ -123,6 +123,27 @@
         }
       }
     },
+    "invariant.external_mcp_fetch_bounds": {
+      "verifier_files": {
+        "apps/server/src/mcp/McpGateway.test.ts": {
+          "content_hash": "ca47eab02863614ad4075e95624b6cbfecb17228b3f66092efaf7887b53c1665"
+        }
+      }
+    },
+    "invariant.external_mcp_list_changed_invalidates": {
+      "verifier_files": {
+        "apps/server/src/mcp/McpGateway.test.ts": {
+          "content_hash": "ca47eab02863614ad4075e95624b6cbfecb17228b3f66092efaf7887b53c1665"
+        }
+      }
+    },
+    "invariant.external_mcp_token_generation_cache": {
+      "verifier_files": {
+        "apps/server/src/mcp/McpGateway.test.ts": {
+          "content_hash": "ca47eab02863614ad4075e95624b6cbfecb17228b3f66092efaf7887b53c1665"
+        }
+      }
+    },
     "invariant.legacy_coordinator_revocation": {
       "verifier_files": {
         "apps/server/src/bots/groups/BotGroups.test.ts": {
