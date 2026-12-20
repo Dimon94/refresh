@@ -47,6 +47,19 @@
         }
       }
     },
+    "invariant.bot_mail_follow_up_cadence": {
+      "verifier_files": {
+        "apps/server/src/bots/groups/BotGroups.test.ts": {
+          "content_hash": "c93edafe22eb05d58627beed0ea985a15927dc1a5cbccff68cd6e0f5c767927f"
+        },
+        "apps/server/src/bots/mail/BotMail.test.ts": {
+          "content_hash": "ce1b2d5200b69e9016d2ddef629fac0f613a1fab5069b5f992b9cfa43b433825"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "0fb5f4aea79e0eee6612f95dc479c6b2a8b0785e127f315a692aedaef869c0f7"
+        }
+      }
+    },
     "invariant.bot_memory_isolation": {
       "verifier_files": {
         "apps/server/src/bots/contract/entrypoints.test.ts": {
