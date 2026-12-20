@@ -1759,11 +1759,14 @@ export const makeClaudeQueryRunner = (
       };
       work();
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
-      // shell's group, so what started since the CLI is also checked for the CLI's marker.
+      // shell's group. On macOS, launchd-reparented processes do not reliably expose the marker
+      // through `ps -E`, so use the rows whose PID and start time were already validated instead.
       const stop = tracker.leftovers.pipe(
         Effect.flatMap(({ tracked, startedSince }) => {
           for (const row of tracked) killClaudeDescendant(row);
-          return withMarker(startedSince, marker);
+          return platform === "darwin"
+            ? Effect.succeed(startedSince)
+            : withMarker(startedSince, marker);
         }),
         Effect.map((rows) => {
           for (const row of rows) killClaudeDescendant(row);

@@ -568,14 +568,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // Keep the detached sleep's shell alive through the close refresh. The tracker observes the
-  // child before the shell exits, so cleanup can use its PID and start time without `ps -E`.
-  it.effect("stops a detached sleep observed before the session closes", () =>
+  it.effect("stops a detached sleep reparented before the session closes", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '/bin/sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"; /bin/sleep 1' sh "$dir"`,
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '/bin/sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
