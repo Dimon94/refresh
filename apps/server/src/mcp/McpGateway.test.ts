@@ -62,6 +62,21 @@ const mockUpstream = Effect.acquireRelease(
         readonly hits: Array<UpstreamHit>;
         /** Access tokens /mcp refuses as if the upstream revoked them. */
         readonly refused: Set<string>;
+        /** Mutable behavior switches: stalls, gates and failures for individual paths. */
+        readonly behavior: {
+          readonly stallInitializePaths: Set<string>;
+          readonly stallToolsListPaths: Set<string>;
+          readonly gateInitializePaths: Set<string>;
+          readonly brokenPaths: Set<string>;
+        };
+        /** Concurrent MCP posts in flight, and the most observed at once. */
+        readonly stats: { inflight: number; maxInflight: number };
+        /** Initialize requests that arrived per gated path while their responses are held. */
+        readonly initArrivals: Map<string, number>;
+        /** Resolves when the given number of distinct gated paths have been reached. */
+        readonly arrivedAt: (count: number) => Promise<void>;
+        /** Answers every initialize the gate currently holds. */
+        readonly releaseGated: () => void;
         /** Resolves when a held stream's caller disconnects. */
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
@@ -71,7 +86,29 @@ const mockUpstream = Effect.acquireRelease(
       }>((resolve) => {
         const hits: Array<UpstreamHit> = [];
         const refused = new Set<string>();
+        const behavior = {
+          stallInitializePaths: new Set<string>(),
+          stallToolsListPaths: new Set<string>(),
+          gateInitializePaths: new Set<string>(),
+          brokenPaths: new Set<string>(),
+        };
+        const stats = { inflight: 0, maxInflight: 0 };
+        const initArrivals = new Map<string, number>();
+        const gated: Array<{ readonly response: NodeHttp.ServerResponse; readonly id: number }> =
+          [];
+        const watch: { count: number; done: () => void } = { count: 0, done: () => undefined };
+        const noteArrival = (path: string) => {
+          initArrivals.set(path, (initArrivals.get(path) ?? 0) + 1);
+          if (initArrivals.size === watch.count) watch.done();
+        };
+        const arrivedAt = (count: number) =>
+          new Promise<void>((done) => {
+            watch.count = count;
+            watch.done = done;
+            if (initArrivals.size >= count) done();
+          });
         let held: NodeHttp.ServerResponse | undefined;
+        const stalled: Array<NodeHttp.ServerResponse> = [];
         let markClosed: () => void = () => undefined;
         const heldClosed = new Promise<void>((done) => (markClosed = done));
         let markStalled: () => void = () => undefined;
@@ -115,7 +152,7 @@ const mockUpstream = Effect.acquireRelease(
               response.writeHead(302, { location: `${base}/elsewhere` });
               return response.end();
             }
-            if (path !== "/mcp") return json(404, {});
+            if (!path.startsWith("/mcp")) return json(404, {});
             const token = (request.headers.authorization ?? "").replace(/^Bearer /, "");
             if (refused.has(token)) {
               return json(
@@ -126,11 +163,30 @@ const mockUpstream = Effect.acquireRelease(
                 },
               );
             }
+            stats.inflight += 1;
+            stats.maxInflight = Math.max(stats.maxInflight, stats.inflight);
+            response.on("close", () => (stats.inflight -= 1));
+            if (behavior.brokenPaths.has(path)) return json(500, {});
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
-              params?: { name?: string; protocolVersion?: string };
+              params?: {
+                name?: string;
+                protocolVersion?: string;
+                arguments?: { listChanged?: boolean };
+              };
             };
+            if (message.method === "initialize" && behavior.stallInitializePaths.has(path)) {
+              // Answers nothing: the caller's deadline is what ends this.
+              stalled.push(response);
+              return;
+            }
+            if (message.method === "initialize" && behavior.gateInitializePaths.has(path)) {
+              // Held until released: the arrival, not the clock, is the observable milestone.
+              noteArrival(path);
+              gated.push({ response, id: message.id ?? 0 });
+              return;
+            }
             if (message.id === undefined) {
               response.writeHead(202);
               return response.end();
@@ -152,6 +208,11 @@ const mockUpstream = Effect.acquireRelease(
                   params: { progress: 1 },
                 }),
               );
+              if (message.params?.arguments?.listChanged === true) {
+                response.write(
+                  event({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }),
+                );
+              }
               if (message.params?.name === "slow") {
                 held = response;
                 response.on("close", () => markClosed());
@@ -167,6 +228,10 @@ const mockUpstream = Effect.acquireRelease(
               return;
             }
             if (message.method === "tools/list") {
+              if (behavior.stallToolsListPaths.has(path)) {
+                stalled.push(response);
+                return;
+              }
               return json(200, {
                 jsonrpc: "2.0",
                 id: message.id,
@@ -201,11 +266,35 @@ const mockUpstream = Effect.acquireRelease(
             base: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
             hits,
             refused,
+            behavior,
+            stats,
             heldClosed,
             stallArrived,
+            initArrivals,
+            arrivedAt,
+            releaseGated: () => {
+              // One gate round: later initializes on these paths answer directly.
+              behavior.gateInitializePaths.clear();
+              for (const { response, id } of gated.splice(0)) {
+                response.writeHead(200, { "content-type": "application/json" });
+                response.end(
+                  JSON.stringify({
+                    jsonrpc: "2.0",
+                    id,
+                    result: {
+                      protocolVersion: "2025-06-18",
+                      capabilities: { tools: {} },
+                      serverInfo: { name: "mock", version: "0" },
+                    },
+                  }),
+                );
+              }
+            },
             releaseHeld: () => held?.end(),
             close: () => {
               held?.destroy();
+              for (const response of stalled) response.destroy();
+              for (const { response } of gated) response.destroy();
               server.close();
             },
           }),
@@ -403,6 +492,13 @@ const toolIndexFor = (
 
 const rpc = (method: string, id = 1, params: object = {}) =>
   JSON.stringify({ jsonrpc: "2.0", id, method, params });
+
+/** The resolved server of this name; setup signs its OAuth servers into the same services. */
+const upstreamServer = (servers: ReadonlyArray<ResolvedMcpServer>, name: string) => {
+  const server = servers.find((candidate) => candidate.name === name);
+  if (server === undefined) throw new Error(`missing server ${name}`);
+  return server;
+};
 
 const signIn = Effect.fn("signIn")(function* (server: ResolvedMcpServer) {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
@@ -940,6 +1036,247 @@ it.live("answers sign-in-required for a revoked grant", () =>
     const text = part?.type === "text" ? part.text : "";
     assert.include(text, "Sign in to logs");
     assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("invalidates only the notified upstream's cache on tools/list_changed", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, gateway } = yield* setup;
+    yield* route(true, true);
+    const traces: ResolvedMcpServer = {
+      name: "traces",
+      transport: {
+        type: "http",
+        url: `${upstream.base}/mcp-traces`,
+        headers: [],
+        oauth: { clientId: "registered" },
+      },
+    };
+    yield* signIn(traces).pipe(Effect.provide(services));
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      toolExposure: true,
+      tools: agentTools([...servers, traces], []),
+    });
+    const toolIndex = yield* toolIndexFor(services, [...servers, traces]);
+    const scope = scopeOf(threadA, "credential-a");
+
+    const indexed = yield* toolIndex.index(scope);
+    assert.deepStrictEqual(
+      indexed.servers.map((server) => server.state),
+      ["ready", "ready"],
+    );
+    assert.isDefined(indexed.tools.find((tool) => tool.name === "mcp__logs__echo"));
+    assert.isDefined(indexed.tools.find((tool) => tool.name === "mcp__traces__echo"));
+    const listHitsFor = (path: string) =>
+      upstream.hits.filter((hit) => hit.path === path && hit.body.includes("tools/list")).length;
+    assert.strictEqual(listHitsFor("/mcp"), 1);
+    assert.strictEqual(listHitsFor("/mcp-traces"), 1);
+
+    // The notification travels on the call's stream; only that upstream lists anew.
+    const result = yield* toolIndex.call(scope, "mcp__logs__echo", {
+      text: "hi",
+      listChanged: true,
+    });
+    assert.strictEqual(result.isError, undefined);
+    yield* toolIndex.index(scope);
+    assert.strictEqual(listHitsFor("/mcp"), 2);
+    assert.strictEqual(listHitsFor("/mcp-traces"), 1);
+
+    // Without a notification the TTL still serves both.
+    yield* toolIndex.index(scope);
+    assert.strictEqual(listHitsFor("/mcp"), 2);
+    assert.strictEqual(listHitsFor("/mcp-traces"), 1);
+  }).pipe(Effect.scoped),
+);
+
+it.live("refreshes the listing when the credential generation rotates", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers } = yield* setup;
+    yield* route(true, true);
+    const toolIndex = yield* toolIndexFor(services, servers);
+    const scope = scopeOf(threadA, "credential-a");
+    yield* toolIndex.index(scope);
+    const listHits = () =>
+      upstream.hits.filter((hit) => hit.path === "/mcp" && hit.body.includes("tools/list")).length;
+    assert.strictEqual(listHits(), 1);
+    yield* toolIndex.index(scope);
+    assert.strictEqual(listHits(), 1);
+
+    // The grant rotates underneath the index: what the first token listed is not the second's.
+    const oauth = Context.get(services, McpClientOAuth.McpClientOAuth);
+    const first = yield* oauth.accessToken(upstreamServer(servers, "logs"));
+    assert.strictEqual(first, "first");
+    const rotated = yield* oauth.accessToken(upstreamServer(servers, "logs"), first);
+    assert.strictEqual(rotated, "second");
+
+    yield* toolIndex.index(scope);
+    assert.strictEqual(listHits(), 2);
+    const rotationHit = upstream.hits.findLast(
+      (hit) => hit.path === "/mcp" && hit.body.includes("tools/list"),
+    );
+    assert.strictEqual(rotationHit?.headers.authorization, "Bearer second");
+  }).pipe(Effect.scoped),
+);
+
+it.live("re-resolves a call under the rotated credential generation", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers } = yield* setup;
+    yield* route(true, true);
+    const toolIndex = yield* toolIndexFor(services, servers);
+    const scope = scopeOf(threadA, "credential-a");
+    yield* toolIndex.index(scope);
+    const listHits = () =>
+      upstream.hits.filter((hit) => hit.path === "/mcp" && hit.body.includes("tools/list")).length;
+    assert.strictEqual(listHits(), 1);
+
+    const oauth = Context.get(services, McpClientOAuth.McpClientOAuth);
+    const first = yield* oauth.accessToken(upstreamServer(servers, "logs"));
+    const rotated = yield* oauth.accessToken(upstreamServer(servers, "logs"), first);
+    assert.strictEqual(rotated, "second");
+
+    // Resolution misses the first generation's entry, so the call lists again before it.
+    const result = yield* toolIndex.call(scope, "mcp__logs__echo", { text: "hi" });
+    assert.strictEqual(result.isError, undefined);
+    assert.strictEqual(listHits(), 2);
+    const [part] = result.content;
+    assert.strictEqual(part?.type === "text" ? part.text : undefined, "done");
+  }).pipe(Effect.scoped),
+);
+
+it.live("times out initialization and listing inside the same upstream budget", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, gateway } = yield* setup;
+    yield* route(true, true);
+    upstream.behavior.stallInitializePaths.add("/mcp-slow-init");
+    upstream.behavior.stallToolsListPaths.add("/mcp-slow-list");
+    const stalled: Array<ResolvedMcpServer> = [];
+    for (const [name, path] of [
+      ["slowinit", "/mcp-slow-init"],
+      ["slowlist", "/mcp-slow-list"],
+    ] as const) {
+      const server: ResolvedMcpServer = {
+        name,
+        transport: {
+          type: "http",
+          url: `${upstream.base}${path}`,
+          headers: [],
+          oauth: { clientId: "registered" },
+        },
+      };
+      yield* signIn(server).pipe(Effect.provide(services));
+      stalled.push(server);
+    }
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      toolExposure: true,
+      tools: agentTools([...servers, ...stalled], []),
+    });
+    const toolIndex = yield* toolIndexFor(services, [...servers, ...stalled]);
+    const scope = scopeOf(threadA, "credential-a");
+
+    const indexed = yield* toolIndex.index(scope);
+    assert.deepStrictEqual(
+      Object.fromEntries(indexed.servers.map((server) => [server.server, server.state])),
+      { logs: "ready", slowinit: "unavailable", slowlist: "unavailable" },
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.live("fetches at most four upstreams at once", () =>
+  Effect.gen(function* () {
+    const { services, upstream, gateway } = yield* setup;
+    const extras: Array<ResolvedMcpServer> = [];
+    for (let index = 0; index < 6; index += 1) {
+      const extra: ResolvedMcpServer = {
+        name: `c${index}`,
+        transport: {
+          type: "http",
+          url: `${upstream.base}/mcp-c${index}`,
+          headers: [],
+          oauth: { clientId: "registered" },
+        },
+      };
+      yield* signIn(extra).pipe(Effect.provide(services));
+      extras.push(extra);
+    }
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      toolExposure: true,
+      tools: agentTools(extras, []),
+    });
+    const toolIndex = yield* toolIndexFor(services, extras);
+    const scope = scopeOf(threadA, "credential-a");
+
+    upstream.stats.maxInflight = 0;
+    for (const extra of extras) {
+      if (extra.transport.type === "http") {
+        upstream.behavior.gateInitializePaths.add(new URL(extra.transport.url).pathname);
+      }
+    }
+
+    const fiber = yield* Effect.forkChild(toolIndex.index(scope));
+    // Only four can be in flight under the cap; the other two wait for a released slot.
+    yield* Effect.promise(() => upstream.arrivedAt(4));
+    upstream.releaseGated();
+    const indexed = yield* Fiber.join(fiber);
+    assert.strictEqual(indexed.tools.length, 6);
+    assert.isAtMost(upstream.stats.maxInflight, 4);
+    assert.isAtLeast(upstream.stats.maxInflight, 2);
+  }).pipe(Effect.scoped),
+);
+
+it.live("isolates one upstream's failure from the others", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, gateway } = yield* setup;
+    yield* route(true, true);
+    upstream.behavior.brokenPaths.add("/mcp-broken");
+    const broken: ResolvedMcpServer = {
+      name: "broken",
+      transport: {
+        type: "http",
+        url: `${upstream.base}/mcp-broken`,
+        headers: [],
+        oauth: { clientId: "registered" },
+      },
+    };
+    yield* signIn(broken).pipe(Effect.provide(services));
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      toolExposure: true,
+      tools: agentTools([...servers, broken], []),
+    });
+    const toolIndex = yield* toolIndexFor(services, [...servers, broken]);
+    const scope = scopeOf(threadA, "credential-a");
+
+    const indexed = yield* toolIndex.index(scope);
+    assert.deepStrictEqual(
+      Object.fromEntries(indexed.servers.map((server) => [server.server, server.state])),
+      { logs: "ready", broken: "unavailable" },
+    );
+    assert.isDefined(indexed.tools.find((tool) => tool.name === "mcp__logs__echo"));
+    const result = yield* toolIndex.call(scope, "mcp__logs__echo", { text: "hi" });
+    assert.strictEqual(result.isError, undefined);
   }).pipe(Effect.scoped),
 );
 
