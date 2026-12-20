@@ -53,7 +53,7 @@
           "content_hash": "c93edafe22eb05d58627beed0ea985a15927dc1a5cbccff68cd6e0f5c767927f"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "2e4ba92def12a781b047a700a713db97fb030689d9fa630858474ff61aed0f43"
+          "content_hash": "7701137aa0a7447aa2cb6696f35387bdbd5ed5de9d85c7d890b92e482c4be579"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "787fcbbd1140c49a3a58cb9b1c7ddeebeae91857269b114f61093fc14e2ab70f"
