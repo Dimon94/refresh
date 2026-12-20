@@ -573,12 +573,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `sh -c '/bin/sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `sh -c '/bin/sleep 600 > "$1/alive" & pid=$!; echo $pid > "$1/leftover.pid"; (while [ "$(ps -o ppid= -p "$pid" | tr -d " ")" != "1" ]; do :; done; printf ready > "$1/reparented") & exit' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
       const dir = NodePath.dirname(cli);
       NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "reparented")]);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           try {
@@ -588,12 +589,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         }),
       );
       const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+      const reparented = NodeFS.createReadStream(NodePath.join(dir, "reparented"));
       const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const reparentedReady = new Promise<void>((resolve) =>
+        reparented.once("open", () => resolve()),
+      );
       const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
       alive.resume();
+      reparented.resume();
 
       const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
       yield* Effect.promise(() => leftoverStarted);
+      yield* Effect.promise(() => reparentedReady);
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
     }),
