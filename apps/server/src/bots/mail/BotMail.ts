@@ -395,8 +395,13 @@ export const make = (deps: BotMailDeps) => {
     // Crash repair: a run already carrying this mail id in its trigger means an earlier
     // delivery crashed between triggering the run and writing the receipt. The receipt
     // is re-inserted against that run instead of consuming a round or a new run.
-    const [orphan] = yield* sql<{ id: BotRunId }>`
-      SELECT id FROM bot_runs WHERE bot_id = ${input.toBotId}
+    const [orphan] = yield* sql<{
+      id: BotRunId;
+      status: string;
+      error_reason: string | null;
+      finish_summary: string | null;
+    }>`
+      SELECT id, status, error_reason, finish_summary FROM bot_runs WHERE bot_id = ${input.toBotId}
         AND json_extract(trigger_json, '$.mailId') = ${mailId} LIMIT 1
     `.pipe(Effect.orDie);
     if (orphan !== undefined) {
@@ -404,14 +409,19 @@ export const make = (deps: BotMailDeps) => {
         SELECT generation FROM bot_mail_senders WHERE bot_id = ${fromBotId}
       `.pipe(Effect.orDie);
       const now = DateTime.formatIso(yield* DateTime.now);
+      const terminal = orphan.status !== "running";
+      const state = terminal ? "pending" : "running";
       yield* sql`
         INSERT INTO bot_mail (
           id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
-          reply_to_json, text, state, created_at
+          reply_to_json, text, state, receipt_status, receipt_summary,
+          created_at, completed_at, next_attempt_at
         ) VALUES (
           ${mailId}, ${fromBotId}, ${input.toBotId}, ${senderRow?.generation ?? 0},
           ${input.dispatchKey ?? null}, ${orphan.id}, ${encodeReplyTo(replyTo)},
-          ${input.text}, 'running', ${now}
+          ${input.text}, ${state}, ${terminal ? orphan.status : null},
+          ${terminal ? (orphan.finish_summary ?? orphan.error_reason) : null}, ${now},
+          ${terminal ? now : null}, ${terminal ? now : null}
         )
       `.pipe(Effect.orDie);
       yield* processRun(orphan.id).pipe(
@@ -527,6 +537,36 @@ export const make = (deps: BotMailDeps) => {
       // Adopting the work row is the authority: the first writer owns the subject and
       // every later caller must agree on the target. A legacy relay record for the same
       // subject anywhere (any group, even archived) takes precedence over a fresh adoption.
+      const [priorWork] = yield* sql<{ target: BotId; inbox_id: string | null }>`
+        SELECT target, inbox_id FROM bot_mail_follow_up_work
+        WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+      `;
+
+      // Slot 0 is admitted only after all local gates pass. Trigger can still lose a
+      // race with a target run starting, so the failure path below removes the fresh
+      // claim and work row as well.
+      if (priorWork === undefined) {
+        const [legacyWork] = yield* sql<{ found: number }>`
+          SELECT 1 AS found FROM bot_commitment_coordinator_work
+          WHERE subject_id = ${subjectId} AND opened_at = ${openedAt} LIMIT 1
+        `;
+        const [legacyDispatch] = yield* sql<{ found: number }>`
+          SELECT 1 AS found FROM bot_group_dispatch WHERE dispatch_id IN ${sql.in(keys)} LIMIT 1
+        `;
+        if (legacyWork !== undefined || legacyDispatch !== undefined) return yield* denied();
+        const senderState = yield* readMailSender(sql, sender, true);
+        if (
+          senderState.paused ||
+          senderState.tripped ||
+          senderState.usedRounds >= senderState.maxRounds
+        )
+          return { action: "wait" } as const;
+        const [runningTarget] = yield* sql<{ id: BotRunId }>`
+          SELECT id FROM bot_runs WHERE bot_id = ${target} AND status = 'running' LIMIT 1
+        `.pipe(Effect.orDie);
+        if (runningTarget !== undefined) return { action: "wait" } as const;
+      }
+
       const work = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -549,10 +589,10 @@ export const make = (deps: BotMailDeps) => {
                   sender_bot_id, subject_id, opened_at, target, inbox_id, created_at
                 ) VALUES (${sender}, ${subjectId}, ${openedAt}, ${target}, NULL, ${now})
               `;
-              return { target, inbox_id: null };
+              return { target, inbox_id: null, created: true };
             }
             if (existing.target !== target) return yield* denied();
-            return existing;
+            return { ...existing, created: false };
           }),
         )
         .pipe(Effect.catchTags({ SqlError: Effect.die }));
@@ -562,10 +602,11 @@ export const make = (deps: BotMailDeps) => {
       const receipts = yield* sql<{
         dispatch_key: string | null;
         state: string;
+        receipt_status: string | null;
         started_at: string | null;
         run_status: string | null;
       }>`
-        SELECT m.dispatch_key, m.state, r.started_at, r.status AS run_status FROM bot_mail m
+        SELECT m.dispatch_key, m.state, m.receipt_status, r.started_at, r.status AS run_status FROM bot_mail m
         LEFT JOIN bot_runs r ON r.id = m.run_id
         WHERE m.from_bot_id = ${sender} AND m.to_bot_id = ${target}
           AND m.dispatch_key IN ${sql.in(keys)}
@@ -574,7 +615,11 @@ export const make = (deps: BotMailDeps) => {
       // would only spend rounds on work the target already finished.
       if (
         receipts.some(
-          (receipt) => receipt.state === "delivered" && receipt.run_status === "succeeded",
+          (receipt) =>
+            receipt.receipt_status === "succeeded" &&
+            (receipt.state === "delivered" ||
+              receipt.state === "pending" ||
+              receipt.state === "closed"),
         )
       )
         return { action: "wait" } as const;
@@ -623,6 +668,27 @@ export const make = (deps: BotMailDeps) => {
           AND slot = ${slot}
       `.pipe(Effect.orDie);
       const claimedMailId = claim?.mail_id ?? mailId;
+      const cleanupInitialClaim = Effect.gen(function* () {
+        if (slot !== 0 || !work.created) return;
+        yield* sql`
+          DELETE FROM bot_mail_follow_up_slots
+          WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+            AND slot = 0 AND mail_id = ${claimedMailId}
+            AND NOT EXISTS (SELECT 1 FROM bot_mail WHERE id = ${claimedMailId})
+        `;
+        yield* sql`
+          DELETE FROM bot_mail_follow_up_work
+          WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+            AND NOT EXISTS (
+              SELECT 1 FROM bot_mail_follow_up_slots
+              WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM bot_mail
+              WHERE from_bot_id = ${sender} AND dispatch_key IN ${sql.in(keys)}
+            )
+        `;
+      }).pipe(Effect.orDie);
       const result = yield* deliver(
         sender,
         { kind: "run", runId: senderRunId },
@@ -634,12 +700,12 @@ export const make = (deps: BotMailDeps) => {
         },
         claimedMailId,
       ).pipe(
-        // The slot claim survives: nothing was mailed, so the next call reclaims the same
-        // mail id and the round is never consumed twice.
+        // Slot claims for later nudges survive a busy gate. A failed slot-0 admission
+        // removes its fresh claim and work row, so the next call starts cleanly.
         Effect.catchTags({
-          BotBusyError: () => Effect.succeed(null),
-          BotValidationError: () => Effect.succeed(null),
-          BotNotFoundError: () => Effect.fail(denied()),
+          BotBusyError: () => cleanupInitialClaim.pipe(Effect.as(null)),
+          BotValidationError: () => cleanupInitialClaim.pipe(Effect.as(null)),
+          BotNotFoundError: () => cleanupInitialClaim.pipe(Effect.andThen(Effect.fail(denied()))),
         }),
       );
       if (result === null) return { action: "wait" } as const;

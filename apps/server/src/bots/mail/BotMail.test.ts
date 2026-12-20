@@ -1321,6 +1321,58 @@ it.effect("M2c S3: a crash between triggering and receipt repair-joins the orpha
   ),
 );
 
+it.effect("DD-956: a terminal orphan writes its receipt before delivery", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-dd956-terminal-sender");
+      const now = yield* isoNow;
+      const subjectId = "subject-terminal-orphan";
+      const mailId = "mail-terminal-orphan";
+      yield* sql`
+        INSERT INTO bot_mail_follow_up_work (
+          sender_bot_id, subject_id, opened_at, target, inbox_id, created_at
+        ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, ${target}, NULL, ${now})
+      `.pipe(Effect.orDie);
+      yield* sql`
+        INSERT INTO bot_mail_follow_up_slots (
+          sender_bot_id, subject_id, opened_at, slot, mail_id, claimed_at
+        ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, 0, ${mailId}, ${now})
+      `.pipe(Effect.orDie);
+      yield* sql`
+        INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status, finish_summary)
+        VALUES ('run-dd956-terminal-target', ${target},
+          ${encodeTrigger({ kind: "agent", threadId: caller, mailId })},
+          'check on the subject', ${now}, 'succeeded', 'already done')
+      `.pipe(Effect.orDie);
+
+      const outcome = yield* mail.followUp(caller, {
+        ...followUpInput(target, subjectId),
+        openedAt: OPENED_AT,
+      });
+      expect(outcome.action).toBe("dispatch");
+      const [row] = yield* sql<{
+        state: string;
+        receipt_status: string | null;
+        receipt_summary: string | null;
+      }>`
+        SELECT state, receipt_status, receipt_summary FROM bot_mail WHERE id = ${mailId}
+      `;
+      expect(row).toEqual({
+        state: "delivered",
+        receipt_status: "succeeded",
+        receipt_summary: "already done",
+      });
+      expect(deliveries).toHaveLength(1);
+    }),
+  ),
+);
+
 it.effect("M2c S4: a busy or paused gate waits and keeps the claimed slot for the retry", () =>
   withBotDb(
     Effect.gen(function* () {
@@ -1365,6 +1417,114 @@ it.effect("M2c S4: a busy or paused gate waits and keeps the claimed slot for th
       expect(paused).toEqual({ action: "wait" });
       expect(yield* rowCounts(sql)).toMatchObject({ mail: 2 });
       expect(emitCalls).toHaveLength(0);
+    }),
+  ),
+);
+
+it.effect("DD-956: slot 0 gates leave no work or slot side effects", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-dd956-sender");
+
+      // A busy target is rejected before adoption, so the first slot has no durable trace.
+      yield* insertRunningRun(sql, target, threadId("target-running"), "run-dd956-target");
+      expect(yield* mail.followUp(caller, followUpInput(target, "busy"))).toEqual({
+        action: "wait",
+      });
+      expect(yield* rowCounts(sql)).toMatchObject({ mail: 0, work: 0, slots: 0 });
+      yield* endRun(sql, BotRunId.make("run-dd956-target"), "errored");
+
+      // Paused, exhausted and tripped senders are also checked before work adoption.
+      yield* mail.applyAction(sender, { action: "pause" });
+      expect(yield* mail.followUp(caller, followUpInput(target, "paused"))).toEqual({
+        action: "wait",
+      });
+      yield* mail.applyAction(sender, { action: "resume" });
+      yield* mail.applyAction(sender, { action: "setMaxRounds", maxRounds: 1 });
+      yield* sql`UPDATE bot_mail_senders SET used_rounds = 1 WHERE bot_id = ${sender}`.pipe(
+        Effect.orDie,
+      );
+      expect(yield* mail.followUp(caller, followUpInput(target, "exhausted"))).toEqual({
+        action: "wait",
+      });
+      yield* sql`UPDATE bot_mail_senders SET tripped = 1 WHERE bot_id = ${sender}`.pipe(
+        Effect.orDie,
+      );
+      expect(yield* mail.followUp(caller, followUpInput(target, "tripped"))).toEqual({
+        action: "wait",
+      });
+      expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+      const [senderRow] = yield* sql<{ used_rounds: number }>`
+        SELECT used_rounds FROM bot_mail_senders WHERE bot_id = ${sender}
+      `;
+      expect(senderRow?.used_rounds).toBe(1);
+    }),
+  ),
+);
+
+it.effect(
+  "DD-956: target deletion between admission and trigger has zero follow-up side effects",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail } = yield* setup;
+        const sender = botId("ceo");
+        const target = botId("target");
+        const caller = threadId("sender-run-thread");
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, target);
+        yield* insertRunningRun(sql, sender, caller, "run-dd956-delete-sender");
+        // Force the target to disappear after adoption but before fakeTrigger reads it.
+        yield* sql`
+        CREATE TRIGGER delete_dd956_target AFTER INSERT ON bot_mail_follow_up_work
+        BEGIN UPDATE bots SET status = 'deleted' WHERE id = 'bot-target'; END
+      `.pipe(Effect.orDie);
+
+        const denied = yield* Effect.flip(mail.followUp(caller, followUpInput(target, "deleted")));
+        expect(denied).toMatchObject(deniedResult);
+        expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
+        const senderState = yield* readMailSender(sql, sender, true);
+        expect(senderState.usedRounds).toBe(0);
+      }),
+    ),
+);
+
+it.effect("DD-956: receipt status and state stop follow-up only for the same dispatch", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveryResult } = yield* setup;
+      const sender = botId("ceo");
+      const target = botId("target");
+      const caller = threadId("sender-run-thread");
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-dd956-receipt-sender");
+      deliveryResult.run = deliveryBusy("target is busy");
+      const openedAt = yield* isoNow;
+      const input = { ...followUpInput(target, "receipt-subject"), openedAt };
+      const first = sentResult(yield* mail.followUp(caller, input));
+      yield* endRun(sql, first.runId, "succeeded", { summary: "done" });
+      yield* mail.onRunEnded(first.runId);
+
+      for (const state of ["pending", "delivered", "closed"] as const) {
+        yield* sql`
+          UPDATE bot_mail SET state = ${state}, receipt_status = 'succeeded'
+          WHERE id = ${first.mailId}
+        `.pipe(Effect.orDie);
+        expect(yield* mail.followUp(caller, input)).toEqual({
+          action: "wait",
+        });
+      }
+      const evidence = makeCeoEvidence(sql, {} as never, () => Effect.succeed(true));
+      expect(yield* evidence.readCeoFollowUp(sender, "receipt-subject", openedAt)).toEqual({
+        status: "fulfilled",
+      });
     }),
   ),
 );
