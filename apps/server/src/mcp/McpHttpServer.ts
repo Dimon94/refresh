@@ -26,6 +26,7 @@ import {
   BOT_MAIL_MOUNT_ID,
   BOT_MAIL_SEND_TOOL,
   BOT_MAIL_STATUS_TOOL,
+  BotValidationError,
   BotMailSendInput,
   DeviceToolError,
   managedCapabilityDenial,
@@ -1986,7 +1987,13 @@ const layerPluginTools = Layer.effectDiscard(
                   !("groupId" in request) &&
                   botMail._tag === "Some" &&
                   mounted.has(BOT_MAIL_MOUNT_ID)
-                  ? botMail.value.followUp(thread.threadId, request)
+                  ? botMail.value
+                      .followUp(thread.threadId, request)
+                      .pipe(
+                        Effect.mapError(
+                          (error) => new BotValidationError({ message: error.message }),
+                        ),
+                      )
                   : groups.executeCoordinatorAction(thread.threadId, request),
               ),
           })
