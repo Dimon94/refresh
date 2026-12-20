@@ -87,6 +87,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botGroupsCancelQueue]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsCancelQueue],
   [WS_METHODS.botGroupsClearContext]:
     BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsClearContext],
+  [WS_METHODS.botGroupsRevokeLegacyRelay]:
+    BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsRevokeLegacyRelay],
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,

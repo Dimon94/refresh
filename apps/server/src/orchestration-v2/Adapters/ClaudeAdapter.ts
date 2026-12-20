@@ -593,6 +593,16 @@ interface ClaudeProcessRow {
   readonly startTimeMicros?: number;
 }
 
+function isSameClaudeProcess(left: ClaudeProcessRow, right: ClaudeProcessRow) {
+  return (
+    left.pid === right.pid &&
+    left.startTimeSeconds === right.startTimeSeconds &&
+    (left.startTimeMicros === undefined ||
+      right.startTimeMicros === undefined ||
+      left.startTimeMicros === right.startTimeMicros)
+  );
+}
+
 const isClaudeProcessRow = Schema.is(
   Schema.Struct({
     pid: Schema.Int,
@@ -726,20 +736,20 @@ function claudeDescendants(
 /** What one CLI started, validated by pid and start time on every successful read. */
 function makeClaudeDescendantTracker(cliPid: number) {
   const tracked = new Map<number, ClaudeProcessRow>();
+  const observedProcessGroups = new Set<number>();
   let cliStartSeconds: number | undefined;
   const record = (table: ClaudeProcessTable, cliRunning: boolean) => {
     // An empty table means the read failed. Keep the previous observations for a later read.
     if (table.byPid.size === 0) return;
-    if (cliRunning) cliStartSeconds ??= table.byPid.get(cliPid)?.startTimeSeconds;
+    if (cliRunning) {
+      const cli = table.byPid.get(cliPid);
+      cliStartSeconds ??= cli?.startTimeSeconds;
+      if (cli !== undefined) observedProcessGroups.add(cli.pgid);
+    }
     const roots = cliRunning ? [cliPid] : [];
     for (const [pid, row] of tracked) {
       const current = table.byPid.get(pid);
-      if (
-        current?.startTimeSeconds === row.startTimeSeconds &&
-        (current.startTimeMicros === undefined ||
-          row.startTimeMicros === undefined ||
-          current.startTimeMicros === row.startTimeMicros)
-      ) {
+      if (current !== undefined && isSameClaudeProcess(current, row)) {
         roots.push(pid);
         // Preserve the finer identity across an intervening ps fallback.
         tracked.set(
@@ -750,10 +760,13 @@ function makeClaudeDescendantTracker(cliPid: number) {
         );
       } else tracked.delete(pid);
     }
-    for (const row of claudeDescendants(table, roots)) tracked.set(row.pid, row);
+    const descendants = claudeDescendants(table, roots);
+    if (cliRunning) for (const row of descendants) observedProcessGroups.add(row.pgid);
+    for (const row of descendants) tracked.set(row.pid, row);
   };
   return {
     tracked: tracked as ReadonlyMap<number, ClaudeProcessRow>,
+    observedProcessGroups,
     record,
     /** Processes the table lists that started no earlier than the CLI, other than its tree. */
     startedSince: (table: ClaudeProcessTable) =>
@@ -762,8 +775,8 @@ function makeClaudeDescendantTracker(cliPid: number) {
         : [...table.byPid.values()].filter(
             (row) =>
               row.pid !== cliPid &&
-              !tracked.has(row.pid) &&
-              row.startTimeSeconds >= cliStartSeconds!,
+              row.startTimeSeconds >= cliStartSeconds! &&
+              ![...tracked.values()].some((observed) => isSameClaudeProcess(observed, row)),
           ),
   };
 }
@@ -809,6 +822,7 @@ export function makeClaudeDescendantPoll(
       const refresh = read((rows) => void tracker.record(rows, !exited));
       return {
         tracked: tracker.tracked,
+        observedProcessGroups: tracker.observedProcessGroups,
         refresh,
         /** Polls this CLI from now until its turn settles. */
         work: () => {
@@ -1754,11 +1768,20 @@ export const makeClaudeQueryRunner = (
       };
       work();
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
-      // shell's group, so what started since the CLI is also checked for the CLI's marker.
+      // shell's group. A group observed under the CLI is ownership evidence even after launchd
+      // reparents its member. Unknown groups still require the launch marker.
       const stop = tracker.leftovers.pipe(
         Effect.flatMap(({ tracked, startedSince }) => {
           for (const row of tracked) killClaudeDescendant(row);
-          return withMarker(startedSince, marker);
+          const observedGroupRows = startedSince.filter((row) =>
+            tracker.observedProcessGroups.has(row.pgid),
+          );
+          const unknownRows = startedSince.filter(
+            (row) => !tracker.observedProcessGroups.has(row.pgid),
+          );
+          return withMarker(platform === "darwin" ? unknownRows : startedSince, marker).pipe(
+            Effect.map((marked) => [...observedGroupRows, ...marked]),
+          );
         }),
         Effect.map((rows) => {
           for (const row of rows) killClaudeDescendant(row);

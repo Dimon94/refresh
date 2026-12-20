@@ -7,6 +7,7 @@ import {
   BotMailReplyTo,
   BotNotFoundError,
   BotValidationError,
+  CoordinatorMailFollowUp,
   type BotId,
   type BotMailAction,
   type BotMailSendInput,
@@ -18,15 +19,24 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { ServerSettingsService } from "../../serverSettings.ts";
+import {
+  followThroughDelay,
+  followThroughKey,
+  followThroughLimit,
+  followThroughMailInboxKey,
+} from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
@@ -83,10 +93,37 @@ export interface BotMailReceipt {
   readonly summary: string | null;
 }
 
+// Delivery outcomes distinguish permanent targets (deleted group, unwritable thread,
+// deleted Bot) from transient ones: permanent errors fail the mail immediately, while
+// transient errors retry under the bounded-attempt lease.
+export type BotMailDeliveryOutcome =
+  | { readonly ok: true }
+  // A busy target is not a delivery miss: the receipt waits for the next run end
+  // or scan without consuming the bounded terminal-failure retry budget.
+  | { readonly ok: false; readonly busy: true; readonly reason: string }
+  | { readonly ok: false; readonly permanent: boolean; readonly reason: string };
+
+export const deliveryOk: BotMailDeliveryOutcome = { ok: true };
+export const deliveryBusy = (reason: string): BotMailDeliveryOutcome => ({
+  ok: false,
+  busy: true,
+  reason,
+});
+export const deliveryTransient = (reason: string): BotMailDeliveryOutcome => ({
+  ok: false,
+  permanent: false,
+  reason,
+});
+export const deliveryPermanent = (reason: string): BotMailDeliveryOutcome => ({
+  ok: false,
+  permanent: true,
+  reason,
+});
+
 export interface BotMailDeliveryAdapter {
-  readonly group: (receipt: BotMailReceipt) => Effect.Effect<boolean>;
-  readonly thread: (receipt: BotMailReceipt) => Effect.Effect<boolean>;
-  readonly run: (receipt: BotMailReceipt) => Effect.Effect<boolean>;
+  readonly group: (receipt: BotMailReceipt) => Effect.Effect<BotMailDeliveryOutcome>;
+  readonly thread: (receipt: BotMailReceipt) => Effect.Effect<BotMailDeliveryOutcome>;
+  readonly run: (receipt: BotMailReceipt) => Effect.Effect<BotMailDeliveryOutcome>;
 }
 
 interface SenderRow {
@@ -107,11 +144,16 @@ interface MailRow {
   readonly run_id: BotRunId;
   readonly reply_to_json: string;
   readonly text: string;
-  readonly state: "running" | "pending" | "delivered" | "closed";
+  readonly state: "running" | "pending" | "delivered" | "failed" | "closed";
   readonly receipt_status: string | null;
   readonly receipt_summary: string | null;
   readonly created_at: string;
   readonly completed_at: string | null;
+  readonly failure_reason: string | null;
+  readonly attempts: number;
+  readonly lease_owner: string | null;
+  readonly lease_expires_at: string | null;
+  readonly next_attempt_at: string | null;
 }
 
 export interface BotMailRecord {
@@ -123,11 +165,13 @@ export interface BotMailRecord {
   readonly runId: BotRunId;
   readonly replyTo: BotMailReplyTo;
   readonly text: string;
-  readonly state: "running" | "pending" | "delivered" | "closed";
+  readonly state: "running" | "pending" | "delivered" | "failed" | "closed";
   readonly receiptStatus: string | null;
   readonly receiptSummary: string | null;
   readonly createdAt: string;
   readonly completedAt: string | null;
+  readonly failureReason: string | null;
+  readonly attempts: number;
 }
 
 const decodeReplyTo = Schema.decodeUnknownSync(Schema.fromJsonString(BotMailReplyTo));
@@ -148,6 +192,8 @@ const toMailRecord = (row: MailRow): BotMailRecord => ({
   receiptSummary: row.receipt_summary,
   createdAt: row.created_at,
   completedAt: row.completed_at,
+  failureReason: row.failure_reason,
+  attempts: row.attempts,
 });
 
 export const readMailSender = Effect.fn("BotMail.readMailSender")(function* (
@@ -196,7 +242,9 @@ export const applyMailSenderAction = Effect.fn("BotMail.applyMailSenderAction")(
       );
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* sql`UPDATE bot_mail SET state = 'closed', completed_at = COALESCE(completed_at, ${now})
-        WHERE from_bot_id = ${botId} AND state NOT IN ('delivered', 'closed')`.pipe(Effect.orDie);
+        WHERE from_bot_id = ${botId} AND state NOT IN ('delivered', 'failed', 'closed')`.pipe(
+        Effect.orDie,
+      );
       return;
     }
     case "setMaxRounds":
@@ -250,15 +298,28 @@ export interface BotMailRuns {
 export interface BotMailDeps {
   readonly sql: SqlClient;
   readonly runs: BotMailRuns;
-  readonly bus: Pick<TopicBus["Service"], "subscribe">;
+  readonly bus: Pick<TopicBus["Service"], "subscribe" | "emit">;
   readonly wake: PubSub.PubSub<BotId>;
   readonly delivery: BotMailDeliveryAdapter;
 }
 
 const invalid = (message: string) => new BotValidationError({ message });
+const denied = () => invalid("Coordinator access denied.");
+const decodeMailFollowUp = Schema.decodeUnknownOption(CoordinatorMailFollowUp);
+
+// DD-951 delivery recovery policy: three delivery attempts per mail, exponential backoff
+// starting at ten seconds, and a finite lease so a crashed worker's claim is reclaimed
+// rather than pinning the receipt forever. The lease is generous because a stale owner
+// must never finish after a live re-claim, not because delivery is slow.
+const MAX_DELIVERY_ATTEMPTS = 3;
+const DELIVERY_BACKOFF_MS = 10_000;
+const DELIVERY_LEASE_MS = 120_000;
+const RECONCILE_INTERVAL_SECONDS = 10;
 
 export const make = (deps: BotMailDeps) => {
   const { sql, runs, bus, wake, delivery } = deps;
+  const followUpLock = Semaphore.makeUnsafe(1);
+  const instanceId = SecureRandom.uuidV4Unsafe();
 
   /** The caller is always the thread the tool ran in; input never picks the sender. */
   const deriveCaller = Effect.fn("BotMail.deriveCaller")(function* (callerThreadId: ThreadId) {
@@ -308,20 +369,13 @@ export const make = (deps: BotMailDeps) => {
     return yield* invalid("BotMail can only be used from a Bot conversation, run or group.");
   });
 
-  const send = Effect.fn("BotMail.send")(function* (
+  const deliver = Effect.fn("BotMail.deliver")(function* (
+    fromBotId: BotId,
+    replyTo: BotMailReplyTo,
     callerThreadId: ThreadId,
     input: BotMailSendInput,
+    mailId: string,
   ) {
-    const { fromBotId, replyTo } = yield* deriveCaller(callerThreadId);
-    if (input.toBotId === fromBotId) return yield* invalid("A Bot cannot mail itself.");
-    const enabled = yield* sql<{ id: BotId }>`
-      SELECT id FROM bots WHERE id IN (${input.toBotId}, ${fromBotId}) AND status = 'enabled'
-    `.pipe(Effect.orDie);
-    if (!enabled.some((row) => row.id === input.toBotId))
-      return yield* new BotNotFoundError({ botId: input.toBotId });
-    if (!enabled.some((row) => row.id === fromBotId))
-      return yield* invalid("The sending Bot is not enabled.");
-
     if (input.dispatchKey !== undefined) {
       const [existing] = yield* sql<MailRow>`
         SELECT * FROM bot_mail
@@ -336,6 +390,36 @@ export const make = (deps: BotMailDeps) => {
           deduped: true,
         };
       }
+    }
+
+    // Crash repair: a run already carrying this mail id in its trigger means an earlier
+    // delivery crashed between triggering the run and writing the receipt. The receipt
+    // is re-inserted against that run instead of consuming a round or a new run.
+    const [orphan] = yield* sql<{ id: BotRunId }>`
+      SELECT id FROM bot_runs WHERE bot_id = ${input.toBotId}
+        AND json_extract(trigger_json, '$.mailId') = ${mailId} LIMIT 1
+    `.pipe(Effect.orDie);
+    if (orphan !== undefined) {
+      const [senderRow] = yield* sql<{ generation: number }>`
+        SELECT generation FROM bot_mail_senders WHERE bot_id = ${fromBotId}
+      `.pipe(Effect.orDie);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO bot_mail (
+          id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+          reply_to_json, text, state, created_at
+        ) VALUES (
+          ${mailId}, ${fromBotId}, ${input.toBotId}, ${senderRow?.generation ?? 0},
+          ${input.dispatchKey ?? null}, ${orphan.id}, ${encodeReplyTo(replyTo)},
+          ${input.text}, 'running', ${now}
+        )
+      `.pipe(Effect.orDie);
+      yield* processRun(orphan.id).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("BotMail post-persist delivery failed", cause),
+        ),
+      );
+      return { mailId, runId: orphan.id, replyTo, deduped: true };
     }
 
     // The budget reservation is the atomic authority: one UPDATE either claims a round
@@ -366,7 +450,6 @@ export const make = (deps: BotMailDeps) => {
     const refundRound = sql`UPDATE bot_mail_senders SET used_rounds = MAX(used_rounds - 1, 0)
       WHERE bot_id = ${fromBotId}`.pipe(Effect.orDie);
 
-    const mailId = SecureRandom.uuidV4Unsafe();
     const run = yield* runs
       .trigger(input.toBotId, { kind: "agent", threadId: callerThreadId, mailId }, input.text)
       .pipe(Effect.onError(() => refundRound));
@@ -390,8 +473,180 @@ export const make = (deps: BotMailDeps) => {
         Effect.orDie,
         Effect.onError(() => refundRound),
       );
+    // The Run can end before this receipt row commits (Run-before-mail race). The fresh
+    // post-commit read must run outside the insert transaction so its snapshot includes a
+    // concurrently committed run end; then the receipt is recorded and delivery attempted
+    // immediately against the same mail identity.
+    yield* processRun(run.id).pipe(
+      Effect.catchCause((cause) => Effect.logError("BotMail post-persist delivery failed", cause)),
+    );
     return { mailId, runId: run.id, replyTo, deduped: false };
   });
+
+  const send = Effect.fn("BotMail.send")(function* (
+    callerThreadId: ThreadId,
+    input: BotMailSendInput,
+  ) {
+    const { fromBotId, replyTo } = yield* deriveCaller(callerThreadId);
+    if (input.toBotId === fromBotId) return yield* invalid("A Bot cannot mail itself.");
+    const enabled = yield* sql<{ id: BotId }>`
+      SELECT id FROM bots WHERE id IN (${input.toBotId}, ${fromBotId}) AND status = 'enabled'
+    `.pipe(Effect.orDie);
+    if (!enabled.some((row) => row.id === input.toBotId))
+      return yield* new BotNotFoundError({ botId: input.toBotId });
+    if (!enabled.some((row) => row.id === fromBotId))
+      return yield* invalid("The sending Bot is not enabled.");
+    return yield* deliver(fromBotId, replyTo, callerThreadId, input, SecureRandom.uuidV4Unsafe());
+  });
+
+  const followUp = Effect.fn("BotMail.followUp")(
+    function* (callerThreadId: ThreadId, raw: unknown) {
+      const decoded = decodeMailFollowUp(raw);
+      if (decoded._tag === "None") return yield* denied();
+      const request = decoded.value;
+      const { botId: target, subjectId, openedAt } = request;
+
+      const [senderRun] = yield* sql<{ id: BotRunId; bot_id: BotId }>`
+        SELECT r.id, r.bot_id FROM bot_runs r JOIN bots b ON b.id = r.bot_id
+        WHERE r.thread_id = ${callerThreadId} AND r.status = 'running' AND b.status = 'enabled'
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      if (senderRun === undefined) return yield* denied();
+      const sender = senderRun.bot_id;
+      const senderRunId = senderRun.id;
+      if (target === sender) return yield* denied();
+      const [targetRow] = yield* sql<{ status: string }>`
+        SELECT status FROM bots WHERE id = ${target}
+      `.pipe(Effect.orDie);
+      if (targetRow === undefined || targetRow.status !== "enabled") return yield* denied();
+
+      const keys = Array.from({ length: followThroughLimit + 1 }, (_, slot) =>
+        followThroughKey(subjectId, openedAt, slot),
+      );
+
+      // Adopting the work row is the authority: the first writer owns the subject and
+      // every later caller must agree on the target. A legacy relay record for the same
+      // subject anywhere (any group, even archived) takes precedence over a fresh adoption.
+      const work = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [existing] = yield* sql<{ target: BotId; inbox_id: string | null }>`
+              SELECT target, inbox_id FROM bot_mail_follow_up_work
+              WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+            `;
+            if (existing === undefined) {
+              const [legacyWork] = yield* sql<{ found: number }>`
+                SELECT 1 AS found FROM bot_commitment_coordinator_work
+                WHERE subject_id = ${subjectId} AND opened_at = ${openedAt} LIMIT 1
+              `;
+              const [legacyDispatch] = yield* sql<{ found: number }>`
+                SELECT 1 AS found FROM bot_group_dispatch WHERE dispatch_id IN ${sql.in(keys)} LIMIT 1
+              `;
+              if (legacyWork !== undefined || legacyDispatch !== undefined) return yield* denied();
+              const now = DateTime.formatIso(yield* DateTime.now);
+              yield* sql`
+                INSERT INTO bot_mail_follow_up_work (
+                  sender_bot_id, subject_id, opened_at, target, inbox_id, created_at
+                ) VALUES (${sender}, ${subjectId}, ${openedAt}, ${target}, NULL, ${now})
+              `;
+              return { target, inbox_id: null };
+            }
+            if (existing.target !== target) return yield* denied();
+            return existing;
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: Effect.die }));
+
+      if (work.inbox_id !== null) return { action: "wait" } as const;
+
+      const receipts = yield* sql<{
+        dispatch_key: string | null;
+        state: string;
+        started_at: string | null;
+        run_status: string | null;
+      }>`
+        SELECT m.dispatch_key, m.state, r.started_at, r.status AS run_status FROM bot_mail m
+        LEFT JOIN bot_runs r ON r.id = m.run_id
+        WHERE m.from_bot_id = ${sender} AND m.to_bot_id = ${target}
+          AND m.dispatch_key IN ${sql.in(keys)}
+      `.pipe(Effect.orDie);
+      // Once one follow-up succeeded end to end the subject is handled; retrying it
+      // would only spend rounds on work the target already finished.
+      if (
+        receipts.some(
+          (receipt) => receipt.state === "delivered" && receipt.run_status === "succeeded",
+        )
+      )
+        return { action: "wait" } as const;
+      const n = receipts.length;
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (n > 0) {
+        const last = receipts.reduce<number | null>((latest, receipt) => {
+          if (receipt.started_at === null) return latest;
+          const at = Date.parse(receipt.started_at);
+          if (!Number.isFinite(at)) return latest;
+          return latest === null || at > latest ? at : latest;
+        }, null);
+        if (last !== null && nowMs < last + followThroughDelay) return { action: "wait" } as const;
+      }
+
+      if (n > followThroughLimit) {
+        const receipt = yield* bus
+          .emit(
+            { kind: "bot_run", botId: sender, botRunId: senderRunId },
+            {
+              topic: "refresh.inbox",
+              dedupeScope: "bot",
+              dedupeKey: followThroughMailInboxKey(sender, subjectId, openedAt),
+              payload: request.escalation,
+            },
+          )
+          .pipe(Effect.orDie);
+        yield* sql`
+          UPDATE bot_mail_follow_up_work SET inbox_id = ${receipt.message.id}
+          WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+        `.pipe(Effect.orDie);
+        return { action: "escalate_inbox", result: receipt } as const;
+      }
+
+      const slot = n;
+      const mailId = SecureRandom.uuidV4Unsafe();
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT OR IGNORE INTO bot_mail_follow_up_slots (
+          sender_bot_id, subject_id, opened_at, slot, mail_id, claimed_at
+        ) VALUES (${sender}, ${subjectId}, ${openedAt}, ${slot}, ${mailId}, ${now})
+      `.pipe(Effect.orDie);
+      const [claim] = yield* sql<{ mail_id: string }>`
+        SELECT mail_id FROM bot_mail_follow_up_slots
+        WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+          AND slot = ${slot}
+      `.pipe(Effect.orDie);
+      const claimedMailId = claim?.mail_id ?? mailId;
+      const result = yield* deliver(
+        sender,
+        { kind: "run", runId: senderRunId },
+        callerThreadId,
+        {
+          toBotId: target,
+          text: request.input,
+          dispatchKey: followThroughKey(subjectId, openedAt, slot),
+        },
+        claimedMailId,
+      ).pipe(
+        // The slot claim survives: nothing was mailed, so the next call reclaims the same
+        // mail id and the round is never consumed twice.
+        Effect.catchTags({
+          BotBusyError: () => Effect.succeed(null),
+          BotValidationError: () => Effect.succeed(null),
+          BotNotFoundError: () => Effect.fail(denied()),
+        }),
+      );
+      if (result === null) return { action: "wait" } as const;
+      return { action: slot === 0 ? "dispatch" : "nudge", result } as const;
+    },
+    (effect) => followUpLock.withPermits(1)(effect),
+  );
 
   const readSender = Effect.fn("BotMail.readSender")(function* (botId: BotId, mounted: boolean) {
     return yield* readMailSender(sql, botId, mounted);
@@ -425,20 +680,22 @@ export const make = (deps: BotMailDeps) => {
     return { sender, mail: null, mails: rows.map(toMailRecord) };
   });
 
-  const onRunEnded = Effect.fn("BotMail.onRunEnded")(function* (runId: BotRunId) {
-    const receipt = yield* sql
+  // Receipt recording is pure bookkeeping: once the target run is terminal the receipt
+  // status is durable evidence, independent of when or whether the reply gets delivered.
+  const recordReceipt = Effect.fn("BotMail.recordReceipt")(function* (runId: BotRunId) {
+    yield* sql
       .withTransaction(
         Effect.gen(function* () {
           const [mail] = yield* sql<MailRow>`
-            SELECT * FROM bot_mail WHERE run_id = ${runId} AND state IN ('running', 'pending')
+            SELECT * FROM bot_mail WHERE run_id = ${runId} AND state = 'running'
           `;
-          if (mail === undefined) return null;
+          if (mail === undefined) return;
           const [runRow] = yield* sql<{
             status: string;
             error_reason: string | null;
             finish_summary: string | null;
           }>`SELECT status, error_reason, finish_summary FROM bot_runs WHERE id = ${runId}`;
-          if (runRow === undefined || runRow.status === "running") return null;
+          if (runRow === undefined || runRow.status === "running") return;
           const receiptStatus = runRow.status;
           const receiptSummary = runRow.finish_summary ?? runRow.error_reason;
           const now = DateTime.formatIso(yield* DateTime.now);
@@ -450,54 +707,157 @@ export const make = (deps: BotMailDeps) => {
           if ((sender?.generation ?? 0) !== mail.generation) {
             yield* sql`UPDATE bot_mail SET state = 'closed', receipt_status = ${receiptStatus},
               receipt_summary = ${receiptSummary}, completed_at = ${now}
-              WHERE id = ${mail.id} AND state IN ('running', 'pending')`;
-            return null;
+              WHERE id = ${mail.id} AND state = 'running'`;
+            return;
           }
           if (runRow.status === "timed_out") {
             yield* sql`UPDATE bot_mail_senders SET tripped = 1 WHERE bot_id = ${mail.from_bot_id}`;
           }
-          if ((sender?.paused ?? 0) !== 0) {
-            yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = ${receiptStatus},
-              receipt_summary = ${receiptSummary}, completed_at = ${now}
-              WHERE id = ${mail.id} AND state IN ('running', 'pending')`;
-            return null;
-          }
-          // The atomic claim: only the first completion path transitions the mail, so the
-          // wake below happens at most once even when reconcile and the listener race.
-          const [delivered] = yield* sql<MailRow>`
-            UPDATE bot_mail SET state = 'delivered', receipt_status = ${receiptStatus},
-              receipt_summary = ${receiptSummary}, completed_at = ${now}
-            WHERE id = ${mail.id} AND state IN ('running', 'pending') RETURNING *
-          `;
-          if (delivered === undefined) return null;
-          return {
-            mailId: delivered.id,
-            fromBotId: delivered.from_bot_id,
-            toBotId: delivered.to_bot_id,
-            runId,
-            replyTo: decodeReplyTo(delivered.reply_to_json),
-            status: receiptStatus,
-            summary: receiptSummary,
-          } satisfies BotMailReceipt;
+          // Delivery is due immediately; a paused sender's claim query excludes it, so the
+          // mail simply waits for resume here rather than carrying its own pending branch.
+          yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = ${receiptStatus},
+            receipt_summary = ${receiptSummary}, completed_at = ${now}, next_attempt_at = ${now}
+            WHERE id = ${mail.id} AND state = 'running'`;
         }),
       )
       .pipe(Effect.orDie);
-    if (receipt !== null) {
-      const ok = yield* delivery[receipt.replyTo.kind](receipt);
-      if (!ok)
-        // The claim keeps delivery single-flight; a failed delivery returns the mail to
-        // pending so the next sender run end or wake retries it.
-        yield* sql`UPDATE bot_mail SET state = 'pending' WHERE id = ${receipt.mailId}
-          AND state = 'delivered'`.pipe(Effect.orDie);
-    }
   });
 
-  const reconcile = Effect.fn("BotMail.reconcile")(function* (fromBotId?: BotId) {
-    const rows = yield* sql<{ run_id: BotRunId }>`
-      SELECT run_id FROM bot_mail WHERE state IN ('running', 'pending')
-      ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
+  const claimAttempts = Effect.fn("BotMail.claimAttempts")(function* (
+    mailId: string,
+    attemptCount: number,
+    leaseExpiry: string,
+  ) {
+    // The atomic claim: one worker transitions a due, unpaused, unclaimed (or expired)
+    // pending mail. The attempt count is durable identity for the claim — finalization
+    // must match owner, attempts, and expiry, so a stale worker can never overwrite a
+    // live re-claim even if it re-claims the same lease owner instance.
+    return yield* sql<MailRow>`
+      UPDATE bot_mail SET attempts = attempts + 1, lease_owner = ${instanceId},
+        lease_expires_at = ${leaseExpiry}
+      WHERE id = ${mailId} AND state = 'pending' AND attempts = ${attemptCount}
+        AND (next_attempt_at IS NULL OR next_attempt_at <= ${DateTime.formatIso(
+          yield* DateTime.now,
+        )})
+        AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at <= ${DateTime.formatIso(
+          yield* DateTime.now,
+        )})
+        AND NOT EXISTS (
+          SELECT 1 FROM bot_mail_senders s
+          WHERE s.bot_id = bot_mail.from_bot_id AND s.paused = 1
+        )
+      RETURNING *
     `.pipe(Effect.orDie);
-    yield* Effect.forEach(rows, (row) => onRunEnded(row.run_id), { discard: true });
+  });
+
+  // A delivery attempt touches the outside world outside any transaction. Finalization is
+  // keyed on the exact claim, and terminal states are only ever written forward: delivered
+  // after the adapter confirmed, failed with a visible reason when the target is permanent
+  // or the bounded attempts are exhausted. Transient misses retry with exponential backoff.
+  const attemptDelivery = Effect.fn("BotMail.attemptDelivery")(function* (mailId: string) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const [prior] = yield* sql<{
+      attempts: number;
+    }>`SELECT attempts FROM bot_mail WHERE id = ${mailId}`.pipe(Effect.orDie);
+    if (prior === undefined) return;
+    const expiry = DateTime.formatIso(DateTime.makeUnsafe(nowMs + DELIVERY_LEASE_MS));
+    const [claimed] = yield* claimAttempts(mailId, prior.attempts, expiry);
+    if (claimed === undefined) return;
+    const attempt = claimed.attempts;
+    const outcome = yield* delivery[decodeReplyTo(claimed.reply_to_json).kind]({
+      mailId: claimed.id,
+      fromBotId: claimed.from_bot_id,
+      toBotId: claimed.to_bot_id,
+      runId: claimed.run_id,
+      replyTo: decodeReplyTo(claimed.reply_to_json),
+      status: claimed.receipt_status ?? "unknown",
+      summary: claimed.receipt_summary,
+    } satisfies BotMailReceipt).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("BotMail delivery attempt failed", cause).pipe(
+          Effect.as(deliveryTransient("delivery attempt raised")),
+        ),
+      ),
+    );
+    const finishAt = yield* DateTime.now;
+    const now = DateTime.formatIso(finishAt);
+    // Every finalization is keyed on the exact claim: owner, attempt count, and expiry.
+    // After a lease expires, another worker's re-claim increments attempts, so a stale
+    // worker's writes match no row and cannot overwrite the live claim.
+    if (outcome.ok) {
+      yield* sql`UPDATE bot_mail SET state = 'delivered', lease_owner = NULL,
+        lease_expires_at = NULL, next_attempt_at = NULL, failure_reason = NULL
+        WHERE id = ${mailId} AND lease_owner = ${instanceId}
+          AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
+      return;
+    }
+    if ("busy" in outcome) {
+      // A busy target is not a miss: the claim's attempt increment is refunded in
+      // the same keyed write, so attempts counts genuine misses only. A stale
+      // worker's refund matches no row because any live re-claim has already moved
+      // the count forward.
+      yield* sql`UPDATE bot_mail SET lease_owner = NULL, lease_expires_at = NULL,
+        attempts = attempts - 1
+        WHERE id = ${mailId} AND lease_owner = ${instanceId}
+          AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
+      return;
+    }
+    if (outcome.permanent || attempt >= MAX_DELIVERY_ATTEMPTS) {
+      yield* sql`UPDATE bot_mail SET state = 'failed', failure_reason = ${outcome.reason},
+        completed_at = ${now}, lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL
+        WHERE id = ${mailId} AND lease_owner = ${instanceId}
+          AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
+      return;
+    }
+    const backoff = DELIVERY_BACKOFF_MS * 2 ** (attempt - 1);
+    const retryAt = DateTime.formatIso(
+      DateTime.makeUnsafe(DateTime.toEpochMillis(finishAt) + backoff),
+    );
+    yield* sql`UPDATE bot_mail SET lease_owner = NULL, lease_expires_at = NULL,
+      next_attempt_at = ${retryAt}, failure_reason = ${outcome.reason}
+      WHERE id = ${mailId} AND lease_owner = ${instanceId}
+        AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
+  });
+
+  const processRun = Effect.fn("BotMail.processRun")(function* (runId: BotRunId) {
+    yield* recordReceipt(runId);
+    const [mail] = yield* sql<{ id: string }>`
+      SELECT id FROM bot_mail WHERE run_id = ${runId} AND state = 'pending'
+    `.pipe(Effect.orDie);
+    if (mail !== undefined) yield* attemptDelivery(mail.id);
+  });
+
+  const onRunEnded = Effect.fn("BotMail.onRunEnded")(function* (runId: BotRunId) {
+    yield* processRun(runId);
+  });
+
+  const reconcile = Effect.fn("BotMail.reconcile")(function* (
+    fromBotId?: BotId,
+    options?: { readonly resetLeases?: boolean },
+  ) {
+    if (options?.resetLeases) {
+      // Startup reclamation: this process is the only live worker on this database, so
+      // every lease it finds belongs to a dead owner. Clearing them at startup makes
+      // receipts due immediately instead of after the lease would have expired.
+      yield* sql`UPDATE bot_mail SET lease_owner = NULL, lease_expires_at = NULL
+          WHERE state = 'pending' AND lease_owner IS NOT NULL`.pipe(Effect.orDie);
+    }
+    const rows = yield* sql<{ run_id: BotRunId; id: string; state: string }>`
+        SELECT run_id, id, state FROM bot_mail WHERE state IN ('running', 'pending')
+        ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
+      `.pipe(Effect.orDie);
+    yield* Effect.forEach(
+      rows,
+      (row) =>
+        Effect.gen(function* () {
+          yield* recordReceipt(row.run_id);
+          const [pending] = yield* sql<{ id: string }>`
+              SELECT id FROM bot_mail WHERE id = ${row.id} AND state = 'pending'
+            `;
+          if (pending !== undefined) yield* attemptDelivery(row.id);
+        }),
+      { discard: true },
+    );
   });
 
   // Reconcile after the subscription cursor is fixed so a completion during startup
@@ -524,14 +884,38 @@ export const make = (deps: BotMailDeps) => {
           ),
         ),
       ),
-      Stream.fromPubSub(wake).pipe(
-        Stream.mapEffect((botId) =>
-          reconcile(botId).pipe(
-            Effect.catchCause((cause) => Effect.logError("BotMail reconcile failed", cause)),
+      Stream.merge(
+        Stream.fromPubSub(wake).pipe(
+          Stream.mapEffect((botId) =>
+            reconcile(botId).pipe(
+              Effect.catchCause((cause) => Effect.logError("BotMail reconcile failed", cause)),
+            ),
+          ),
+        ),
+        // Lease deadlines are compared with sqlite unixepoch(), so the periodic scan is
+        // driven by a plain wall-clock interval: the Effect clock may be substituted by a
+        // frozen test clock, which must not freeze recovery.
+        Stream.callback<undefined>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- Recovery deadlines are wall-clock; a substituted test clock must not freeze the scan.
+              const timer = setInterval(() => {
+                Effect.runFork(Queue.offer(queue, undefined));
+              }, RECONCILE_INTERVAL_SECONDS * 1000);
+              timer.unref();
+              return timer;
+            }),
+            (timer) => Effect.sync(() => clearInterval(timer)),
+          ),
+        ).pipe(
+          Stream.mapEffect(() =>
+            reconcile().pipe(
+              Effect.catchCause((cause) => Effect.logError("BotMail reconcile failed", cause)),
+            ),
           ),
         ),
       ),
     ).pipe(Stream.runDrain);
 
-  return { send, status, readSender, applyAction, onRunEnded, reconcile, listen };
+  return { send, followUp, status, readSender, applyAction, onRunEnded, reconcile, listen };
 };

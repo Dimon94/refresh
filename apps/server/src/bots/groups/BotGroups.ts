@@ -341,7 +341,8 @@ export const make = Effect.fn("BotGroups.make")(function* (
           g.updated_at,
           r.coordinator,
           r.max_rounds,
-          r.used
+          r.used,
+          r.revoked
         FROM bot_groups g
         LEFT JOIN bot_group_relay r ON r.group_id = g.id
         WHERE g.id = ${groupId}
@@ -377,7 +378,8 @@ export const make = Effect.fn("BotGroups.make")(function* (
         g.updated_at,
         r.coordinator,
         r.max_rounds,
-        r.used
+        r.used,
+        r.revoked
       FROM bot_groups g
       LEFT JOIN bot_group_relay r ON r.group_id = g.id
       ORDER BY CASE WHEN g.status = 'active' THEN 0 ELSE 1 END, g.updated_at DESC, g.id ASC
@@ -1074,6 +1076,16 @@ export const make = Effect.fn("BotGroups.make")(function* (
     return (yield* readGroupById(groupId))!;
   });
 
+  const revokeLegacyRelay = Effect.fn("BotGroups.revokeLegacyRelay")(function* (
+    groupId: BotGroupId,
+  ) {
+    const existing = yield* readGroupById(groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
+    yield* relay.revokeLegacyRelay(groupId);
+    yield* notify(groupId);
+    return (yield* readGroupById(groupId))!;
+  });
+
   const unarchive = Effect.fn("BotGroups.unarchive")(function* (groupId: BotGroupId) {
     const existing = yield* readGroupById(groupId);
     if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
@@ -1366,6 +1378,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     dispatchReceipts: relay.dispatchReceipts,
     executeCoordinatorAction: relay.executeCoordinatorAction,
     onRunEnded: relay.onRunEnded,
+    revokeLegacyRelay,
     list,
     getRoom,
     create,

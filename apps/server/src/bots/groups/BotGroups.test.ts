@@ -924,7 +924,8 @@ const readRelayRow = Effect.fnUntraced(function* (groupId: string) {
     paused: number;
     tripped: number;
     generation: number;
-  }>`SELECT coordinator,max_rounds,used,paused,tripped,generation FROM bot_group_relay WHERE group_id=${groupId}`;
+    revoked: number;
+  }>`SELECT coordinator,max_rounds,used,paused,tripped,generation,revoked FROM bot_group_relay WHERE group_id=${groupId}`;
   return rows[0];
 });
 const setRelayPaused = Effect.fnUntraced(function* (groupId: string, paused: boolean) {
@@ -1888,6 +1889,204 @@ it.effect("creates and renames pure chatroom groups and projects legacy relay ro
       // Rows without a coordinator or a positive round budget never formed a legacy relay.
       yield* sql`UPDATE bot_group_relay SET max_rounds=0 WHERE group_id=${room.id}`;
       expect((yield* groups.getRoom(room.id))?.group.legacyRelay).toBeUndefined();
+    }),
+  ),
+);
+
+it.effect("explicit revocation retires the legacy relay authority and is idempotent", () =>
+  withFixture(({ opened, endThread }) =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const groups = yield* Contract.BotGroups;
+      const runs = yield* Contract.BotRunService;
+      const sql = yield* BotDatabase.BotDatabase;
+      const chief = yield* registry.create(
+        { name: "Lead", from: { kind: "manual", prompt: "Review" } },
+        { kind: "user" },
+      );
+      const worker = yield* registry.create(
+        { name: "Writer", from: { kind: "manual", prompt: "Write" } },
+        { kind: "user" },
+      );
+      yield* registry.setEnabled(chief.id, true);
+      yield* registry.setEnabled(worker.id, true);
+      yield* grantBotControl(chief.id);
+      const room = yield* groups.create({
+        name: "Relay",
+        memberBotIds: [chief.id, worker.id],
+      });
+      yield* seedLegacyRelay(room.id, chief.id, 5);
+      const principal = yield* runs.trigger(chief.id, manual);
+      const thread = yield* Queue.take(opened);
+      expect(thread).toBe(principal.threadId);
+      yield* groups.control(thread, {
+        action: "trigger_bot",
+        groupId: room.id,
+        botId: worker.id,
+        dispatchId: "one",
+        input: "Review",
+      });
+      const [dispatched] = yield* runs.listForBot(worker.id, page);
+
+      const revoked = yield* groups.revokeLegacyRelay(room.id);
+      expect(revoked.legacyRelay).toBeUndefined();
+      const relayRow = yield* readRelayRow(room.id);
+      expect(relayRow).toMatchObject({ revoked: 1, generation: 1 });
+      expect(yield* readDispatchState(dispatched!.id)).toBe("closed");
+
+      // Revocation is a one-way but idempotent operation.
+      const again = yield* groups.revokeLegacyRelay(room.id);
+      expect((yield* readRelayRow(room.id))?.generation).toBe(1);
+      expect(again.id).toBe(room.id);
+
+      // The retired relay authorizes nothing: dispatch, evidence reads, and return turns
+      // all fail closed while accepted work remains readable.
+      expect(
+        (yield* groups
+          .control(thread, {
+            action: "trigger_bot",
+            groupId: room.id,
+            botId: worker.id,
+            dispatchId: "two",
+            input: "Review",
+          })
+          .pipe(Effect.flip))._tag,
+      ).toBe("BotValidationError");
+      expect(
+        (yield* groups
+          .control(thread, {
+            action: "list_runs",
+            botId: worker.id,
+            groupId: room.id,
+          })
+          .pipe(Effect.flip))._tag,
+      ).toBe("BotValidationError");
+      yield* runs.finish(dispatched!.id, "done");
+      yield* endThread(yield* Queue.take(opened), "completed");
+      yield* runs.awaitOutcome(dispatched!.id);
+      yield* TestClock.adjust("1 second");
+      const [queuedTurn] = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM bot_group_turns
+        WHERE group_id=${room.id} AND id LIKE 'relay:%' AND status='queued'
+      `.pipe(Effect.orDie);
+      expect(queuedTurn?.count).toBe(0);
+    }),
+  ),
+);
+
+it.effect("a queued relay return is cancelled when the coordinator loses bot management", () =>
+  withFixture(({ opened, endThread }) =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const groups = yield* Contract.BotGroups;
+      const sql = yield* BotDatabase.BotDatabase;
+      const chief = yield* registry.create(
+        { name: "Lead", from: { kind: "manual", prompt: "Review" } },
+        { kind: "user" },
+      );
+      const worker = yield* registry.create(
+        { name: "Writer", from: { kind: "manual", prompt: "Write" } },
+        { kind: "user" },
+      );
+      yield* registry.setEnabled(chief.id, true);
+      yield* registry.setEnabled(worker.id, true);
+      yield* grantBotControl(chief.id);
+      const room = yield* groups.create({
+        name: "Relay",
+        memberBotIds: [chief.id, worker.id],
+      });
+      yield* seedLegacyRelay(room.id, chief.id, 5);
+      const at = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
+      // A dispatched run already finished and the return turn is queued but not yet
+      // claimed: claim validation, not the queue-time authorization, is the gate under
+      // test. Rows are seeded directly so the drain cannot race the grant removal.
+      yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
+        VALUES('relay-dispatch-run',${worker.id},${JSON.stringify({
+          kind: "group_dispatch",
+          groupId: room.id,
+          by: chief.id,
+        })},${at},'succeeded')`.pipe(Effect.orDie);
+      yield* sql`INSERT INTO bot_group_dispatch(group_id,generation,dispatch_id,run_id,coordinator,target,state)
+        VALUES(${room.id},0,'d1','relay-dispatch-run',${chief.id},${worker.id},'queued')`.pipe(
+        Effect.orDie,
+      );
+      yield* sql`INSERT INTO bot_group_turns(id,group_id,bot_id,source_message_id,status,position,created_at)
+        VALUES('relay:relay-dispatch-run',${room.id},${chief.id},'msg-1','queued',1,${at})`.pipe(
+        Effect.orDie,
+      );
+
+      // The grant is removed after queueing. Starting the drain claims the return turn,
+      // which must fail validation: the turn is cancelled, the dispatch closes, and the
+      // coordinator is never launched. The worker mention turn is claimed after it in
+      // position order, so its launch is the synchronization point.
+      yield* grantBotControl(chief.id, false);
+      yield* groups.sendMessage({ groupId: room.id, text: `@${worker.name} wake` });
+      yield* endThread(yield* Queue.take(opened), "completed");
+      const [turn] = yield* sql<{ status: string }>`
+        SELECT status FROM bot_group_turns WHERE id='relay:relay-dispatch-run'
+      `.pipe(Effect.orDie);
+      expect(turn?.status).toBe("cancelled");
+      const [dispatch] = yield* sql<{ state: string }>`
+        SELECT state FROM bot_group_dispatch WHERE run_id='relay-dispatch-run'
+      `.pipe(Effect.orDie);
+      expect(dispatch?.state).toBe("closed");
+    }),
+  ),
+);
+
+it.effect("relay dispatch denial and CEO evidence authority share the management grant", () =>
+  withFixture(() =>
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const groups = yield* Contract.BotGroups;
+      const runs = yield* Contract.BotRunService;
+      const sql = yield* BotDatabase.BotDatabase;
+      const chief = yield* registry.create(
+        { name: "Lead", from: { kind: "manual", prompt: "Review" } },
+        { kind: "user" },
+      );
+      const worker = yield* registry.create(
+        { name: "Writer", from: { kind: "manual", prompt: "Write" } },
+        { kind: "user" },
+      );
+      yield* registry.setEnabled(chief.id, true);
+      yield* registry.setEnabled(worker.id, true);
+      const room = yield* groups.create({
+        name: "Relay",
+        memberBotIds: [chief.id, worker.id],
+      });
+      yield* seedLegacyRelay(room.id, chief.id, 5);
+      yield* grantBotControl(chief.id);
+      const projections = {
+        latestAssistantMessageAt: (_threadId: ThreadId) => Effect.succeed(null),
+      } as unknown as ProjectionStoreV2["Service"];
+      const evidence = makeCeoEvidence(sql, projections, () => Effect.succeed(false));
+      const openedAt = IsoDateTime.make(yield* DateTime.now.pipe(Effect.map(DateTime.formatIso)));
+
+      // Without the grant both surfaces fail closed; the legacy work row exists either way.
+      yield* sql`INSERT INTO bot_commitment_coordinator_work (group_id, subject_id, opened_at, target, adopted_by)
+        VALUES (${room.id}, 'subject', ${openedAt}, ${worker.id}, ${chief.id})`.pipe(Effect.orDie);
+      yield* grantBotControl(chief.id, false);
+      const principal = yield* runs.trigger(chief.id, manual);
+      const thread = principal.threadId!;
+      expect(
+        (yield* groups
+          .control(thread, {
+            action: "trigger_bot",
+            groupId: room.id,
+            botId: worker.id,
+            dispatchId: "denied",
+            input: "Review",
+          })
+          .pipe(Effect.flip))._tag,
+      ).toBe("BotValidationError");
+      expect(yield* evidence.readCeoFollowUp(chief.id, "subject", openedAt)).toBeUndefined();
+
+      // With the grant restored both surfaces read through the same authority, so the
+      // accepted (if unstarted) work is open evidence rather than missing.
+      yield* grantBotControl(chief.id, true);
+      const read = yield* evidence.readCeoFollowUp(chief.id, "subject", openedAt);
+      expect(read).toMatchObject({ status: "open" });
     }),
   ),
 );

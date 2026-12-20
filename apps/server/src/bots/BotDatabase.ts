@@ -238,6 +238,11 @@ const make = Effect.gen(function* () {
        used INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0,
        tripped INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0
       )`;
+      // DD-951: revoking a legacy coordinator is an explicit host action recorded on the
+      // row itself, so accepted work and receipts keep their identity and stay readable.
+      const relayColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_group_relay)`;
+      if (!relayColumns.some(({ name }) => name === "revoked"))
+        yield* sql`ALTER TABLE bot_group_relay ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0`;
       yield* sql`CREATE TABLE IF NOT EXISTS bot_group_dispatch (
        group_id TEXT NOT NULL REFERENCES bot_groups(id) ON DELETE CASCADE,
        generation INTEGER NOT NULL, dispatch_id TEXT NOT NULL, run_id TEXT UNIQUE NOT NULL,
@@ -283,13 +288,64 @@ const make = Effect.gen(function* () {
           run_id TEXT UNIQUE NOT NULL,
           reply_to_json TEXT NOT NULL,
           text TEXT NOT NULL,
-          state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'closed')),
+          state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'failed', 'closed')),
           receipt_status TEXT,
           receipt_summary TEXT,
           created_at TEXT NOT NULL,
-          completed_at TEXT
+          completed_at TEXT,
+          failure_reason TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+          lease_owner TEXT,
+          lease_expires_at TEXT,
+          next_attempt_at TEXT
         )
       `;
+      // DD-951: the state CHECK cannot be altered in place, so databases written before
+      // the lease columns (or before 'failed' existed) are rebuilt. Pre-migration rows
+      // keep their recorded outcome: a 'delivered' outcome can no longer be distinguished
+      // from an attempt, and retries start at zero attempts.
+      const [mailSchema] = yield* sql<{ sql: string }>`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bot_mail'
+      `;
+      if (
+        mailSchema !== undefined &&
+        (!mailSchema.sql.includes("'failed'") || !mailSchema.sql.includes("lease_owner"))
+      ) {
+        yield* sql`ALTER TABLE bot_mail RENAME TO bot_mail_legacy`;
+        yield* sql`
+          CREATE TABLE bot_mail (
+            id TEXT PRIMARY KEY NOT NULL,
+            from_bot_id TEXT NOT NULL REFERENCES bots(id),
+            to_bot_id TEXT NOT NULL REFERENCES bots(id),
+            generation INTEGER NOT NULL,
+            dispatch_key TEXT,
+            run_id TEXT UNIQUE NOT NULL,
+            reply_to_json TEXT NOT NULL,
+            text TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'failed', 'closed')),
+            receipt_status TEXT,
+            receipt_summary TEXT,
+            created_at TEXT NOT NULL,
+            completed_at TEXT,
+            failure_reason TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            lease_owner TEXT,
+            lease_expires_at TEXT,
+            next_attempt_at TEXT
+          )
+        `;
+        yield* sql`
+          INSERT INTO bot_mail (
+            id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+            reply_to_json, text, state, receipt_status, receipt_summary, created_at, completed_at
+          )
+          SELECT
+            id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+            reply_to_json, text, state, receipt_status, receipt_summary, created_at, completed_at
+          FROM bot_mail_legacy
+        `;
+        yield* sql`DROP TABLE bot_mail_legacy`;
+      }
       yield* sql`
         CREATE UNIQUE INDEX IF NOT EXISTS bot_mail_dedupe
           ON bot_mail (from_bot_id, to_bot_id, dispatch_key) WHERE dispatch_key IS NOT NULL
@@ -306,6 +362,33 @@ const make = Effect.gen(function* () {
           adopted_by TEXT NOT NULL,
           inbox_id TEXT,
           PRIMARY KEY (group_id, subject_id, opened_at)
+        )
+      `;
+      // DD-955: groupless follow-up work is keyed by its sender, not a group. Each slot row is
+      // claimed before BotMail places it, and its mail id is fixed at claim time so a restart
+      // can find a run that was triggered before its bot_mail receipt was written.
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_mail_follow_up_work (
+          sender_bot_id TEXT NOT NULL REFERENCES bots(id),
+          subject_id TEXT NOT NULL,
+          opened_at TEXT NOT NULL,
+          target TEXT NOT NULL REFERENCES bots(id),
+          inbox_id TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (sender_bot_id, subject_id, opened_at)
+        )
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_mail_follow_up_slots (
+          sender_bot_id TEXT NOT NULL,
+          subject_id TEXT NOT NULL,
+          opened_at TEXT NOT NULL,
+          slot INTEGER NOT NULL CHECK (slot >= 0),
+          mail_id TEXT UNIQUE NOT NULL,
+          claimed_at TEXT NOT NULL,
+          PRIMARY KEY (sender_bot_id, subject_id, opened_at, slot),
+          FOREIGN KEY (sender_bot_id, subject_id, opened_at)
+            REFERENCES bot_mail_follow_up_work (sender_bot_id, subject_id, opened_at)
         )
       `;
       const groupColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_groups)`;

@@ -1978,8 +1978,17 @@ const layerPluginTools = Layer.effectDiscard(
           .call(name, args, {
             threadId: thread.threadId,
             dispatchReceipts: () => run(groups.dispatchReceipts(thread.threadId)),
+            // A follow_up without groupId is host-owned BotMail work (DD-955); it needs the
+            // mount, and otherwise falls through to the relay, which denies it.
             executeCoordinatorAction: (request) =>
-              run(groups.executeCoordinatorAction(thread.threadId, request)),
+              run(
+                request.action === "follow_up" &&
+                  !("groupId" in request) &&
+                  botMail._tag === "Some" &&
+                  mounted.has(BOT_MAIL_MOUNT_ID)
+                  ? botMail.value.followUp(thread.threadId, request)
+                  : groups.executeCoordinatorAction(thread.threadId, request),
+              ),
           })
           .pipe(
             Effect.match({

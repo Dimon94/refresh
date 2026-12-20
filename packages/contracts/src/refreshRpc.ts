@@ -90,6 +90,7 @@ export const BOT_WS_METHODS = {
   botGroupsSendMessage: "botGroups.sendMessage",
   botGroupsCancelQueue: "botGroups.cancelQueue",
   botGroupsClearContext: "botGroups.clearContext",
+  botGroupsRevokeLegacyRelay: "botGroups.revokeLegacyRelay",
 } as const;
 
 export const BotManagementWsRpcs = [
@@ -288,6 +289,11 @@ export const BotManagementWsRpcs = [
     error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.botGroupsClearContext, {
+    payload: Schema.Struct({ groupId: BotGroupId }),
+    success: BotGroup,
+    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botGroupsRevokeLegacyRelay, {
     payload: Schema.Struct({ groupId: BotGroupId }),
     success: BotGroup,
     error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),

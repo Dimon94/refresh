@@ -586,7 +586,8 @@ export type BotScheduleProbe = (
 export type CeoFollowUpEvidence =
   | { readonly status: "open" | "not_adopted"; nextEligibleAt: string; blocked: boolean }
   | { readonly status: "fulfilled" | "cancelled" }
-  | { readonly status: "escalated"; inboxItemId: string };
+  | { readonly status: "escalated"; inboxItemId: string }
+  | { readonly status: "failed"; reason: string };
 
 export interface PluginBots {
   registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
@@ -696,10 +697,21 @@ export const CoordinatorFollowUp = Schema.Struct({
   escalation: InboxPayload,
 });
 export type CoordinatorFollowUp = typeof CoordinatorFollowUp.Type;
+// DD-955: without groupId the host sends, paces and escalates the follow-up over BotMail.
+export const CoordinatorMailFollowUp = Schema.Struct({
+  action: Schema.Literal("follow_up"),
+  botId: BotId,
+  subjectId: TrimmedNonEmptyString,
+  openedAt: IsoDateTime,
+  input: TrimmedNonEmptyString,
+  escalation: InboxPayload,
+});
+export type CoordinatorMailFollowUp = typeof CoordinatorMailFollowUp.Type;
 
 export type BotCoordinatorAction =
   | Extract<BotControlRequest, { action: "trigger_bot" }>
   | CoordinatorFollowUp
+  | CoordinatorMailFollowUp
   | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
