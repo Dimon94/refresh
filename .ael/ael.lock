@@ -10,7 +10,7 @@
     "invariant.bot_commitment_admission": {
       "verifier_files": {
         "apps/server/src/bots/contract/entrypoints.test.ts": {
-          "content_hash": "1b90234089df94f328f01f514c5d372cb4fac970fefad8b994b497e55201ebb3"
+          "content_hash": "1962f636ee0895b01b2abbbeb5e5e0d2ebc6760e8d5cc478e995bc9c8784cce3"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "0fb5f4aea79e0eee6612f95dc479c6b2a8b0785e127f315a692aedaef869c0f7"
@@ -50,7 +50,7 @@
     "invariant.bot_memory_isolation": {
       "verifier_files": {
         "apps/server/src/bots/contract/entrypoints.test.ts": {
-          "content_hash": "1b90234089df94f328f01f514c5d372cb4fac970fefad8b994b497e55201ebb3"
+          "content_hash": "1962f636ee0895b01b2abbbeb5e5e0d2ebc6760e8d5cc478e995bc9c8784cce3"
         },
         "apps/server/src/bots/contract/services.test.ts": {
           "content_hash": "2fd98883f0ffc5f95c252aa616a74a13c69b1a0213ffeea9093f1b39e13e10c0"
