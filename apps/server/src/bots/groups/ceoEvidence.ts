@@ -110,6 +110,24 @@ export const makeCeoEvidence = (
     return { applicable: true as const, blocked, receipts };
   });
 
+  // Groupless follow-up work carries its terminal state on the durable row itself: a
+  // recorded inbox escalation or a target that lost continuation authority closes the
+  // follow-up before any cadence arithmetic runs. The join stays LEFT so a deleted target
+  // reads as a null status, which is cancellation evidence like any other non-enabled state.
+  const mailWork = Effect.fnUntraced(function* (botId: BotId, subjectId: string, openedAt: string) {
+    if (!(yield* hasTable("bot_mail_follow_up_work"))) return undefined;
+    const [work] = yield* sql<{
+      target: string;
+      inbox_id: string | null;
+      target_status: string | null;
+    }>`
+      SELECT w.target, w.inbox_id, t.status AS target_status FROM bot_mail_follow_up_work w
+      LEFT JOIN bots t ON t.id = w.target
+      WHERE w.sender_bot_id = ${botId} AND w.subject_id = ${subjectId} AND w.opened_at = ${openedAt}
+    `.pipe(Effect.orDie);
+    return work;
+  });
+
   // Slot-by-slot continuity mirrors the legacy group cadence: every slot from 0 must be
   // present in order, target one subordinate, and land inside its elapsed window. Any gap,
   // invalid time, or forged identity is ambiguous evidence, read as undefined.
@@ -186,6 +204,11 @@ export const makeCeoEvidence = (
       // only cadence evidence, and an enabled bot with none has simply not adopted the work.
       const mail = yield* mailEvidence(botId, keys);
       if (!mail.applicable) return undefined;
+      const work = yield* mailWork(botId, subjectId, openedAt);
+      if (work?.inbox_id)
+        return { status: "escalated", inboxItemId: work.inbox_id } satisfies CeoFollowUpEvidence;
+      if (work !== undefined && work.target_status !== "enabled")
+        return { status: "cancelled" } satisfies CeoFollowUpEvidence;
       const openedMs = Date.parse(openedAt);
       if (!Number.isFinite(openedMs)) return undefined;
       if (mail.receipts === undefined || mail.receipts.length === 0) {
@@ -301,8 +324,15 @@ export const makeCeoEvidence = (
       // Groups without a legacy trace fall through to bot-mail receipts under the same
       // cadence rules; with no mail rows the work is unadopted either way.
       const mail = yield* mailEvidence(botId, keys);
-      if (mail.applicable && mail.receipts !== undefined && mail.receipts.length > 0) {
-        return evaluateMailCadence(mail.receipts, keys, openedMs, now, mail.blocked);
+      if (mail.applicable) {
+        const work = yield* mailWork(botId, subjectId, openedAt);
+        if (work?.inbox_id)
+          return { status: "escalated", inboxItemId: work.inbox_id } satisfies CeoFollowUpEvidence;
+        if (work !== undefined && work.target_status !== "enabled")
+          return { status: "cancelled" } satisfies CeoFollowUpEvidence;
+        if (mail.receipts !== undefined && mail.receipts.length > 0) {
+          return evaluateMailCadence(mail.receipts, keys, openedMs, now, mail.blocked);
+        }
       }
       return {
         status: "not_adopted",

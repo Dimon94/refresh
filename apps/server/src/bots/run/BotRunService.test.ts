@@ -2489,6 +2489,89 @@ it.effect(
     ),
 );
 
+it.effect(
+  "M2c S6 reads escalated and cancelled groupless bot-mail follow-up states without writing",
+  () =>
+    withFixture(
+      () =>
+        Effect.gen(function* () {
+          const { makeCeoEvidence } = yield* Effect.promise(
+            () => import("../groups/ceoEvidence.ts"),
+          );
+          const { followThroughKey } = yield* Effect.promise(
+            () => import("../commitments/followThrough.ts"),
+          );
+          const sql = yield* BotDatabase;
+          const projections = makeProjectionStub();
+          const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(true));
+          const chief = yield* enabledBot("Chief");
+          const worker = yield* enabledBot("Worker");
+          const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+          const openedMs = Date.parse(DateTime.formatIso(yield* DateTime.now));
+          const openedAt = iso(openedMs);
+          // A live sender budget leaves the cadence unblocked; everything else is seeded per read.
+          yield* sql`INSERT INTO bot_mail_senders(bot_id,max_rounds) VALUES(${chief.id},5)`;
+
+          const tableCount = (table: string) =>
+            sql<{ count: number }>`SELECT count(*) AS count FROM ${sql(table)}`.pipe(
+              Effect.map((rows) => rows[0]!.count),
+            );
+          const tables = ["bot_mail_follow_up_work", "bot_mail", "topic_messages"];
+          const snapshot = Effect.forEach(tables, tableCount);
+          // Evidence reads are read-only: replaying any read leaves the durable tables untouched.
+          const readUnchanged = Effect.fnUntraced(function* () {
+            const before = yield* snapshot;
+            const result = yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt);
+            expect(yield* snapshot).toEqual(before);
+            return result;
+          });
+
+          // (a) No work row and no receipts: the work is simply not adopted, eligible from open.
+          expect(yield* readUnchanged()).toEqual({
+            status: "not_adopted",
+            nextEligibleAt: openedAt,
+            blocked: false,
+          });
+
+          // (b) One accepted mail slot anchors the cadence at its run start plus 45 minutes.
+          const startedMs = openedMs + 60_000;
+          const startedAt = iso(startedMs);
+          yield* sql`INSERT INTO bot_mail_follow_up_work(sender_bot_id,subject_id,opened_at,target,created_at)
+            VALUES(${chief.id},'finding',${openedAt},${worker.id},${openedAt})`;
+          yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,thread_id,started_at,status)
+            VALUES('run-slot-0',${worker.id},'{}','thread-slot-0',${startedAt},'running')`;
+          yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
+            VALUES('mail-slot-0',${chief.id},${worker.id},1,${followThroughKey("finding", openedAt, 0)},'run-slot-0','null','Inspect','running',${startedAt})`;
+          yield* TestClock.adjust("5 minutes");
+          expect(yield* readUnchanged()).toEqual({
+            status: "open",
+            nextEligibleAt: iso(startedMs + 45 * 60_000),
+            blocked: false,
+          });
+
+          // (c) A delivered mail whose run succeeded is fulfillment evidence.
+          yield* sql`UPDATE bot_mail SET state = 'delivered' WHERE id = 'mail-slot-0'`;
+          yield* sql`UPDATE bot_runs SET status = 'succeeded' WHERE id = 'run-slot-0'`;
+          expect(yield* readUnchanged()).toEqual({ status: "fulfilled" });
+
+          // (d) The target losing continuation authority is cancellation evidence, which
+          // precedes cadence arithmetic and even a fulfilled-looking receipt chain.
+          yield* sql`UPDATE bots SET status = 'disabled' WHERE id = ${worker.id}`;
+          expect(yield* readUnchanged()).toEqual({ status: "cancelled" });
+
+          // (e) A durable inbox escalation id is terminal evidence on its own, even after the
+          // target lost continuation authority.
+          yield* sql`UPDATE bot_mail_follow_up_work SET inbox_id = 'inbox-1'
+            WHERE sender_bot_id = ${chief.id} AND subject_id = 'finding' AND opened_at = ${openedAt}`;
+          expect(yield* readUnchanged()).toEqual({
+            status: "escalated",
+            inboxItemId: "inbox-1",
+          });
+        }),
+      true,
+    ),
+);
+
 it.effect("uses instance runtimeMode when launching a Bot Run", () =>
   withFixture(
     ({ opened, runtimeModes }) =>
