@@ -145,6 +145,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botGroupsSendMessage]: (input) => groups.sendMessage(input),
       [WS_METHODS.botGroupsCancelQueue]: ({ groupId }) => groups.cancelQueue(groupId),
       [WS_METHODS.botGroupsClearContext]: ({ groupId }) => groups.clearContext(groupId),
+      [WS_METHODS.botGroupsRevokeLegacyRelay]: ({ groupId }) => groups.revokeLegacyRelay(groupId),
     };
   }),
 );

@@ -510,6 +510,10 @@ function createBotGroupsEnvironmentAtoms<R, E>(
     label: "bot-groups:clear-context",
     tag: WS_METHODS.botGroupsClearContext,
   });
+  const revokeLegacyRelay = createEnvironmentRpcCommand(runtime, {
+    label: "bot-groups:revoke-legacy-relay",
+    tag: WS_METHODS.botGroupsRevokeLegacyRelay,
+  });
   return {
     list,
     room,
@@ -520,6 +524,7 @@ function createBotGroupsEnvironmentAtoms<R, E>(
     sendMessage,
     cancelQueue,
     clearContext,
+    revokeLegacyRelay,
   };
 }
 

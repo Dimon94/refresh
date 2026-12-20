@@ -586,7 +586,8 @@ export type BotScheduleProbe = (
 export type CeoFollowUpEvidence =
   | { readonly status: "open" | "not_adopted"; nextEligibleAt: string; blocked: boolean }
   | { readonly status: "fulfilled" | "cancelled" }
-  | { readonly status: "escalated"; inboxItemId: string };
+  | { readonly status: "escalated"; inboxItemId: string }
+  | { readonly status: "failed"; reason: string };
 
 export interface PluginBots {
   registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
