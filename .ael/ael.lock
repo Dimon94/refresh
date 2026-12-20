@@ -89,7 +89,7 @@
           "content_hash": "0fb5f4aea79e0eee6612f95dc479c6b2a8b0785e127f315a692aedaef869c0f7"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
-          "content_hash": "58a116843729e36aa1ed4ac16aeb3a777821b6f4643cf443396072c0d574cae5"
+          "content_hash": "217d0dbfb75e6c4ff77d5b0f2cdb67950ab4aa5017aa282045a00dd90f16b3a2"
         }
       }
     },
@@ -106,7 +106,7 @@
     "invariant.no_io_in_orchestrator_decision": {
       "verifier_files": {
         "apps/server/src/orchestration-v2/ProjectionStore.test.ts": {
-          "content_hash": "b58c3587478a11dc294f6799f34bdea4b987c9611326a240ae1df2e3100943fe"
+          "content_hash": "064b95110185199505715cc52ad1ddbdfde3161d6eb3bcaa9eea35ad6c6106e8"
         },
         "apps/server/src/orchestration-v2/RunCompletionReads.test.ts": {
           "content_hash": "abcfd44535879e78add417f0593a00eb6851bcc6c6d6dc893186f0144da78187"
@@ -119,7 +119,7 @@
           "content_hash": "0fb5f4aea79e0eee6612f95dc479c6b2a8b0785e127f315a692aedaef869c0f7"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
-          "content_hash": "58a116843729e36aa1ed4ac16aeb3a777821b6f4643cf443396072c0d574cae5"
+          "content_hash": "217d0dbfb75e6c4ff77d5b0f2cdb67950ab4aa5017aa282045a00dd90f16b3a2"
         }
       }
     }
