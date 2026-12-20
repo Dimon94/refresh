@@ -79,8 +79,8 @@ ael.Invariant("bot_mail_follow_up_cadence") {
 
 impl.Bind(ref.invariant("bot_mail_follow_up_cadence")) {
     verified_by = [
-        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "M2c S1-S5 groupless follow_up admission, slot idempotency under replay, restart and concurrency, busy and budget skips, 45-minute pacing and single Inbox escalation"),
+        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "M2c S1-S5 groupless follow_up admission, target binding, crash repair without a second send, busy and paused skips that keep the claimed slot, 45-minute pacing and single Inbox escalation; R8 legacy relay precedence including archived groups"),
         impl.file("apps/server/src/bots/run/BotRunService.test.ts", "M2c S6 readCeoFollowUp groupless not_adopted, open, fulfilled, cancelled and escalated readback without writes"),
-        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "M2c S7-S8 follow_up with groupId keeps relay receipts, cadence and Inbox keys unchanged; groupless slot 0 is denied over open or terminal legacy relay work and accepted for a new Finding"),
+        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "R7 follow_up with groupId keeps relay receipts, cadence and Inbox keys unchanged"),
     ]
 }
