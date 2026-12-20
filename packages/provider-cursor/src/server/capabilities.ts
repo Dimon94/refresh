@@ -46,6 +46,7 @@ export const CursorProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: false,
+    mcpToolExposure: "botThread",
     supportsBackgroundWait: true,
   },
   approvals: {

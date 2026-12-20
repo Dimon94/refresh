@@ -229,38 +229,6 @@ export const botsMessages = {
   accessoryQuill: msg("Quill"),
   accessoryCode: msg("Code"),
   // DD-916 (Multi-Bot Group Chat)
-  coordinator: msg("Group coordinator"),
-  noCoordinator: msg("No coordinator"),
-  roundLimit: msg("Automatic round limit"),
-  limitHint: msg(
-    "Choose 1–20 rounds. Each accepted assignment costs one round. The final reply is included.",
-  ),
-  managePermissions: msg("Manage permissions"),
-  permissions: msg("Bot permissions"),
-  controlBots: msg("Manage Bots in coordinated groups"),
-  scopeHint: msg(
-    "Applies to every group this Bot coordinates. It can inspect members and runs, assign work and repair verified timeouts. Human approvals still apply. Only users can change this permission.",
-  ),
-  enabledControl: msg("Authorized"),
-  needsControl: msg("Authorization required"),
-  relayOff: msg("Automatic relay off"),
-  relayOn: msg("Automatic relay"),
-  relayPaused: msg("Relay paused"),
-  relayTripped: msg("Relay stopped after a timeout"),
-  relayPending: msg("One result waiting"),
-  relayFull: msg("Round limit reached"),
-  relayPause: msg("Pause relay"),
-  relayResume: msg("Resume relay"),
-  relayReset: msg("Reset rounds"),
-  relayResetHint: msg(
-    "Clear the count and timeout lock. Messages and run history stay. Previous results cannot restart the relay. A paused group stays paused.",
-  ),
-  relayRaise: msg("Raise limit"),
-  raiseHint: msg("Keep the rounds already used. The maximum is 20."),
-  setupRelay: msg("Configure relay"),
-  rounds: msg("rounds"),
-  relayMembers: msg("Groups coordinated by this Bot"),
-  manualMentions: msg("Manual mentions only"),
   newGroup: msg("New group"),
   createGroupTitle: msg("Create Bot group"),
   createGroupDescription: msg(
@@ -312,9 +280,6 @@ export const botsMessages = {
   groupDetailsClose: msg("Close conversation info"),
   backToGroup: msg("Back to group"),
   sourceUnavailable: msg("The original session is unavailable."),
-  ownerHint: msg(
-    "Mention the coordinator to have it assign work to members and summarize their results.",
-  ),
   clearGroupHint: msg(
     "This stops current and queued replies. Members start fresh. Messages, personal memory and the round count are kept.",
   ),

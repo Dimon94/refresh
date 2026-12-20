@@ -23,6 +23,10 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  BOT_MAIL_MOUNT_ID,
+  BOT_MAIL_SEND_TOOL,
+  BOT_MAIL_STATUS_TOOL,
+  BotMailSendInput,
   DeviceToolError,
   managedCapabilityDenial,
   OrchestratorMcpFailure,
@@ -61,6 +65,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as McpGatewayToolIndex from "./McpGatewayToolIndex.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -91,7 +96,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as BotsHandlers from "./toolkits/bots/handlers.ts";
-import { BotGroups, BotThreadGuard } from "../bots/contract/services.ts";
+import { BotGroups, BotMail, BotThreadGuard } from "../bots/contract/services.ts";
+import { BOT_MAIL_TOOLS } from "../bots/mail/BotMail.ts";
 import { botThreadCaller } from "./toolkits/thread/botGuard.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -539,6 +545,33 @@ const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeBotMailSendInput = Schema.decodeEffect(BotMailSendInput);
+
+const respondBotMail = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<McpSchema.CallToolResult, never, R> =>
+  effect.pipe(
+    Effect.match({
+      onFailure: (error) =>
+        new McpSchema.CallToolResult({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: error instanceof Error ? error.message : String(error),
+            },
+          ],
+        }),
+      onSuccess: (result) => {
+        const text = encodeJsonText(result);
+        const json: unknown = JSON.parse(text);
+        return new McpSchema.CallToolResult({
+          ...(Predicate.isObject(json) ? { structuredContent: json } : {}),
+          content: [{ type: "text", text }],
+        });
+      },
+    }),
+  );
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
 const cutText = (text: string, max: number) => {
   if (text.length <= max) return text;
@@ -1858,6 +1891,7 @@ const layerPluginTools = Layer.effectDiscard(
     const plugins = yield* PluginTools.PluginTools;
     const host = yield* PluginHost.PluginHost;
     const groups = yield* BotGroups;
+    const botMail = yield* Effect.serviceOption(BotMail);
     const settings = yield* ServerSettings.ServerSettingsService;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -1888,9 +1922,10 @@ const layerPluginTools = Layer.effectDiscard(
               Effect.orElseSucceed(host.list, () => undefined),
             ),
             ([{ mounted }, active]) => {
-              const titles = new Map(
+              const titles = new Map<string, string>(
                 (active?.plugins ?? []).map((plugin) => [plugin.pluginId, plugin.title]),
               );
+              titles.set(BOT_MAIL_MOUNT_ID, "BotMail");
               return [
                 ...pluginToolDescriptors(plugins)
                   .filter((tool) => mounted.has(tool.pluginId))
@@ -1898,6 +1933,12 @@ const layerPluginTools = Layer.effectDiscard(
                     ({ name, description, inputSchema }) =>
                       new McpSchema.Tool({ name, description, inputSchema }),
                   ),
+                ...(botMail._tag === "Some" && mounted.has(BOT_MAIL_MOUNT_ID)
+                  ? BOT_MAIL_TOOLS.map(
+                      ({ name, description, inputSchema }) =>
+                        new McpSchema.Tool({ name, description, inputSchema }),
+                    )
+                  : []),
                 // Catalog entries stand in for the hidden plugin tools only while
                 // exposure defers them; a fully listed thread already sees the tools.
                 ...(toolExposure === undefined ? [] : pluginCatalogDescriptors(titles, mounted)),
@@ -1910,6 +1951,25 @@ const layerPluginTools = Layer.effectDiscard(
         const thread = yield* pluginToolCaller;
         if (thread === undefined) return yield* new Cause.NoSuchElementError();
         const { mounted } = yield* resolveMounts();
+        if (name === BOT_MAIL_SEND_TOOL || name === BOT_MAIL_STATUS_TOOL) {
+          if (botMail._tag !== "Some" || !mounted.has(BOT_MAIL_MOUNT_ID)) {
+            return yield* new Cause.NoSuchElementError();
+          }
+          if (name === BOT_MAIL_SEND_TOOL) {
+            return yield* respondBotMail(
+              Effect.flatMap(
+                decodeBotMailSendInput(args as typeof BotMailSendInput.Encoded),
+                (input) => botMail.value.send(thread.threadId, input),
+              ),
+            );
+          }
+          return yield* respondBotMail(
+            botMail.value.status(
+              thread.threadId,
+              typeof args?.mailId === "string" ? args.mailId : undefined,
+            ),
+          );
+        }
         const entry = Ref.getUnsafe(plugins.registry).get(name);
         if (entry === undefined || !mounted.has(entry.pluginId)) {
           return yield* new Cause.NoSuchElementError();
@@ -1938,6 +1998,58 @@ const layerPluginTools = Layer.effectDiscard(
               },
             }),
           );
+      }),
+    });
+  }),
+).pipe(Layer.provide(McpServer.McpServer.layer));
+
+/**
+ * The session's gateway-aggregated external MCP tools, listed as `mcp__<server>__<tool>` plus
+ * one `mcp_catalog` entry. Absent without progressive exposure: the upstreams' own listings
+ * already reach a fully listed client, so serving them again would double every tool.
+ */
+const layerExternalMcpTools = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const indexOption = yield* Effect.serviceOption(McpGatewayToolIndex.McpGatewayToolIndex);
+    if (Option.isNone(indexOption)) return;
+    const index = indexOption.value;
+    yield* McpServer.registerToolSource({
+      owns: (name) =>
+        name.startsWith(McpToolExposure.EXTERNAL_TOOL_PREFIX) ||
+        name === McpToolExposure.EXTERNAL_CATALOG_TOOL,
+      list: Effect.flatMap(McpInvocationContext.McpInvocationContext, (invocation) => {
+        const { client, thread, toolExposure } = invocation;
+        if (client !== undefined || thread === undefined || toolExposure === undefined) {
+          return Effect.succeed([]);
+        }
+        const scope = invocation as McpInvocationContext.McpThreadInvocationScope;
+        return Effect.map(
+          Effect.zip(index.cached(scope), index.servers(scope)),
+          ([cachedTools, servers]) => [
+            ...cachedTools.map(
+              ({ name, description, inputSchema }) =>
+                new McpSchema.Tool({ name, description, inputSchema }),
+            ),
+            ...(servers.length === 0
+              ? []
+              : [new McpSchema.Tool(McpToolExposure.externalCatalogEntry(servers))]),
+          ],
+        );
+      }),
+      call: Effect.fn("McpHttpServer.callExternalMcpTool")(function* (name, args) {
+        const invocation = yield* McpInvocationContext.McpInvocationContext;
+        if (invocation.client !== undefined || invocation.thread === undefined) {
+          return yield* new Cause.NoSuchElementError();
+        }
+        const scope = invocation as McpInvocationContext.McpThreadInvocationScope;
+        if (name === McpToolExposure.EXTERNAL_CATALOG_TOOL) {
+          const { servers } = yield* index.index(scope);
+          return new McpSchema.CallToolResult({
+            structuredContent: { servers },
+            content: [{ type: "text", text: encodeJsonText({ servers }) }],
+          });
+        }
+        return yield* index.call(scope, name, args as Record<string, unknown>);
       }),
     });
   }),
@@ -1993,6 +2105,7 @@ const layerToolExposure = Layer.effect(
                     : {}),
                 })),
             }),
+            ...BOT_MAIL_TOOLS,
           ];
         })
       : Effect.succeed([
@@ -2003,6 +2116,7 @@ const layerToolExposure = Layer.effect(
             isEnabled: () => isToolRegistrationEnabled(annotations),
           })),
           ...Option.match(plugins, { onNone: () => [], onSome: pluginToolDescriptors }),
+          ...BOT_MAIL_TOOLS,
         ]);
     return McpToolExposure.make(listTools, () =>
       server.notifications["notifications/tools/list_changed"]({}),
@@ -2258,7 +2372,13 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerPluginTools).pipe(
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerPluginTools,
+    layerExternalMcpTools,
+  ).pipe(
     Layer.provide(provideRegistrationServices<BotThreadGuard>().layer),
     Layer.provide(ToolFailures.layer),
   ),

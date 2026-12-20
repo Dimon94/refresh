@@ -78,6 +78,7 @@ export const FxProviderCapabilities = {
   tools: {
     ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
+    mcpToolExposure: "always",
   },
   turns: {
     ...AcpProviderCapabilities.turns,

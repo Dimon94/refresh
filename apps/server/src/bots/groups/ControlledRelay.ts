@@ -10,8 +10,6 @@ import {
   type BotDispatchScope,
   type BotId,
   type ThreadId,
-  type CreateBotGroupInput,
-  type UpdateBotGroupInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -36,20 +34,21 @@ export interface RelayStateRow {
   readonly coordinator: BotId | null;
   readonly max_rounds: number | null;
   readonly used: number | null;
-  readonly paused: number | null;
-  readonly tripped: number | null;
-  readonly pending: number | null;
 }
 
 export function toRelayState(row?: RelayStateRow) {
-  return {
-    coordinatorBotId: row?.coordinator ?? null,
-    maxAutoRounds: row?.max_rounds ?? 0,
-    usedAutoRounds: row?.used ?? 0,
-    relayPaused: Boolean(row?.paused),
-    relayTripped: Boolean(row?.tripped),
-    pendingReturn: Boolean(row?.pending),
-  };
+  return row !== undefined &&
+    row.coordinator !== null &&
+    row.max_rounds !== null &&
+    row.max_rounds > 0
+    ? {
+        legacyRelay: {
+          coordinatorBotId: row.coordinator,
+          usedRounds: row.used ?? 0,
+          maxRounds: row.max_rounds,
+        },
+      }
+    : {};
 }
 
 export const makeRelay = (
@@ -59,10 +58,11 @@ export const makeRelay = (
   notify: (id: BotGroupId) => Effect.Effect<void>,
   drain: (id: BotGroupId) => Effect.Effect<void>,
 ) => {
+  // Legacy relay state is read-only history: rows written before the coordinator relay was
+  // retired still project onto the group, but nothing here mutates them.
   const read = Effect.fn("BotGroups.readRelay")(function* (id: BotGroupId) {
     const [r] = yield* sql<RelayStateRow>`
- SELECT *,EXISTS(SELECT 1 FROM bot_group_dispatch d WHERE d.group_id=r.group_id AND state='pending') AS pending
- FROM bot_group_relay r WHERE group_id=${id}`.pipe(Effect.orDie);
+ SELECT coordinator,max_rounds,used FROM bot_group_relay r WHERE group_id=${id}`.pipe(Effect.orDie);
     return toRelayState(r);
   });
   const invalidate = Effect.fn("BotGroups.invalidate")(function* (id: BotGroupId) {
@@ -70,56 +70,13 @@ export const makeRelay = (
     yield* sql`UPDATE bot_group_turns SET status='cancelled' WHERE group_id=${id} AND status='queued' AND id IN (SELECT 'relay:'||run_id FROM bot_group_dispatch WHERE group_id=${id})`;
     yield* sql`UPDATE bot_group_dispatch SET state='closed' WHERE group_id=${id} AND state!='closed'`;
   });
-  const configure = Effect.fn("BotGroups.configure")(function* (
-    id: BotGroupId,
-    input: CreateBotGroupInput | UpdateBotGroupInput,
-  ) {
-    const prev = yield* read(id);
-    const boss =
-      input.coordinatorBotId === undefined ? prev.coordinatorBotId : input.coordinatorBotId;
-    const limit = input.maxAutoRounds ?? prev.maxAutoRounds;
-    const action = "relayAction" in input ? input.relayAction : undefined;
-    if (!Number.isInteger(limit) || limit < 0 || limit > 20 || (!boss && limit > 0))
-      return yield* invalid("Select a coordinator and an integer limit from 0 to 20.");
-    if (
-      boss &&
-      (input.memberBotIds !== undefined ||
-        input.coordinatorBotId !== undefined ||
-        input.maxAutoRounds !== undefined)
-    ) {
-      const [member] =
-        yield* sql`SELECT 1 FROM bot_group_members m JOIN bots b ON b.id=m.bot_id WHERE m.group_id=${id} AND b.id=${boss} AND b.status='enabled'`;
-      if (!member) return yield* invalid("The coordinator must be an enabled member.");
-    }
-    yield* sql`INSERT INTO bot_group_relay(group_id, coordinator,max_rounds) VALUES(${id},${boss},${limit})
- ON CONFLICT(group_id) DO UPDATE SET coordinator=excluded.coordinator,max_rounds=excluded.max_rounds`;
-    const [removed] =
-      yield* sql`SELECT 1 FROM bot_group_dispatch d WHERE group_id=${id} AND state!='closed'
-      AND NOT EXISTS(SELECT 1 FROM bot_group_members m WHERE m.group_id=d.group_id AND m.bot_id=d.target)`;
-    if (
-      removed ||
-      action === "reset" ||
-      prev.coordinatorBotId !== boss ||
-      (!limit && prev.maxAutoRounds)
-    )
-      yield* invalidate(id);
-    if (action === "reset")
-      yield* sql`UPDATE bot_group_relay SET used=0,tripped=0 WHERE group_id=${id}`;
-    if (action === "pause") {
-      yield* sql`DELETE FROM bot_group_turns WHERE group_id=${id} AND status='queued'
-        AND id IN (SELECT 'relay:' || run_id FROM bot_group_dispatch WHERE group_id=${id} AND state='queued')`;
-      yield* sql`UPDATE bot_group_dispatch SET state='pending' WHERE group_id=${id} AND state='queued'`;
-    }
-    if (action === "pause" || action === "resume")
-      yield* sql`UPDATE bot_group_relay SET paused=${action === "pause" ? 1 : 0} WHERE group_id=${id}`;
-  });
   const claimReturn = Effect.fn("BotGroups.claimReturn")(function* (turnId: string) {
     const [match] = yield* sql`SELECT 1 FROM bot_group_dispatch d
       JOIN bot_group_relay r ON r.group_id=d.group_id AND r.generation=d.generation
       JOIN bots b ON b.id=r.coordinator
       JOIN bot_groups g ON g.id=d.group_id
       WHERE d.run_id=${turnId.slice(6)} AND d.state='queued' AND b.status='enabled'
-      AND b.can_manage_bots=1 AND r.tripped=0 AND r.paused=0 AND g.status='active'`;
+      AND r.tripped=0 AND r.paused=0 AND g.status='active'`;
     yield* sql`UPDATE bot_group_dispatch SET state='closed' WHERE run_id=${turnId.slice(6)} AND state='queued'`;
     if (!match)
       yield* sql`UPDATE bot_group_turns SET status='cancelled' WHERE id=${turnId} AND status='queued'`;
@@ -543,7 +500,6 @@ export const makeRelay = (
     executeCoordinatorAction,
     claimReturn,
     read,
-    configure,
     invalidate,
     control: (thread: ThreadId, request: BotControlRequest) => control(thread, request),
     dispatchReceipts,

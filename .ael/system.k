@@ -315,7 +315,10 @@ ael.Component("web") {
 }
 
 impl.Bind(ref.component("web")) {
-    owns = [impl.glob("apps/web/**", "React/Vite web application")]
+    owns = [
+        impl.glob("apps/web/**", "React/Vite web application"),
+        impl.glob("packages/terminal-ghostty/**", "Ghostty terminal renderer for the web client"),
+    ]
 }
 
 ael.Component("desktop") {
@@ -649,6 +652,16 @@ ael.Component("infra_task_cache") {
 
 impl.Bind(ref.component("infra_task_cache")) {
     owns = [impl.glob("infra/task-cache/**", "Remote task cache service")]
+}
+
+ael.Component("infra_state_key") {
+    title = "Alchemy State Key"
+    statement = "Owns the AWS KMS key that seals the relay and task-cache Alchemy state secrets."
+    runtime = "edge_service"
+}
+
+impl.Bind(ref.component("infra_state_key")) {
+    owns = [impl.glob("infra/state-key/**", "Alchemy state secret sealing key stack")]
 }
 
 # ==============================================================================
