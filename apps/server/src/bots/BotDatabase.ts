@@ -114,6 +114,10 @@ const make = Effect.gen(function* () {
           ON bot_commitments (next_due_at, id) WHERE status = 'open'
       `;
       yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_commitments_by_inbox
+          ON bot_commitments (bot_id, inbox_id) WHERE inbox_id IS NOT NULL
+      `;
+      yield* sql`
       CREATE TABLE IF NOT EXISTS topic_messages (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         id TEXT NOT NULL UNIQUE,

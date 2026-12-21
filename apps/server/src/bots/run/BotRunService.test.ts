@@ -58,6 +58,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { BotDatabase } from "../BotDatabase.ts";
+import * as BotCommitments from "../commitments/BotCommitments.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import { makeRelay } from "../groups/ControlledRelay.ts";
 import { isClaimToolApproved } from "./botRunEnv.ts";
@@ -2627,4 +2628,175 @@ it.effect("caps an agent-triggered Bot Run at the caller thread runtime mode", (
       }),
     true,
   ),
+);
+
+it.effect(
+  "BotCommitments.recall returns pending bot_run and escalated commitment inbox items in seq DESC order using covering indexes",
+  () =>
+    withFixture(
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* BotDatabase;
+          const bus = yield* TopicBus;
+          const desk = yield* BuiltInDesk;
+          const owner = yield* enabledBot("Recall Owner");
+          const other = yield* enabledBot("Other Bot");
+          const now = yield* Clock.currentTimeMillis;
+
+          const inboxPayload = (title: string) => ({
+            title,
+            detail: `${title} detail`,
+            basis: `${title} basis`,
+            proposedAction: "Review item",
+          });
+
+          const decidedRunInbox = yield* bus.emit(
+            { kind: "bot_run", botId: owner.id, botRunId: "run-decided" as BotRunId },
+            {
+              topic: "refresh.inbox",
+              dedupeKey: "decided-run-inbox",
+              payload: inboxPayload("Decided bot run item"),
+            },
+          );
+          yield* desk.decide(decidedRunInbox.message.id, { kind: "adopted" });
+
+          const pendingRunInbox = yield* bus.emit(
+            { kind: "bot_run", botId: owner.id, botRunId: "run-pending" as BotRunId },
+            {
+              topic: "refresh.inbox",
+              dedupeKey: "pending-run-inbox",
+              payload: inboxPayload("Pending bot run item"),
+            },
+          );
+
+          const otherBotInbox = yield* bus.emit(
+            { kind: "bot_run", botId: other.id, botRunId: "run-other" as BotRunId },
+            {
+              topic: "refresh.inbox",
+              dedupeKey: "other-bot-inbox",
+              payload: inboxPayload("Other bot pending item"),
+            },
+          );
+
+          const decidedEscalation = yield* bus.emit(
+            { kind: "host" },
+            {
+              topic: "refresh.inbox",
+              dedupeKey: "decided-escalation",
+              payload: inboxPayload("Decided escalated commitment"),
+            },
+          );
+          yield* sql`
+            INSERT INTO bot_commitments(
+              id, bot_id, run_id, origin_thread_id, criteria, wake_json,
+              created_at, due_at, next_due_at, nudges, status, settled_at, inbox_id
+            ) VALUES (
+              'commit-decided', ${owner.id}, 'run-1', 'thread-1', 'Decided criteria', '{"kind":"deadline"}',
+              ${now}, ${now}, ${now}, 3, 'escalated', ${now}, ${decidedEscalation.message.id}
+            )
+          `;
+          yield* desk.decide(decidedEscalation.message.id, { kind: "dismissed" });
+
+          const pendingEscalation = yield* bus.emit(
+            { kind: "host" },
+            {
+              topic: "refresh.inbox",
+              dedupeKey: "pending-escalation",
+              payload: inboxPayload("Pending escalated commitment"),
+            },
+          );
+          yield* sql`
+            INSERT INTO bot_commitments(
+              id, bot_id, run_id, origin_thread_id, criteria, wake_json,
+              created_at, due_at, next_due_at, nudges, status, settled_at, inbox_id
+            ) VALUES (
+              'commit-pending', ${owner.id}, 'run-2', 'thread-2', 'Pending criteria', '{"kind":"deadline"}',
+              ${now}, ${now}, ${now}, 3, 'escalated', ${now}, ${pendingEscalation.message.id}
+            )
+          `;
+
+          const otherEscalation = yield* bus.emit(
+            { kind: "host" },
+            {
+              topic: "refresh.inbox",
+              dedupeKey: "other-escalation",
+              payload: inboxPayload("Other bot escalated commitment"),
+            },
+          );
+          yield* sql`
+            INSERT INTO bot_commitments(
+              id, bot_id, run_id, origin_thread_id, criteria, wake_json,
+              created_at, due_at, next_due_at, nudges, status, settled_at, inbox_id
+            ) VALUES (
+              'commit-other', ${other.id}, 'run-3', 'thread-3', 'Other criteria', '{"kind":"deadline"}',
+              ${now}, ${now}, ${now}, 3, 'escalated', ${now}, ${otherEscalation.message.id}
+            )
+          `;
+
+          yield* bus.emit(
+            { kind: "host" },
+            {
+              topic: "refresh.activity",
+              dedupeKey: "non-inbox-activity",
+              payload: { summary: "Non-inbox activity", detail: "Activity detail", basis: "act-1" },
+            },
+          );
+
+          const recalled = yield* BotCommitments.recall(owner.id);
+          expect(recalled).toBeDefined();
+          const parsed = JSON.parse(recalled!.split("\n")[1]!) as {
+            commitments: unknown[];
+            pendingInbox: Array<{ id: string; title: string }>;
+          };
+          expect(parsed.commitments).toEqual([]);
+          expect(parsed.pendingInbox).toEqual([
+            { id: pendingEscalation.message.id, title: "Pending escalated commitment" },
+            { id: pendingRunInbox.message.id, title: "Pending bot run item" },
+          ]);
+
+          const planRows = yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN
+            SELECT m.id, substr(json_extract(m.payload_json,'$.title'),1,200) AS title
+            FROM topic_messages m
+            WHERE m.topic='refresh.inbox'
+              AND NOT EXISTS (SELECT 1 FROM desk_decisions d WHERE d.message_id=m.id)
+              AND (
+                (json_extract(m.source_json,'$.kind')='bot_run' AND json_extract(m.source_json,'$.botId')=${owner.id})
+                OR EXISTS (SELECT 1 FROM bot_commitments c WHERE c.bot_id=${owner.id} AND c.inbox_id=m.id)
+              )
+            ORDER BY m.seq DESC LIMIT 20
+          `;
+          const details = planRows.map((row) => row.detail);
+          expect(details).toContain(
+            "SEARCH d USING COVERING INDEX sqlite_autoindex_desk_decisions_1 (message_id=?)",
+          );
+          expect(details).toContain(
+            "SEARCH c USING COVERING INDEX bot_commitments_by_inbox (bot_id=? AND inbox_id=?)",
+          );
+          expect(details.some((detail) => /\bSCAN\s+(c|bot_commitments)\b/.test(detail))).toBe(
+            false,
+          );
+          const deskIdx = details.findIndex((detail) => detail.includes("desk_decisions"));
+          const commitIdx = details.findIndex((detail) =>
+            detail.includes("bot_commitments_by_inbox"),
+          );
+          expect(deskIdx).toBeGreaterThanOrEqual(0);
+          expect(commitIdx).toBeGreaterThan(deskIdx);
+
+          yield* desk.decide(pendingRunInbox.message.id, { kind: "adopted" });
+          yield* desk.decide(pendingEscalation.message.id, { kind: "adopted" });
+          expect(yield* BotCommitments.recall(owner.id)).toBeUndefined();
+
+          const otherRecalled = yield* BotCommitments.recall(other.id);
+          expect(otherRecalled).toBeDefined();
+          const otherParsed = JSON.parse(otherRecalled!.split("\n")[1]!) as {
+            pendingInbox: Array<{ id: string; title: string }>;
+          };
+          expect(otherParsed.pendingInbox).toEqual([
+            { id: otherEscalation.message.id, title: "Other bot escalated commitment" },
+            { id: otherBotInbox.message.id, title: "Other bot pending item" },
+          ]);
+        }),
+      true,
+    ),
 );
