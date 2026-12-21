@@ -400,7 +400,7 @@ export function BotModelField({
       })}
 
       {issue ? (
-        <p role="alert" className="px-1 text-xs text-destructive">
+        <p role="alert" className="px-1 text-xs text-destructive-foreground">
           {m(issue)}
         </p>
       ) : null}

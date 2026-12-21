@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { Bot, BotRun, BotRunOutcome, EnvironmentId } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Link } from "@tanstack/react-router";
@@ -8,7 +8,7 @@ import { HistoryIcon } from "lucide-react";
 import { SettingsGroup } from "../components/settings/SettingsGroup";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
 import {
   Table,
   TableBody,
@@ -38,9 +38,12 @@ export function BotRunList({
 }) {
   const m = useMessages();
   const locale = useLocale();
-  const runs = useAtomValue(
-    botEnvironment.runs({ environmentId, input: { botId: bot.id, page: { limit: 50 } } }),
-  );
+  const runsAtom = botEnvironment.runs({
+    environmentId,
+    input: { botId: bot.id, page: { limit: 50 } },
+  });
+  const runs = useAtomValue(runsAtom);
+  const refreshRuns = useAtomRefresh(runsAtom);
   if (runs._tag !== "Success" || runs.value.length === 0) {
     return (
       <Empty size="compact">
@@ -49,15 +52,22 @@ export function BotRunList({
             <HistoryIcon />
           </EmptyMedia>
           <EmptyTitle>
-            {m(
-              runs._tag === "Failure"
-                ? botsMessages.loadRunsFailed
-                : runs._tag === "Initial"
-                  ? botsMessages.loading
-                  : botsMessages.noRuns,
+            {runs._tag === "Failure" ? (
+              <span role="alert" className="text-destructive-foreground">
+                {m(botsMessages.loadRunsFailed)}
+              </span>
+            ) : (
+              m(runs._tag === "Initial" ? botsMessages.loading : botsMessages.noRuns)
             )}
           </EmptyTitle>
         </EmptyHeader>
+        {runs._tag === "Failure" ? (
+          <EmptyContent>
+            <Button type="button" size="xs" variant="outline" onClick={refreshRuns}>
+              {m(botsMessages.avatarRetry)}
+            </Button>
+          </EmptyContent>
+        ) : null}
       </Empty>
     );
   }

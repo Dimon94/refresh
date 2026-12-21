@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages } from "gt-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
@@ -99,7 +99,7 @@ export function BotAvatarCustomizer({
                 onClick={() => selectPresetColor(color)}
                 style={{ backgroundColor: BOT_AVATAR_FILLS[color] }}
                 className={cn(
-                  "size-5 cursor-pointer rounded-full border-2 border-transparent transition-transform hover:scale-110 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
+                  "size-5 cursor-pointer rounded-full border-2 border-transparent motion-safe:transition-transform motion-safe:hover:scale-110 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
                   active && "border-foreground",
                 )}
               />
@@ -294,7 +294,7 @@ export function LiveBotAvatarCustomizer({
       {failedAvatar ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+          className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive-foreground"
         >
           <span>{m(botsMessages.avatarSaveFailed)}</span>
           <Button
@@ -330,6 +330,7 @@ export function LiveBotAvatarCustomizer({
 export function BotAvatarField({ value, onChange, disabled = false }: BotAvatarCustomizerProps) {
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
 
   return (
     <div className="grid min-w-0">
@@ -348,6 +349,8 @@ export function BotAvatarField({ value, onChange, disabled = false }: BotAvatarC
             type="button"
             size="xs"
             variant={expanded ? "secondary" : "outline"}
+            aria-expanded={expanded}
+            aria-controls={panelId}
             disabled={disabled}
             onClick={() => setExpanded((current) => !current)}
           >
@@ -356,7 +359,7 @@ export function BotAvatarField({ value, onChange, disabled = false }: BotAvatarC
         </div>
       </div>
       {expanded ? (
-        <div className="border-t border-border/50 bg-muted/20 px-3 py-3 sm:px-4">
+        <div id={panelId} className="border-t border-border/50 bg-muted/20 px-3 py-3 sm:px-4">
           <BotAvatarCustomizer value={value} onChange={onChange} disabled={disabled} />
         </div>
       ) : null}

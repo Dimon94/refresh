@@ -184,7 +184,7 @@ export function NewBotForm({
               {result._tag === "Failure" ? (
                 <SettingsRow
                   title={
-                    <span role="alert" className="text-destructive">
+                    <span role="alert" className="text-destructive-foreground">
                       {m(botsMessages.templateFailed)}
                     </span>
                   }
@@ -291,7 +291,7 @@ export function NewBotForm({
           </SettingsSection>
 
           {error ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-destructive-foreground">
               {m(error === "credentials" ? botsMessages.credentialError : botsMessages.saveFailed)}
             </p>
           ) : null}

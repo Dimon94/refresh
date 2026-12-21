@@ -1,5 +1,5 @@
 import appCss from "../index.css?inline";
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   HOME_WIDGETS_CONTRACT_VERSION,
   BotGroupId,
@@ -41,8 +41,10 @@ import {
 } from "../questionAttachments";
 import { toastManager } from "../components/ui/toast";
 import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
+import { BotGroupDialog } from "./BotGroupDialog";
 import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
+import { BotSettingsForm } from "./BotSettingsForm";
 import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
 import { BotWorkbench } from "./BotWorkbench";
 import { SidebarUtilityPlugins } from "../plugins/SidebarUtilityPlugins";
@@ -52,7 +54,13 @@ import {
   environmentThreadDetails,
   threadEnvironment,
 } from "../state/threads";
-import { botDialog, botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
+import {
+  botDialog,
+  botEnvironment,
+  botGroupDialog,
+  deskLedgerAtom,
+  inboxEnvironment,
+} from "./state";
 import { HomeDesk } from "./InboxPage";
 import { readThreadShell } from "../state/entities";
 import {
@@ -1690,4 +1698,275 @@ it("BotManagementDialog status switch announces Enabled or Disabled matching vis
   const disabledSwitch = page.getByRole("switch", { name: "Disabled" });
   await expect.element(disabledSwitch).toBeVisible();
   await expect.element(disabledSwitch).toHaveAttribute("aria-checked", "false");
+});
+
+it("BotManagementDialog exposes aria-current, tablist/tab/tabpanel semantics, and alert Retry on list/runs failure", async () => {
+  const envId = EnvironmentId.make("env-manage-tabs-retry");
+  const alphaBot: Bot = {
+    id: BotId.make("bot-alpha-tabs"),
+    name: "Alpha Bot",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("project:bot-alpha-tabs"),
+    conversationThreadId: null,
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const betaBot: Bot = {
+    ...alphaBot,
+    id: BotId.make("bot-beta-tabs"),
+    name: "Beta Bot",
+    homeProjectId: ProjectId.make("project:bot-beta-tabs"),
+  };
+
+  let listRefreshCount = 0;
+  let runsRefreshCount = 0;
+  const listAtom = Atom.make(() => {
+    listRefreshCount += 1;
+    return listRefreshCount === 1
+      ? AsyncResult.fail(new Error("list failed"))
+      : AsyncResult.success([alphaBot, betaBot]);
+  });
+  const runsAtom = Atom.make(() => {
+    runsRefreshCount += 1;
+    return runsRefreshCount === 1
+      ? AsyncResult.fail(new Error("runs failed"))
+      : AsyncResult.success([] as readonly BotRun[]);
+  });
+  using _listSpy = vi.spyOn(botEnvironment, "list").mockReturnValue(listAtom as never);
+  using _runsSpy = vi.spyOn(botEnvironment, "runs").mockReturnValue(runsAtom as never);
+
+  const registry = AtomRegistry.make();
+  registry.set(botDialog, {
+    view: "manage",
+    botId: alphaBot.id,
+    templateId: undefined,
+    environmentId: envId,
+  });
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <style>{appCss}</style>
+        <BotManagementDialog />
+      </RegistryContext.Provider>
+    ),
+  });
+  const settingsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings/bots",
+    component: () => null,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, settingsRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using _screen = await render(<RouterProvider router={router} />);
+
+  // Initial list Failure renders alert + Retry button
+  const listAlert = page.getByRole("alert");
+  await expect.element(listAlert).toHaveTextContent("Could not load Bots.");
+  await expect.element(listAlert).toHaveClass(/text-destructive-foreground/);
+  await page.getByRole("button", { name: "Retry" }).click();
+
+  // After retry, bots load and Alpha Bot has aria-current="true"
+  const alphaButton = page.getByRole("button", { name: "Alpha Bot" });
+  const betaButton = page.getByRole("button", { name: "Beta Bot" });
+  await expect.element(alphaButton).toHaveAttribute("aria-current", "true");
+  expect(betaButton.element().getAttribute("aria-current")).toBeNull();
+
+  // Detail switcher exposes tablist, tab, tabpanel, and test hooks
+  const tablist = page.getByRole("tablist", { name: "Manage Bot" });
+  await expect.element(tablist).toBeVisible();
+  expect(document.querySelector("[data-bot-management-tabs]")).not.toBeNull();
+  const runsTab = page.getByRole("tab", { name: "Runs" });
+  const scheduleTab = page.getByRole("tab", { name: "Schedule" });
+  await expect.element(runsTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(runsTab).toHaveAttribute("data-bot-tab", "runs");
+  const runsPanelId = runsTab.element().getAttribute("aria-controls");
+  expect(runsPanelId).toBeTruthy();
+  expect(document.getElementById(runsPanelId!)?.getAttribute("role")).toBe("tabpanel");
+
+  // Runs failure renders alert + Retry
+  const runsAlert = page.getByRole("alert");
+  await expect.element(runsAlert).toHaveTextContent("Could not load Bot runs.");
+  await expect.element(runsAlert).toHaveClass(/text-destructive-foreground/);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect.element(page.getByText("No runs yet")).toBeVisible();
+
+  // Keyboard arrow-right switches from Runs to Schedule tab
+  (runsTab.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(scheduleTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(runsTab).toHaveAttribute("aria-selected", "false");
+
+  // Switching bot moves aria-current="true"
+  await betaButton.click();
+  await expect.element(betaButton).toHaveAttribute("aria-current", "true");
+  expect(alphaButton.element().getAttribute("aria-current")).toBeNull();
+});
+
+it("BotGroupDialog manage mode renders Initial cancel, Failure alert with Retry, and not-found alert with Close", async () => {
+  const envId = EnvironmentId.make("env-group-dialog-states");
+  const missingGroupId = BotGroupId.make("group-missing");
+  let phase: "initial" | "failure" | "empty" = "initial";
+  const groupsAtom = Atom.make(() => {
+    if (phase === "initial") return AsyncResult.initial<readonly BotGroup[], Error>();
+    if (phase === "failure") return AsyncResult.fail(new Error("groups failed"));
+    return AsyncResult.success<readonly BotGroup[], Error>([]);
+  });
+  using _botsSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([] as readonly Bot[])) as never);
+  using _groupsSpy = vi.spyOn(botEnvironment.groups, "list").mockReturnValue(groupsAtom as never);
+
+  const registry = AtomRegistry.make();
+  registry.set(botGroupDialog, {
+    mode: "manage",
+    groupId: missingGroupId,
+    environmentId: envId,
+  });
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <style>{appCss}</style>
+        <BotGroupDialog />
+      </RegistryContext.Provider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using _screen = await render(<RouterProvider router={router} />);
+
+  // Initial state shows loading title + Cancel
+  await expect.element(page.getByText("Loading group room…")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+
+  // Failure state shows alert + Retry + Close
+  phase = "failure";
+  act(() => {
+    registry.refresh(groupsAtom);
+  });
+  const failureAlert = page.getByRole("alert");
+  await expect.element(failureAlert).toHaveTextContent("Could not load group room.");
+  await expect.element(failureAlert).toHaveClass(/text-destructive-foreground/);
+  await expect.element(page.getByText("Close", { exact: true })).toBeVisible();
+
+  // Clicking Retry transitions to Success with missing group -> not-found alert + Close
+  phase = "empty";
+  await page.getByRole("button", { name: "Retry" }).click();
+  const notFoundAlert = page.getByRole("alert");
+  await expect.element(notFoundAlert).toHaveTextContent("Group room not found.");
+  await expect.element(notFoundAlert).toHaveClass(/text-destructive-foreground/);
+  await expect.element(page.getByText("Close", { exact: true })).toBeVisible();
+});
+
+it("BotSettingsForm syncs external bot prop updates cleanly without flipping isDirty and preserves unsaved edits", async () => {
+  const envId = EnvironmentId.make("env-settings-sync");
+  const initialBot: Bot = {
+    id: BotId.make("bot-sync"),
+    name: "Initial Name",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("project:bot-sync"),
+    conversationThreadId: null,
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    credentialRefs: ["TOKEN_A"],
+    allowedTopics: ["topic-a"],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const botAtom = Atom.make<Bot>(initialBot);
+  const registry = AtomRegistry.make();
+  using _permSpy = vi
+    .spyOn(botEnvironment.update, "permissionAtom")
+    .mockReturnValue(Atom.make(true) as never);
+
+  function BotSettingsHarness() {
+    const bot = useAtomValue(botAtom);
+    return <BotSettingsForm bot={bot} environmentId={envId} onNavigate={() => undefined} />;
+  }
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => (
+      <RegistryContext.Provider value={registry}>
+        <style>{appCss}</style>
+        <BotSettingsHarness />
+      </RegistryContext.Provider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  await using _screen = await render(<RouterProvider router={router} />);
+
+  const nameInput = page.getByLabelText("Name");
+  const topicsInput = page.getByLabelText("Allowed topics");
+  const saveButton = page.getByRole("button", { name: "Save changes" });
+
+  await expect.element(nameInput).toHaveValue("Initial Name");
+  await expect.element(topicsInput).toHaveValue("topic-a");
+  await expect.element(saveButton).toBeDisabled();
+
+  // Verify BotAvatarField disclosure ARIA + motion-safe swatch class
+  const customizeButton = page.getByRole("button", { name: "Customize" });
+  await expect.element(customizeButton).toHaveAttribute("aria-expanded", "false");
+  const panelId = customizeButton.element().getAttribute("aria-controls");
+  expect(panelId).toBeTruthy();
+  await customizeButton.click();
+  await expect
+    .element(page.getByRole("button", { name: "Hide appearance" }))
+    .toHaveAttribute("aria-expanded", "true");
+  expect(document.getElementById(panelId!)).not.toBeNull();
+  const swatch = document.querySelector("[data-avatar-color='green']");
+  expect(swatch?.className).toContain("motion-safe:hover:scale-110");
+
+  // External update while clean syncs displayed values and keeps isDirty false
+  act(() => {
+    registry.set(botAtom, {
+      ...initialBot,
+      name: "External Name",
+      allowedTopics: ["topic-b"],
+    });
+  });
+  await expect.element(nameInput).toHaveValue("External Name");
+  await expect.element(topicsInput).toHaveValue("topic-b");
+  await expect.element(saveButton).toBeDisabled();
+  expect(document.body.textContent).not.toContain("Discard");
+
+  // User edits Name (dirty), then external update changes Name + Topics:
+  // unsaved Name edit is preserved while untouched Topics syncs
+  await nameInput.fill("User Draft Name");
+  await expect.element(saveButton).toBeEnabled();
+  act(() => {
+    registry.set(botAtom, {
+      ...initialBot,
+      name: "Server Name 2",
+      allowedTopics: ["topic-c"],
+    });
+  });
+  await expect.element(nameInput).toHaveValue("User Draft Name");
+  await expect.element(topicsInput).toHaveValue("topic-c");
+  await expect.element(saveButton).toBeEnabled();
 });

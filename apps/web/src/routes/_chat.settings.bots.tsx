@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AuthFilesystemReadScope,
@@ -16,7 +16,7 @@ import {
   Settings2Icon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { BotAvatar } from "../bots/BotAvatar";
 import { LiveBotAvatarCustomizer } from "../bots/BotAvatarCustomizer";
@@ -59,19 +59,30 @@ function TemplateDetails({
   onClose: () => void;
 }) {
   const m = useMessages();
-  const result = useAtomValue(botEnvironment.template({ environmentId, input: { templateId } }));
+  const templateAtom = botEnvironment.template({ environmentId, input: { templateId } });
+  const result = useAtomValue(templateAtom);
+  const refreshTemplate = useAtomRefresh(templateAtom);
   const bots = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
   const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   const usedBy = AsyncResult.getOrElse(bots, () => emptyBots)
     .filter((bot) => bot.source.kind === "template" && bot.source.templateId === templateId)
     .map(({ name }) => name);
 
-  if (result._tag !== "Success") {
+  if (result._tag === "Failure") {
     return (
-      <p className="text-sm text-muted-foreground">
-        {m(result._tag === "Failure" ? botsMessages.templateFailed : botsMessages.loading)}
-      </p>
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-card px-3 py-3 sm:px-4">
+        <p role="alert" className="text-sm text-destructive-foreground">
+          {m(botsMessages.templateFailed)}
+        </p>
+        <Button type="button" size="xs" variant="outline" onClick={refreshTemplate}>
+          {m(botsMessages.avatarRetry)}
+        </Button>
+      </div>
     );
+  }
+
+  if (result._tag !== "Success") {
+    return <p className="text-sm text-muted-foreground">{m(botsMessages.loading)}</p>;
   }
 
   const { manifest, version, source } = result.value;
@@ -196,7 +207,7 @@ function ImportTemplateDialog({
               />
             </div>
             {failed ? (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="text-sm text-destructive-foreground">
                 {m(botsMessages.importFailed)}
               </p>
             ) : null}
@@ -220,9 +231,12 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
   const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   const canImport = useAtomValue(botEnvironment.importTemplate.permissionAtom(environmentId));
   const canReadDirectory = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const templates = useAtomValue(botEnvironment.templates({ environmentId, input: {} }));
+  const templatesAtom = botEnvironment.templates({ environmentId, input: {} });
+  const templates = useAtomValue(templatesAtom);
+  const refreshTemplates = useAtomRefresh(templatesAtom);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const detailsPanelId = useId();
   return (
     <>
       <SettingsSection
@@ -266,6 +280,8 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
                     <Button
                       size="xs"
                       variant={isSelected ? "secondary" : "ghost"}
+                      aria-expanded={isSelected}
+                      aria-controls={detailsPanelId}
                       onClick={() => setSelectedId(isSelected ? null : template.id)}
                     >
                       {m(botsMessages.viewTemplate)}
@@ -286,21 +302,32 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
               />
             );
           })
-        ) : (
+        ) : templates._tag === "Failure" ? (
           <SettingsRow
-            title={m(
-              templates._tag === "Failure" ? botsMessages.templateFailed : botsMessages.loading,
-            )}
+            title={
+              <span role="alert" className="text-destructive-foreground">
+                {m(botsMessages.templateFailed)}
+              </span>
+            }
+            control={
+              <Button type="button" size="xs" variant="outline" onClick={refreshTemplates}>
+                {m(botsMessages.avatarRetry)}
+              </Button>
+            }
           />
+        ) : (
+          <SettingsRow title={m(botsMessages.loading)} />
         )}
       </SettingsSection>
       {selectedId ? (
-        <TemplateDetails
-          key={selectedId}
-          templateId={selectedId}
-          environmentId={environmentId}
-          onClose={() => setSelectedId(null)}
-        />
+        <div id={detailsPanelId}>
+          <TemplateDetails
+            key={selectedId}
+            templateId={selectedId}
+            environmentId={environmentId}
+            onClose={() => setSelectedId(null)}
+          />
+        </div>
       ) : null}
       {importOpen ? (
         <ImportTemplateDialog
@@ -331,6 +358,7 @@ function BotSettingsRowItem({
   const canToggle = useAtomValue(botEnvironment.setEnabled.permissionAtom(environmentId));
   const setEnabled = useAtomCommand(botEnvironment.setEnabled, { reportFailure: false });
   const [busy, setBusy] = useState(false);
+  const customizerPanelId = useId();
   const enabled = bot.status === "enabled";
 
   const toggle = async (next: boolean) => {
@@ -357,7 +385,13 @@ function BotSettingsRowItem({
       description={<BotModelSummary bot={bot} environmentId={environmentId} />}
       control={
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="xs" variant={isExpanded ? "secondary" : "ghost"} onClick={onToggleExpand}>
+          <Button
+            size="xs"
+            variant={isExpanded ? "secondary" : "ghost"}
+            aria-expanded={isExpanded}
+            aria-controls={customizerPanelId}
+            onClick={onToggleExpand}
+          >
             <PaletteIcon />
             {m(isExpanded ? botsMessages.avatarHide : botsMessages.avatarCustomize)}
           </Button>
@@ -381,7 +415,10 @@ function BotSettingsRowItem({
       }
     >
       {isExpanded ? (
-        <div className="mt-3 mb-2 rounded-lg border border-border/60 bg-muted/20 p-3">
+        <div
+          id={customizerPanelId}
+          className="mt-3 mb-2 rounded-lg border border-border/60 bg-muted/20 p-3"
+        >
           <LiveBotAvatarCustomizer bot={bot} environmentId={environmentId} />
         </div>
       ) : null}
@@ -391,7 +428,9 @@ function BotSettingsRowItem({
 
 function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentId }) {
   const m = useMessages();
-  const botsResult = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
+  const botsAtom = botEnvironment.list({ environmentId, input: {} });
+  const botsResult = useAtomValue(botsAtom);
+  const refreshBots = useAtomRefresh(botsAtom);
   const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   const [expandedBotId, setExpandedBotId] = useState<string | null>(null);
   const bots = AsyncResult.getOrElse(botsResult, () => emptyBots);
@@ -411,10 +450,21 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
         </Button>
       }
     >
-      {botsResult._tag !== "Success" ? (
+      {botsResult._tag === "Failure" ? (
         <SettingsRow
-          title={m(botsResult._tag === "Failure" ? botsMessages.loadFailed : botsMessages.loading)}
+          title={
+            <span role="alert" className="text-destructive-foreground">
+              {m(botsMessages.loadFailed)}
+            </span>
+          }
+          control={
+            <Button type="button" size="xs" variant="outline" onClick={refreshBots}>
+              {m(botsMessages.avatarRetry)}
+            </Button>
+          }
         />
+      ) : botsResult._tag !== "Success" ? (
+        <SettingsRow title={m(botsMessages.loading)} />
       ) : bots.length === 0 ? (
         <Empty size="compact">
           <EmptyHeader>

@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { Bot, BotId, BotSchedule, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
@@ -41,11 +41,11 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
-import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "../components/ui/tabs";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotActivityView } from "./BotActivityView";
@@ -152,7 +152,9 @@ function ManageBots({
   initialTab: BotDialogTab | undefined;
 }) {
   const m = useMessages();
-  const query = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
+  const listAtom = botEnvironment.list({ environmentId, input: {} });
+  const query = useAtomValue(listAtom);
+  const refreshBots = useAtomRefresh(listAtom);
   const bots = AsyncResult.getOrElse(query, () => emptyBots);
   const [botId, setBotId] = useState(initialBotId);
   const selected = bots.find((bot) => bot.id === botId) ?? bots[0];
@@ -164,24 +166,28 @@ function ManageBots({
         aria-label={m(botsMessages.name)}
       >
         <div className="grid gap-0.5">
-          {bots.map((bot) => (
-            <Button
-              key={bot.id}
-              size="sm"
-              variant={bot.id === selected?.id ? "secondary" : "ghost"}
-              className="w-full justify-start"
-              onClick={() => setBotId(bot.id)}
-            >
-              <BotAvatar avatar={bot.avatar} small />
-              <span className="min-w-0 flex-1 truncate text-start">{bot.name}</span>
-              <span
-                aria-hidden="true"
-                className={`size-1.5 shrink-0 rounded-full ${
-                  bot.status === "enabled" ? "bg-success" : "bg-muted-foreground/40"
-                }`}
-              />
-            </Button>
-          ))}
+          {bots.map((bot) => {
+            const isSelected = bot.id === selected?.id;
+            return (
+              <Button
+                key={bot.id}
+                size="sm"
+                variant={isSelected ? "secondary" : "ghost"}
+                aria-current={isSelected ? "true" : undefined}
+                className="w-full justify-start"
+                onClick={() => setBotId(bot.id)}
+              >
+                <BotAvatar avatar={bot.avatar} small />
+                <span className="min-w-0 flex-1 truncate text-start">{bot.name}</span>
+                <span
+                  aria-hidden="true"
+                  className={`size-1.5 shrink-0 rounded-full ${
+                    bot.status === "enabled" ? "bg-success" : "bg-muted-foreground/40"
+                  }`}
+                />
+              </Button>
+            );
+          })}
         </div>
         <Separator className="my-2" />
         <div className="grid gap-0.5">
@@ -229,15 +235,22 @@ function ManageBots({
               <BotIcon />
             </EmptyMedia>
             <EmptyTitle>
-              {m(
-                query._tag === "Failure"
-                  ? botsMessages.loadFailed
-                  : query._tag === "Initial"
-                    ? botsMessages.loading
-                    : botsMessages.empty,
+              {query._tag === "Failure" ? (
+                <span role="alert" className="text-destructive-foreground">
+                  {m(botsMessages.loadFailed)}
+                </span>
+              ) : (
+                m(query._tag === "Initial" ? botsMessages.loading : botsMessages.empty)
               )}
             </EmptyTitle>
           </EmptyHeader>
+          {query._tag === "Failure" ? (
+            <EmptyContent>
+              <Button type="button" size="xs" variant="outline" onClick={refreshBots}>
+                {m(botsMessages.avatarRetry)}
+              </Button>
+            </EmptyContent>
+          ) : null}
         </Empty>
       )}
     </div>
@@ -365,64 +378,70 @@ function BotDetails({
 
       <BotMailStrip environmentId={environmentId} bot={bot} />
 
-      <div data-bot-management-tabs>
-        <ToggleGroup
-          aria-label={m(botsMessages.manageBot)}
-          value={[tab]}
-          onValueChange={(next) => {
-            const selected = next[0] as BotDialogTab | undefined;
-            if (selected) setTab(selected);
-          }}
-        >
-          {tabs.map(([id, label, Icon]) => (
-            <Toggle key={id} value={id} data-bot-tab={id}>
-              <Icon className="size-3.5" aria-hidden="true" />
-              {m(label)}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-      </div>
-
-      {runError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {m(runError === "busy" ? botsMessages.runBusy : botsMessages.runFailed)}
-        </p>
-      ) : null}
-
-      {tab === "runs" ? (
-        <BotRunList bot={bot} environmentId={environmentId} />
-      ) : tab === "schedule" ? (
-        bot.schedules.length > 0 ? (
-          <SettingsGroup>
-            {bot.schedules.map((schedule) => (
-              <ScheduleRow
-                key={schedule.id}
-                botId={bot.id}
-                botEnabled={enabled}
-                environmentId={environmentId}
-                formatter={formatter}
-                schedule={schedule}
-              />
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          if (next === "runs" || next === "schedule" || next === "home" || next === "settings") {
+            setTab(next);
+          }
+        }}
+        className="min-w-0"
+      >
+        <div data-bot-management-tabs className="mb-4">
+          <TabsList aria-label={m(botsMessages.manageBot)} variant="segmented">
+            {tabs.map(([id, label, Icon]) => (
+              <TabsTab key={id} value={id} data-bot-tab={id}>
+                <Icon className="size-3.5" aria-hidden="true" />
+                {m(label)}
+              </TabsTab>
             ))}
-          </SettingsGroup>
-        ) : (
-          <Empty size="compact">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <CalendarClockIcon />
-              </EmptyMedia>
-              <EmptyTitle>{m(botsMessages.none)}</EmptyTitle>
-            </EmptyHeader>
-          </Empty>
-        )
-      ) : tab === "home" ? (
-        <BotHome bot={bot} environmentId={environmentId} />
-      ) : (
-        <BotSettingsForm bot={bot} environmentId={environmentId} onNavigate={closeBotDialog} />
-      )}
+          </TabsList>
+        </div>
+
+        {runError ? (
+          <p role="alert" className="mb-4 text-sm text-destructive-foreground">
+            {m(runError === "busy" ? botsMessages.runBusy : botsMessages.runFailed)}
+          </p>
+        ) : null}
+
+        <TabsPanel value="runs">
+          <BotRunList bot={bot} environmentId={environmentId} />
+        </TabsPanel>
+        <TabsPanel value="schedule">
+          {bot.schedules.length > 0 ? (
+            <SettingsGroup>
+              {bot.schedules.map((schedule) => (
+                <ScheduleRow
+                  key={schedule.id}
+                  botId={bot.id}
+                  botEnabled={enabled}
+                  environmentId={environmentId}
+                  formatter={formatter}
+                  schedule={schedule}
+                />
+              ))}
+            </SettingsGroup>
+          ) : (
+            <Empty size="compact">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <CalendarClockIcon />
+                </EmptyMedia>
+                <EmptyTitle>{m(botsMessages.none)}</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          )}
+        </TabsPanel>
+        <TabsPanel value="home">
+          <BotHome bot={bot} environmentId={environmentId} />
+        </TabsPanel>
+        <TabsPanel value="settings">
+          <BotSettingsForm bot={bot} environmentId={environmentId} onNavigate={closeBotDialog} />
+        </TabsPanel>
+      </Tabs>
 
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-foreground">
           {m(error === "enabled" ? botsMessages.disableBeforeDelete : botsMessages.saveFailed)}
         </p>
       ) : null}
@@ -546,7 +565,7 @@ function ScheduleRow({
             ) : null}
           </span>
           {failed ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="text-xs text-destructive-foreground">
               {m(botsMessages.scheduleSaveFailed)}
             </p>
           ) : null}
