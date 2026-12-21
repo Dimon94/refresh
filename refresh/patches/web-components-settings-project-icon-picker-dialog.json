@@ -1,0 +1,7 @@
+{
+  "id": "web-components-settings-project-icon-picker-dialog",
+  "upstreamPath": "apps/web/src/components/settings/ProjectIconPickerDialog.tsx",
+  "summary": "Delegate Lucide and emoji picker panes to shared IconPickerPanels and formatPluginIconLabel.",
+  "reason": "Extract shared icon picker panels so ProjectIconPickerDialog and Refresh's PluginIconPickerDialog share the same accessible Lucide and emoji grid primitives without duplication.",
+  "exitCondition": "Remove if upstream extracts shared Lucide/emoji icon picker panels or adopts IconPickerPanels."
+}
