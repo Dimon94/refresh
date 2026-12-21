@@ -1,0 +1,172 @@
+import {
+  AuthOrchestrationReadScope,
+  BotManagementWsRpcs,
+  BotRunWsRpcs,
+  isBuiltInBotTemplateId,
+  WS_METHODS,
+  WsRpcGroup,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { RpcGroup } from "effect/rpc";
+import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
+
+import {
+  BotConversations,
+  botConversationsLayer,
+  BotGroups,
+  botGroupsLayer,
+  botManagementLayer,
+  BotRegistry,
+  botRunLayer,
+  BotRunService,
+  BotThreadGuard,
+  botThreadGuardLayer,
+  BuiltInDesk,
+  builtInDeskLayer,
+  TemplateLoader,
+} from "./contract/services.ts";
+import { CanReadInboxSourceThread } from "./desk/inbox.ts";
+
+export type BotWsServices =
+  | BotRegistry
+  | TemplateLoader
+  | BotConversations
+  | BotRunService
+  | BuiltInDesk
+  | BotThreadGuard;
+
+const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
+type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
+export type BotManagementRpcTag = (
+  | typeof BotManagementWsRpcs
+  | typeof BotRunWsRpcs
+)[number]["_tag"];
+type BotManagementRpc = Extract<ServerWsRpc, { readonly _tag: BotManagementRpcTag }>;
+
+const botManagementTags = new Set<string>(
+  [...BotManagementWsRpcs, ...BotRunWsRpcs].map((rpc) => rpc._tag),
+);
+
+export const isBotManagementRpc = (rpc: ServerWsRpc): rpc is BotManagementRpc =>
+  botManagementTags.has(rpc._tag);
+
+const BotManagementWsRpcGroup = RpcGroup.make(
+  ...Array.from(ServerWsRpcGroup.requests.values()).filter(isBotManagementRpc),
+);
+
+export const botWsLayer = Layer.mergeAll(
+  botManagementLayer,
+  botConversationsLayer,
+  botGroupsLayer,
+  botRunLayer,
+  builtInDeskLayer,
+  botThreadGuardLayer,
+);
+
+const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
+  Effect.gen(function* () {
+    const bots = yield* BotRegistry;
+    const templates = yield* TemplateLoader;
+    const conversations = yield* BotConversations;
+    const groups = yield* BotGroups;
+    const runs = yield* BotRunService;
+    const desk = yield* BuiltInDesk;
+    const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
+    const threadGuard = yield* BotThreadGuard;
+    return {
+      [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
+        threadGuard.handTo(botId, threadId, { kind: "user" }),
+      [WS_METHODS.botThreadAttribution]: (input) => threadGuard.attribution(input),
+      [WS_METHODS.botsList]: () => bots.list(),
+      [WS_METHODS.botsSubscribe]: () =>
+        Stream.merge(bots.subscribe(), conversations.changes.pipe(Stream.mapEffect(bots.list))),
+      [WS_METHODS.botRunsSubscribe]: ({ botId, page }) =>
+        Stream.merge(
+          runs.subscribe(botId).pipe(Stream.map(() => undefined)),
+          Stream.succeed(undefined),
+        ).pipe(Stream.mapEffect(() => runs.listForBot(botId, page))),
+      [WS_METHODS.botRunsSubscribeRunning]: () =>
+        Stream.merge(
+          runs.subscribe().pipe(Stream.map(() => undefined)),
+          Stream.succeed(undefined),
+        ).pipe(Stream.mapEffect(() => runs.listRunning())),
+      [WS_METHODS.botsCreate]: (input) => bots.create(input, { kind: "user" }),
+      [WS_METHODS.botsUpdate]: ({ botId, patch }) => bots.update(botId, patch),
+      [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) => bots.setEnabled(botId, enabled),
+      [WS_METHODS.botSchedulesSetEnabled]: ({ botId, scheduleId, enabled }) =>
+        bots.setScheduleEnabled(botId, scheduleId, enabled),
+      [WS_METHODS.botsRemove]: ({ botId }) => bots.remove(botId),
+      [WS_METHODS.botTemplatesList]: () => templates.list(),
+      [WS_METHODS.botTemplatesGet]: ({ templateId }) =>
+        templates.load(templateId).pipe(
+          Effect.map(({ manifest, version, soul, prompt }) => ({
+            manifest,
+            version,
+            soul,
+            prompt,
+            source: isBuiltInBotTemplateId(templateId)
+              ? ("built-in" as const)
+              : ("imported" as const),
+          })),
+        ),
+      [WS_METHODS.botTemplatesImport]: ({ dir }) => templates.importDir(dir),
+      [WS_METHODS.botsOpenConversation]: ({ botId, initialMessage }) =>
+        conversations.open(botId, initialMessage),
+      [WS_METHODS.botsResetConversation]: ({ botId, expectedThreadId }) =>
+        conversations.resetConversation(botId, expectedThreadId),
+      [WS_METHODS.botsClearConversation]: ({ botId, expectedThreadId }) =>
+        conversations.clearActiveConversation(botId, expectedThreadId),
+      [WS_METHODS.botsListThreads]: ({ botId }) => conversations.listThreads(botId),
+      [WS_METHODS.botRunsTrigger]: ({ botId }) =>
+        runs.trigger(botId, { kind: "manual", by: "user" }),
+      [WS_METHODS.botRunsGet]: ({ runId }) => runs.get(runId),
+      [WS_METHODS.botRunsList]: ({ botId, page }) => runs.listForBot(botId, page),
+      [WS_METHODS.botActivityList]: ({ filter, page }) =>
+        desk.listActivitySummaries(filter, { ...page, limit: Math.min(200, page.limit) }),
+      [WS_METHODS.botActivityGet]: ({ messageId }) => desk.getActivity(messageId),
+      [WS_METHODS.botActivitySubscribe]: () => desk.activityRevision(),
+      [WS_METHODS.botActivityUndo]: ({ messageId }) => desk.undo(messageId),
+      [WS_METHODS.botInboxList]: ({ state, page }) => desk.listInbox(state, page),
+      [WS_METHODS.botInboxDecide]: ({ messageId, decision }) => desk.decide(messageId, decision),
+      [WS_METHODS.botInboxPendingCount]: () => desk.pendingInboxCount(),
+      [WS_METHODS.botInboxSourceOf]: ({ messageId }) =>
+        desk
+          .sourceOf(messageId)
+          .pipe(Effect.provideService(CanReadInboxSourceThread, canReadInboxSourceThread)),
+      [WS_METHODS.botGroupsSubscribe]: () => groups.subscribe(),
+      [WS_METHODS.botGroupsSubscribeRoom]: ({ groupId }) => groups.subscribeRoom(groupId),
+      [WS_METHODS.botGroupsCreate]: (input) => groups.create(input),
+      [WS_METHODS.botGroupsUpdate]: (input) => groups.update(input),
+      [WS_METHODS.botGroupsArchive]: ({ groupId }) => groups.archive(groupId),
+      [WS_METHODS.botGroupsUnarchive]: ({ groupId }) => groups.unarchive(groupId),
+      [WS_METHODS.botGroupsSendMessage]: (input) => groups.sendMessage(input),
+      [WS_METHODS.botGroupsCancelQueue]: ({ groupId }) => groups.cancelQueue(groupId),
+      [WS_METHODS.botGroupsClearContext]: ({ groupId }) => groups.clearContext(groupId),
+      [WS_METHODS.botGroupsRevokeLegacyRelay]: ({ groupId }) => groups.revokeLegacyRelay(groupId),
+    };
+  }),
+);
+
+export const makeBotWsRpcLayer = (
+  scopes: ReadonlyArray<string>,
+  botServices?: Context.Context<BotWsServices>,
+) =>
+  layerBotManagementWsRpc.pipe(
+    Layer.provide(
+      Layer.succeed(CanReadInboxSourceThread, scopes.includes(AuthOrchestrationReadScope)),
+    ),
+    Layer.provide(botServices ? Layer.succeedContext(botServices) : botWsLayer),
+  );
+
+export const readBotWsServices = Effect.gen(function* () {
+  return Context.make(BotRegistry, yield* BotRegistry).pipe(
+    Context.add(TemplateLoader, yield* TemplateLoader),
+    Context.add(BotConversations, yield* BotConversations),
+    Context.add(BotRunService, yield* BotRunService),
+    Context.add(BuiltInDesk, yield* BuiltInDesk),
+    Context.add(BotThreadGuard, yield* BotThreadGuard),
+  );
+});

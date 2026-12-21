@@ -1,0 +1,7 @@
+{
+  "id": "dd938-packages-provider-core-src-server-mcpSession-ts",
+  "upstreamPath": "packages/provider-core/src/server/mcpSession.ts",
+  "summary": "Add optional botThread metadata to MCP provider session configuration.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}

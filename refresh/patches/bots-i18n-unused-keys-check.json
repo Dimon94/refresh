@@ -1,0 +1,7 @@
+{
+  "id": "bots-i18n-unused-keys-check",
+  "upstreamPath": "scripts/i18n-check.ts",
+  "summary": "Check that all keys declared on botsMessages in apps/web/src/bots/messages.ts are referenced.",
+  "reason": "Prevent unused bot i18n dictionary entries from lingering across all 11 web translation catalogs after UI changes.",
+  "exitCondition": "Remove if botsMessages is replaced by inline GT strings or if upstream adds an equivalent unused i18n key check."
+}

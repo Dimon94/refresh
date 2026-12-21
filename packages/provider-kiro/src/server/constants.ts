@@ -40,6 +40,7 @@ export const KiroProviderCapabilities = {
   tools: {
     ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
+    mcpToolExposure: "always",
   },
   subagents: {
     ...AcpProviderCapabilities.subagents,

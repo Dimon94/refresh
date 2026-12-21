@@ -1,0 +1,7 @@
+{
+  "id": "dd938-packages-shared-src-agentTools-ts",
+  "upstreamPath": "packages/shared/src/agentTools.ts",
+  "summary": "Add shared agent tool helpers for per-bot progressive disclosure.",
+  "reason": "Support per-bot plugin mounting and progressive deferred-proxy MCP tool disclosure on bot threads (DD-938).",
+  "exitCondition": "Remove if Refresh drops per-bot plugin mounting and deferred-proxy MCP exposure or upstream provides equivalent support."
+}

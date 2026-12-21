@@ -241,6 +241,7 @@ export const UpstreamBaseline = Schema.Struct({
   upstreamCommit: TrimmedNonEmptyString,
   syncedAt: TrimmedNonEmptyString,
   patches: Schema.Array(PatchRegistryEntry),
+  maxBehaviorPatches: Schema.optionalKey(Schema.Int),
 });
 export type UpstreamBaseline = typeof UpstreamBaseline.Type;
 
@@ -249,6 +250,7 @@ export const UpstreamBaselineFile = Schema.Struct({
   upstreamCommit: TrimmedNonEmptyString,
   syncedAt: TrimmedNonEmptyString,
   patchesDir: TrimmedNonEmptyString,
+  maxBehaviorPatches: Schema.optionalKey(Schema.Int),
 });
 export type UpstreamBaselineFile = typeof UpstreamBaselineFile.Type;
 

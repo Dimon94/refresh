@@ -1,4 +1,9 @@
-import type { ProjectId, ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import {
+  BOT_MAIL_MOUNT_ID,
+  type ProjectId,
+  type ServerSettings,
+  type ThreadToolOverrides,
+} from "@t3tools/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -62,8 +67,9 @@ export function threadToolOverridesEqual(
 
 /**
  * The plugins mounted for a thread: active plugins minus the ones a project or thread switch
- * unmounts. An active plugin mounts everywhere by default, a project switch unmounts it for
- * every thread of the project, and the thread's own switch wins over the project's either way.
+ * unmounts; the thread's own switch wins over the project's either way. The reserved
+ * host-native `bot-mail` mount is the opposite: off until a project or thread switches it on,
+ * and never taken from the active plugin list.
  */
 export function resolveMountedPlugins(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
@@ -72,9 +78,13 @@ export function resolveMountedPlugins(
   activePluginIds: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
   const project = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
-  return activePluginIds.filter(
-    (id) => (overrides?.plugins?.[id] ?? project?.plugins?.[id] ?? true) === true,
+  const mounted = activePluginIds.filter(
+    (id) =>
+      id !== BOT_MAIL_MOUNT_ID &&
+      (overrides?.plugins?.[id] ?? project?.plugins?.[id] ?? true) === true,
   );
+  const botMail = overrides?.plugins?.[BOT_MAIL_MOUNT_ID] ?? project?.plugins?.[BOT_MAIL_MOUNT_ID];
+  return botMail === true ? [...mounted, BOT_MAIL_MOUNT_ID] : mounted;
 }
 
 /**

@@ -29,7 +29,15 @@ export const make = Effect.gen(function* () {
   const topics = yield* TopicBus;
   const botSql = yield* BotDatabase;
   const projections = yield* ProjectionStoreV2;
-  const evidence = makeCeoEvidence(botSql, projections);
+  const evidence = makeCeoEvidence(botSql, projections, (botId) =>
+    // BotRegistry's service surface has no single-bot read, so the bridge resolves the
+    // mount flag through the same list read the registry composes from server settings;
+    // any failure or defect means unverifiable evidence, read as unmounted.
+    registry.list().pipe(
+      Effect.map((bots) => bots.find((bot) => bot.id === botId)?.mail?.mounted === true),
+      Effect.catchCause(() => Effect.succeed(false)),
+    ),
+  );
   const context = yield* Effect.context<never>();
   const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
