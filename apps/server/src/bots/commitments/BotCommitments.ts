@@ -77,11 +77,13 @@ export const recall = Effect.fn("BotCommitments.recall")(function* (botId: BotId
   `.pipe(Effect.orDie);
   const pending = yield* sql<{ readonly id: string; readonly title: string }>`
     SELECT m.id, substr(json_extract(m.payload_json,'$.title'),1,200) AS title
-    FROM topic_messages m LEFT JOIN desk_decisions d ON d.message_id=m.id
-    WHERE m.topic='refresh.inbox' AND d.message_id IS NULL AND (
-      (json_extract(m.source_json,'$.kind')='bot_run' AND json_extract(m.source_json,'$.botId')=${botId})
-      OR EXISTS (SELECT 1 FROM bot_commitments c WHERE c.bot_id=${botId} AND c.inbox_id=m.id)
-    )
+    FROM topic_messages m
+    WHERE m.topic='refresh.inbox'
+      AND NOT EXISTS (SELECT 1 FROM desk_decisions d WHERE d.message_id=m.id)
+      AND (
+        (json_extract(m.source_json,'$.kind')='bot_run' AND json_extract(m.source_json,'$.botId')=${botId})
+        OR EXISTS (SELECT 1 FROM bot_commitments c WHERE c.bot_id=${botId} AND c.inbox_id=m.id)
+      )
     ORDER BY m.seq DESC LIMIT 20
   `.pipe(Effect.orDie);
   if (!open.length && !pending.length) return undefined;
