@@ -1,0 +1,7 @@
+{
+  "id": "refresh-web-home-draft",
+  "upstreamPath": "apps/web/src/homeDraft.ts",
+  "summary": "Detect the home page's empty draft before preserving browser history.",
+  "reason": "Refresh keeps the current empty home draft stable when navigation returns to the home route.",
+  "exitCondition": "Remove when upstream exposes equivalent home-draft detection for preserving the current empty draft in browser history."
+}

@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -273,7 +274,6 @@ export function SidebarThreadGroup(props: {
   const { group, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
-  const pinnable = !settled && !snoozed;
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
@@ -355,7 +355,7 @@ export function SidebarThreadGroup(props: {
         </MenuItem>
       )}
       <MenuSeparator />
-      {pinnable ? (
+      {threadGroupPinnable(section) ? (
         <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
           {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
           {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}

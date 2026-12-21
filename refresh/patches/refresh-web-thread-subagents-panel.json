@@ -1,0 +1,7 @@
+{
+  "id": "refresh-web-thread-subagents-panel",
+  "upstreamPath": "apps/web/src/components/chat/ThreadSubagentsPanel.tsx",
+  "summary": "Persist expanded subagent workflows and phases while virtualized rows unmount.",
+  "reason": "Refresh uses the virtualized subagent panel and retains workflow expansion state outside recycled rows.",
+  "exitCondition": "Remove when upstream's subagent panel preserves workflow and phase expansion across virtualized row unmounts."
+}
