@@ -3624,10 +3624,6 @@
   "b194c0c461e28712": ["Feedback an OpenAI gesendet.\n\nThread-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Feedback konnte nicht an OpenAI gesendet werden.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ein Fehler ist aufgetreten.",
-  "7c3356f5c9b20257": "<1 Min.",
-  "be0b1613de92e6ea": [["count"], " Min."],
-  "2623428ac6566efa": [["count"], " Std."],
-  "0494da6b334ce1dc": [["count"], " T."],
   "99176868269d7231": "Mehr",
   "768276567a03861e": "Erledigen",
   "9d8419ae066f8832": "Neu anordnen",
@@ -9458,7 +9454,6 @@
   "0ebf9046d78c81e0": "Dateien oder einen Ordner anhängen",
   "3e04fb123bbf31b4": "Der Entwurfsanhang konnte nicht lokal gespeichert werden und geht beim Navigieren möglicherweise verloren.",
   "81709882b9996586": "Dateien anhängen",
-  "4b560e8031503fc3": "Dateien oder einen Ordner anhängen",
   "5f1018e6ac1d0b37": "Dateien…",
   "5170ee5a3814cc69": "Ordner…",
   "7f8baa751c911108": "Hinweisdetails",
@@ -9992,42 +9987,6 @@
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "015a485547489ae6": "Noch keine Nachrichten",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " Tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Kontext komprimiert: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " Tokens"
-  ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
@@ -17208,6 +17167,7 @@
   "7649181bd2173f19": "Automatisch",
   "a0027242afc82925": "Agenten senden kein Feedback an das T3-Team.",
   "a5660eb857f3a3e2": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über T3 Code und senden ihn mit deiner Zustimmung an das T3-Team.",
+  "f3bab99c3035d8e4": "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
@@ -23491,7 +23451,6 @@
   "fd98cfa901331555": "Refresh holen",
   "8520a971f745b097": "Unterhaltungen des Agenten als Refresh-Threads fortsetzen.",
   "5f531e94482a1d00": "Ungefähre aktive CPU-Zeit des Refresh-Server-Stammprozesses und seiner Unterprozesse im gewählten Zeitraum. Sie wächst nur, solange erfasste Prozesse CPU nutzen, und ältere Messwerte fallen heraus, wenn sich das Zeitfenster verschiebt.",
-  "6624ade9cfb66a75": "Agenten melden auch selbstständig Probleme mit Refresh, auf die sie stoßen, etwa ein fehlgeschlagenes Refresh-Tool.",
   "6d1c57990bcbac14": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des Refresh-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "c10dfe473fc7f252": "Auf einem Mac neue Worktrees aus einem im Refresh-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "867a78b914015b5c": [
@@ -24399,5 +24358,177 @@
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
-  "8077d6efcae6cf94": "Issues werden geladen"
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
+  "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
+  "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
+  "9934be8a15d616f3": [["amount"], " (teilweise)"],
+  "2c9a9539e606d4fd": "Keine Threads in den ausgewählten Umgebungen",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread loslösen?"],
+        "other": [["count"], " Threads loslösen?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Dadurch werden diese Threads aus deinem Bereich „Angeheftet“ entfernt.",
+  "b2df1f5aabfaddb7": "Zur Nachricht hinzufügen",
+  "27418c5d14b935cf": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
+  "706af922fb7e59d9": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
+  "cabc718fa1a5c436": "Wert",
+  "34aabf4a37fed1e5": "Secret hinzufügen",
+  "6b9a9acebe42c1e4": "Anhängen",
+  "e5c66582b2bd9e12": "Dateien oder ein Secret anhängen",
+  "faa1b39d65f7cb62": "Secret…",
+  "34cd7ecdba15034c": "Kontext komprimiert",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " Tokens)"
+  ],
+  "08e4f118ba567126": "Warten auf den nächsten Versuch",
+  "d081e3732b61a373": "Schlüssel oder Passwort hinzufügen, außerhalb des Chats gespeichert",
+  "fd0322cdd77dacec": "Dateidownload wird vorbereitet…",
+  "ddadb39f4b251309": [["count"], "+ Dateien"],
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
+  "80a5a5cada75eaa6": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
+  "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler",
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "8d152cc8a5489b5d": "Wert",
+  "9f42ea1a264a99bd": [
+    "Geöffnet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Geschlossen ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Aktualisiert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Angefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "gefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "beantwortet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "von dir, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "von ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · gestartet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Ein Gast hat diesem Thread eine Nachricht geschickt. Sieh sie dir an, bevor du den Thread zurückstellst.",
+  "1e7db752035af50b": "Dieser Thread startet noch eine Runde. Versuch es erneut, sobald er läuft."
 }

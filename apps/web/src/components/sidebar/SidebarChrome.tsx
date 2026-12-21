@@ -2,12 +2,13 @@ import { REFRESH_PRODUCT_NAME } from "@t3tools/shared/refreshBrand";
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo, useRef } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { memo, useRef, type MouseEvent } from "react";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -180,6 +181,7 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const router = useRouter();
   return (
     <Link
       aria-label={gt`Refresh home`}
@@ -188,6 +190,12 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
         SIDEBAR_BRAND_LEFT_CLASS,
         onBackdrop ? "text-white" : "text-foreground",
       )}
+      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+        // Modified clicks open another tab or window.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        // Home would replace itself with this same draft, leaving a duplicate Back stop.
+        if (isHomeDraftOpen(router)) event.preventDefault();
+      }}
       to="/"
     >
       <SidebarBrandMark onBackdrop={onBackdrop} />
