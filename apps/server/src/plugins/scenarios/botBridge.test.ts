@@ -152,6 +152,7 @@ const withFixture = <A, E, R>(
           PluginTools.layer,
           Layer.mock(ProjectionStoreV2)({
             latestAssistantMessageAt: () => Effect.succeed(null),
+            latestAssistantMessageAtForThreads: () => Effect.succeed(null),
           }),
         ),
       ),

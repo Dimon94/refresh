@@ -3397,6 +3397,15 @@ it.effect("reads the latest finalized assistant message time only", () =>
     yield* store.apply(speech("assistant-final", 3, false) as never);
     yield* store.apply(speech("assistant-newer", 7, false) as never);
     assert.strictEqual(yield* store.latestAssistantMessageAt(threadId), "2026-01-01T00:00:07.000Z");
+
+    assert.isNull(yield* store.latestAssistantMessageAtForThreads([]));
+    const paddingThreads = Array.from({ length: 505 }, (_, index) =>
+      ThreadId.make(`thread:latest-batch-pad:${index}`),
+    );
+    assert.strictEqual(
+      yield* store.latestAssistantMessageAtForThreads([...paddingThreads, threadId]),
+      "2026-01-01T00:00:07.000Z",
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
