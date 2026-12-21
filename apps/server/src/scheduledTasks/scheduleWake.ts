@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 
 import { PluginTextGeneration } from "../plugins/textGeneration/PluginTextGeneration.ts";
 import type { runPool } from "../bots/run/modelPools.ts";
+import { TopicBus } from "../bots/contract/services.ts";
 
 const encodeSignal = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ task: Schema.String, signal: Schema.String })),
@@ -79,6 +80,7 @@ function safeText(value: string, limit: number) {
 /** The shared precheck/gate evaluation both the task scheduler and the Bot runner use. */
 export const makeWakeEvaluator = Effect.gen(function* () {
   const text = yield* Effect.serviceOption(PluginTextGeneration);
+  const bus = yield* Effect.serviceOption(TopicBus);
   const probes = new Map<string, BotScheduleProbe>();
   const key = (id: BotId, probeId: string) => `${id}:${probeId}`;
 
@@ -107,12 +109,30 @@ export const makeWakeEvaluator = Effect.gen(function* () {
     let signal = input.signal ?? "";
     if (input.signal === undefined && precheck) {
       const probe = input.botId ? probes.get(key(input.botId, precheck.probeId)) : undefined;
-      if (!probe)
+      if (!probe) {
+        if (Option.isSome(bus))
+          yield* bus.value
+            .emit(
+              { kind: "host" },
+              {
+                topic: "refresh.inbox",
+                dedupeKey: `schedule:${input.scheduleId}:missing-probe`,
+                payload: {
+                  title: "Bot schedule precheck is unavailable",
+                  detail: `The schedule precheck probe "${precheck.probeId}" is not registered, so this schedule cannot check for work.`,
+                  basis: precheck.probeId,
+                  proposedAction:
+                    "Re-enable the plugin that provides the probe or remove the precheck from the schedule.",
+                },
+              },
+            )
+            .pipe(Effect.orDie);
         return {
           status: "errored",
           reason: "Precheck is unavailable for this task.",
           gateState: state,
         };
+      }
       const result = yield* Effect.tryPromise({
         try: (abort) =>
           probe(

@@ -443,3 +443,93 @@ it.effect("DD-921 scopes a script probe to its plugin activation and Bot", () =>
     }),
   ),
 );
+
+it.effect(
+  "DD-978 registers probes for Bots created after activation and alerts on a missing probe",
+  () =>
+    withFixture(({ baseDir, completeThread, scan }) =>
+      Effect.gen(function* () {
+        yield* install(baseDir);
+        const registry = yield* Bots.BotRegistry;
+        const runs = yield* Bots.BotRunService;
+        const bus = yield* Bots.TopicBus;
+        const seed = yield* call<Bot>("create", {
+          name: "Probe seed",
+          from: { kind: "manual", prompt: "Seed" },
+        });
+        yield* call("register", seed.id);
+        const bot = yield* registry.create(
+          {
+            name: "Late Monitor",
+            from: { kind: "manual", prompt: "Review" },
+            schedules: [
+              { cron: "* * * * *", prompt: "Check", precheck: { probeId: pluginId + ":pending" } },
+            ],
+          },
+          user,
+        );
+        const unprobed = yield* registry.create(
+          {
+            name: "Unprobed Monitor",
+            from: { kind: "manual", prompt: "Review" },
+            schedules: [
+              { cron: "* * * * *", prompt: "Check", precheck: { probeId: pluginId + ":absent" } },
+            ],
+          },
+          user,
+        );
+        expect(bot.createdBy).toEqual(user);
+        expect(unprobed.createdBy).toEqual(user);
+        yield* registry.setEnabled(bot.id, true);
+        yield* registry.setScheduleEnabled(bot.id, bot.schedules[0]!.id, true);
+        yield* registry.setEnabled(unprobed.id, true);
+        yield* registry.setScheduleEnabled(unprobed.id, unprobed.schedules[0]!.id, true);
+        yield* TestClock.adjust(60_000);
+        yield* scan();
+        yield* TestClock.adjust(0);
+        expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+          status: "skipped_precheck",
+          reason: "No work found.",
+        });
+        expect(
+          (yield* registry.list()).find((entry) => entry.id === bot.id)?.schedules[0]?.lastResult,
+        ).toMatchObject({
+          status: "skipped_precheck",
+          reason: "No work found.",
+        });
+        expect((yield* runs.listForBot(unprobed.id, page))[0]?.outcome).toEqual({
+          status: "errored",
+          reason: "Precheck is unavailable for this task.",
+        });
+        const inbox = yield* bus.read("refresh.inbox", page);
+        expect(inbox).toHaveLength(1);
+        expect(inbox[0]).toMatchObject({
+          dedupeKey: `schedule:${unprobed.schedules[0]!.id}:missing-probe`,
+          payload: { basis: pluginId + ":absent" },
+        });
+        yield* TestClock.adjust(60_000);
+        yield* scan();
+        yield* TestClock.adjust(0);
+        expect(yield* bus.read("refresh.inbox", page)).toEqual(inbox);
+
+        const run = yield* call<BotRun>("run", { id: bot.id, input: "finish the late Bot" });
+        expect(run.threadId).not.toBeNull();
+        yield* runs.start(run.id);
+        yield* runs.finish(run.id, "finished");
+        yield* completeThread(run.threadId!);
+        expect(yield* runs.awaitOutcome(run.id)).toMatchObject({
+          outcome: { status: "succeeded" },
+        });
+
+        const host = yield* PluginHost.PluginHost;
+        yield* host.setEnabled(pluginId, false);
+        yield* TestClock.adjust(60_000);
+        yield* scan();
+        yield* TestClock.adjust(0);
+        expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+          status: "errored",
+          reason: "Precheck is unavailable for this task.",
+        });
+      }),
+    ),
+);
