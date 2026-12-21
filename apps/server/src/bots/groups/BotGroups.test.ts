@@ -1944,8 +1944,8 @@ it.effect(
         const sentAt = DateTime.formatIso(yield* DateTime.now);
         yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
           VALUES('mail-run-1',${worker.id},${JSON.stringify({ kind: "manual", by: "user" })},${sentAt},'succeeded')`;
-        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
-          VALUES('mail-x',${chief.id},${worker.id},0,${followThroughKey("finding", openedAt, 0)},'mail-run-1','{"kind":"run","runId":"mail-run-1"}','Check','delivered',${sentAt})`;
+        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,receipt_status,created_at)
+          VALUES('mail-x',${chief.id},${worker.id},0,${followThroughKey("finding", openedAt, 0)},'mail-run-1','{"kind":"run","runId":"mail-run-1"}','Check','delivered','succeeded',${sentAt})`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
           status: "fulfilled",
         });

@@ -280,6 +280,7 @@ ael.Component("server") {
         ref.invariant("bot_followup_evidence_integrity"),
         ref.invariant("bot_activity_evidence_authority"),
         ref.invariant("bot_mail_follow_up_cadence"),
+        ref.invariant("dd956_follow_up_completion_evidence"),
         ref.invariant("external_mcp_list_changed_invalidates"),
         ref.invariant("external_mcp_token_generation_cache"),
         ref.invariant("external_mcp_fetch_bounds"),
@@ -868,4 +869,41 @@ impl.Bind(ref.invariant("external_mcp_token_generation_cache")) {
 }
 impl.Bind(ref.invariant("external_mcp_fetch_bounds")) {
     verified_by = [impl.file("apps/server/src/mcp/McpGateway.test.ts", "Initialize/listTools timeout, concurrency 4 and failure isolation")]
+}
+import ael
+import ael.impl
+import ael.ref
+
+# DD-956 M2c-follow thin contract. This change refines the existing
+# bot_mail_follow_up_cadence invariant and keeps groupId relay behavior intact.
+ael.Decision("dd956_follow_up_gate_and_receipt") {
+    title = "Groupless follow-up gates acceptance before durable ownership"
+    statement = "A groupless follow_up performs the sender, target, legacy-footprint, sender-state, target single-flight, and round admission checks before it persists bot_mail_follow_up_work or a slot claim. Busy, paused, tripped, exhausted, deleted, disabled, self, or concurrently lost targets produce zero work, slot, mail, and round side effects. Once an accepted slot has a durable mail identity, retries reuse it idempotently. A terminal target run is repaired as a terminal bot_mail receipt only when its durable run outcome is already available; no repair inserts a running receipt."
+    rationale = "The work row and slot claim are ownership commitments. Writing them before the send gate makes a transient busy target look adopted and prevents reassignment, while a target deletion race leaves phantom ownership. Durable terminal run evidence is already available in bot_runs and must be joined without inventing an intermediate running state."
+    governs = [ref.component("server")]
+    rejected_alternatives = {
+        persist_before_gate = "Persisting work and slot before busy, paused, target and trigger gates creates the exact zero-side-effect and reassignment races this change closes."
+        infer_from_run_end = "A run end without a host-written bot_mail receipt does not prove the follow-up was accepted or completed."
+    }
+}
+
+ael.Invariant("dd956_follow_up_completion_evidence") {
+    title = "Follow-up completion uses durable host receipt evidence"
+    category = "consistency"
+    scope = [ref.component("server"), ref.component("contracts")]
+    statement = "For a groupless follow-up, fulfilled is proven by the same dispatch identity having bot_mail receipt_status = 'succeeded' and a durable completed receipt state of delivered, pending, or closed. A succeeded bot_runs row alone is insufficient. Pending or closed with a persisted succeeded receipt stops further nudges and escalation even when delivery was paused or the sender generation was reset. A receipt with no persisted terminal status remains Unknown to evidence and never becomes an open cadence signal."
+}
+
+impl.Bind(ref.invariant("dd956_follow_up_completion_evidence")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "DD-956 completion tests distinguish delivered, paused pending, reset closed, and run-only states"),
+        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "DD-956 evidence requires a durable succeeded bot_mail receipt and fails closed on run-only evidence"),
+    ]
+}
+
+impl.Bind(ref.decision("dd956_follow_up_gate_and_receipt")) {
+    verified_by = [
+        impl.file("apps/server/src/bots/mail/BotMail.test.ts", "DD-956 admission race, slot-0 busy/paused, groupless versus groupId routing, concurrent callers, and S4 slot/round assertions"),
+        impl.file("apps/server/src/bots/groups/BotGroups.test.ts", "DD-956 groupId routing remains on the legacy relay path"),
+    ]
 }

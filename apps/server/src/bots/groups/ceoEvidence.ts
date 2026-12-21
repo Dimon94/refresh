@@ -37,6 +37,7 @@ interface MailReceiptRow {
   readonly to_bot_id: string;
   readonly dispatch_key: string;
   readonly state: string;
+  readonly receipt_status: string | null;
   readonly started_at: string | null;
   readonly run_status: string | null;
   readonly run_missing: number;
@@ -100,7 +101,7 @@ export const makeCeoEvidence = (
       : undefined;
     const blocked = senderBlocked(sender);
     const receipts = yield* sql<MailReceiptRow>`
-      SELECT bm.to_bot_id, bm.dispatch_key, bm.state, r.started_at,
+      SELECT bm.to_bot_id, bm.dispatch_key, bm.state, bm.receipt_status, r.started_at,
         r.status AS run_status, bm.failure_reason,
         CASE WHEN bm.run_id IS NULL OR r.id IS NULL THEN 1 ELSE 0 END AS run_missing
       FROM bot_mail bm
@@ -162,8 +163,10 @@ export const makeCeoEvidence = (
       const fulfilled = receipts.some(
         (receipt) =>
           receipt.to_bot_id === target &&
-          receipt.state === "delivered" &&
-          receipt.run_status === "succeeded",
+          receipt.receipt_status === "succeeded" &&
+          (receipt.state === "delivered" ||
+            receipt.state === "pending" ||
+            receipt.state === "closed"),
       );
       if (fulfilled) return { status: "fulfilled" } satisfies CeoFollowUpEvidence;
       // A terminally failed receipt is visible evidence, not pending cadence work: the

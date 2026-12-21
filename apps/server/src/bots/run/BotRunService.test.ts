@@ -2550,7 +2550,8 @@ it.effect(
           });
 
           // (c) A delivered mail whose run succeeded is fulfillment evidence.
-          yield* sql`UPDATE bot_mail SET state = 'delivered' WHERE id = 'mail-slot-0'`;
+          yield* sql`UPDATE bot_mail SET state = 'delivered', receipt_status = 'succeeded'
+            WHERE id = 'mail-slot-0'`;
           yield* sql`UPDATE bot_runs SET status = 'succeeded' WHERE id = 'run-slot-0'`;
           expect(yield* readUnchanged()).toEqual({ status: "fulfilled" });
 
