@@ -1,14 +1,18 @@
 import {
+  applyBotGroupRoomStreamEvent,
   isBotConversationThread,
   isBotGroupThread,
   WS_METHODS,
   type ActivityPhase,
   type Bot,
+  type BotGroupRoomStreamEvent,
+  type BotGroupSnapshot,
   type BotId,
   type BotRun,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import type { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -471,6 +475,24 @@ export function createBotEnvironmentAtoms<R, E>(
   };
 }
 
+const INITIAL_BOT_GROUP_ROOM_STATE = Symbol("bot-group-room-initial");
+
+export function reduceBotGroupRoomStream<E, R>(
+  events: Stream.Stream<BotGroupRoomStreamEvent, E, R>,
+): Stream.Stream<BotGroupSnapshot | null, E, R> {
+  return events.pipe(
+    Stream.scan(
+      (): BotGroupSnapshot | null | typeof INITIAL_BOT_GROUP_ROOM_STATE =>
+        INITIAL_BOT_GROUP_ROOM_STATE,
+      (state, event) =>
+        applyBotGroupRoomStreamEvent(state === INITIAL_BOT_GROUP_ROOM_STATE ? null : state, event),
+    ),
+    Stream.filter(
+      (state): state is BotGroupSnapshot | null => state !== INITIAL_BOT_GROUP_ROOM_STATE,
+    ),
+  );
+}
+
 function createBotGroupsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -481,6 +503,7 @@ function createBotGroupsEnvironmentAtoms<R, E>(
   const room = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:bot-groups:room",
     tag: WS_METHODS.botGroupsSubscribeRoom,
+    transform: reduceBotGroupRoomStream,
   });
   const create = createEnvironmentRpcCommand(runtime, {
     label: "bot-groups:create",

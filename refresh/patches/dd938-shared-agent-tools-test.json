@@ -1,0 +1,7 @@
+{
+  "id": "dd938-shared-agent-tools-test",
+  "upstreamPath": "packages/shared/src/agentTools.test.ts",
+  "summary": "Add tests for agent tool filtering with mounted bot plugin tools.",
+  "reason": "DD-938 verifies shared agent tool helpers for progressive bot plugin tool disclosure.",
+  "exitCondition": "Remove when upstream shared agentTools tests cover equivalent plugin tool helpers."
+}

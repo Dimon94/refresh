@@ -993,6 +993,67 @@ export const BotGroupSnapshot = Schema.Struct({
 });
 export type BotGroupSnapshot = typeof BotGroupSnapshot.Type;
 
+export const BotGroupRoomStreamEvent = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    snapshot: Schema.NullOr(BotGroupSnapshot),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("delta"),
+    group: BotGroup,
+    appendedMessages: Schema.Array(BotGroupMessage),
+  }),
+]);
+export type BotGroupRoomStreamEvent = typeof BotGroupRoomStreamEvent.Type;
+
+function mergeBotGroupMessages(
+  existing: ReadonlyArray<BotGroupMessage>,
+  incoming: ReadonlyArray<BotGroupMessage>,
+): ReadonlyArray<BotGroupMessage> {
+  if (incoming.length === 0) return existing;
+  const lastExistingSeq = existing.length > 0 ? existing[existing.length - 1]!.seq : -Infinity;
+  let isStrictlyAppended = true;
+  let prevSeq = lastExistingSeq;
+  for (const message of incoming) {
+    if (message.seq <= prevSeq) {
+      isStrictlyAppended = false;
+      break;
+    }
+    prevSeq = message.seq;
+  }
+  if (isStrictlyAppended) {
+    return existing.length === 0 ? [...incoming] : [...existing, ...incoming];
+  }
+
+  const bySeq = new Map<number, BotGroupMessage>();
+  for (const message of existing) {
+    bySeq.set(message.seq, message);
+  }
+  for (const message of incoming) {
+    bySeq.set(message.seq, message);
+  }
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+export function applyBotGroupRoomStreamEvent(
+  current: BotGroupSnapshot | null,
+  event: BotGroupRoomStreamEvent,
+): BotGroupSnapshot | null {
+  if (event.kind === "snapshot") {
+    return event.snapshot;
+  }
+  if (current === null) {
+    return {
+      group: event.group,
+      messages: mergeBotGroupMessages([], event.appendedMessages),
+    };
+  }
+  return {
+    group: event.group,
+    messages: mergeBotGroupMessages(current.messages, event.appendedMessages),
+  };
+}
+
 export const CreateBotGroupInput = Schema.Struct({
   name: TrimmedNonEmptyString,
   memberBotIds: Schema.Array(BotId),

@@ -18,7 +18,7 @@ import {
   BotGroupArchivedError,
   BotGroupId,
   BotGroupNotFoundError,
-  BotGroupSnapshot,
+  BotGroupRoomStreamEvent,
   BotHandoffThreadNotFoundError,
   BotId,
   BotNotFoundError,
@@ -238,7 +238,7 @@ export const BotManagementWsRpcs = [
   }),
   Rpc.make(BOT_WS_METHODS.botGroupsSubscribeRoom, {
     payload: Schema.Struct({ groupId: BotGroupId }),
-    success: Schema.NullOr(BotGroupSnapshot),
+    success: BotGroupRoomStreamEvent,
     error: EnvironmentAuthorizationError,
     stream: true,
   }),

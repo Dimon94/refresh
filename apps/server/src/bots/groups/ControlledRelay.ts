@@ -30,6 +30,30 @@ const denied = () => invalid("Coordinator access denied.");
 const decodeControl = Schema.decodeOption(BotControlRequest);
 const decodeEnd = Schema.decodeUnknownOption(BotRunEndedNotification);
 const decodeFollowUp = Schema.decodeUnknownOption(CoordinatorFollowUp);
+
+export interface RelayStateRow {
+  readonly coordinator: BotId | null;
+  readonly max_rounds: number | null;
+  readonly used: number | null;
+  readonly revoked: number | null;
+}
+
+export function toRelayState(row?: RelayStateRow) {
+  return row !== undefined &&
+    row.coordinator !== null &&
+    row.max_rounds !== null &&
+    row.max_rounds > 0 &&
+    row.revoked === 0
+    ? {
+        legacyRelay: {
+          coordinatorBotId: row.coordinator,
+          usedRounds: row.used ?? 0,
+          maxRounds: row.max_rounds,
+        },
+      }
+    : {};
+}
+
 export const makeRelay = (
   sql: BotDatabase["Service"],
   runs: BotRunService["Service"],
@@ -42,24 +66,11 @@ export const makeRelay = (
   // DD-951 adds, and it is recorded on the row so accepted work and receipts keep their
   // identity and stay readable through the evidence queries.
   const read = Effect.fn("BotGroups.readRelay")(function* (id: BotGroupId) {
-    const [r] = yield* sql<{
-      coordinator: BotId | null;
-      max_rounds: number;
-      used: number;
-      revoked: number;
-    }>`
+    const [r] = yield* sql<RelayStateRow>`
  SELECT coordinator,max_rounds,used,revoked FROM bot_group_relay r WHERE group_id=${id}`.pipe(
       Effect.orDie,
     );
-    return r !== undefined && r.coordinator !== null && r.max_rounds > 0 && r.revoked === 0
-      ? {
-          legacyRelay: {
-            coordinatorBotId: r.coordinator,
-            usedRounds: r.used,
-            maxRounds: r.max_rounds,
-          },
-        }
-      : {};
+    return toRelayState(r);
   });
   // DD-951: explicit revocation of the legacy relay. Atomic with generation invalidation,
   // so a revoked coordinator can never dispatch through the old relay again, while the

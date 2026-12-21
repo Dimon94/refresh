@@ -1,0 +1,7 @@
+{
+  "id": "bots-approval-toasts-thread-notification-coordinator",
+  "upstreamPath": "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+  "summary": "Show stacked inline Approve/Deny/Open thread actions and readable approval summaries on approval toasts, bypassing project scope for Bot threads.",
+  "reason": "Refresh Bot threads and approval notifications require inline approval actions and formatted command summaries directly in toast notifications.",
+  "exitCondition": "Remove if upstream ThreadNotificationCoordinator supports inline approval toast actions and Bot thread scope bypass."
+}

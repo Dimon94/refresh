@@ -1,0 +1,7 @@
+{
+  "id": "dd938-shared-server-settings-test",
+  "upstreamPath": "packages/shared/src/serverSettings.test.ts",
+  "summary": "Add server settings tests for bot plugin tool disclosure configuration.",
+  "reason": "DD-938 adds unit tests covering the new server settings fields for plugin tool search.",
+  "exitCondition": "Remove when upstream serverSettings tests cover equivalent plugin tool settings."
+}

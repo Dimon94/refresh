@@ -1,0 +1,7 @@
+{
+  "id": "bots-approval-summaries-thread-requests-test",
+  "upstreamPath": "packages/client-runtime/src/state/threadRequests.test.ts",
+  "summary": "Add unit tests for formatApprovalDetail and formatApprovalSummary helpers.",
+  "reason": "Verify readable command extraction and single-line summary formatting added to threadRequests.ts for Bot and Pi approval UI.",
+  "exitCondition": "Remove if upstream threadRequests adopts formatApprovalDetail and formatApprovalSummary with matching tests."
+}

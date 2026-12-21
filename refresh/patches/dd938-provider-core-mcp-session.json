@@ -1,0 +1,7 @@
+{
+  "id": "dd938-provider-core-mcp-session",
+  "upstreamPath": "packages/provider-core/src/server/mcpSession.ts",
+  "summary": "Carry bot plugin mount metadata on provider MCP session options.",
+  "reason": "DD-938 extends provider-core MCP session types so adapters forward bot plugin mounts.",
+  "exitCondition": "Remove when upstream provider-core mcpSession supports plugin mount metadata."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd938-server-provider-session-manager",
+  "upstreamPath": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+  "summary": "Pass bot plugin mount context when creating provider MCP sessions.",
+  "reason": "DD-938 threads per-bot mounted plugin configuration through ProviderSessionManager into provider adapters.",
+  "exitCondition": "Remove when upstream ProviderSessionManager natively propagates plugin mount context."
+}

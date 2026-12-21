@@ -1,0 +1,7 @@
+{
+  "id": "dd939-web-scheduled-tasks-settings-logic",
+  "upstreamPath": "apps/web/src/components/settings/scheduledTasksSettings.logic.ts",
+  "summary": "Handle unified bot schedules in scheduledTasksSettings logic.",
+  "reason": "DD-939 updates web scheduled tasks settings logic for unified bot schedule records.",
+  "exitCondition": "Remove when upstream scheduledTasksSettings logic natively handles bot schedule tasks."
+}
