@@ -2059,6 +2059,8 @@ it.effect("relay dispatch denial and CEO evidence authority share the management
       yield* grantBotControl(chief.id);
       const projections = {
         latestAssistantMessageAt: (_threadId: ThreadId) => Effect.succeed(null),
+        latestAssistantMessageAtForThreads: (_threadIds: ReadonlyArray<ThreadId>) =>
+          Effect.succeed(null),
       } as unknown as ProjectionStoreV2["Service"];
       const evidence = makeCeoEvidence(sql, projections, () => Effect.succeed(false));
       const openedAt = IsoDateTime.make(yield* DateTime.now.pipe(Effect.map(DateTime.formatIso)));
@@ -2185,6 +2187,8 @@ it.effect(
         yield* createMailTables;
         const projections = {
           latestAssistantMessageAt: (_threadId: ThreadId) => Effect.succeed(null),
+          latestAssistantMessageAtForThreads: (_threadIds: ReadonlyArray<ThreadId>) =>
+            Effect.succeed(null),
         } as unknown as ProjectionStoreV2["Service"];
         const evidence = makeCeoEvidence(sql, projections, () => Effect.succeed(true));
 

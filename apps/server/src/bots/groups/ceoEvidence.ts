@@ -238,11 +238,9 @@ export const makeCeoEvidence = (
       `;
       return rows.map((row) => row.group_id);
     }, Effect.orDie);
-    const footprint = (yield* legacyFootprint(subjectId, keys)).filter(
-      (groupId) => !groups.includes(groupId),
-    );
+    const footprint = groups.length === 0 ? yield* legacyFootprint(subjectId, keys) : undefined;
 
-    if (groups.length === 0 && footprint.length === 0) {
+    if (groups.length === 0 && (footprint === undefined || footprint.length === 0)) {
       // A groupless bot has no legacy dispatch channel at all: bot-mail receipts are the
       // only cadence evidence, and an enabled bot with none has simply not adopted the work.
       // The mail evidence was computed and its caller check passed before the footprint
@@ -292,81 +290,140 @@ export const makeCeoEvidence = (
     }
 
     const traceGroups = Effect.fnUntraced(function* (groupIds: ReadonlyArray<string>) {
-      const traces: Trace[] = [];
-      for (const groupId of groupIds) {
-        // A group without a relay row still carries evidence; the LEFT JOIN reads its
-        // cadence columns as the unset zero values a never-configured relay would have.
-        const [relay] = yield* sql<RelayRow>`
-          SELECT r.coordinator, COALESCE(r.paused,0) AS paused, COALESCE(r.tripped,0) AS tripped,
-            COALESCE(r.used,0) AS used, COALESCE(r.max_rounds,0) AS max_rounds, g.status
-          FROM bot_groups g LEFT JOIN bot_group_relay r ON r.group_id = g.id
-          WHERE g.id = ${groupId}
-        `;
-        if (!relay) continue;
-        const [work] = yield* sql<{
-          target: string;
-          adopted_by: string;
-          inbox_id: string | null;
-        }>`
-          SELECT target, adopted_by, inbox_id FROM bot_commitment_coordinator_work
-          WHERE group_id = ${groupId} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
-        `;
-        // Mirrors adoptFollowThrough exactly: the run is joined under both id and bot
-        // ownership, so a receipt whose run is missing or owned by another bot keeps its
-        // row but exposes a null start time, and slot verification rejects it as a gap.
-        const receipts = yield* sql<{
-          target: string;
-          coordinator: string;
-          started_at: string | null;
-          dispatch_id: string;
-        }>`
-          SELECT d.target, d.coordinator, d.dispatch_id, r.started_at
-          FROM bot_group_dispatch d
-          LEFT JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
-          WHERE d.group_id = ${groupId} AND d.dispatch_id IN ${sql.in(keys)}
-        `;
-        const [identityGap] = yield* sql`
-          SELECT 1 FROM bot_group_dispatch d LEFT JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
-          WHERE d.group_id = ${groupId} AND d.dispatch_id IN ${sql.in(keys)}
-            AND (d.run_id IS NULL OR r.id IS NULL OR r.started_at IS NULL)
-          LIMIT 1
-        `;
-        const coordinatorKeys = Array.from(
-          new Set([
-            ...(relay.coordinator === null ? [] : [relay.coordinator]),
-            ...(work === undefined ? [] : [work.adopted_by]),
-            ...receipts.map((receipt) => receipt.coordinator),
-          ]),
-        );
-        const [legacyEscalation] =
-          coordinatorKeys.length === 0
-            ? [undefined]
-            : yield* sql<{ id: string }>`
-          SELECT id FROM topic_messages
-          WHERE topic = 'refresh.inbox' AND dedupe_key = ${followThroughInboxKey(groupId, subjectId, openedAt)}
-            AND json_extract(source_json, '$.kind') = 'bot_run'
-            AND json_extract(source_json, '$.botId') IN ${sql.in(coordinatorKeys)}
-          ORDER BY seq LIMIT 1
-        `;
-        traces.push({
-          groupId,
-          relay,
-          work,
-          receipts,
-          identityGap: !!identityGap,
-          legacyEscalationId: legacyEscalation?.id,
-        });
+      if (groupIds.length === 0) return [] as Array<Trace>;
+      // A group without a relay row still carries evidence; the LEFT JOIN reads its
+      // cadence columns as the unset zero values a never-configured relay would have.
+      const relayRows = yield* sql<RelayRow & { readonly group_id: string }>`
+        SELECT g.id AS group_id, r.coordinator, COALESCE(r.paused,0) AS paused,
+          COALESCE(r.tripped,0) AS tripped, COALESCE(r.used,0) AS used,
+          COALESCE(r.max_rounds,0) AS max_rounds, g.status
+        FROM bot_groups g LEFT JOIN bot_group_relay r ON r.group_id = g.id
+        WHERE g.id IN ${sql.in(groupIds)}
+      `;
+      const relayByGroup = new Map<string, RelayRow>(
+        relayRows.map(({ group_id, ...relay }) => [group_id, relay]),
+      );
+      const presentGroupIds = groupIds.filter((groupId) => relayByGroup.has(groupId));
+      if (presentGroupIds.length === 0) return [] as Array<Trace>;
+
+      const workRows = yield* sql<{
+        readonly group_id: string;
+        readonly target: string;
+        readonly adopted_by: string;
+        readonly inbox_id: string | null;
+      }>`
+        SELECT group_id, target, adopted_by, inbox_id FROM bot_commitment_coordinator_work
+        WHERE group_id IN ${sql.in(presentGroupIds)} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+      `;
+      const workByGroup = new Map(
+        workRows.map(({ group_id, target, adopted_by, inbox_id }) => [
+          group_id,
+          { target, adopted_by, inbox_id },
+        ]),
+      );
+
+      // Mirrors adoptFollowThrough exactly: the run is joined under both id and bot
+      // ownership, so a receipt whose run is missing or owned by another bot keeps its
+      // row but exposes a null start time, and slot verification rejects it as a gap.
+      const receiptRows = yield* sql<{
+        readonly group_id: string;
+        readonly target: string;
+        readonly coordinator: string;
+        readonly dispatch_id: string;
+        readonly run_id: string | null;
+        readonly run_row_id: string | null;
+        readonly started_at: string | null;
+      }>`
+        SELECT d.group_id, d.target, d.coordinator, d.dispatch_id, d.run_id, r.id AS run_row_id, r.started_at
+        FROM bot_group_dispatch d
+        LEFT JOIN bot_runs r ON r.id = d.run_id AND r.bot_id = d.target
+        WHERE d.group_id IN ${sql.in(presentGroupIds)} AND d.dispatch_id IN ${sql.in(keys)}
+      `;
+      const receiptsByGroup = new Map<string, Array<(typeof receiptRows)[number]>>();
+      for (const row of receiptRows) {
+        const list = receiptsByGroup.get(row.group_id);
+        if (list) list.push(row);
+        else receiptsByGroup.set(row.group_id, [row]);
       }
-      return traces;
+
+      const coordinatorKeysByGroup = new Map<string, ReadonlySet<string>>();
+      const inboxKeyToGroup = new Map<string, string>();
+      const inboxKeys: Array<string> = [];
+      for (const groupId of presentGroupIds) {
+        const relay = relayByGroup.get(groupId)!;
+        const work = workByGroup.get(groupId);
+        const groupReceipts = receiptsByGroup.get(groupId) ?? [];
+        const coordinatorKeys = new Set<string>([
+          ...(relay.coordinator === null ? [] : [relay.coordinator]),
+          ...(work === undefined ? [] : [work.adopted_by]),
+          ...groupReceipts.map((receipt) => receipt.coordinator),
+        ]);
+        if (coordinatorKeys.size > 0) {
+          coordinatorKeysByGroup.set(groupId, coordinatorKeys);
+          const inboxKey = followThroughInboxKey(groupId, subjectId, openedAt);
+          inboxKeyToGroup.set(inboxKey, groupId);
+          inboxKeys.push(inboxKey);
+        }
+      }
+
+      const escalationRows =
+        inboxKeys.length === 0
+          ? []
+          : yield* sql<{
+              readonly id: string;
+              readonly dedupe_key: string;
+              readonly bot_id: string | null;
+              readonly seq: number;
+            }>`
+              SELECT id, dedupe_key, json_extract(source_json, '$.botId') AS bot_id, seq
+              FROM topic_messages
+              WHERE topic = 'refresh.inbox' AND dedupe_key IN ${sql.in(inboxKeys)}
+                AND json_extract(source_json, '$.kind') = 'bot_run'
+            `;
+      const legacyEscalationByGroup = new Map<
+        string,
+        { readonly id: string; readonly seq: number }
+      >();
+      for (const row of escalationRows) {
+        if (row.bot_id === null) continue;
+        const groupId = inboxKeyToGroup.get(row.dedupe_key);
+        if (groupId === undefined) continue;
+        if (!coordinatorKeysByGroup.get(groupId)?.has(row.bot_id)) continue;
+        const current = legacyEscalationByGroup.get(groupId);
+        if (current === undefined || row.seq < current.seq) {
+          legacyEscalationByGroup.set(groupId, { id: row.id, seq: row.seq });
+        }
+      }
+
+      return presentGroupIds.map((groupId): Trace => {
+        const groupReceipts = receiptsByGroup.get(groupId) ?? [];
+        return {
+          groupId,
+          relay: relayByGroup.get(groupId)!,
+          work: workByGroup.get(groupId),
+          receipts: groupReceipts.map(({ target, coordinator, started_at, dispatch_id }) => ({
+            target,
+            coordinator,
+            started_at,
+            dispatch_id,
+          })),
+          identityGap: groupReceipts.some(
+            (row) => row.run_id === null || row.run_row_id === null || row.started_at === null,
+          ),
+          legacyEscalationId: legacyEscalationByGroup.get(groupId)?.id,
+        };
+      });
     }, Effect.orDie);
 
     const scanned = groups.length > 0 ? yield* traceGroups(groups) : [];
     let traces = scanned;
-    if (
-      traces.every((trace) => trace.work === undefined && trace.receipts.length === 0) &&
-      footprint.length > 0
-    )
-      traces = [...traces, ...(yield* traceGroups(footprint))];
+    if (traces.every((trace) => trace.work === undefined && trace.receipts.length === 0)) {
+      const remainingFootprint = (footprint ?? (yield* legacyFootprint(subjectId, keys))).filter(
+        (groupId) => !groups.includes(groupId),
+      );
+      if (remainingFootprint.length > 0)
+        traces = [...traces, ...(yield* traceGroups(remainingFootprint))];
+    }
 
     const traced = traces.filter((trace) => trace.work !== undefined || trace.receipts.length > 0);
     // More than one independent adoption of the same work identity is conflicting evidence.
@@ -530,18 +587,18 @@ export const makeCeoEvidence = (
           SELECT thread_id FROM bot_runs WHERE bot_id = ${botId} AND thread_id IS NOT NULL
         )
       `.pipe(Effect.orDie);
-    const speech = yield* Effect.forEach(threadIds, ({ thread_id }) =>
-      projections.latestAssistantMessageAt(ThreadId.make(thread_id)).pipe(
-        Effect.map((at) => (at === null ? null : Date.parse(at))),
-        Effect.orDie,
-      ),
-    );
+    const speechAt = yield* projections
+      .latestAssistantMessageAtForThreads(
+        threadIds.map(({ thread_id }) => ThreadId.make(thread_id)),
+      )
+      .pipe(Effect.orDie);
+    const speechMs = speechAt === null ? null : Date.parse(speechAt);
 
     const latest = latestMs([
       groupSpeech?.latest ? Date.parse(groupSpeech.latest) : null,
       published?.latest ? Date.parse(published.latest) : null,
       mail?.latest ? Date.parse(mail.latest) : null,
-      ...speech,
+      speechMs,
     ]);
     if (latest !== null) return { lastActiveAt: iso(latest) };
     // Never-active (null) is asserted only when no surface has any row. Rows that exist
@@ -550,7 +607,7 @@ export const makeCeoEvidence = (
       groupSpeech?.latest != null ||
       published?.latest != null ||
       mail?.latest != null ||
-      speech.some((at) => at !== null);
+      speechAt !== null;
     return sawRows ? undefined : { lastActiveAt: null };
   });
 

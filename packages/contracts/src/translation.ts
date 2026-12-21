@@ -17,6 +17,43 @@ export const MESSAGE_TRANSLATION_LANGUAGES = [
   "Español",
 ] as const;
 
+type MessageTranslationPresetLanguage = (typeof MESSAGE_TRANSLATION_LANGUAGES)[number];
+
+export const MESSAGE_TRANSLATION_LANGUAGE_TAGS: Readonly<
+  Record<MessageTranslationPresetLanguage, string>
+> = {
+  简体中文: "zh-Hans",
+  繁體中文: "zh-Hant",
+  English: "en",
+  日本語: "ja",
+  한국어: "ko",
+  Français: "fr",
+  Deutsch: "de",
+  Español: "es",
+};
+
+// Restrict primary subtags to 2-3 letter ISO 639 codes so single-word English names like "Italian"
+// are not treated as BCP 47 registered primary subtags by Intl.getCanonicalLocales.
+const BCP47_LANGUAGE_TAG_PATTERN =
+  /^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|\d{3}))?(?:-(?:[A-Za-z0-9]{5,8}|\d[A-Za-z0-9]{3}))*$/;
+
+export function resolveMessageTranslationLang(targetLanguage: string): string | undefined {
+  const trimmed = targetLanguage.trim();
+  if (trimmed.length === 0) return undefined;
+
+  if (Object.hasOwn(MESSAGE_TRANSLATION_LANGUAGE_TAGS, trimmed)) {
+    return MESSAGE_TRANSLATION_LANGUAGE_TAGS[trimmed as MessageTranslationPresetLanguage];
+  }
+
+  if (!BCP47_LANGUAGE_TAG_PATTERN.test(trimmed)) return undefined;
+
+  try {
+    return Intl.getCanonicalLocales(trimmed)[0];
+  } catch {
+    return undefined;
+  }
+}
+
 export const MessageTranslationStyle = Schema.Literals(["natural", "faithful", "concise"]);
 export type MessageTranslationStyle = typeof MessageTranslationStyle.Type;
 

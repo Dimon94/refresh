@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { MESSAGE_TRANSLATION_MAX_TEXT } from "@t3tools/contracts";
+import { MESSAGE_TRANSLATION_MAX_TEXT, resolveMessageTranslationLang } from "@t3tools/contracts";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import * as Cause from "effect/Cause";
 import { T, useGT, Var } from "gt-react";
@@ -154,6 +154,8 @@ export function AssistantTranslationPanel({ message }: { readonly message: ChatM
 
   if (!settings.enabled || !entry || !entry.visible) return null;
 
+  const translatedLang = resolveMessageTranslationLang(entry.targetLanguage);
+
   return (
     <div
       data-assistant-translation={message.id}
@@ -232,13 +234,15 @@ export function AssistantTranslationPanel({ message }: { readonly message: ChatM
           {entry.error}
         </p>
       ) : entry.status === "ready" ? (
-        <ChatMarkdown
-          text={entry.translatedText}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          lineBreaks={shouldPreserveAssistantLineBreaks(entry.translatedText)}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-        />
+        <div lang={translatedLang}>
+          <ChatMarkdown
+            text={entry.translatedText}
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            lineBreaks={shouldPreserveAssistantLineBreaks(entry.translatedText)}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+          />
+        </div>
       ) : null}
     </div>
   );

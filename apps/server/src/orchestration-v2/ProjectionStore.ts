@@ -811,6 +811,10 @@ export interface ProjectionStoreV2Shape {
   readonly latestAssistantMessageAt: (
     threadId: ThreadId,
   ) => Effect.Effect<string | null, ProjectionStoreV2Error>;
+  /** Latest finalized assistant-authored content timestamp across the given threads, null when none exists. */
+  readonly latestAssistantMessageAtForThreads: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<string | null, ProjectionStoreV2Error>;
   /** Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`. */
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
@@ -9456,6 +9460,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.latest ?? null),
         Effect.mapError(controlReadError(threadId)),
       );
+
+    // Chunks stay below SQLite's bind parameter limit while preserving any unparsable
+    // raw timestamp if no chunk yields a valid timestamp.
+    const latestAssistantMessageAtForThreads: ProjectionStoreV2Shape["latestAssistantMessageAtForThreads"] =
+      (threadIds) => {
+        if (threadIds.length === 0) return Effect.succeed(null);
+        const chunks: Array<ReadonlyArray<ThreadId>> = [];
+        for (let offset = 0; offset < threadIds.length; offset += 500) {
+          chunks.push(threadIds.slice(offset, offset + 500));
+        }
+        return Effect.forEach(chunks, (chunk) =>
+          sql<{ latest: string | null }>`
+            SELECT MAX(created_at) AS latest FROM orchestration_v2_projection_messages
+            WHERE thread_id IN ${sql.in(chunk)} AND role = 'assistant' AND streaming = 0
+          `.pipe(Effect.map((rows) => rows[0]?.latest ?? null)),
+        ).pipe(
+          Effect.map((results) => {
+            let bestValid: { readonly raw: string; readonly ms: number } | null = null;
+            let fallbackRaw: string | null = null;
+            for (const raw of results) {
+              if (raw === null) continue;
+              const ms = Date.parse(raw);
+              if (Number.isFinite(ms)) {
+                if (bestValid === null || ms > bestValid.ms) bestValid = { raw, ms };
+              } else if (fallbackRaw === null) {
+                fallbackRaw = raw;
+              }
+            }
+            return bestValid?.raw ?? fallbackRaw;
+          }),
+          Effect.mapError(controlReadError(threadIds[0]!)),
+        );
+      };
     // Settled tool output reaches the export unchanged, so its text bytes are a floor (active
     // commands are excluded because live-tail overlay can shorten them). Other stored bytes are not
     // a floor: decoding drops fields; rolled-back runs hide rows; inherited fork rows only add.
@@ -14175,6 +14212,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
       latestAssistantMessageAt: readOnReader(latestAssistantMessageAt),
+      latestAssistantMessageAtForThreads: readOnReader(latestAssistantMessageAtForThreads),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),

@@ -1950,11 +1950,34 @@ it.effect("DD-928 adopts legacy follow-through receipts without giving both path
 
 const makeProjectionStub = () => {
   const assistantAt = new Map<string, string>();
+  const calls = { single: 0, batched: 0 };
+  const latestAcross = (threadIds: ReadonlyArray<ThreadId>): string | null => {
+    let bestValid: { readonly raw: string; readonly ms: number } | null = null;
+    let fallbackRaw: string | null = null;
+    for (const threadId of threadIds) {
+      const raw = assistantAt.get(threadId);
+      if (raw === undefined) continue;
+      const ms = Date.parse(raw);
+      if (Number.isFinite(ms)) {
+        if (bestValid === null || ms > bestValid.ms) bestValid = { raw, ms };
+      } else if (fallbackRaw === null) {
+        fallbackRaw = raw;
+      }
+    }
+    return bestValid?.raw ?? fallbackRaw;
+  };
   return {
     assistantAt,
+    calls,
     service: {
-      latestAssistantMessageAt: (threadId: ThreadId) =>
-        Effect.succeed(assistantAt.get(threadId) ?? null),
+      latestAssistantMessageAt: (threadId: ThreadId) => {
+        calls.single += 1;
+        return Effect.succeed(assistantAt.get(threadId) ?? null);
+      },
+      latestAssistantMessageAtForThreads: (threadIds: ReadonlyArray<ThreadId>) => {
+        calls.batched += 1;
+        return Effect.succeed(latestAcross(threadIds));
+      },
     } as unknown as import("../../orchestration-v2/ProjectionStore.ts").ProjectionStoreV2["Service"],
   };
 };
@@ -2405,6 +2428,84 @@ it.effect(
           yield* registry.setEnabled(twin.id, false);
           yield* registry.remove(twin.id);
           expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: assistantAt });
+        }),
+      true,
+    ),
+);
+
+it.effect(
+  "DD-932 batches CEO activity threads and multi-group follow-up while preserving fail-closed semantics",
+  () =>
+    withFixture(
+      () =>
+        Effect.gen(function* () {
+          const { makeCeoEvidence } = yield* Effect.promise(
+            () => import("../groups/ceoEvidence.ts"),
+          );
+          const { followThroughKey } = yield* Effect.promise(
+            () => import("../commitments/followThrough.ts"),
+          );
+          const sql = yield* BotDatabase;
+          const projections = makeProjectionStub();
+          const evidence = makeCeoEvidence(sql, projections.service, () => Effect.succeed(false));
+          const chief = yield* enabledBot("Chief");
+          const worker = yield* enabledBot("Worker");
+          const other = yield* enabledBot("Other");
+          yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${chief.id}`;
+          const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+
+          // Seed 5 coordinated groups for the CEO.
+          for (let i = 0; i < 5; i += 1) {
+            const gid = BotGroupId.make(`batched-room-${i}`);
+            yield* sql`INSERT INTO bot_groups(id,name,status,created_at,updated_at)
+              VALUES(${gid},${`Room ${i}`},'active',${openedAt},${openedAt})`;
+            yield* sql`INSERT INTO bot_group_relay(group_id,coordinator,max_rounds)
+              VALUES(${gid},${chief.id},10)`;
+            for (const bot of [chief, worker]) {
+              yield* sql`INSERT INTO bot_group_members(group_id,bot_id,joined_at)
+                VALUES(${gid},${bot.id},${openedAt})`;
+            }
+          }
+
+          // Seed multiple historical run threads; readCeoActivity should call the batched reader once.
+          for (let i = 0; i < 12; i += 1) {
+            yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,thread_id,started_at,status)
+              VALUES(${`hist-run-${i}`},${chief.id},'{}',${`hist-thread-${i}`},${openedAt},'succeeded')`;
+          }
+          yield* TestClock.adjust("10 minutes");
+          const latestAt = DateTime.formatIso(yield* DateTime.now);
+          projections.assistantAt.set("hist-thread-7", latestAt);
+
+          expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: latestAt });
+          expect(projections.calls.batched).toBe(1);
+          expect(projections.calls.single).toBe(0);
+
+          // Unparsable timestamp with no valid timestamp on any surface fails closed to undefined.
+          projections.assistantAt.clear();
+          projections.assistantAt.set("hist-thread-3", "not-a-timestamp");
+          expect(yield* evidence.readCeoActivity(chief.id)).toBeUndefined();
+          expect(projections.calls.batched).toBe(2);
+          expect(projections.calls.single).toBe(0);
+
+          // Multi-group follow-up detects an identity gap (dispatch run owned by another bot) and fails closed.
+          const slot0 = followThroughKey("batched-finding", openedAt, 0);
+          yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,thread_id,started_at,status)
+            VALUES('run-forged',${other.id},'{}','thread-forged',${openedAt},'running')`;
+          yield* sql`INSERT INTO bot_group_dispatch(group_id,generation,dispatch_id,run_id,coordinator,target,state)
+            VALUES('batched-room-3',0,${slot0},'run-forged',${chief.id},${worker.id},'running')`;
+          expect(
+            yield* evidence.readCeoFollowUp(chief.id, "batched-finding", openedAt),
+          ).toBeUndefined();
+
+          // Fixing run ownership resolves to an open cadence across the 5 coordinated groups.
+          yield* sql`UPDATE bot_runs SET bot_id = ${worker.id} WHERE id = 'run-forged'`;
+          expect(yield* evidence.readCeoFollowUp(chief.id, "batched-finding", openedAt)).toEqual({
+            status: "open",
+            nextEligibleAt: DateTime.formatIso(
+              DateTime.makeUnsafe(Date.parse(openedAt) + 45 * 60_000),
+            ),
+            blocked: false,
+          });
         }),
       true,
     ),
