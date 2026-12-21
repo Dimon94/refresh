@@ -72,6 +72,48 @@ const presetDefaultReasons: Partial<Record<InboxRejectionCode, string>> = {
 
 type HomePanelTab = "triage" | "recent" | "history";
 
+function InboxRowSource({
+  environmentId,
+  messageId,
+}: {
+  environmentId: EnvironmentId;
+  messageId: string;
+}) {
+  const m = useMessages();
+  const source = useAtomValue(inboxEnvironment.source({ environmentId, input: { messageId } }));
+  const origin = AsyncResult.getOrElse(source, () => undefined);
+  const thread = origin?.kind === "thread" ? { environmentId, threadId: origin.threadId } : null;
+  const shell = useQuietThreadShell(thread);
+  const sourceMessage = AsyncResult.isFailure(source)
+    ? botsMessages.inboxSourceFailed
+    : origin?.kind === "deleted"
+      ? botsMessages.inboxSourceDeleted
+      : origin?.kind === "forbidden"
+        ? botsMessages.inboxSourceForbidden
+        : origin?.kind === "none"
+          ? botsMessages.inboxSourceNone
+          : null;
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3">
+        {thread && (
+          <Link
+            to="/$environmentId/$threadId"
+            params={thread}
+            className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            {m(botsMessages.inboxOpenSource)}
+            <ArrowUpRightIcon className="size-3.5" aria-hidden />
+          </Link>
+        )}
+        {shell && <ArchiveThreadAction thread={shell} source />}
+      </div>
+      {sourceMessage && <p className="text-xs text-muted-foreground">{m(sourceMessage)}</p>}
+    </>
+  );
+}
+
 function InboxRow({
   item,
   environmentId,
@@ -84,9 +126,6 @@ function InboxRow({
   const m = useMessages();
   const reasonId = useId();
   const canDecide = useAtomValue(inboxEnvironment.decide.permissionAtom(environmentId));
-  const source = useAtomValue(
-    inboxEnvironment.source({ environmentId, input: { messageId: item.message.id } }),
-  );
   const submitDecision = useAtomCommand(inboxEnvironment.decide, { reportFailure: false });
   const [expanded, setExpanded] = useState(false);
   const [rejecting, setRejecting] = useState(false);
@@ -96,21 +135,9 @@ function InboxRow({
   const run = useDeskCommand();
   const key: OptimisticItemKey = `inbox:${environmentId}:${item.message.id}`;
   const entry = useAtomValue(deskLedgerAtom).get(key);
-  const origin = AsyncResult.getOrElse(source, () => undefined);
-  const thread = origin?.kind === "thread" ? { environmentId, threadId: origin.threadId } : null;
-  const shell = useQuietThreadShell(thread);
   const payload = item.message.payload;
   if (!isInboxPayload(payload)) return null;
   const hidden = !item.decision && isDeskItemHidden(entry);
-  const sourceMessage = AsyncResult.isFailure(source)
-    ? botsMessages.inboxSourceFailed
-    : origin?.kind === "deleted"
-      ? botsMessages.inboxSourceDeleted
-      : origin?.kind === "forbidden"
-        ? botsMessages.inboxSourceForbidden
-        : origin?.kind === "none"
-          ? botsMessages.inboxSourceNone
-          : null;
   const open = expanded || rejecting || reasonRequired || Boolean(entry?.error);
 
   async function decide(decision: DecideInboxInput) {
@@ -182,20 +209,7 @@ function InboxRow({
             {payload.proposedAction}
           </dd>
         </dl>
-        <div className="flex flex-wrap items-center gap-3">
-          {thread && (
-            <Link
-              to="/$environmentId/$threadId"
-              params={thread}
-              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            >
-              {m(botsMessages.inboxOpenSource)}
-              <ArrowUpRightIcon className="size-3.5" aria-hidden />
-            </Link>
-          )}
-          {shell && <ArchiveThreadAction thread={shell} source />}
-        </div>
-        {sourceMessage && <p className="text-xs text-muted-foreground">{m(sourceMessage)}</p>}
+        {open && <InboxRowSource environmentId={environmentId} messageId={item.message.id} />}
         {item.decision ? (
           <div className="grid gap-1 border-t border-border/60 pt-2.5 text-sm">
             <p className="font-medium">
