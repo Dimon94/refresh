@@ -1,4 +1,10 @@
-import { TopicPage, type PluginBotBus, type PluginBots } from "@t3tools/contracts";
+import {
+  TopicPage,
+  type BotId,
+  type BotScheduleProbe,
+  type PluginBotBus,
+  type PluginBots,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -45,6 +51,26 @@ export const make = Effect.gen(function* () {
 
   return ((pluginId, scope) => {
     const source = { kind: "plugin", pluginId } as const;
+    const probes = new Map<string, { probe: BotScheduleProbe; bots: Set<BotId> }>();
+    const bindProbe = (botId: BotId, name: string, probe: BotScheduleProbe) => {
+      const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
+      let active = probes.get(name);
+      if (!active || active.probe !== probe) {
+        active = { probe, bots: new Set() };
+        probes.set(name, active);
+      }
+      active.bots.add(botId);
+      const cleanup = () => {
+        unregister();
+        const current = probes.get(name);
+        if (current?.probe === probe) {
+          current.bots.delete(botId);
+          if (current.bots.size === 0) probes.delete(name);
+        }
+      };
+      runSync(Scope.addFinalizer(scope, Effect.sync(cleanup)));
+      return cleanup;
+    };
     return {
       bus: {
         publish: (topic, payload, opts) =>
@@ -85,16 +111,19 @@ export const make = Effect.gen(function* () {
           ),
       },
       bots: {
-        registerProbe: (botId, name, probe) => {
-          const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
-          runSync(Scope.addFinalizer(scope, Effect.sync(unregister)));
-          return unregister;
-        },
+        registerProbe: (botId, name, probe) => bindProbe(botId, name, probe),
         list: () => runPromise(registry.list()),
         openConversation: (botId) =>
           runPromise(conversations.open(botId).pipe(Effect.map(({ threadId }) => ({ threadId })))),
         importTemplate: (dir) => runPromise(templates.importDir(dir)),
-        create: (input) => runPromise(registry.create(input, source)),
+        create: (input) =>
+          runPromise(
+            Effect.tap(registry.create(input, source), (bot) =>
+              Effect.sync(() => {
+                for (const [name, { probe }] of probes) bindProbe(bot.id, name, probe);
+              }),
+            ),
+          ),
         setEnabled: (botId, enabled) => runPromise(registry.setEnabled(botId, enabled)),
         runNow: (botId, input) => runPromise(runs.trigger(botId, source, input)),
         getRun: (runId) => runPromise(runs.get(runId)),
