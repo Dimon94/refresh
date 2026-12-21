@@ -46,6 +46,25 @@ describe("generateTranscriptionPostProcessing", () => {
     expect(result.transcription).toBe(reply);
   });
 
+  it("returns plain verbatim replies through prompt-only runners even when allowFallback is true", async () => {
+    const reply = "已翻译的 Markdown 内容";
+    const service = fromRunner("test", (request) => {
+      expect(request.allowFallback).toBeUndefined();
+      expect(request.prompt).toBe("Translate this.");
+      return decodeJsonReply(request, "ACP agent", reply);
+    });
+    const result = await service
+      .generateTranscriptionPostProcessing({
+        cwd: "/",
+        prompt: "Translate this.",
+        verbatimPrompt: true,
+        allowFallback: true,
+        modelSelection: { instanceId: ProviderInstanceId.make("acp"), model: "default" },
+      })
+      .pipe(Effect.runPromise);
+    expect(result.transcription).toBe(reply);
+  });
+
   it("asks prompt-only runners for the JSON reply they decode", async () => {
     expect(await cleanupPromptSentBy()).toContain(
       'Return only a JSON object with a single "transcription"',

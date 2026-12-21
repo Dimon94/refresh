@@ -236,9 +236,7 @@ export function fromRunner(
             : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: TranscriptionPostProcessingOutput,
         ...(input.allowFallback === false && { allowFallback: false }),
-        ...(input.allowFallback === false &&
-          input.verbatimPrompt &&
-          !options?.enforcesOutputSchema && { verbatimReply: true }),
+        ...(input.verbatimPrompt && !options?.enforcesOutputSchema && { verbatimReply: true }),
         modelSelection: input.modelSelection,
       });
     });
