@@ -23,6 +23,8 @@ const tabsTabVariants = cva(
           "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-accent-foreground",
         default:
           "text-muted-foreground hover:bg-accent hover:text-foreground data-active:bg-secondary data-active:text-secondary-foreground data-active:hover:bg-secondary/90",
+        segmented:
+          "rounded-lg text-muted-foreground shadow-none transition-colors hover:bg-background/55 hover:text-foreground data-active:bg-background data-active:text-foreground data-active:shadow-xs/10 dark:hover:bg-input/32 dark:data-active:bg-input/72",
       },
     },
   },
@@ -49,7 +51,11 @@ function TabsList({
   return (
     <TabsPrimitive.List
       activateOnFocus={activateOnFocus}
-      className={cn("inline-flex items-center gap-1", className)}
+      className={cn(
+        "inline-flex items-center",
+        variant === "segmented" ? "gap-0.5 rounded-lg bg-input/40 p-0.5" : "gap-1",
+        className,
+      )}
       data-size={size}
       data-slot="tabs-list"
       data-variant={variant}

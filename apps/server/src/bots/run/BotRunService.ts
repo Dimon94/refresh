@@ -15,6 +15,7 @@ import {
   ScheduledTaskId,
   BotScheduleResult,
   CommandId,
+  DEFAULT_BOT_RUNTIME_MODE,
   IsoDateTime,
   MessageId,
   RunStartReceipt,
@@ -42,6 +43,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import * as ServerActivation from "../../serverActivation.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import {
@@ -665,7 +667,22 @@ export const make = Effect.gen(function* () {
           title: bot.name,
           generateTitle: true,
           modelSelection: selection,
-          runtimeMode: bot.runtime_mode ?? (claim ? "approval-required" : "auto"),
+          // An agent-triggered run never runs broader than the conversation that
+          // triggered it, even when the Bot itself is allowed more.
+          runtimeMode: yield* by.kind === "agent"
+            ? Effect.map(
+                threads.getThreadShell(by.threadId).pipe(Effect.orElseSucceed(() => null)),
+                (callerShell) => {
+                  const targetMode = bot.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE;
+                  // A missing caller shell caps fail-closed at approval-required rather
+                  // than letting the run inherit the Bot's potentially broader mode.
+                  const callerMode = callerShell?.runtimeMode ?? "approval-required";
+                  return runtimeModeRank(targetMode) > runtimeModeRank(callerMode)
+                    ? callerMode
+                    : targetMode;
+                },
+              )
+            : Effect.succeed(bot.runtime_mode ?? (claim ? "approval-required" : "auto")),
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
           initialMessage: { messageId, text, attachments: [] },

@@ -12,6 +12,7 @@ import { T, useGT } from "gt-react";
 import { CompassIcon, Loader2Icon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
 import {
   EmojiIconPickerPanel,
@@ -33,6 +34,7 @@ import {
 } from "../components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { ScrollArea } from "../components/ui/scroll-area";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "../components/ui/tabs";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { KubaiPluginIcon } from "./KubaiPluginIcon";
 import { PluginIcon } from "./PluginIcon";
@@ -164,9 +166,13 @@ export function PluginIconPickerDialog({
               onClick={() => void handleSmartMatch()}
             >
               {suggesting ? (
-                <Loader2Icon className="size-3.5 animate-spin" />
+                <Loader2Icon
+                  aria-hidden
+                  ref={observeVisibleAnimation}
+                  className="size-3.5 motion-safe:visible-animate-spin"
+                />
               ) : (
-                <CompassIcon className="size-3.5" />
+                <CompassIcon aria-hidden className="size-3.5" />
               )}
               <T>Smart match</T>
             </Button>
@@ -200,7 +206,7 @@ export function PluginIconPickerDialog({
                         aria-label={formatPluginIconLabel(item.name)}
                         aria-pressed={active}
                         className={cn(
-                          "inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-accent",
+                          "inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                           active && "ring-1 ring-inset ring-ring",
                         )}
                         onClick={() => {
@@ -222,152 +228,163 @@ export function PluginIconPickerDialog({
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <ToggleGroup
-                value={[tab]}
-                onValueChange={(next) => {
-                  const value = next[0];
-                  if (value === "kubai" || value === "lucide" || value === "emoji") {
-                    setTab(value);
-                  }
-                }}
-              >
-                <Toggle value="kubai" size="sm">
-                  <T>Kubai</T>
-                </Toggle>
-                <Toggle value="lucide" size="sm">
-                  <T>Lucide</T>
-                </Toggle>
-                <Toggle value="emoji" size="sm">
-                  <T>Emoji</T>
-                </Toggle>
-              </ToggleGroup>
+            <Tabs
+              value={tab}
+              onValueChange={(value) => {
+                if (value === "kubai" || value === "lucide" || value === "emoji") {
+                  setTab(value);
+                }
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <TabsList aria-label={gt`Icon type`} variant="segmented">
+                  <TabsTab value="kubai">
+                    <T>Kubai</T>
+                  </TabsTab>
+                  <TabsTab value="lucide">
+                    <T>Lucide</T>
+                  </TabsTab>
+                  <TabsTab value="emoji">
+                    <T>Emoji</T>
+                  </TabsTab>
+                </TabsList>
 
-              {tab === "kubai" ? (
-                <ToggleGroup
-                  value={[kubaiStyle]}
-                  onValueChange={(next) => {
-                    const value = next[0];
-                    if (value === "duotone" || value === "line" || value === "layered") {
-                      handleStyleChange(value);
-                    }
-                  }}
-                >
-                  {KUBAI_ICON_STYLES.map((style) => (
-                    <Toggle key={style} value={style} size="sm">
-                      {styleLabel(style)}
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
-              ) : null}
-            </div>
-
-            {tab === "kubai" ? (
-              <div className="space-y-3">
-                <InputGroup>
-                  <InputGroupAddon>
-                    <SearchIcon aria-hidden className="size-3.5" />
-                  </InputGroupAddon>
-                  {/* Native search inputs clear on Escape even during IME composition. */}
-                  <InputGroupInput
-                    type="text"
-                    role="searchbox"
-                    size="sm"
-                    value={query}
-                    autoComplete="off"
-                    onChange={(event) => setQuery(event.currentTarget.value)}
-                    onKeyDown={(event) => {
-                      if (
-                        event.key !== "Escape" ||
-                        event.nativeEvent.isComposing ||
-                        event.keyCode === 229
-                      )
-                        return;
-                      if (!query && !event.repeat) return;
-                      event.stopPropagation();
-                      setQuery("");
+                {tab === "kubai" ? (
+                  <ToggleGroup
+                    aria-label={gt`Kubai icon style`}
+                    value={[kubaiStyle]}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value === "duotone" || value === "line" || value === "layered") {
+                        handleStyleChange(value);
+                      }
                     }}
-                    placeholder={gt`Search Kubai icons (EN / 中文)…`}
-                    aria-label={gt`Search icons`}
-                  />
-                </InputGroup>
-                <div className="rounded-lg border border-border/70 p-2">
-                  <div className="h-64">
-                    <ScrollArea scrollFade>
-                      <div className="p-0.5">
-                        {kubaiMatches.length === 0 ? (
-                          <p className="py-8 text-center text-xs text-muted-foreground">
-                            <T>No matching icons.</T>
-                          </p>
-                        ) : (
-                          <div className={ICON_PICKER_GRID_CLASS_NAME}>
-                            {kubaiMatches.map((entry) => {
-                              const active =
-                                parsedSelected?.kind === "kubai" &&
-                                parsedSelected.name === entry.name;
-                              const label = formatPluginIconLabel(entry.name);
-                              return (
-                                <button
-                                  key={entry.name}
-                                  type="button"
-                                  aria-label={label}
-                                  aria-pressed={active}
-                                  className={cn(
-                                    ICON_PICKER_OPTION_CLASS_NAME,
-                                    active && ICON_PICKER_SELECTED_OPTION_CLASS_NAME,
-                                  )}
-                                  onClick={() => selectKubai(entry.name)}
-                                >
-                                  <KubaiPluginIcon
-                                    style={kubaiStyle}
-                                    name={entry.name}
-                                    className="size-4.5 shrink-0"
-                                    trigger="parent"
-                                  />
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    </ScrollArea>
+                  >
+                    {KUBAI_ICON_STYLES.map((style) => (
+                      <Toggle key={style} value={style} size="sm">
+                        {styleLabel(style)}
+                      </Toggle>
+                    ))}
+                  </ToggleGroup>
+                ) : null}
+              </div>
+
+              <TabsPanel value="kubai">
+                <div className="mt-3 space-y-3">
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <SearchIcon aria-hidden className="size-3.5" />
+                    </InputGroupAddon>
+                    {/* Native search inputs clear on Escape even during IME composition. */}
+                    <InputGroupInput
+                      type="text"
+                      role="searchbox"
+                      size="sm"
+                      value={query}
+                      autoComplete="off"
+                      onChange={(event) => setQuery(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key !== "Escape" ||
+                          event.nativeEvent.isComposing ||
+                          event.keyCode === 229
+                        )
+                          return;
+                        if (!query && !event.repeat) return;
+                        event.stopPropagation();
+                        setQuery("");
+                      }}
+                      placeholder={gt`Search Kubai icons (EN / 中文)…`}
+                      aria-label={gt`Search icons`}
+                    />
+                  </InputGroup>
+                  <div className="rounded-lg border border-border/70 p-2">
+                    <div className="h-64">
+                      <ScrollArea scrollFade>
+                        <div className="p-0.5">
+                          {kubaiMatches.length === 0 ? (
+                            <p className="py-8 text-center text-xs text-muted-foreground">
+                              <T>No matching icons.</T>
+                            </p>
+                          ) : (
+                            <div className={ICON_PICKER_GRID_CLASS_NAME}>
+                              {kubaiMatches.map((entry) => {
+                                const active =
+                                  parsedSelected?.kind === "kubai" &&
+                                  parsedSelected.name === entry.name;
+                                const label = formatPluginIconLabel(entry.name);
+                                return (
+                                  <button
+                                    key={entry.name}
+                                    type="button"
+                                    aria-label={label}
+                                    aria-pressed={active}
+                                    className={cn(
+                                      ICON_PICKER_OPTION_CLASS_NAME,
+                                      active && ICON_PICKER_SELECTED_OPTION_CLASS_NAME,
+                                    )}
+                                    onClick={() => selectKubai(entry.name)}
+                                  >
+                                    <KubaiPluginIcon
+                                      style={kubaiStyle}
+                                      name={entry.name}
+                                      className="size-4.5 shrink-0"
+                                      trigger="parent"
+                                    />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </ScrollArea>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : tab === "lucide" ? (
-              <LucideIconPickerPanel
-                selected={parsedSelected?.kind === "lucide" ? parsedSelected.name : null}
-                onSelect={(name) => setSelectedIcon(formatPluginIcon({ kind: "lucide", name }))}
-                query={query}
-                onQueryChange={setQuery}
-                inputSize="sm"
-                searchAriaLabel={gt`Search icons`}
-                searchPlaceholder={gt`Search Lucide icons…`}
-                emptyMessage={<T>No matching icons.</T>}
-                scrollContainerClassName="rounded-lg border border-border/70 p-2"
-              />
-            ) : (
-              <EmojiIconPickerPanel
-                selectedEmoji={parsedSelected?.kind === "emoji" ? parsedSelected.emoji : null}
-                customEmoji={emojiInput}
-                onSelectEmoji={(emoji) => {
-                  setEmojiInput(emoji);
-                  setSelectedIcon(formatPluginIcon({ kind: "emoji", emoji }));
-                }}
-                onCustomEmojiChange={(raw) => {
-                  setEmojiInput(raw);
-                  const parsed = firstEmoji(raw);
-                  if (parsed) setSelectedIcon(formatPluginIcon({ kind: "emoji", emoji: parsed }));
-                }}
-                emojiTextClassName="text-base"
-                inputSize="sm"
-                customEmojiLabel={null}
-                customEmojiPlaceholder={gt`Type or paste an emoji…`}
-                customEmojiPosition="top"
-                scrollContainerClassName="rounded-lg border border-border/70 p-2"
-                scrollHeightClassName="h-64"
-              />
-            )}
+              </TabsPanel>
+
+              <TabsPanel value="lucide">
+                <div className="mt-3">
+                  <LucideIconPickerPanel
+                    selected={parsedSelected?.kind === "lucide" ? parsedSelected.name : null}
+                    onSelect={(name) => setSelectedIcon(formatPluginIcon({ kind: "lucide", name }))}
+                    query={query}
+                    onQueryChange={setQuery}
+                    inputSize="sm"
+                    searchAriaLabel={gt`Search icons`}
+                    searchPlaceholder={gt`Search Lucide icons…`}
+                    emptyMessage={<T>No matching icons.</T>}
+                    scrollContainerClassName="rounded-lg border border-border/70 p-2"
+                  />
+                </div>
+              </TabsPanel>
+
+              <TabsPanel value="emoji">
+                <div className="mt-3">
+                  <EmojiIconPickerPanel
+                    selectedEmoji={parsedSelected?.kind === "emoji" ? parsedSelected.emoji : null}
+                    customEmoji={emojiInput}
+                    onSelectEmoji={(emoji) => {
+                      setEmojiInput(emoji);
+                      setSelectedIcon(formatPluginIcon({ kind: "emoji", emoji }));
+                    }}
+                    onCustomEmojiChange={(raw) => {
+                      setEmojiInput(raw);
+                      const parsed = firstEmoji(raw);
+                      if (parsed)
+                        setSelectedIcon(formatPluginIcon({ kind: "emoji", emoji: parsed }));
+                    }}
+                    emojiTextClassName="text-base"
+                    inputSize="sm"
+                    customEmojiLabel={null}
+                    customEmojiPlaceholder={gt`Type or paste an emoji…`}
+                    customEmojiPosition="top"
+                    scrollContainerClassName="rounded-lg border border-border/70 p-2"
+                    scrollHeightClassName="h-64"
+                  />
+                </div>
+              </TabsPanel>
+            </Tabs>
 
             {saveError !== null ? (
               <p role="alert" className="text-xs text-destructive-foreground">

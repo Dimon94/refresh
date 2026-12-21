@@ -1,0 +1,7 @@
+{
+  "id": "bot-approvals-packages-client-runtime-src-state-threadRequests-test-ts",
+  "upstreamPath": "packages/client-runtime/src/state/threadRequests.test.ts",
+  "summary": "Cover readable approval summaries in threadRequests tests.",
+  "reason": "Surface instance runtimeMode, readable approval summaries, and inline approval toasts for bot threads.",
+  "exitCondition": "Remove if upstream ships equivalent inline approval summaries and per-bot runtimeMode handling."
+}

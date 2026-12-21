@@ -1,0 +1,7 @@
+{
+  "id": "dd939-apps-mobile-src-features-settings-scheduledTaskDraft-ts",
+  "upstreamPath": "apps/mobile/src/features/settings/scheduledTaskDraft.ts",
+  "summary": "Handle bot schedule fields in mobile scheduled task draft helpers.",
+  "reason": "Unify bot schedules into ScheduledTaskService and expose bot schedule metadata across clients (DD-939).",
+  "exitCondition": "Remove if Refresh drops bot schedules from ScheduledTaskService or upstream adopts an equivalent unified schedule contract."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd947-packages-provider-kiro-src-server-constants-ts",
+  "upstreamPath": "packages/provider-kiro/src/server/constants.ts",
+  "summary": "Declare the Kiro adapter's MCP tool exposure mode in its tool capabilities.",
+  "reason": "Provider sessions derive whether Refresh MCP tools are always exposed or only on bot threads from adapter capabilities (DD-947).",
+  "exitCondition": "Remove if Refresh drops bot-thread MCP tool exposure or upstream adds an equivalent per-adapter MCP exposure capability."
+}

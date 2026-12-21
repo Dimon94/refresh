@@ -216,7 +216,7 @@ describe("IconPickerPanels", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Switch to Emoji tab and verify landmarks, scrollFade, and aria-invalid.
-    await userEvent.click(page.getByRole("button", { name: "Emoji" }));
+    await userEvent.click(page.getByRole("tab", { name: "Emoji" }));
     expect(document.querySelector('section[aria-label="Work and tech"]')).not.toBeNull();
     expect(document.querySelector('[data-slot="scroll-area-viewport"]')?.className).toContain(
       "[--fade-size:1.5rem]",
@@ -227,7 +227,7 @@ describe("IconPickerPanels", () => {
     await expect.element(customEmojiInput).toHaveAttribute("aria-invalid", "true");
 
     // Switch to Kubai tab and verify forced-colors classes and scrollFade.
-    await userEvent.click(page.getByRole("button", { name: "Kubai" }));
+    await userEvent.click(page.getByRole("tab", { name: "Kubai" }));
     await expect.element(page.getByRole("searchbox", { name: "Search icons" })).toBeVisible();
     const viewports = document.querySelectorAll('[data-slot="scroll-area-viewport"]');
     const kubaiViewport = viewports[viewports.length - 1];

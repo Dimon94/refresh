@@ -158,11 +158,50 @@ export const BotAutoApprovedTools = Schema.Array(
     Schema.makeFilter((name) => !deniedToolPart.test(name)),
   ),
 );
+export const BOT_MAIL_MOUNT_ID = "bot-mail";
+export const BOT_MAIL_DEFAULT_MAX_ROUNDS = 5;
+const BOT_MAIL_MAX_ROUNDS_LIMIT = 20;
+export const BOT_MAIL_SEND_TOOL = "plugin_bot_mail_send";
+export const BOT_MAIL_STATUS_TOOL = "plugin_bot_mail_status";
+const BotMailRounds = PositiveInt.check(Schema.isLessThanOrEqualTo(BOT_MAIL_MAX_ROUNDS_LIMIT));
+export const BotMailSender = Schema.Struct({
+  mounted: Schema.Boolean,
+  maxRounds: BotMailRounds,
+  usedRounds: NonNegativeInt,
+  paused: Schema.Boolean,
+  tripped: Schema.Boolean,
+});
+export type BotMailSender = typeof BotMailSender.Type;
+export const BotMailAction = Schema.Union([
+  Schema.Struct({ action: Schema.Literals(["pause", "resume", "reset"]) }),
+  Schema.Struct({ action: Schema.Literal("setMaxRounds"), maxRounds: BotMailRounds }),
+  Schema.Struct({ action: Schema.Literal("setMounted"), mounted: Schema.Boolean }),
+]);
+export type BotMailAction = typeof BotMailAction.Type;
+export const BotMailSendInput = Schema.Struct({
+  toBotId: BotId,
+  text: TrimmedNonEmptyString,
+  dispatchKey: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotMailSendInput = typeof BotMailSendInput.Type;
+export const BotMailReplyTo = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("group"), groupId: TrimmedNonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal("thread"), threadId: ThreadId }),
+  Schema.Struct({ kind: Schema.Literal("run"), runId: BotRunId }),
+]);
+export type BotMailReplyTo = typeof BotMailReplyTo.Type;
+export const BotMailSendResult = Schema.Struct({
+  mailId: TrimmedNonEmptyString,
+  runId: BotRunId,
+  replyTo: BotMailReplyTo,
+  deduped: Schema.Boolean,
+});
+export type BotMailSendResult = typeof BotMailSendResult.Type;
 export const Bot = Schema.Struct({
   autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
   modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
-  canManageBots: Schema.optionalKey(Schema.Boolean),
+  mail: Schema.optionalKey(BotMailSender),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   id: BotId,
   name: Schema.String,
@@ -191,7 +230,7 @@ const BotSettings = Schema.Struct({
 });
 export const BotPatch = Schema.Struct({
   ...BotSettings.fields,
-  canManageBots: Schema.optionalKey(Schema.Boolean),
+  mail: Schema.optionalKey(BotMailAction),
   runtimeMode: Schema.optionalKey(RuntimeMode),
 });
 export type BotPatch = typeof BotPatch.Type;
@@ -257,6 +296,7 @@ export const BotRunTrigger = Schema.Union([
     threadId: ThreadId,
     dispatchGroupId: Schema.optionalKey(TrimmedNonEmptyString),
     commitmentId: Schema.optionalKey(TrimmedNonEmptyString),
+    mailId: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 ]);
 export type BotRunTrigger = typeof BotRunTrigger.Type;
@@ -546,7 +586,8 @@ export type BotScheduleProbe = (
 export type CeoFollowUpEvidence =
   | { readonly status: "open" | "not_adopted"; nextEligibleAt: string; blocked: boolean }
   | { readonly status: "fulfilled" | "cancelled" }
-  | { readonly status: "escalated"; inboxItemId: string };
+  | { readonly status: "escalated"; inboxItemId: string }
+  | { readonly status: "failed"; reason: string };
 
 export interface PluginBots {
   registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
@@ -656,10 +697,21 @@ export const CoordinatorFollowUp = Schema.Struct({
   escalation: InboxPayload,
 });
 export type CoordinatorFollowUp = typeof CoordinatorFollowUp.Type;
+// DD-955: without groupId the host sends, paces and escalates the follow-up over BotMail.
+export const CoordinatorMailFollowUp = Schema.Struct({
+  action: Schema.Literal("follow_up"),
+  botId: BotId,
+  subjectId: TrimmedNonEmptyString,
+  openedAt: IsoDateTime,
+  input: TrimmedNonEmptyString,
+  escalation: InboxPayload,
+});
+export type CoordinatorMailFollowUp = typeof CoordinatorMailFollowUp.Type;
 
 export type BotCoordinatorAction =
   | Extract<BotControlRequest, { action: "trigger_bot" }>
   | CoordinatorFollowUp
+  | CoordinatorMailFollowUp
   | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
@@ -892,16 +944,14 @@ export const BotGroupTurn = Schema.Struct({
 });
 export type BotGroupTurn = typeof BotGroupTurn.Type;
 
-const relayConfig = {
-  coordinatorBotId: Schema.optionalKey(Schema.NullOr(BotId)),
-  maxAutoRounds: Schema.optionalKey(NonNegativeInt.check(Schema.isLessThanOrEqualTo(20))),
-};
 export const BotGroup = Schema.Struct({
-  ...relayConfig,
-  usedAutoRounds: Schema.optionalKey(NonNegativeInt),
-  relayPaused: Schema.optionalKey(Schema.Boolean),
-  relayTripped: Schema.optionalKey(Schema.Boolean),
-  pendingReturn: Schema.optionalKey(Schema.Boolean),
+  legacyRelay: Schema.optionalKey(
+    Schema.Struct({
+      coordinatorBotId: BotId,
+      usedRounds: NonNegativeInt,
+      maxRounds: NonNegativeInt,
+    }),
+  ),
   id: BotGroupId,
   name: TrimmedNonEmptyString,
   epoch: PositiveInt,
@@ -944,15 +994,12 @@ export const BotGroupSnapshot = Schema.Struct({
 export type BotGroupSnapshot = typeof BotGroupSnapshot.Type;
 
 export const CreateBotGroupInput = Schema.Struct({
-  ...relayConfig,
   name: TrimmedNonEmptyString,
   memberBotIds: Schema.Array(BotId),
 });
 export type CreateBotGroupInput = typeof CreateBotGroupInput.Type;
 
 export const UpdateBotGroupInput = Schema.Struct({
-  ...relayConfig,
-  relayAction: Schema.optionalKey(Schema.Literals(["pause", "resume", "reset"])),
   groupId: BotGroupId,
   name: Schema.optionalKey(TrimmedNonEmptyString),
   memberBotIds: Schema.optionalKey(Schema.Array(BotId)),

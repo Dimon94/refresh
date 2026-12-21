@@ -53,8 +53,10 @@ export function startClientAppearance(deps: ClientAppearanceDeps = {}): () => vo
       root.style.setProperty("--user-glass-opacity", `${settings.glassOpacity}%`);
       if (settings.glassOpacity === 100) {
         root.style.setProperty("--user-glass-blur", "0px");
+        root.style.setProperty("--glass-backdrop-filter", "none");
       } else {
         root.style.removeProperty("--user-glass-blur");
+        root.style.removeProperty("--glass-backdrop-filter");
       }
     }
     if (
