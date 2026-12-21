@@ -15,13 +15,21 @@ import {
   type BotRun,
 } from "@t3tools/contracts";
 import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { ChevronDownIcon, PaletteIcon, PlusIcon, Settings2Icon } from "lucide-react";
+import {
+  BotIcon,
+  ChevronDownIcon,
+  PaletteIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Settings2Icon,
+} from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 
 import ChatView from "../components/ChatView";
+import { RecoveryState } from "../components/RecoveryState";
 import { Button } from "../components/ui/button";
 import {
   Menu,
@@ -84,7 +92,27 @@ export function BotWorkbench({
   if (botsResult._tag === "Failure") {
     return (
       <SidebarInset className="flex min-h-0 flex-1 items-center justify-center">
-        <p className="text-sm text-destructive">{m(botsMessages.loadFailed)}</p>
+        <RecoveryState
+          tone="destructive"
+          title={m(botsMessages.loadFailed)}
+          description={m(botsMessages.loadFailedDescription)}
+          primaryAction={
+            <Button
+              size="sm"
+              onClick={() =>
+                appAtomRegistry.refresh(botEnvironment.list({ environmentId, input: {} }))
+              }
+            >
+              <RefreshCwIcon />
+              {m(botsMessages.retry)}
+            </Button>
+          }
+          secondaryAction={
+            <Button size="sm" variant="outline" render={<Link to="/" />}>
+              {m(botsMessages.backToHome)}
+            </Button>
+          }
+        />
       </SidebarInset>
     );
   }
@@ -92,7 +120,22 @@ export function BotWorkbench({
   if (!bot) {
     return (
       <SidebarInset className="flex min-h-0 flex-1 items-center justify-center">
-        <p className="text-sm text-muted-foreground">{m(botsMessages.botNotFound)}</p>
+        <RecoveryState
+          tone="neutral"
+          icon={<BotIcon />}
+          title={m(botsMessages.botNotFound)}
+          description={m(botsMessages.botNotFoundDescription)}
+          primaryAction={
+            <Button size="sm" render={<Link to="/settings/bots" />}>
+              {m(botsMessages.botSettings)}
+            </Button>
+          }
+          secondaryAction={
+            <Button size="sm" variant="outline" render={<Link to="/" />}>
+              {m(botsMessages.backToHome)}
+            </Button>
+          }
+        />
       </SidebarInset>
     );
   }

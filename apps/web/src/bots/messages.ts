@@ -319,6 +319,15 @@ export const botsMessages = {
   close: msg("Close"),
   soulPlaceholder: msg("Define role, tone, and operating principles…"),
   promptPlaceholder: msg("Describe what this Bot should do when triggered…"),
+  disconnectedTitle: msg("No environment connected"),
+  disconnectedDescription: msg("Connect an environment to manage Bots and templates."),
+  openConnections: msg("Open connections"),
+  retry: msg("Retry"),
+  loadFailedDescription: msg("Could not reach the environment to load Bots."),
+  botNotFoundDescription: msg("This Bot may have been deleted or moved."),
+  groupLoadFailedDescription: msg("Could not reach the environment to load this group room."),
+  groupNotFoundDescription: msg("This group room may have been deleted or archived."),
+  backToHome: msg("Back to Home"),
 } as const;
 
 export const runStatusMessages = {

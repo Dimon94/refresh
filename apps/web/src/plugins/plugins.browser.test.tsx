@@ -1393,6 +1393,128 @@ describe("Refresh web plugin host", () => {
     );
   });
 
+  it("recovers inline from PluginMainPage catalog, load, disabled, safe_disabled, and missing plugin states", async () => {
+    using _scope = pluginTestScope();
+    let catalogFails = true;
+    let moduleFails = true;
+    let pluginStatus: PluginStatus = "enabled";
+    let enableRejects = true;
+    let resolveEnable: (() => void) | null = null;
+    let rejectEnable: ((error: Error) => void) | null = null;
+
+    setPluginHostOverridesForTests({
+      fetchPlugins: async () => {
+        if (catalogFails) {
+          throw new Error("Plugin catalog offline");
+        }
+        return {
+          hostVersion: "0.1.15",
+          plugins: [
+            {
+              pluginId: "fixture.calendar",
+              title: "Calendar Sync",
+              icon: "calendar",
+              sidebarPinned: true,
+              clientUrl: "/api/plugins/fixture.calendar/client/client.mjs",
+              activationId: "calendar-v1",
+              slots: ["main"],
+              status: pluginStatus,
+              ...(pluginStatus === "safe_disabled"
+                ? {
+                    safeModeStage: "activation" as const,
+                    lastError: "Activation crashed on boot",
+                  }
+                : {}),
+            },
+          ],
+        };
+      },
+      importModule: async () => {
+        if (moduleFails) {
+          throw new Error("TypeError: Failed to fetch module /plugins/calendar-sync/client.js");
+        }
+        return {
+          slots: {
+            main: () => <div data-testid="calendar-recovered">Calendar recovered</div>,
+          },
+        };
+      },
+      performAction: async (_pluginId, action) => {
+        if (action !== "enable") return;
+        await new Promise<void>((resolve, reject) => {
+          resolveEnable = resolve;
+          rejectEnable = reject;
+        });
+        if (!enableRejects) {
+          pluginStatus = "enabled";
+        }
+      },
+    });
+
+    const router = createPluginTestRouter("/plugins/fixture.calendar");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    // 1. fetchError state
+    await expect.element(screen.getByText("Could not load plugins")).toBeVisible();
+    await expect.element(screen.getByText("Plugin catalog offline")).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Back to Home" })).toBeVisible();
+
+    catalogFails = false;
+    await screen.getByRole("button", { name: "Retry" }).click();
+
+    // 2. loadError state
+    await expect.element(screen.getByText("Plugin failed to load")).toBeVisible();
+    await expect
+      .element(
+        screen.getByText("TypeError: Failed to fetch module /plugins/calendar-sync/client.js"),
+      )
+      .toBeVisible();
+
+    moduleFails = false;
+    await screen.getByRole("button", { name: "Reload plugin" }).click();
+    await expect.element(screen.getByTestId("calendar-recovered")).toBeVisible();
+
+    // 3. disabled state: pending button + inline action error on reject + recovery on retry
+    pluginStatus = "disabled";
+    await act(async () => {
+      await reloadPlugins();
+    });
+    await expect.element(screen.getByText("Plugin disabled")).toBeVisible();
+    const enableButton = screen.getByRole("button", { name: "Enable plugin" });
+    await enableButton.click();
+    const enablingButton = screen.getByRole("button", { name: "Enabling…" });
+    await expect.element(enablingButton).toBeDisabled();
+
+    await act(async () => {
+      rejectEnable?.(new Error("Enable failed: host busy"));
+    });
+    await expect.element(screen.getByText("Enable failed: host busy")).toBeVisible();
+
+    enableRejects = false;
+    await screen.getByRole("button", { name: "Enable plugin" }).click();
+    await act(async () => {
+      resolveEnable?.();
+    });
+    await expect.element(screen.getByTestId("calendar-recovered")).toBeVisible();
+
+    // 4. safe_disabled state
+    pluginStatus = "safe_disabled";
+    await act(async () => {
+      await reloadPlugins();
+    });
+    await expect.element(screen.getByText("Plugin paused")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Enable plugin" })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Plugin settings" })).toBeVisible();
+
+    // 5. missing plugin state
+    await act(async () => {
+      await router.navigate({ to: "/plugins/$pluginId", params: { pluginId: "fixture.missing" } });
+    });
+    await expect.element(screen.getByText("Plugin not found")).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Plugin settings" })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Back to Home" })).toBeVisible();
+  });
+
   it("enforces central motion policy, lazy kubai-icons controllers, and picker tab semantics", async () => {
     using _scope = pluginTestScope();
     __resetClientSettingsPersistenceForTests();

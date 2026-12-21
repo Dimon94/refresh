@@ -27,14 +27,17 @@ import {
   type BotGroupMessage,
   type ThreadId,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
+  BotIcon,
   ChevronDownIcon,
   PanelRightIcon,
   PlusIcon,
+  RefreshCwIcon,
   XIcon,
   AtSignIcon,
   CircleAlertIcon,
@@ -45,9 +48,11 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
+import { RecoveryState } from "../components/RecoveryState";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShells } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
@@ -91,7 +96,34 @@ export function BotGroupWorkbench({
   if (roomResult._tag === "Failure" || botsResult._tag === "Failure") {
     return (
       <SidebarInset className="flex min-h-0 flex-1 items-center justify-center">
-        <p className="text-sm text-destructive">{m(botsMessages.groupLoadFailed)}</p>
+        <RecoveryState
+          tone="destructive"
+          title={m(botsMessages.groupLoadFailed)}
+          description={m(botsMessages.groupLoadFailedDescription)}
+          primaryAction={
+            <Button
+              size="sm"
+              onClick={() => {
+                if (roomResult._tag === "Failure") {
+                  appAtomRegistry.refresh(
+                    botEnvironment.groups.room({ environmentId, input: { groupId } }),
+                  );
+                }
+                if (botsResult._tag === "Failure") {
+                  appAtomRegistry.refresh(botEnvironment.list({ environmentId, input: {} }));
+                }
+              }}
+            >
+              <RefreshCwIcon />
+              {m(botsMessages.retry)}
+            </Button>
+          }
+          secondaryAction={
+            <Button size="sm" variant="outline" render={<Link to="/" />}>
+              {m(botsMessages.backToHome)}
+            </Button>
+          }
+        />
       </SidebarInset>
     );
   }
@@ -99,7 +131,22 @@ export function BotGroupWorkbench({
   if (snapshot === null) {
     return (
       <SidebarInset className="flex min-h-0 flex-1 items-center justify-center">
-        <p className="text-sm text-muted-foreground">{m(botsMessages.groupNotFound)}</p>
+        <RecoveryState
+          tone="neutral"
+          icon={<BotIcon />}
+          title={m(botsMessages.groupNotFound)}
+          description={m(botsMessages.groupNotFoundDescription)}
+          primaryAction={
+            <Button size="sm" render={<Link to="/settings/bots" />}>
+              {m(botsMessages.botSettings)}
+            </Button>
+          }
+          secondaryAction={
+            <Button size="sm" variant="outline" render={<Link to="/" />}>
+              {m(botsMessages.backToHome)}
+            </Button>
+          }
+        />
       </SidebarInset>
     );
   }

@@ -16,10 +16,13 @@ import {
   MessageSquareIcon,
   PlayIcon,
   PlusIcon,
+  RefreshCwIcon,
   Settings2Icon,
+  UnplugIcon,
 } from "lucide-react";
 import { useId, useState } from "react";
 
+import { RecoveryState } from "../components/RecoveryState";
 import { SettingsGroup } from "../components/settings/SettingsGroup";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import {
@@ -46,6 +49,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotActivityView } from "./BotActivityView";
@@ -113,6 +117,30 @@ export function BotManagementDialog() {
             <DialogDescription>{m(botsMessages.activityDescription)}</DialogDescription>
           ) : null}
         </DialogHeader>
+        {!environmentId && state ? (
+          <DialogPanel>
+            <RecoveryState
+              size="compact"
+              tone="neutral"
+              icon={<UnplugIcon />}
+              title={m(botsMessages.disconnectedTitle)}
+              description={m(botsMessages.disconnectedDescription)}
+              primaryAction={
+                <Button
+                  size="sm"
+                  render={<Link to="/settings/connections" onClick={closeBotDialog} />}
+                >
+                  {m(botsMessages.openConnections)}
+                </Button>
+              }
+              secondaryAction={
+                <Button size="sm" variant="outline" onClick={closeBotDialog}>
+                  {m(botsMessages.close)}
+                </Button>
+              }
+            />
+          </DialogPanel>
+        ) : null}
         {environmentId && state && (state.view === "manage" || state.view === "conversation") ? (
           <DialogPanel className="min-h-0">
             <ManageBots
@@ -222,6 +250,24 @@ function ManageBots({
           environmentId={environmentId}
           initialTab={initialTab}
         />
+      ) : query._tag === "Failure" ? (
+        <RecoveryState
+          size="compact"
+          tone="destructive"
+          title={m(botsMessages.loadFailed)}
+          description={m(botsMessages.loadFailedDescription)}
+          primaryAction={
+            <Button
+              size="sm"
+              onClick={() =>
+                appAtomRegistry.refresh(botEnvironment.list({ environmentId, input: {} }))
+              }
+            >
+              <RefreshCwIcon />
+              {m(botsMessages.retry)}
+            </Button>
+          }
+        />
       ) : (
         <Empty size="compact">
           <EmptyHeader>
@@ -229,13 +275,7 @@ function ManageBots({
               <BotIcon />
             </EmptyMedia>
             <EmptyTitle>
-              {m(
-                query._tag === "Failure"
-                  ? botsMessages.loadFailed
-                  : query._tag === "Initial"
-                    ? botsMessages.loading
-                    : botsMessages.empty,
-              )}
+              {m(query._tag === "Initial" ? botsMessages.loading : botsMessages.empty)}
             </EmptyTitle>
           </EmptyHeader>
         </Empty>
