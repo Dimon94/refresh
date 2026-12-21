@@ -11,8 +11,12 @@ import {
   EnvironmentId,
   HOME_WIDGETS_CONTRACT_VERSION,
   ThreadId,
+  type PluginIconSuggestResponse,
   type PluginStatus,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { KubaiPluginIconStyle } from "@t3tools/shared/pluginIcon";
+import * as kubaiIcons from "kubai-icons";
 import { useEffect, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -23,9 +27,15 @@ import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { AboutSettingsNotice } from "../components/settings/AboutSettingsNotice";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { ToastProvider } from "../components/ui/toast";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "../hooks/useSettings";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { act, render } from "../../test/render";
 import { resetPluginKeepAliveForTests } from "./keepAlive";
+import { KubaiPluginIcon } from "./KubaiPluginIcon";
+import { PluginIconPickerDialog } from "./PluginIconPickerDialog";
 import { PluginMainPage } from "./PluginMainPage";
 import {
   clearPluginWidgetError,
@@ -44,6 +54,7 @@ import { SidebarUtilityPlugins } from "./SidebarUtilityPlugins";
 import type { PluginSlotProps } from "./types";
 
 vi.mock(import("../components/settings/useAccessEnvironment"), { spy: true });
+vi.mock(import("kubai-icons"), { spy: true });
 
 function createPluginTestRouter(
   initialPath = "/",
@@ -129,11 +140,13 @@ function createPluginTestRouter(
 }
 
 function pluginTestScope(): Disposable {
+  localStorage.removeItem("refresh.pluginSidebarPinOverrides");
   localStorage.removeItem("t3code.pluginSidebarPinOverrides");
   resetPluginKeepAliveForTests();
   resetPluginHostForTests();
   return {
     [Symbol.dispose]() {
+      localStorage.removeItem("refresh.pluginSidebarPinOverrides");
       localStorage.removeItem("t3code.pluginSidebarPinOverrides");
       resetPluginKeepAliveForTests();
       resetPluginHostForTests();
@@ -1500,6 +1513,212 @@ describe("Refresh web plugin host", () => {
     await expect.element(screen.getByText("Plugin not found")).toBeVisible();
     await expect.element(screen.getByRole("link", { name: "Plugin settings" })).toBeVisible();
     await expect.element(screen.getByRole("link", { name: "Back to Home" })).toBeVisible();
+  });
+
+  it("enforces central motion policy, lazy kubai-icons controllers, and picker tab semantics", async () => {
+    using _scope = pluginTestScope();
+    __resetClientSettingsPersistenceForTests();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, animatePluginIcons: true });
+    using _settingsCleanup = {
+      [Symbol.dispose]() {
+        __resetClientSettingsPersistenceForTests();
+      },
+    };
+
+    const originalMatchMedia = window.matchMedia.bind(window);
+    let reducedMotion = false;
+    const reducedMotionListeners = new Set<(event: MediaQueryListEvent) => void>();
+    const setReducedMotion = (next: boolean) => {
+      reducedMotion = next;
+      const event = {
+        matches: next,
+        media: "(prefers-reduced-motion: reduce)",
+      } as MediaQueryListEvent;
+      for (const listener of Array.from(reducedMotionListeners)) {
+        listener(event);
+      }
+    };
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+      if (query !== "(prefers-reduced-motion: reduce)") {
+        return originalMatchMedia(query);
+      }
+      return {
+        get matches() {
+          return reducedMotion;
+        },
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+          if (typeof listener === "function") {
+            reducedMotionListeners.add(listener as (event: MediaQueryListEvent) => void);
+          }
+        },
+        removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+          if (typeof listener === "function") {
+            reducedMotionListeners.delete(listener as (event: MediaQueryListEvent) => void);
+          }
+        },
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      } as MediaQueryList;
+    });
+
+    const animateSpy = vi.mocked(kubaiIcons.animate);
+    animateSpy.mockClear();
+
+    let resolveSuggestions!: (value: PluginIconSuggestResponse) => void;
+    setPluginHostOverridesForTests({
+      suggestIcon: () =>
+        new Promise((resolve) => {
+          resolveSuggestions = resolve;
+        }),
+    });
+
+    await using _screen = await render(
+      <PluginIconPickerDialog
+        plugin={{
+          pluginId: "fixture.icon-picker",
+          title: "Icon Picker Fixture",
+          icon: "kubai:duotone:puzzle",
+        }}
+        onClose={() => {}}
+      />,
+    );
+
+    const tablist = page.getByRole("tablist", { name: "Icon type" });
+    await expect.element(tablist).toBeVisible();
+    const kubaiTab = page.getByRole("tab", { name: "Kubai" });
+    const lucideTab = page.getByRole("tab", { name: "Lucide" });
+    const emojiTab = page.getByRole("tab", { name: "Emoji" });
+    await expect.element(kubaiTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(kubaiTab).toHaveAttribute("aria-controls");
+    const tabpanel = page.getByRole("tabpanel");
+    await expect.element(tabpanel).toBeVisible();
+
+    const styleGroup = page.getByRole("group", { name: "Kubai icon style" });
+    await expect.element(styleGroup).toBeVisible();
+
+    // Wait for Kubai SVGs to mount in the grid, then verify zero controllers were created eagerly.
+    const firstGridOption = tabpanel.getByRole("button").first();
+    await expect.element(firstGridOption).toBeVisible();
+    await vi.waitFor(
+      () => {
+        expect(firstGridOption.element().querySelector("span > svg")).not.toBeNull();
+      },
+      { timeout: 10_000 },
+    );
+    expect(animateSpy).toHaveBeenCalledTimes(0);
+
+    // Switching styles must not create controllers eagerly either.
+    await styleGroup.getByRole("button", { name: "Line" }).click();
+    await vi.waitFor(
+      () => {
+        expect(firstGridOption.element().querySelector("span > svg")).not.toBeNull();
+      },
+      { timeout: 10_000 },
+    );
+    await styleGroup.getByRole("button", { name: "Layered" }).click();
+    await vi.waitFor(
+      () => {
+        expect(firstGridOption.element().querySelector("span > svg")).not.toBeNull();
+      },
+      { timeout: 10_000 },
+    );
+    expect(animateSpy).toHaveBeenCalledTimes(0);
+
+    // Focusing an icon lazily creates one controller; live OS reduced motion destroys it.
+    (firstGridOption.element() as HTMLElement).focus();
+    expect(animateSpy).toHaveBeenCalledTimes(1);
+    const createdController = animateSpy.mock.results[0]?.value as kubaiIcons.KubaiController;
+    const destroySpy = vi.spyOn(createdController, "destroy");
+    expect(destroySpy).toHaveBeenCalledTimes(0);
+
+    // Trigger Smart match while in-flight to verify spinner classes and reduced-motion pause.
+    await page.getByRole("button", { name: "Smart match" }).click();
+    await vi.waitFor(() => {
+      const spinnerSvg = document.querySelector("svg.motion-safe\\:visible-animate-spin");
+      expect(spinnerSvg).not.toBeNull();
+      expect(spinnerSvg?.getAttribute("aria-hidden")).toBe("true");
+    });
+
+    await act(async () => {
+      setReducedMotion(true);
+    });
+    await vi.waitFor(() => {
+      expect(destroySpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Hovering or focusing while reduced motion is active must not create new controllers.
+    firstGridOption.element().dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+    expect(animateSpy).toHaveBeenCalledTimes(1);
+
+    // Resolve Smart match and verify recommended chips include focus-visible ring classes.
+    await act(async () => {
+      resolveSuggestions({
+        pluginId: "fixture.icon-picker",
+        method: "local",
+        suggestions: [{ icon: "kubai:duotone:rocket", name: "rocket", category: "development" }],
+      });
+    });
+    const recommendedChip = page.getByRole("button", { name: "Rocket" }).first();
+    await expect.element(recommendedChip).toBeVisible();
+    expect(recommendedChip.element().className).toContain(
+      "outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    );
+
+    // Re-enable OS motion, then disable ClientSettings.animatePluginIcons: all picker icons stay static.
+    await act(async () => {
+      setReducedMotion(false);
+      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, animatePluginIcons: false });
+    });
+    recommendedChip.element().dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+    firstGridOption.element().dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+    expect(animateSpy).toHaveBeenCalledTimes(1);
+
+    // Keyboard arrow navigation switches between Kubai, Lucide, and Emoji tabs.
+    (kubaiTab.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(lucideTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(page.getByPlaceholder("Search Lucide icons…")).toBeVisible();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(emojiTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(page.getByPlaceholder("Type or paste an emoji…")).toBeVisible();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(lucideTab).toHaveAttribute("aria-selected", "true");
+
+    // Explicit animated={false} and trigger="none" overrides stay static even when motion is enabled.
+    await act(async () => {
+      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, animatePluginIcons: true });
+    });
+    const duotoneStyle: KubaiPluginIconStyle = "duotone";
+    await using overrideScreen = await render(
+      <div>
+        <button type="button" data-testid="static-animated-false">
+          <KubaiPluginIcon style={duotoneStyle} name="puzzle" animated={false} trigger="parent" />
+        </button>
+        <button type="button" data-testid="static-trigger-none">
+          <KubaiPluginIcon style={duotoneStyle} name="puzzle" trigger="none" />
+        </button>
+      </div>,
+    );
+    await vi.waitFor(() => {
+      expect(
+        overrideScreen.getByTestId("static-animated-false").element().querySelector("svg"),
+      ).not.toBeNull();
+      expect(
+        overrideScreen.getByTestId("static-trigger-none").element().querySelector("svg"),
+      ).not.toBeNull();
+    });
+    overrideScreen
+      .getByTestId("static-animated-false")
+      .element()
+      .dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+    overrideScreen
+      .getByTestId("static-trigger-none")
+      .element()
+      .dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+    expect(animateSpy).toHaveBeenCalledTimes(1);
   });
 });
 

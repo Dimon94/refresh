@@ -1297,8 +1297,10 @@ it("renders single-stop focusable disclosure rows, truncates long interrupt titl
 });
 
 it("pins inline SidebarUtilityPlugins items via keyboard button and Shift+F10 without right-clicking", async () => {
+  localStorage.removeItem("refresh.pluginSidebarPinOverrides");
   localStorage.removeItem("t3code.pluginSidebarPinOverrides");
   onTestFinished(() => {
+    localStorage.removeItem("refresh.pluginSidebarPinOverrides");
     localStorage.removeItem("t3code.pluginSidebarPinOverrides");
     resetPluginHostForTests();
   });
@@ -1340,10 +1342,11 @@ it("pins inline SidebarUtilityPlugins items via keyboard button and Shift+F10 wi
   (pinButton.element() as HTMLButtonElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(pinButton).not.toBeInTheDocument();
-  expect(JSON.parse(localStorage.getItem("t3code.pluginSidebarPinOverrides") ?? "{}")).toEqual({
+  expect(JSON.parse(localStorage.getItem("refresh.pluginSidebarPinOverrides") ?? "{}")).toEqual({
     "fixture.notes": true,
   });
 
+  localStorage.removeItem("refresh.pluginSidebarPinOverrides");
   localStorage.removeItem("t3code.pluginSidebarPinOverrides");
   await using secondScreen = await render(<Harness />);
   const pluginButton = secondScreen.getByRole("button", { name: "Open plugin Notes" });

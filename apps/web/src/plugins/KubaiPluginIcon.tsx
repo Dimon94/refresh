@@ -1,8 +1,17 @@
 import type { KubaiPluginIconStyle } from "@t3tools/shared/pluginIcon";
-import { animate, toSvg, triggerHost, type KubaiIconData, type KubaiTrigger } from "kubai-icons";
+import {
+  animate,
+  toSvg,
+  triggerHost,
+  type KubaiController,
+  type KubaiIconData,
+  type KubaiTrigger,
+} from "kubai-icons";
 import { BlocksIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "~/lib/utils";
 
 type KubaiIconMap = Readonly<Record<string, KubaiIconData>>;
@@ -36,7 +45,7 @@ export function KubaiPluginIcon({
   style,
   name,
   className = "size-4 shrink-0",
-  animated = true,
+  animated,
   trigger = "auto",
 }: {
   readonly style: KubaiPluginIconStyle;
@@ -45,6 +54,9 @@ export function KubaiPluginIcon({
   readonly animated?: boolean;
   readonly trigger?: KubaiTrigger;
 }) {
+  const animateSetting = useClientSettings((settings) => settings.animatePluginIcons);
+  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const effectiveAnimated = (animated ?? animateSetting) && !prefersReducedMotion;
   const instanceId = useId().replaceAll(/[^a-zA-Z0-9_-]/g, "");
   const containerRef = useRef<HTMLSpanElement | null>(null);
   const [loadedMaps, setLoadedMaps] = useState<Partial<Record<KubaiPluginIconStyle, KubaiIconMap>>>(
@@ -71,7 +83,7 @@ export function KubaiPluginIcon({
 
   const iconData = iconMap?.[name];
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the kubai-icons SVG DOM node and attaches hover animation listeners until unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the kubai-icons SVG DOM node and attaches lazy hover/focus animation listeners until unmount or motion disable
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !iconData) return;
@@ -87,34 +99,44 @@ export function KubaiPluginIcon({
     if (!svg) return;
     container.replaceChildren(container.ownerDocument.importNode(svg, true));
     const mountedSvg = container.querySelector("svg");
-    if (!mountedSvg || !animated || trigger === "none") {
+    if (!mountedSvg || !effectiveAnimated || trigger === "none") {
       return () => {
         container.replaceChildren();
       };
     }
 
-    const controller = animate(mountedSvg, iconData);
-    const host = triggerHost(mountedSvg, iconData, trigger);
-    const onEnter = () => controller.hover(true);
-    const onLeave = () => controller.hover(false);
-    if (host) {
-      host.addEventListener("mouseenter", onEnter);
-      host.addEventListener("mouseleave", onLeave);
-      host.addEventListener("focusin", onEnter);
-      host.addEventListener("focusout", onLeave);
+    // `trigger="parent"` targets the icon's parent element rather than this wrapper span.
+    const host = triggerHost(trigger === "parent" ? container : mountedSvg, iconData, trigger);
+    if (!host) {
+      return () => {
+        container.replaceChildren();
+      };
     }
 
-    return () => {
-      if (host) {
-        host.removeEventListener("mouseenter", onEnter);
-        host.removeEventListener("mouseleave", onLeave);
-        host.removeEventListener("focusin", onEnter);
-        host.removeEventListener("focusout", onLeave);
+    let controller: KubaiController | null = null;
+    const onEnter = () => {
+      if (controller === null) {
+        controller = animate(mountedSvg, iconData);
       }
-      controller.destroy();
+      controller.hover(true);
+    };
+    const onLeave = () => {
+      controller?.hover(false);
+    };
+    host.addEventListener("mouseenter", onEnter);
+    host.addEventListener("mouseleave", onLeave);
+    host.addEventListener("focusin", onEnter);
+    host.addEventListener("focusout", onLeave);
+
+    return () => {
+      host.removeEventListener("mouseenter", onEnter);
+      host.removeEventListener("mouseleave", onLeave);
+      host.removeEventListener("focusin", onEnter);
+      host.removeEventListener("focusout", onLeave);
+      controller?.destroy();
       container.replaceChildren();
     };
-  }, [iconData, instanceId, animated, trigger, style]);
+  }, [iconData, instanceId, effectiveAnimated, trigger, style]);
 
   if (!iconData) {
     return <BlocksIcon aria-hidden className={className} />;

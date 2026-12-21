@@ -4,14 +4,17 @@ import {
   type ActivityItem,
   type ActivityUndoneNotification,
   type ActivitySummary,
-  type Bot,
+  BotGroupId,
   type BotBusyError,
+  type BotNotFoundError,
+  type BotValidationError,
+  MessageId,
+  type Bot,
   type BotConversation,
   type BotConversationClearResult,
   type BotConversationResetError,
   type BotDeletedError,
   type BotId,
-  type BotNotFoundError,
   type BotPatch,
   type BotRun,
   type BotRunEndedError,
@@ -23,7 +26,6 @@ import {
   type BotScheduleProbe,
   type BotStillEnabledError,
   type BotThreadLink,
-  type BotValidationError,
   type CreateBotInput,
   type DecideInboxInput,
   type DeskFilter,
@@ -34,7 +36,6 @@ import {
   type InboxSource,
   type InboxState,
   type LoadedTemplate,
-  type MessageId,
   type MessageSource,
   type NotUndoableError,
   type PayloadInvalidError,
@@ -50,6 +51,7 @@ import {
   type TopicPage,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -61,11 +63,14 @@ import * as TopicBusLive from "../bus/TopicBus.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
 import * as Groups from "../groups/BotGroups.ts";
+import * as Mail from "../mail/BotMail.ts";
+import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
 import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 
@@ -217,6 +222,10 @@ export class BotGroups extends Context.Service<
   Effect.Success<ReturnType<typeof Groups.make>>
 >()("t3/bots/contract/services/BotGroups") {}
 
+export class BotMail extends Context.Service<BotMail, ReturnType<typeof Mail.make>>()(
+  "t3/bots/contract/services/BotMail",
+) {}
+
 // DD-785 — the tag lives in BotThreadGuard.ts so orchestration services can import it
 // without loading the bot implementation graph.
 export { BotThreadGuard } from "./BotThreadGuard.ts";
@@ -275,6 +284,95 @@ export const botGroupsLayer = Layer.effect(
     return yield* Groups.make(yield* BotRunService, yield* TopicBus);
   }),
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, topicBusLayer, ConversationPrompt.layer)));
+
+const botMailLayer = Layer.effect(
+  BotMail,
+  Effect.gen(function* () {
+    const sql = yield* BotDatabase.BotDatabase;
+    const wake = yield* BotDatabase.BotMailWake;
+    const runs = yield* BotRunService;
+    const bus = yield* TopicBus;
+    const groups = yield* BotGroups;
+    const threads = yield* ThreadManagementService;
+    const delivery: Mail.BotMailDeliveryAdapter = {
+      group: (receipt) => {
+        const replyTo = receipt.replyTo;
+        if (replyTo.kind !== "group") return Effect.succeed(Mail.deliveryOk);
+        return groups
+          .deliverMailReceipt({
+            groupId: BotGroupId.make(replyTo.groupId),
+            fromBotId: receipt.fromBotId,
+            toBotId: receipt.toBotId,
+            mailId: receipt.mailId,
+            runId: receipt.runId,
+            status: receipt.status,
+            summary: receipt.summary ?? "",
+          })
+          .pipe(
+            Effect.as(Mail.deliveryOk),
+            Effect.catchTags({
+              // Deleted or archived groups can never receive the receipt again.
+              BotGroupNotFoundError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The target group no longer exists.")),
+              BotGroupArchivedError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The target group is archived.")),
+              BotValidationError: (error) => Effect.succeed(Mail.deliveryPermanent(error.message)),
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logError("BotMail group delivery failed", cause).pipe(
+                Effect.as(Mail.deliveryTransient("Group delivery failed unexpectedly.")),
+              ),
+            ),
+          );
+      },
+      thread: MailThreadDelivery.makeThreadDelivery((command) => threads.dispatch(command)),
+      run: (receipt) => {
+        const replyTo = receipt.replyTo;
+        if (replyTo.kind !== "run") return Effect.succeed(Mail.deliveryOk);
+        return Effect.gen(function* () {
+          const [row] = yield* sql<{ thread_id: ThreadId | null }>`
+            SELECT thread_id FROM bot_runs WHERE id = ${replyTo.runId}
+          `.pipe(Effect.orDie);
+          const trigger: BotRunTrigger =
+            row?.thread_id !== undefined && row?.thread_id !== null
+              ? { kind: "agent", threadId: row.thread_id }
+              : { kind: "manual", by: "user" };
+          const text =
+            `Your BotMail ${receipt.mailId} finished (${receipt.status}).\n` +
+            (receipt.summary ?? "The Run ended without a summary.");
+          return yield* runs.trigger(receipt.fromBotId, trigger, text).pipe(
+            Effect.as(Mail.deliveryOk),
+            Effect.catchTags({
+              // Busy is a wait, not a miss: the receipt is retried after the sender's
+              // run ends or on the next scan, and never consumes the retry budget.
+              BotBusyError: () => Effect.succeed(Mail.deliveryBusy("The sender Bot is busy.")),
+              // A deleted sender Bot is exactly the permanent target DD-951 makes visible:
+              // the receipt cannot be retried into existence, so it fails terminally.
+              BotNotFoundError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The sender Bot no longer exists.")),
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logError("BotMail run delivery failed", cause).pipe(
+                Effect.as(Mail.deliveryTransient("Run delivery failed unexpectedly.")),
+              ),
+            ),
+          );
+        });
+      },
+    };
+    const mail = Mail.make({ sql, runs, bus, wake, delivery });
+    const ready = yield* Deferred.make<void>();
+    yield* Effect.forkIn(
+      Effect.interruptible(mail.listen(Deferred.succeed(ready, undefined).pipe(Effect.asVoid))),
+      yield* Effect.scope,
+    );
+    yield* Deferred.await(ready);
+    // Startup scanning: this process is the only live lease owner on the database, so any
+    // lease it finds belongs to a crashed worker and the receipt is reclaimed immediately.
+    yield* mail.reconcile(undefined, { resetLeases: true });
+    return mail;
+  }),
+).pipe(Layer.provide(Layer.mergeAll(botRunLayer, botGroupsLayer, topicBusLayer)));
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
 
 export const layer = Layer.mergeAll(
@@ -283,6 +381,7 @@ export const layer = Layer.mergeAll(
   botRunLayer,
   botConversationsLayer,
   botGroupsLayer,
+  botMailLayer,
   botThreadGuardLayer,
   builtInDeskLayer,
 );

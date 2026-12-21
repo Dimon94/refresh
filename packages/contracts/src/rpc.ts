@@ -1,50 +1,5 @@
-import {
-  Bot,
-  BotConversation,
-  BotConversationClearResult,
-  BotConversationResetError,
-  BotDeletedError,
-  BotId,
-  BotNotFoundError,
-  BotPatch,
-  BotScheduleSetEnabledInput,
-  BotStillEnabledError,
-  BotTemplateDetail,
-  BotThreadLink,
-  BotValidationError,
-  CreateBotInput,
-  TemplateError,
-  TemplateManifest,
-  BotBusyError,
-  BotRun,
-  BotRunId,
-  BotRunNotFoundError,
-  BotRunPage,
-  ActivityItem,
-  ActivitySummary,
-  AlreadyUndoneError,
-  DeskFilter,
-  DeskPage,
-  NotUndoableError,
-  AlreadyDecidedError,
-  DecideInboxInput,
-  InboxItem,
-  InboxSource,
-  InboxState,
-  ReasonRequiredError,
-  BotHandoffThreadNotFoundError,
-  BotThreadAttribution,
-  BotThreadAttributionInput,
-  BotGroup,
-  BotGroupArchivedError,
-  BotGroupId,
-  BotGroupNotFoundError,
-  BotGroupSnapshot,
-  CreateBotGroupInput,
-  SendBotGroupMessageInput,
-  SendBotGroupMessageResult,
-  UpdateBotGroupInput,
-} from "./bots.ts";
+import { BOT_WS_METHODS, BotManagementWsRpcs, BotRunWsRpcs } from "./refreshRpc.ts";
+export { BotManagementWsRpcs, BotRunWsRpcs } from "./refreshRpc.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -102,7 +57,6 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import {
   EnvironmentId,
   IsoDateTime,
-  MessageId,
   NonNegativeInt,
   ProjectId,
   ThreadId,
@@ -305,6 +259,8 @@ import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
   PullRequestActivity,
+  PullRequestArtifacts,
+  PullRequestArtifactsInput,
   PullRequestChangeBreakdown,
   PullRequestCommentInput,
   PullRequestCommentUpdateInput,
@@ -549,7 +505,12 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
-import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
+import {
+  SecretRequestAnswerInput,
+  SecretRequestError,
+  SecretStorePastedInput,
+  SecretStorePastedResult,
+} from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
@@ -580,47 +541,6 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
-
-const BOT_WS_METHODS = {
-  botsList: "bots.list",
-  botsSubscribe: "bots.subscribe",
-  botRunsSubscribe: "botRuns.subscribe",
-  botRunsSubscribeRunning: "botRuns.subscribeRunning",
-  botsCreate: "bots.create",
-  botsUpdate: "bots.update",
-  botsSetEnabled: "bots.setEnabled",
-  botsRemove: "bots.remove",
-  botTemplatesList: "botTemplates.list",
-  botTemplatesGet: "botTemplates.get",
-  botTemplatesImport: "botTemplates.import",
-  botRunsTrigger: "botRuns.trigger",
-  botRunsGet: "botRuns.get",
-  botRunsList: "botRuns.list",
-  botSchedulesSetEnabled: "botSchedules.setEnabled",
-  botsOpenConversation: "bots.openConversation",
-  botsResetConversation: "bots.resetConversation",
-  botsClearConversation: "bots.clearConversation",
-  botsListThreads: "bots.listThreads",
-  botsHandTo: "bots.handTo",
-  botThreadAttribution: "bots.threadAttribution",
-  botActivityList: "botActivity.list",
-  botActivityUndo: "botActivity.undo",
-  botActivityGet: "botActivity.get",
-  botActivitySubscribe: "botActivity.subscribe",
-  botInboxList: "botInbox.list",
-  botInboxDecide: "botInbox.decide",
-  botInboxPendingCount: "botInbox.pendingCount",
-  botInboxSourceOf: "botInbox.sourceOf",
-  botGroupsSubscribe: "botGroups.subscribe",
-  botGroupsSubscribeRoom: "botGroups.subscribeRoom",
-  botGroupsCreate: "botGroups.create",
-  botGroupsUpdate: "botGroups.update",
-  botGroupsArchive: "botGroups.archive",
-  botGroupsUnarchive: "botGroups.unarchive",
-  botGroupsSendMessage: "botGroups.sendMessage",
-  botGroupsCancelQueue: "botGroups.cancelQueue",
-  botGroupsClearContext: "botGroups.clearContext",
-} as const;
 
 export const WS_METHODS = {
   ...BOT_WS_METHODS,
@@ -810,6 +730,7 @@ export const WS_METHODS = {
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
+  secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
@@ -830,6 +751,7 @@ export const WS_METHODS = {
   pullRequestsPreview: "pullRequests.preview",
   pullRequestsChecks: "pullRequests.checks",
   pullRequestsActivity: "pullRequests.activity",
+  pullRequestsArtifacts: "pullRequests.artifacts",
   pullRequestsReviewGuide: "pullRequests.reviewGuide",
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
   pullRequestsThreadComments: "pullRequests.threadComments",
@@ -1158,7 +1080,10 @@ export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
 const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   payload: Schema.Struct({ threadId: ThreadId }),
-  success: Schema.Struct({ options: Schema.Array(ThreadHandoffOption) }),
+  success: Schema.Struct({
+    options: Schema.Array(ThreadHandoffOption),
+    scratch: Schema.optionalKey(Schema.Boolean),
+  }),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -1542,6 +1467,12 @@ const WsPullRequestsChecksRpc = Rpc.make(WS_METHODS.pullRequestsChecks, {
 const WsPullRequestsActivityRpc = Rpc.make(WS_METHODS.pullRequestsActivity, {
   payload: PullRequestRef,
   success: PullRequestActivity,
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsArtifactsRpc = Rpc.make(WS_METHODS.pullRequestsArtifacts, {
+  payload: PullRequestArtifactsInput,
+  success: PullRequestArtifacts,
   error: PullRequestRpcError,
 });
 
@@ -2803,6 +2734,12 @@ const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsSecretsStorePastedRpc = Rpc.make(WS_METHODS.secretsStorePasted, {
+  payload: SecretStorePastedInput,
+  success: SecretStorePastedResult,
+  error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
   payload: AgentFeedbackAnswerInput,
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
@@ -2844,253 +2781,6 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
 ) {}
-
-export const BotManagementWsRpcs = [
-  Rpc.make(WS_METHODS.botsList, {
-    payload: Schema.Struct({}),
-    success: Schema.Array(Bot),
-    error: EnvironmentAuthorizationError,
-  }),
-  Rpc.make(WS_METHODS.botsSubscribe, {
-    payload: Schema.Struct({}),
-    success: Schema.Array(Bot),
-    error: EnvironmentAuthorizationError,
-    stream: true,
-  }),
-  Rpc.make(WS_METHODS.botsCreate, {
-    payload: CreateBotInput,
-    success: Bot,
-    error: Schema.Union([BotValidationError, TemplateError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botsUpdate, {
-    payload: Schema.Struct({ botId: BotId, patch: BotPatch }),
-    success: Bot,
-    error: Schema.Union([BotValidationError, BotNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botsSetEnabled, {
-    payload: Schema.Struct({ botId: BotId, enabled: Schema.Boolean }),
-    success: Bot,
-    error: Schema.Union([BotNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botSchedulesSetEnabled, {
-    payload: BotScheduleSetEnabledInput,
-    success: Bot,
-    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botsRemove, {
-    payload: Schema.Struct({ botId: BotId }),
-    success: Schema.Void,
-    error: Schema.Union([BotNotFoundError, BotStillEnabledError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botTemplatesList, {
-    payload: Schema.Struct({}),
-    success: Schema.Array(TemplateManifest),
-    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botTemplatesGet, {
-    payload: Schema.Struct({ templateId: Schema.String }),
-    success: BotTemplateDetail,
-    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botTemplatesImport, {
-    payload: Schema.Struct({ dir: Schema.String }),
-    success: TemplateManifest,
-    error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botsOpenConversation, {
-    payload: Schema.Struct({
-      botId: BotId,
-      initialMessage: Schema.optional(
-        Schema.Struct({
-          messageId: MessageId,
-          text: TrimmedNonEmptyString,
-        }),
-      ),
-    }),
-    success: BotConversation,
-    error: Schema.Union([BotNotFoundError, BotDeletedError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botsResetConversation, {
-    payload: Schema.Struct({
-      botId: BotId,
-      expectedThreadId: Schema.optional(Schema.NullOr(ThreadId)),
-    }),
-    success: BotConversation,
-    error: Schema.Union([
-      BotNotFoundError,
-      BotDeletedError,
-      BotConversationResetError,
-      EnvironmentAuthorizationError,
-    ]),
-  }),
-  Rpc.make(WS_METHODS.botsClearConversation, {
-    payload: Schema.Struct({
-      botId: BotId,
-      expectedThreadId: Schema.optional(Schema.NullOr(ThreadId)),
-    }),
-    success: BotConversationClearResult,
-    error: Schema.Union([
-      BotNotFoundError,
-      BotDeletedError,
-      BotConversationResetError,
-      EnvironmentAuthorizationError,
-    ]),
-  }),
-  Rpc.make(WS_METHODS.botsListThreads, {
-    payload: Schema.Struct({ botId: BotId }),
-    success: Schema.Array(BotThreadLink),
-    error: EnvironmentAuthorizationError,
-  }),
-  Rpc.make(WS_METHODS.botsHandTo, {
-    payload: Schema.Struct({ botId: BotId, threadId: ThreadId }),
-    success: BotThreadLink,
-    error: Schema.Union([
-      BotNotFoundError,
-      BotDeletedError,
-      BotHandoffThreadNotFoundError,
-      EnvironmentAuthorizationError,
-    ]),
-  }),
-  Rpc.make(WS_METHODS.botThreadAttribution, {
-    payload: BotThreadAttributionInput,
-    success: Schema.NullOr(BotThreadAttribution),
-    error: EnvironmentAuthorizationError,
-  }),
-  Rpc.make(WS_METHODS.botActivityList, {
-    payload: Schema.Struct({ filter: DeskFilter, page: DeskPage }),
-    success: Schema.Array(ActivitySummary),
-    error: EnvironmentAuthorizationError,
-  }),
-  Rpc.make(WS_METHODS.botActivityGet, {
-    payload: Schema.Struct({ messageId: Schema.String }),
-    success: Schema.NullOr(ActivityItem),
-    error: EnvironmentAuthorizationError,
-  }),
-  Rpc.make(WS_METHODS.botActivitySubscribe, {
-    payload: Schema.Struct({}),
-    success: Schema.Number,
-    error: EnvironmentAuthorizationError,
-    stream: true,
-  }),
-  Rpc.make(WS_METHODS.botActivityUndo, {
-    payload: Schema.Struct({ messageId: Schema.String }),
-    success: ActivityItem,
-    error: Schema.Union([NotUndoableError, AlreadyUndoneError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botInboxList, {
-    payload: Schema.Struct({ state: InboxState, page: DeskPage }),
-    success: Schema.Array(InboxItem),
-    error: EnvironmentAuthorizationError,
-  }),
-  Rpc.make(WS_METHODS.botGroupsSubscribe, {
-    payload: Schema.Struct({}),
-    success: Schema.Array(BotGroup),
-    error: EnvironmentAuthorizationError,
-    stream: true,
-  }),
-  Rpc.make(WS_METHODS.botGroupsSubscribeRoom, {
-    payload: Schema.Struct({ groupId: BotGroupId }),
-    success: Schema.NullOr(BotGroupSnapshot),
-    error: EnvironmentAuthorizationError,
-    stream: true,
-  }),
-  Rpc.make(WS_METHODS.botGroupsCreate, {
-    payload: CreateBotGroupInput,
-    success: BotGroup,
-    error: Schema.Union([
-      BotValidationError,
-      BotNotFoundError,
-      BotDeletedError,
-      EnvironmentAuthorizationError,
-    ]),
-  }),
-  Rpc.make(WS_METHODS.botGroupsUpdate, {
-    payload: UpdateBotGroupInput,
-    success: BotGroup,
-    error: Schema.Union([
-      BotGroupNotFoundError,
-      BotValidationError,
-      BotNotFoundError,
-      BotDeletedError,
-      EnvironmentAuthorizationError,
-    ]),
-  }),
-  Rpc.make(WS_METHODS.botGroupsArchive, {
-    payload: Schema.Struct({ groupId: BotGroupId }),
-    success: BotGroup,
-    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botGroupsUnarchive, {
-    payload: Schema.Struct({ groupId: BotGroupId }),
-    success: BotGroup,
-    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botGroupsSendMessage, {
-    payload: SendBotGroupMessageInput,
-    success: SendBotGroupMessageResult,
-    error: Schema.Union([
-      BotGroupNotFoundError,
-      BotGroupArchivedError,
-      BotValidationError,
-      EnvironmentAuthorizationError,
-    ]),
-  }),
-  Rpc.make(WS_METHODS.botGroupsCancelQueue, {
-    payload: Schema.Struct({ groupId: BotGroupId }),
-    success: BotGroup,
-    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botGroupsClearContext, {
-    payload: Schema.Struct({ groupId: BotGroupId }),
-    success: BotGroup,
-    error: Schema.Union([BotGroupNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botInboxDecide, {
-    payload: Schema.Struct({ messageId: Schema.String, decision: DecideInboxInput }),
-    success: InboxItem,
-    error: Schema.Union([AlreadyDecidedError, ReasonRequiredError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botInboxPendingCount, {
-    payload: Schema.Struct({}),
-    success: Schema.Number,
-    error: EnvironmentAuthorizationError,
-    stream: true,
-  }),
-  Rpc.make(WS_METHODS.botInboxSourceOf, {
-    payload: Schema.Struct({ messageId: Schema.String }),
-    success: InboxSource,
-  }),
-] as const;
-
-export const BotRunWsRpcs = [
-  Rpc.make(WS_METHODS.botRunsTrigger, {
-    payload: Schema.Struct({ botId: BotId }),
-    success: BotRun,
-    error: Schema.Union([BotBusyError, BotNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botRunsGet, {
-    payload: Schema.Struct({ runId: BotRunId }),
-    success: BotRun,
-    error: Schema.Union([BotRunNotFoundError, EnvironmentAuthorizationError]),
-  }),
-  Rpc.make(WS_METHODS.botRunsList, {
-    payload: Schema.Struct({ botId: BotId, page: BotRunPage }),
-    success: Schema.Array(BotRun),
-    error: EnvironmentAuthorizationError,
-  }),
-  Rpc.make(WS_METHODS.botRunsSubscribe, {
-    payload: Schema.Struct({ botId: BotId, page: BotRunPage }),
-    success: Schema.Array(BotRun),
-    error: EnvironmentAuthorizationError,
-    stream: true,
-  }),
-  Rpc.make(WS_METHODS.botRunsSubscribeRunning, {
-    payload: Schema.Struct({}),
-    success: Schema.Array(BotRun),
-    error: EnvironmentAuthorizationError,
-    stream: true,
-  }),
-] as const;
 
 export const WsRpcGroup = RpcGroup.make(
   ...BotManagementWsRpcs,
@@ -3204,6 +2894,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
   WsSecretsAnswerRequestRpc,
+  WsSecretsStorePastedRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
@@ -3222,6 +2913,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsPreviewRpc,
   WsPullRequestsChecksRpc,
   WsPullRequestsActivityRpc,
+  WsPullRequestsArtifactsRpc,
   WsPullRequestsReviewGuideRpc,
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsThreadCommentsRpc,

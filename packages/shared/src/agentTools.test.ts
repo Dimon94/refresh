@@ -116,6 +116,29 @@ describe("plugin mounts", () => {
     // The active list is the input: plugins gone from the registry never resolve at all.
     expect(resolveMountedPlugins(settings, projectId, undefined, [])).toEqual([]);
   });
+
+  it("mounts the reserved bot-mail id only when switched on", () => {
+    const mailSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { plugins: { "bot-mail": true } },
+      },
+    } satisfies ServerSettings;
+
+    expect(resolveMountedPlugins(DEFAULT_SERVER_SETTINGS, null, undefined, ["alpha"])).toEqual([
+      "alpha",
+    ]);
+    expect(resolveMountedPlugins(mailSettings, projectId, undefined, ["alpha"])).toEqual([
+      "alpha",
+      "bot-mail",
+    ]);
+    expect(
+      resolveMountedPlugins(mailSettings, projectId, { plugins: { "bot-mail": false } }, ["alpha"]),
+    ).toEqual(["alpha"]);
+    expect(
+      resolveMountedPlugins(DEFAULT_SERVER_SETTINGS, null, undefined, ["alpha", "bot-mail"]),
+    ).toEqual(["alpha"]);
+  });
 });
 
 describe("thread tool overrides", () => {

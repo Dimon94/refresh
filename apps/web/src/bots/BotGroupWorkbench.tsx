@@ -29,7 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
-import { useLocale, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -57,7 +57,6 @@ import { useQuietThreadShells } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-import { GroupRelay } from "./GroupRelay";
 import { BotAvatar } from "./BotAvatar";
 import { botsMessages } from "./messages";
 import { botEnvironment, openBotGroupDialog } from "./state";
@@ -189,15 +188,21 @@ function BotGroupWorkbenchView({
   presenceByBotId: ReadonlyMap<BotId, BotPresenceEntry>;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const locale = useLocale();
 
   const sendMessage = useAtomCommand(botEnvironment.groups.sendMessage);
   const cancelQueue = useAtomCommand(botEnvironment.groups.cancelQueue);
   const clearContext = useAtomCommand(botEnvironment.groups.clearContext);
+  const revokeLegacyRelay = useAtomCommand(botEnvironment.groups.revokeLegacyRelay);
   const [showDetails, setShowDetails] = useState(false);
   const [mentionMember, setMentionMember] = useState<BotId | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
+  const [revokeOpen, setRevokeOpen] = useState(false);
   const canClear = useAtomValue(botEnvironment.groups.clearContext.permissionAtom(environmentId));
+  const canRevokeRelay = useAtomValue(
+    botEnvironment.groups.revokeLegacyRelay.permissionAtom(environmentId),
+  );
   const [source, setSource] = useState<{
     threadId: ThreadId;
     name: string;
@@ -364,6 +369,23 @@ function BotGroupWorkbenchView({
     });
   };
 
+  const handleRevokeLegacyRelay = async () => {
+    setRevokeOpen(false);
+    const result = await revokeLegacyRelay({ environmentId, input: { groupId: group.id } });
+    if (!AsyncResult.isSuccess(result)) {
+      toastManager.add({
+        type: "error",
+        title: m(botsMessages.groupRevokeRelayFailed),
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: m(botsMessages.groupRevokeRelaySuccess),
+    });
+  };
+
   const handleRestore = async () => {
     if (group.status === "archived") {
       const result = await unarchiveGroup({ environmentId, input: { groupId: group.id } });
@@ -500,6 +522,22 @@ function BotGroupWorkbenchView({
             </Button>
             <Button disabled={!canClear} onClick={() => void handleClearContext()}>
               {m(botsMessages.newChat)}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+      <Dialog open={revokeOpen} onOpenChange={setRevokeOpen}>
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>{m(botsMessages.groupRevokeRelayAction)}</DialogTitle>
+            <DialogDescription>{m(botsMessages.groupRevokeRelayHint)}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRevokeOpen(false)}>
+              {m(botsMessages.cancel)}
+            </Button>
+            <Button disabled={!canRevokeRelay} onClick={() => void handleRevokeLegacyRelay()}>
+              {m(botsMessages.groupRevokeRelayAction)}
             </Button>
           </DialogFooter>
         </DialogPopup>
@@ -791,11 +829,21 @@ function BotGroupWorkbenchView({
                 <XIcon />
               </Button>
             </div>
-            <GroupRelay
-              environmentId={environmentId}
-              group={group}
-              bot={group.coordinatorBotId ? botById.get(group.coordinatorBotId) : undefined}
-            />
+            {group.legacyRelay ? (
+              <div className="flex items-start justify-between gap-2 border-b pb-3 pl-2">
+                <p className="text-xs text-muted-foreground">
+                  {gt`This group used to relay through ${{ name: botById.get(group.legacyRelay.coordinatorBotId)?.name ?? group.legacyRelay.coordinatorBotId }} (${{ used: group.legacyRelay.usedRounds }} / ${{ max: group.legacyRelay.maxRounds }} rounds). Set BotMail on the Bot itself to relay again.`}
+                </p>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={!canRevokeRelay}
+                  onClick={() => setRevokeOpen(true)}
+                >
+                  {m(botsMessages.groupRevokeRelayAction)}
+                </Button>
+              </div>
+            ) : null}
             <div className="flex items-center justify-between border-t pt-3 pl-2 text-xs text-muted-foreground">
               {m(botsMessages.groupMembersLabel)} · {memberBots.length}
               <Button
@@ -862,12 +910,7 @@ function BotGroupWorkbenchView({
                 <DialogHeader>
                   <DialogTitle>{member?.name}</DialogTitle>
                   <DialogDescription>
-                    {group.name} ·{" "}
-                    {m(
-                      member?.id === group.coordinatorBotId
-                        ? botsMessages.coordinator
-                        : botsMessages.groupMembersLabel,
-                    )}
+                    {group.name} · {m(botsMessages.groupMembersLabel)}
                   </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>

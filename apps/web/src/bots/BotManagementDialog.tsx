@@ -55,6 +55,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { BotActivityView } from "./BotActivityView";
 import { BotAvatar } from "./BotAvatar";
 import { BotHome } from "./BotHome";
+import { BotMailStrip } from "./BotMailStrip";
 import { BotModelSummary } from "./BotModelField";
 import { BotRunList } from "./BotRunList";
 import { BotSettingsForm } from "./BotSettingsForm";
@@ -401,6 +402,8 @@ function BotDetails({
           </Menu>
         </div>
       </header>
+
+      <BotMailStrip environmentId={environmentId} bot={bot} />
 
       <div data-bot-management-tabs>
         <ToggleGroup

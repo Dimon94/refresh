@@ -39,6 +39,7 @@ export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botGroupsSendMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.botGroupsCancelQueue]: AuthOrchestrationOperateScope,
   [WS_METHODS.botGroupsClearContext]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botGroupsRevokeLegacyRelay]: AuthOrchestrationOperateScope,
 } as const;
 
 /** Incremental client enforcement; the server still authorizes every request. */
@@ -58,6 +59,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
+  // The agent's commands can read the stored key, as they can read what a sent message names.
+  [WS_METHODS.secretsStorePasted]: AuthOrchestrationOperateScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
   // Translating a message runs the environment's text generation model.

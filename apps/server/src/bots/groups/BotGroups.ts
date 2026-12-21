@@ -27,6 +27,7 @@ import {
   type BotGroupMember,
   type BotGroupSender,
   type CreateBotGroupInput,
+  type BotRunId,
   type ModelSelection,
   type RunId,
   type SendBotGroupMessageInput,
@@ -103,7 +104,6 @@ interface BotInfoRow {
   readonly name: string;
   readonly status: "disabled" | "enabled" | "deleted";
   readonly model_selection_json: string;
-  readonly can_manage_bots: number;
   readonly runtime_mode: string | null;
 }
 
@@ -553,7 +553,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     }
 
     const [botRow] = yield* sql<BotInfoRow>`
-      SELECT id, name, status, model_selection_json, can_manage_bots, runtime_mode
+      SELECT id, name, status, model_selection_json, runtime_mode
       FROM bots WHERE id = ${botId}
     `.pipe(Effect.orDie);
     if (botRow === undefined || botRow.status !== "enabled") {
@@ -578,20 +578,8 @@ export const make = Effect.fn("BotGroups.make")(function* (
     `.pipe(Effect.orDie);
     const botNameById = new Map(botNameRows.map((entry) => [entry.id, entry.name]));
 
-    const info = yield* relay.read(groupId);
     const promptText = formatGroupTurnInput({
       groupName: groupRow.name,
-      ...(info.coordinatorBotId === botId && info.maxAutoRounds && botRow.can_manage_bots
-        ? {
-            coordinator: {
-              groupId,
-              remaining:
-                info.relayPaused || info.relayTripped
-                  ? 0
-                  : Math.max(0, info.maxAutoRounds - info.usedAutoRounds),
-            },
-          }
-        : {}),
       messages: deltaMessages.map((msg) => ({
         senderLabel:
           msg.sender_kind === "bot" && msg.sender_bot_id !== null
@@ -674,9 +662,6 @@ export const make = Effect.fn("BotGroups.make")(function* (
           reason: "Group chat Bot turn timed out.",
         })
         .pipe(Effect.ignore);
-      yield* sql`UPDATE bot_group_relay SET tripped=1 WHERE group_id=${groupId} AND coordinator=${botId} AND max_rounds>0`.pipe(
-        Effect.orDie,
-      );
       yield* finishFailed("Turn timed out");
       return;
     }
@@ -871,7 +856,6 @@ export const make = Effect.fn("BotGroups.make")(function* (
               VALUES (${id}, ${botId}, NULL, 0, ${now})
             `;
           }
-          yield* relay.configure(id, input);
         }),
       )
       .pipe(Effect.catchTags({ SqlError: Effect.die }));
@@ -931,11 +915,9 @@ export const make = Effect.fn("BotGroups.make")(function* (
               }
             }
           }
-          yield* relay.configure(input.groupId, input);
         }),
       )
       .pipe(Effect.catchTags({ SqlError: Effect.die }));
-    if (input.relayAction === "resume") yield* relay.reconcile(input.groupId);
     yield* notify(input.groupId);
     return (yield* readGroupById(input.groupId))!;
   });
@@ -999,6 +981,16 @@ export const make = Effect.fn("BotGroups.make")(function* (
         }),
       )
       .pipe(Effect.orDie);
+    yield* notify(groupId);
+    return (yield* readGroupById(groupId))!;
+  });
+
+  const revokeLegacyRelay = Effect.fn("BotGroups.revokeLegacyRelay")(function* (
+    groupId: BotGroupId,
+  ) {
+    const existing = yield* readGroupById(groupId);
+    if (existing === null) return yield* new BotGroupNotFoundError({ groupId });
+    yield* relay.revokeLegacyRelay(groupId);
     yield* notify(groupId);
     return (yield* readGroupById(groupId))!;
   });
@@ -1153,6 +1145,66 @@ export const make = Effect.fn("BotGroups.make")(function* (
     return result;
   });
 
+  // A BotMail reply lands in the room as the sender's message and wakes the original
+  // sender exactly once: the mail-result message id is stable per mailId, so duplicate
+  // delivery inserts nothing and enqueueing is idempotent with it.
+  const deliverMailReceipt = Effect.fn("BotGroups.deliverMailReceipt")(function* (receipt: {
+    readonly groupId: BotGroupId;
+    readonly fromBotId: BotId;
+    readonly toBotId: BotId;
+    readonly mailId: string;
+    readonly runId: BotRunId;
+    readonly status: string;
+    readonly summary: string;
+  }) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const messageId = `mail-result:${receipt.mailId}`;
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [group] = yield* sql<{ status: "active" | "archived" }>`
+            SELECT status FROM bot_groups WHERE id = ${receipt.groupId}
+          `;
+          if (group === undefined)
+            return yield* new BotGroupNotFoundError({ groupId: receipt.groupId });
+          if (group.status !== "active")
+            return yield* new BotGroupArchivedError({ groupId: receipt.groupId });
+          const [member] = yield* sql`
+            SELECT 1 FROM bot_group_members
+            WHERE group_id = ${receipt.groupId} AND bot_id = ${receipt.fromBotId}
+          `;
+          if (member === undefined)
+            return yield* new BotValidationError({
+              message: "The mail sender is not a member of this group.",
+            });
+          const [insertedMessage] = yield* sql<MessageRow>`
+            INSERT OR IGNORE INTO bot_group_messages (
+              id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
+            )
+            VALUES (
+              ${messageId}, ${receipt.groupId}, 'bot', ${receipt.toBotId}, NULL,
+              ${receipt.summary || "BotMail reply (" + receipt.status + ")"},
+              ${encodeMentions([receipt.fromBotId])}, NULL, ${now}
+            )
+            RETURNING *
+          `;
+          if (insertedMessage === undefined) return;
+          yield* sql`
+            INSERT INTO bot_group_turns (
+              id, group_id, bot_id, source_message_id, thread_id, status, position, error_reason, created_at, started_at, ended_at
+            )
+            VALUES (
+              ${"mail:" + receipt.mailId}, ${receipt.groupId}, ${receipt.fromBotId}, ${messageId}, NULL, 'queued', 0, NULL, ${now}, NULL, NULL
+            )
+          `;
+          yield* sql`UPDATE bot_groups SET updated_at = ${now} WHERE id = ${receipt.groupId}`;
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+    yield* notify(receipt.groupId);
+    yield* ensureDrainRunning(receipt.groupId);
+  });
+
   const subscribe = () =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -1183,6 +1235,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     dispatchReceipts: relay.dispatchReceipts,
     executeCoordinatorAction: relay.executeCoordinatorAction,
     onRunEnded: relay.onRunEnded,
+    revokeLegacyRelay,
     list,
     getRoom,
     create,
@@ -1190,6 +1243,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     archive,
     unarchive,
     sendMessage,
+    deliverMailReceipt,
     cancelQueue,
     clearContext,
     subscribe,
