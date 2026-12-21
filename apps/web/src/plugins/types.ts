@@ -141,6 +141,7 @@ export interface LoadedPluginEntry {
   readonly declaredSlots: ReadonlyArray<string>;
   readonly status: PluginStatus;
   readonly lastError?: string;
+  readonly lastErrorStack?: string;
   readonly safeModeStage?: Exclude<PluginFailureStage, "render">;
   readonly configSchema?: PluginConfigSchema;
   readonly loadState: PluginLoadState;

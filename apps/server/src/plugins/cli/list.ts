@@ -12,9 +12,18 @@ export const runPluginList = Effect.fn("runPluginList")(function* ({
   const plugins = yield* listInstalledPlugins(Option.getOrUndefined(baseDir)).pipe(
     Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
   );
-  const lines = plugins.map(
-    (plugin) =>
-      `${plugin.id}\t${plugin.version}\t${plugin.status}${plugin.acceptedRisk ? " (compatibility risk accepted)" : ""}`,
-  );
+  const lines = plugins.map((plugin) => {
+    const header = `${plugin.id}\t${plugin.version}\t${plugin.status}${plugin.acceptedRisk ? " (compatibility risk accepted)" : ""}`;
+    if (plugin.status !== "safe_disabled" || plugin.lastError === undefined) return header;
+    const stage = plugin.failureStage ?? "activation";
+    if (plugin.lastErrorStack === undefined) {
+      return `${header}\n  [${stage}] ${plugin.lastError}`;
+    }
+    const stack = plugin.lastErrorStack
+      .split("\n")
+      .map((line) => `  ${line}`)
+      .join("\n");
+    return `${header}\n  [${stage}] ${plugin.lastError}\n${stack}`;
+  });
   yield* Console.log(lines.length === 0 ? "No plugins installed." : lines.join("\n"));
 });

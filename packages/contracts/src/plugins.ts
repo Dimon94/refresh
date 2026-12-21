@@ -162,6 +162,7 @@ export const PluginInstallRecord = Schema.Struct({
   source: PluginSource,
   status: PluginStatus,
   lastError: Schema.optionalKey(Schema.String),
+  lastErrorStack: Schema.optionalKey(Schema.String),
   failureStage: Schema.optionalKey(PluginFailureStage),
   acceptedRisk: Schema.optionalKey(Schema.Boolean),
 });
@@ -192,6 +193,7 @@ export const ActivePluginDescriptor = Schema.Struct({
   slots: Schema.Array(PluginSlotKind),
   status: PluginStatus,
   lastError: Schema.optionalKey(Schema.String),
+  lastErrorStack: Schema.optionalKey(Schema.String),
   failureStage: Schema.optionalKey(PluginFailureStage),
   configSchema: Schema.optionalKey(PluginConfigSchema),
 });

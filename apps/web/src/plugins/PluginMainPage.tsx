@@ -131,7 +131,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
                 <PluginSafeModeMessage stage={plugin.safeModeStage} />
               </p>
               {plugin.lastError !== undefined ? (
-                <PluginErrorDetails error={plugin.lastError} />
+                <PluginErrorDetails error={plugin.lastError} stack={plugin.lastErrorStack} />
               ) : null}
             </div>
           </div>

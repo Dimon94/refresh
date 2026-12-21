@@ -129,6 +129,9 @@ const describePlugins = ({
         ...(defaultIcon === undefined ? {} : { defaultIcon }),
         ...(record.iconOverride === undefined ? {} : { iconOverride: record.iconOverride }),
         ...(record.status === "safe_disabled" ? { lastError: disabledReason(record) } : {}),
+        ...(record.status === "safe_disabled" && record.lastErrorStack !== undefined
+          ? { lastErrorStack: record.lastErrorStack }
+          : {}),
         ...(record.failureStage === undefined ? {} : { failureStage: record.failureStage }),
       };
     }
@@ -279,6 +282,15 @@ const defaultDisposeTimeoutMs = 1_000;
 const errorMessage = (error: unknown) => {
   if (error instanceof Error) return error.message;
   return typeof error === "string" ? error : "Plugin code failed.";
+};
+
+const errorStack = (error: { readonly cause?: unknown }): string | undefined => {
+  const source = error.cause !== undefined ? error.cause : error;
+  if (source instanceof Error && typeof source.stack === "string") {
+    const trimmed = source.stack.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return undefined;
 };
 
 const make = Effect.fn("PluginHost.make")(function* (
@@ -504,7 +516,7 @@ const make = Effect.fn("PluginHost.make")(function* (
             catch: (error) =>
               error === timeoutError
                 ? timeoutError
-                : new PluginLoadError({ detail: errorMessage(error) }),
+                : new PluginLoadError({ detail: errorMessage(error), cause: error }),
           }).pipe(
             Effect.timeoutOrElse({
               duration: activateTimeoutMs,
@@ -576,22 +588,29 @@ const make = Effect.fn("PluginHost.make")(function* (
 
   const activationFailure = (
     error: Effect.Error<ReturnType<typeof load>>,
-  ): Pick<PluginInstallRecord, "status" | "lastError" | "failureStage"> => ({
-    status: "safe_disabled",
-    lastError: error.message,
-    failureStage:
-      error._tag === "PluginLoadError" && error.incompatible ? "compatibility" : "activation",
-  });
+  ): Pick<PluginInstallRecord, "status" | "lastError" | "lastErrorStack" | "failureStage"> => {
+    const stack = errorStack(error);
+    return {
+      status: "safe_disabled",
+      lastError: error.message,
+      ...(stack === undefined ? {} : { lastErrorStack: stack }),
+      failureStage:
+        error._tag === "PluginLoadError" && error.incompatible ? "compatibility" : "activation",
+    };
+  };
 
   const logActivationFailure = Effect.fn("PluginHost.logActivationFailure")(function* (
     pluginId: string,
     error: Effect.Error<ReturnType<typeof load>>,
   ) {
+    const failure = activationFailure(error);
     yield* Effect.logWarning("Refresh plugin entered safe mode", {
       pluginId,
-      reason: error.message,
+      failureStage: failure.failureStage,
+      reason: failure.lastError,
+      ...(failure.lastErrorStack === undefined ? {} : { stack: failure.lastErrorStack }),
     });
-    return activationFailure(error);
+    return failure;
   });
 
   const reconcileUnlocked = Effect.gen(function* () {
@@ -692,7 +711,12 @@ const make = Effect.fn("PluginHost.make")(function* (
     if (failure && previous?.activationId !== failure.activationId) return record;
     if (enabled === (record.status === "enabled")) return record;
 
-    const { lastError: _lastError, failureStage: _failureStage, ...metadata } = record;
+    const {
+      lastError: _lastError,
+      lastErrorStack: _lastErrorStack,
+      failureStage: _failureStage,
+      ...metadata
+    } = record;
     const title = previous?.manifest.title ?? metadata.title;
     const icon = previous?.manifest.icon ?? metadata.icon;
     const identity = {
@@ -715,7 +739,7 @@ const make = Effect.fn("PluginHost.make")(function* (
         const error = outcome?._tag === "Failure" ? outcome.failure : undefined;
         let changed = next;
         if (error) {
-          const failure = activationFailure(error);
+          const failure = yield* logActivationFailure(pluginId, error);
           if (record.status === "safe_disabled" || failure.failureStage === "compatibility") {
             return yield* error;
           }
@@ -782,7 +806,12 @@ const make = Effect.fn("PluginHost.make")(function* (
       yield* SubscriptionRef.set(snapshot, { ...current, active });
       yield* Scope.close(previous.scope, Exit.void);
     }
-    const { lastError: _lastError, failureStage: _failureStage, ...metadata } = record;
+    const {
+      lastError: _lastError,
+      lastErrorStack: _lastErrorStack,
+      failureStage: _failureStage,
+      ...metadata
+    } = record;
     const next = { ...metadata, status: "enabled" } as const;
     const loaded = yield* load(next).pipe(Effect.result);
     return loaded._tag === "Success"

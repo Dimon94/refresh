@@ -69,6 +69,7 @@ interface RawPluginDescriptor {
   readonly slots: ReadonlyArray<string>;
   readonly status: PluginStatus;
   readonly lastError?: string;
+  readonly lastErrorStack?: string;
   readonly failureStage?: PluginFailureStage;
   readonly configSchema?: PluginConfigSchema;
 }
@@ -90,6 +91,7 @@ const RawPluginDescriptorSchema = Schema.Struct({
   slots: Schema.Array(Schema.String),
   status: PluginStatus,
   lastError: Schema.optionalKey(Schema.String),
+  lastErrorStack: Schema.optionalKey(Schema.String),
   failureStage: Schema.optionalKey(PluginFailureStage),
   configSchema: Schema.optionalKey(PluginConfigSchema),
 });
@@ -667,7 +669,7 @@ function normalizeEntry(
 ): LoadedPluginEntry {
   const unknownSlots = raw.slots.filter((slot) => !isAllowedPluginSlot(slot));
   const validSlots = raw.slots.filter(isAllowedPluginSlot);
-  const { activationId, failureStage, lastError, ...descriptor } = raw;
+  const { activationId, failureStage, lastError, lastErrorStack, ...descriptor } = raw;
   const metadata = {
     ...descriptor,
     declaredSlots: raw.slots,
@@ -676,7 +678,11 @@ function normalizeEntry(
       ? {}
       : failureStage === "render"
         ? { renderError: lastError }
-        : { lastError, ...(failureStage === undefined ? {} : { safeModeStage: failureStage }) }),
+        : {
+            lastError,
+            ...(lastErrorStack === undefined ? {} : { lastErrorStack }),
+            ...(failureStage === undefined ? {} : { safeModeStage: failureStage }),
+          }),
   };
   if (unknownSlots.length > 0) {
     const reason = unknownSlotMessage(unknownSlots);
