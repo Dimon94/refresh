@@ -458,20 +458,28 @@ it.effect(
           from: { kind: "manual", prompt: "Seed" },
         });
         yield* call("register", seed.id);
-        const bot = yield* call<Bot>("create", {
-          name: "Late Monitor",
-          from: { kind: "manual", prompt: "Review" },
-          schedules: [
-            { cron: "* * * * *", prompt: "Check", precheck: { probeId: pluginId + ":pending" } },
-          ],
-        });
-        const unprobed = yield* call<Bot>("create", {
-          name: "Unprobed Monitor",
-          from: { kind: "manual", prompt: "Review" },
-          schedules: [
-            { cron: "* * * * *", prompt: "Check", precheck: { probeId: pluginId + ":absent" } },
-          ],
-        });
+        const bot = yield* registry.create(
+          {
+            name: "Late Monitor",
+            from: { kind: "manual", prompt: "Review" },
+            schedules: [
+              { cron: "* * * * *", prompt: "Check", precheck: { probeId: pluginId + ":pending" } },
+            ],
+          },
+          user,
+        );
+        const unprobed = yield* registry.create(
+          {
+            name: "Unprobed Monitor",
+            from: { kind: "manual", prompt: "Review" },
+            schedules: [
+              { cron: "* * * * *", prompt: "Check", precheck: { probeId: pluginId + ":absent" } },
+            ],
+          },
+          user,
+        );
+        expect(bot.createdBy).toEqual(user);
+        expect(unprobed.createdBy).toEqual(user);
         yield* registry.setEnabled(bot.id, true);
         yield* registry.setScheduleEnabled(bot.id, bot.schedules[0]!.id, true);
         yield* registry.setEnabled(unprobed.id, true);
@@ -480,6 +488,12 @@ it.effect(
         yield* scan();
         yield* TestClock.adjust(0);
         expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+          status: "skipped_precheck",
+          reason: "No work found.",
+        });
+        expect(
+          (yield* registry.list()).find((entry) => entry.id === bot.id)?.schedules[0]?.lastResult,
+        ).toMatchObject({
           status: "skipped_precheck",
           reason: "No work found.",
         });

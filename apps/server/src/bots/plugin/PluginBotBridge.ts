@@ -51,25 +51,125 @@ export const make = Effect.gen(function* () {
 
   return ((pluginId, scope) => {
     const source = { kind: "plugin", pluginId } as const;
-    const probes = new Map<string, { probe: BotScheduleProbe; bots: Set<BotId> }>();
-    const bindProbe = (botId: BotId, name: string, probe: BotScheduleProbe) => {
-      const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
-      let active = probes.get(name);
-      if (!active || active.probe !== probe) {
-        active = { probe, bots: new Set() };
-        probes.set(name, active);
+    const definitions = new Map<string, { probe: BotScheduleProbe; explicitBots: Set<BotId> }>();
+    const bindings = new Map<
+      BotId,
+      Map<string, { probe: BotScheduleProbe; unregister: () => void }>
+    >();
+    let knownBots = new Set<BotId>();
+    let subscribed = false;
+    let closed = false;
+
+    const unbindBot = (botId: BotId, name?: string) => {
+      const botBindings = bindings.get(botId);
+      if (!botBindings) return;
+      if (name !== undefined) {
+        const entry = botBindings.get(name);
+        if (!entry) return;
+        botBindings.delete(name);
+        if (botBindings.size === 0) bindings.delete(botId);
+        entry.unregister();
+        return;
       }
-      active.bots.add(botId);
-      const cleanup = () => {
-        unregister();
-        const current = probes.get(name);
-        if (current?.probe === probe) {
-          current.bots.delete(botId);
-          if (current.bots.size === 0) probes.delete(name);
+      bindings.delete(botId);
+      for (const entry of botBindings.values()) entry.unregister();
+    };
+
+    const bindIfMissing = (botId: BotId, name: string, probe: BotScheduleProbe) => {
+      if (closed || bindings.get(botId)?.has(name)) return;
+      const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
+      let botBindings = bindings.get(botId);
+      if (!botBindings) {
+        botBindings = new Map();
+        bindings.set(botId, botBindings);
+      }
+      botBindings.set(name, { probe, unregister });
+    };
+
+    const reconcileBots = (botIds: Iterable<BotId>) => {
+      if (closed) return;
+      const activeIds = new Set(botIds);
+      for (const botId of bindings.keys()) {
+        if (knownBots.has(botId) && !activeIds.has(botId)) unbindBot(botId);
+      }
+      knownBots = activeIds;
+      for (const botId of activeIds) {
+        for (const [name, { probe }] of definitions) bindIfMissing(botId, name, probe);
+      }
+    };
+
+    const ensureSubscribed = () => {
+      if (subscribed || closed) return;
+      subscribed = true;
+      runFork(
+        registry.subscribe().pipe(
+          Stream.runForEach((bots) =>
+            Effect.sync(() => {
+              reconcileBots(bots.map((bot) => bot.id));
+            }),
+          ),
+        ),
+      ).pipe(Fiber.runIn(scope));
+    };
+
+    runSync(
+      Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          closed = true;
+          for (const botBindings of bindings.values()) {
+            for (const entry of botBindings.values()) entry.unregister();
+          }
+          bindings.clear();
+          definitions.clear();
+          knownBots.clear();
+        }),
+      ),
+    );
+
+    const registerProbe = (botId: BotId, name: string, probe: BotScheduleProbe) => {
+      if (closed) throw new Error("Plugin is inactive.");
+      const existing = bindings.get(botId)?.get(name);
+      const currentDef = definitions.get(name);
+      const alreadyExplicit = currentDef?.probe === probe && currentDef.explicitBots.has(botId);
+
+      let entry: { probe: BotScheduleProbe; unregister: () => void };
+      if (!alreadyExplicit && existing?.probe === probe) {
+        entry = existing;
+      } else {
+        const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
+        let botBindings = bindings.get(botId);
+        if (!botBindings) {
+          botBindings = new Map();
+          bindings.set(botId, botBindings);
         }
+        entry = { probe, unregister };
+        botBindings.set(name, entry);
+      }
+
+      let def = definitions.get(name);
+      if (!def || def.probe !== probe) {
+        def = { probe, explicitBots: new Set() };
+        definitions.set(name, def);
+      }
+      def.explicitBots.add(botId);
+      ensureSubscribed();
+      for (const knownBotId of knownBots) bindIfMissing(knownBotId, name, probe);
+
+      return () => {
+        const activeDef = definitions.get(name);
+        if (activeDef?.probe === probe) {
+          activeDef.explicitBots.delete(botId);
+          if (activeDef.explicitBots.size === 0) {
+            definitions.delete(name);
+            for (const [boundBotId, botBindings] of bindings) {
+              if (botBindings.get(name)?.probe === probe) unbindBot(boundBotId, name);
+            }
+            return;
+          }
+        }
+        if (bindings.get(botId)?.get(name) === entry) unbindBot(botId, name);
       };
-      runSync(Scope.addFinalizer(scope, Effect.sync(cleanup)));
-      return cleanup;
     };
     return {
       bus: {
@@ -111,19 +211,12 @@ export const make = Effect.gen(function* () {
           ),
       },
       bots: {
-        registerProbe: (botId, name, probe) => bindProbe(botId, name, probe),
+        registerProbe,
         list: () => runPromise(registry.list()),
         openConversation: (botId) =>
           runPromise(conversations.open(botId).pipe(Effect.map(({ threadId }) => ({ threadId })))),
         importTemplate: (dir) => runPromise(templates.importDir(dir)),
-        create: (input) =>
-          runPromise(
-            Effect.tap(registry.create(input, source), (bot) =>
-              Effect.sync(() => {
-                for (const [name, { probe }] of probes) bindProbe(bot.id, name, probe);
-              }),
-            ),
-          ),
+        create: (input) => runPromise(registry.create(input, source)),
         setEnabled: (botId, enabled) => runPromise(registry.setEnabled(botId, enabled)),
         runNow: (botId, input) => runPromise(runs.trigger(botId, source, input)),
         getRun: (runId) => runPromise(runs.get(runId)),
