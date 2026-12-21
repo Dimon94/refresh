@@ -134,6 +134,15 @@ const make = Effect.gen(function* () {
       CREATE INDEX IF NOT EXISTS topic_messages_by_topic ON topic_messages (topic, seq)
     `;
       yield* sql`
+      CREATE INDEX IF NOT EXISTS topic_messages_by_bot_run_created
+        ON topic_messages (json_extract(source_json, '$.botId'), created_at)
+        WHERE json_extract(source_json, '$.kind') = 'bot_run'
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS topic_messages_by_topic_dedupe
+        ON topic_messages (topic, dedupe_key, seq)
+    `;
+      yield* sql`
       CREATE TABLE IF NOT EXISTS bot_topic_rules (
         bot_id TEXT NOT NULL REFERENCES bots(id),
         topic TEXT NOT NULL,
@@ -428,6 +437,11 @@ const make = Effect.gen(function* () {
     `;
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_group_messages_by_group ON bot_group_messages (group_id, seq)
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_group_messages_by_bot_created
+        ON bot_group_messages (sender_bot_id, created_at)
+        WHERE sender_kind = 'bot'
     `;
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_group_turns (
