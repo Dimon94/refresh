@@ -29,11 +29,13 @@ const requestPlugin = createRuntimeCommand(connectionAtomRuntime, {
     request,
     clientModule,
     response,
+    timeoutMs,
   }: {
     readonly environmentId: EnvironmentId;
     readonly request: HttpClientRequest.HttpClientRequest;
     readonly clientModule?: boolean;
     readonly response?: boolean;
+    readonly timeoutMs?: number;
   }) =>
     EnvironmentRegistry.EnvironmentRegistry.use((registry) =>
       registry.run(
@@ -52,7 +54,7 @@ const requestPlugin = createRuntimeCommand(connectionAtomRuntime, {
           if (response) {
             const pluginResponse = yield* executeConnectedEnvironmentRawHttpRequest(
               request,
-              30_000,
+              timeoutMs ?? 30_000,
               (raw) =>
                 Effect.map(
                   raw.arrayBuffer,
@@ -64,7 +66,7 @@ const requestPlugin = createRuntimeCommand(connectionAtomRuntime, {
           }
           const contents = yield* executeConnectedEnvironmentRawHttpRequest(
             request,
-            10_000,
+            timeoutMs ?? 10_000,
             (response) => response.text,
           );
           return { contents } as const;
@@ -132,11 +134,32 @@ export function watchPluginCatalog(
 export async function fetchPluginText(
   environmentId: EnvironmentId,
   request: HttpClientRequest.HttpClientRequest,
+  options?: { readonly timeoutMs?: number },
 ): Promise<string> {
   const result = await Effect.runPromise(
-    requestPlugin.run(appAtomRegistry, { environmentId, request }),
+    requestPlugin.run(appAtomRegistry, {
+      environmentId,
+      request,
+      ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    }),
   );
   return result.contents!;
+}
+
+export async function fetchPluginResponse(
+  environmentId: EnvironmentId,
+  request: HttpClientRequest.HttpClientRequest,
+  options?: { readonly timeoutMs?: number },
+): Promise<Response> {
+  const result = await Effect.runPromise(
+    requestPlugin.run(appAtomRegistry, {
+      environmentId,
+      request,
+      response: true,
+      ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    }),
+  );
+  return result.response!;
 }
 
 export async function importPluginModule(

@@ -26,23 +26,32 @@ import {
 } from "../paths.ts";
 import { holdPluginStateLock } from "../stateLock.ts";
 
-class PluginSourceError extends Schema.TaggedError<PluginSourceError>()("PluginSourceError", {
-  reason: Schema.String,
-}) {
+export class PluginSourceError extends Schema.TaggedError<PluginSourceError>()(
+  "PluginSourceError",
+  {
+    reason: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
   override get message() {
     return this.reason;
   }
 }
 
-class PluginManifestError extends Schema.TaggedError<PluginManifestError>()("PluginManifestError", {
-  reason: Schema.String,
-}) {
+export class PluginManifestError extends Schema.TaggedError<PluginManifestError>()(
+  "PluginManifestError",
+  {
+    reason: Schema.String,
+    incompatible: Schema.optionalKey(Schema.Boolean),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
   override get message() {
     return this.reason;
   }
 }
 
-class PluginDependencyInstallError extends Schema.TaggedError<PluginDependencyInstallError>()(
+export class PluginDependencyInstallError extends Schema.TaggedError<PluginDependencyInstallError>()(
   "PluginDependencyInstallError",
   { pluginId: Schema.String, exitCode: Schema.Int },
 ) {
@@ -157,10 +166,30 @@ const stagePackage = Effect.fn("PluginInstaller.stagePackage")(function* (
       : source.kind === "tarball"
         ? source.pathOrUrl
         : source.repoSpec;
-  const output = yield* spawner.string(
-    ChildProcess.make("npm", ["pack", "--ignore-scripts", "--json", "--", spec], { cwd: staging }),
+  const output = yield* spawner
+    .string(
+      ChildProcess.make("npm", ["pack", "--ignore-scripts", "--json", "--", spec], {
+        cwd: staging,
+      }),
+    )
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new PluginSourceError({
+            reason: `Could not fetch plugin package "${spec}": ${cause.message}`,
+            cause,
+          }),
+      ),
+    );
+  const [packed] = yield* decodePackedArchive(output).pipe(
+    Effect.mapError(
+      (cause) =>
+        new PluginSourceError({
+          reason: `npm returned an invalid plugin archive for "${spec}".`,
+          cause,
+        }),
+    ),
   );
-  const [packed] = yield* decodePackedArchive(output);
   if (packed.filename !== path.basename(packed.filename)) {
     return yield* new PluginSourceError({ reason: "npm returned an invalid plugin archive name." });
   }
@@ -184,7 +213,21 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const localDir = source.kind === "local" ? yield* fs.realPath(source.path) : undefined;
+  const localDir =
+    source.kind === "local"
+      ? yield* fs.realPath(source.path).pipe(
+          Effect.catchTags({
+            PlatformError: (error) =>
+              error.reason._tag === "NotFound"
+                ? Effect.fail(
+                    new PluginSourceError({
+                      reason: `Local plugin path not found: ${source.path}`,
+                    }),
+                  )
+                : Effect.fail(error),
+          }),
+        )
+      : undefined;
   const { home, stateDir } = yield* resolveInstallHome(baseDir);
   yield* ServerConfig.initializeRefreshHome(home);
 
@@ -204,16 +247,43 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
   } else {
     yield* stagePackage(source, staging, candidate);
   }
-  const pkg = yield* fs
-    .readFileString(path.join(candidate, "package.json"))
-    .pipe(Effect.flatMap(decodePackageJson));
+  const pkg = yield* fs.readFileString(path.join(candidate, "package.json")).pipe(
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.fail(
+              new PluginManifestError({ reason: "Plugin package is missing package.json." }),
+            )
+          : Effect.fail(error),
+    }),
+    Effect.flatMap((contents) =>
+      decodePackageJson(contents).pipe(
+        Effect.mapError(
+          (cause) =>
+            new PluginManifestError({ reason: "Plugin package.json is not valid JSON.", cause }),
+        ),
+      ),
+    ),
+  );
   const validation = validateManifest(pkg, opts.hostVersion, {
     acceptRisk: opts.acceptRisk === true,
   });
-  if (!validation.ok) return yield* new PluginManifestError({ reason: validation.reason });
+  if (!validation.ok) {
+    return yield* new PluginManifestError({
+      reason: validation.reason,
+      ...(validation.incompatible ? { incompatible: true } : {}),
+    });
+  }
 
   const { id } = validation.manifest;
-  const { name: packageName, version } = yield* decodePackageIdentity(pkg);
+  const { name: packageName, version } = yield* decodePackageIdentity(pkg).pipe(
+    Effect.mapError(
+      (error) =>
+        new PluginManifestError({
+          reason: `Invalid plugin package identity in package.json: ${error.message}`,
+        }),
+    ),
+  );
   const record: PluginInstallRecord = {
     id,
     packageName,

@@ -256,6 +256,7 @@ export type UpstreamBaselineFile = typeof UpstreamBaselineFile.Type;
 
 export const PLUGIN_API_ROUTE_PREFIX = "/api/plugins" as const;
 export const PLUGIN_CATALOG_EVENTS_ROUTE = `${PLUGIN_API_ROUTE_PREFIX}/_host/catalog` as const;
+export const PLUGIN_HOST_INSTALL_ROUTE = `${PLUGIN_API_ROUTE_PREFIX}/_host/install` as const;
 
 export function pluginApiRoutePath(pluginId: string, subPath = ""): string {
   const normalizedSubPath = subPath.replace(/^\/+/, "");
@@ -306,6 +307,36 @@ export const PluginIconSuggestResponse = Schema.Struct({
   method: Schema.Literals(["llm", "local"]),
 });
 export type PluginIconSuggestResponse = typeof PluginIconSuggestResponse.Type;
+
+export const PluginInstallRequest = Schema.Struct({
+  spec: TrimmedNonEmptyString,
+  link: Schema.optionalKey(Schema.Boolean),
+  acceptRisk: Schema.optionalKey(Schema.Boolean),
+});
+export type PluginInstallRequest = typeof PluginInstallRequest.Type;
+
+export const PluginInstallResponse = Schema.Struct({
+  plugin: PluginInstallRecord,
+});
+export type PluginInstallResponse = typeof PluginInstallResponse.Type;
+
+export const PluginInstallErrorCode = Schema.Literals([
+  "invalid_request",
+  "invalid_source",
+  "invalid_manifest",
+  "incompatible_host_version",
+  "dependency_install_failed",
+  "plugin_state_busy",
+  "install_failed",
+]);
+export type PluginInstallErrorCode = typeof PluginInstallErrorCode.Type;
+
+export const PluginInstallErrorResponse = Schema.Struct({
+  detail: Schema.String,
+  code: Schema.optionalKey(PluginInstallErrorCode),
+  incompatible: Schema.optionalKey(Schema.Boolean),
+});
+export type PluginInstallErrorResponse = typeof PluginInstallErrorResponse.Type;
 
 export function pluginHostActionPath(
   pluginId: string,
