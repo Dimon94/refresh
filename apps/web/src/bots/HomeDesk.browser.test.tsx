@@ -227,14 +227,16 @@ function setup(
   );
   const sourceShellAtom = Atom.make(options.sourceThread ?? null);
   const nullShellAtom = Atom.make<EnvironmentThreadShell | null>(null);
-  vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockImplementation((ref) =>
-    options.sourceThread &&
-    ref.environmentId === options.sourceThread.environmentId &&
-    ref.threadId === options.sourceThread.id
-      ? sourceShellAtom
-      : nullShellAtom,
-  );
-  vi.spyOn(inboxEnvironment, "source").mockReturnValue(source);
+  const quietThreadShellSpy = vi
+    .spyOn(environmentThreadShells, "quietThreadShellAtom")
+    .mockImplementation((ref) =>
+      options.sourceThread &&
+      ref.environmentId === options.sourceThread.environmentId &&
+      ref.threadId === options.sourceThread.id
+        ? sourceShellAtom
+        : nullShellAtom,
+    );
+  const sourceSpy = vi.spyOn(inboxEnvironment, "source").mockReturnValue(source);
   const count = Atom.make(AsyncResult.success(options.items?.length ?? 0));
   vi.spyOn(inboxEnvironment, "pendingCount").mockReturnValue(count);
   vi.spyOn(inboxEnvironment.decide, "permissionAtom").mockReturnValue(Atom.make(true));
@@ -261,6 +263,8 @@ function setup(
     details,
     pendingPage,
     decidedPage,
+    sourceSpy,
+    quietThreadShellSpy,
     ui: (
       <RegistryContext value={registry}>
         <SidebarProvider>
@@ -1690,4 +1694,151 @@ it("BotManagementDialog status switch announces Enabled or Disabled matching vis
   const disabledSwitch = page.getByRole("switch", { name: "Disabled" });
   await expect.element(disabledSwitch).toBeVisible();
   await expect.element(disabledSwitch).toHaveAttribute("aria-checked", "false");
+});
+
+it("lazy-mounts inbox row source lookups only when a row expands", async () => {
+  const sourceThread = shell("SourceThread");
+  const makeProposal = (index: number, decision: InboxItem["decision"] = null): InboxItem => ({
+    message: {
+      id: `msg-${index}`,
+      seq: 100 - index,
+      topic: "refresh.inbox",
+      source: { kind: "user" },
+      dedupeKey: `p-${index}`,
+      createdAt: now,
+      payload: {
+        title: `Proposal ${index}`,
+        detail: `Detail ${index}`,
+        basis: `Basis ${index}`,
+        proposedAction: `Action ${index}`,
+      },
+    },
+    decision,
+  });
+
+  const page1Items = Array.from({ length: 21 }, (_, idx) => makeProposal(idx + 1));
+  const page2Items = Array.from({ length: 20 }, (_, idx) => makeProposal(idx + 21));
+  const decidedItems = Array.from({ length: 3 }, (_, idx) =>
+    makeProposal(idx + 101, { kind: "adopted", at: now }),
+  );
+
+  const { ui, sourceSpy, quietThreadShellSpy } = setup({
+    items: page1Items,
+    projects: [],
+    threads: [sourceThread],
+    sourceThread,
+  });
+
+  const page1Atom = Atom.make(AsyncResult.success<readonly InboxItem[]>(page1Items));
+  const page2Atom = Atom.make(AsyncResult.success<readonly InboxItem[]>(page2Items));
+  const decidedAtom = Atom.make(AsyncResult.success<readonly InboxItem[]>(decidedItems));
+  vi.spyOn(inboxEnvironment, "list").mockImplementation(({ input }) => {
+    if (input.state === "decided") return decidedAtom;
+    return input.page?.beforeSeq === undefined ? page1Atom : page2Atom;
+  });
+
+  type SourceAtom = ReturnType<typeof inboxEnvironment.source>;
+  const sourceAtoms = new Map<string, SourceAtom>([
+    [
+      "msg-1",
+      Atom.make(AsyncResult.success({ kind: "thread" as const, threadId: sourceThread.id })),
+    ],
+    ["msg-2", Atom.make(AsyncResult.success({ kind: "deleted" as const }))],
+    ["msg-3", Atom.make(AsyncResult.success({ kind: "forbidden" as const }))],
+    ["msg-4", Atom.make(AsyncResult.success({ kind: "none" as const }))],
+    ["msg-5", Atom.make(AsyncResult.failure<never, never>(Cause.die("Source RPC failed")))],
+    [
+      "msg-6",
+      Atom.make(AsyncResult.success({ kind: "thread" as const, threadId: sourceThread.id })),
+    ],
+    [
+      "msg-101",
+      Atom.make(AsyncResult.success({ kind: "thread" as const, threadId: sourceThread.id })),
+    ],
+  ]);
+  const fallbackSourceAtom: SourceAtom = Atom.make(
+    AsyncResult.success({ kind: "thread" as const, threadId: sourceThread.id }),
+  );
+  sourceSpy.mockImplementation(
+    ({ input }) => sourceAtoms.get(input.messageId) ?? fallbackSourceAtom,
+  );
+
+  await using screen = await render(ui);
+  await expect.element(screen.getByRole("button", { name: "Proposal 1" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Proposal 20" })).toBeVisible();
+
+  expect(sourceSpy).toHaveBeenCalledTimes(0);
+  expect(quietThreadShellSpy).toHaveBeenCalledTimes(0);
+
+  // Paginate to page 2 (20 more collapsed rows) and back to page 1.
+  await screen.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Proposal 21" })).toBeVisible();
+  expect(sourceSpy).toHaveBeenCalledTimes(0);
+  expect(quietThreadShellSpy).toHaveBeenCalledTimes(0);
+
+  await screen.getByRole("button", { name: "Previous page", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Proposal 1" })).toBeVisible();
+  expect(sourceSpy).toHaveBeenCalledTimes(0);
+  expect(quietThreadShellSpy).toHaveBeenCalledTimes(0);
+
+  // Expand row 1 (thread outcome with link and ArchiveThreadAction).
+  await screen.getByRole("button", { name: "Proposal 1" }).click();
+  expect(sourceSpy).toHaveBeenCalledTimes(1);
+  expect(sourceSpy).toHaveBeenCalledWith({
+    environmentId: env,
+    input: { messageId: "msg-1" },
+  });
+  expect(quietThreadShellSpy).toHaveBeenCalledWith({
+    environmentId: env,
+    threadId: sourceThread.id,
+  });
+  await expect
+    .element(screen.getByRole("link", { name: "Open source conversation" }))
+    .toHaveAttribute("href", "/local/SourceThread");
+  await expect
+    .element(screen.getByRole("button", { name: "Archive source conversation" }))
+    .toBeVisible();
+
+  // Expand rows 2-5 to verify deleted, forbidden, none, and RPC failure outcomes.
+  await screen.getByRole("button", { name: "Proposal 2" }).click();
+  await expect.element(screen.getByText("The source conversation was deleted.")).toBeVisible();
+
+  await screen.getByRole("button", { name: "Proposal 3" }).click();
+  await expect
+    .element(screen.getByText("You don't have access to the source conversation."))
+    .toBeVisible();
+
+  await screen.getByRole("button", { name: "Proposal 4" }).click();
+  await expect.element(screen.getByText("This item has no source conversation.")).toBeVisible();
+
+  await screen.getByRole("button", { name: "Proposal 5" }).click();
+  await expect.element(screen.getByText("Could not load the source conversation.")).toBeVisible();
+
+  // Auto-opening a collapsed row via a decision error mounts its source section normally.
+  sourceSpy.mockClear();
+  channel.send.mockResolvedValueOnce(failed("Decision rejected by server"));
+  await screen.getByRole("button", { name: "Adopt", exact: true }).nth(5).click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Decision rejected by server");
+  expect(sourceSpy).toHaveBeenCalledWith({
+    environmentId: env,
+    input: { messageId: "msg-6" },
+  });
+
+  // History tab collapsed rows also stay unsubscribed until expanded.
+  sourceSpy.mockClear();
+  quietThreadShellSpy.mockClear();
+  await screen.getByRole("tab", { name: "History", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: /Proposal 101/ })).toBeVisible();
+  expect(sourceSpy).toHaveBeenCalledTimes(0);
+  expect(quietThreadShellSpy).toHaveBeenCalledTimes(0);
+
+  await screen.getByRole("button", { name: /Proposal 101/ }).click();
+  expect(sourceSpy).toHaveBeenCalledTimes(1);
+  expect(sourceSpy).toHaveBeenCalledWith({
+    environmentId: env,
+    input: { messageId: "msg-101" },
+  });
+  await expect
+    .element(screen.getByRole("link", { name: "Open source conversation" }))
+    .toHaveAttribute("href", "/local/SourceThread");
 });
