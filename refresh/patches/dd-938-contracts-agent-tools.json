@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-contracts-agent-tools",
+  "upstreamPath": "packages/contracts/src/agentTools.ts",
+  "summary": "Extend agent tool contracts for per-bot plugin mounting and progressive tool disclosure.",
+  "reason": "Support bot-thread MCP tool exposure modes and deferred tool search contracts in Refresh.",
+  "exitCondition": "Remove when upstream T3 Code adopts Refresh bot tool disclosure contracts or they move to a plugin package."
+}

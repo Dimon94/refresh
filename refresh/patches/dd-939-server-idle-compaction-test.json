@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-server-idle-compaction-test",
+  "upstreamPath": "apps/server/src/orchestration-v2/IdleCompaction.test.ts",
+  "summary": "Update IdleCompaction tests for unified ScheduledTaskService fixtures.",
+  "reason": "Keep IdleCompaction tests aligned with ScheduledTaskService changes from DD-939.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent ScheduledTaskService fixtures."
+}

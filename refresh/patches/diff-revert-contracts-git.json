@@ -1,0 +1,7 @@
+{
+  "id": "diff-revert-contracts-git",
+  "upstreamPath": "packages/contracts/src/git.ts",
+  "summary": "Add typed schemas for file discard, per-hunk revert/stage/unstage, and undo diff action RPCs.",
+  "reason": "Expose file and hunk revert actions with undo tokens across server, client-runtime, and web clients.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent file and hunk revert RPC contracts."
+}

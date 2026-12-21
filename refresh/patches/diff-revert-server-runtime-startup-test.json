@@ -1,0 +1,7 @@
+{
+  "id": "diff-revert-server-runtime-startup-test",
+  "upstreamPath": "apps/server/src/serverRuntimeStartup.test.ts",
+  "summary": "Provide Path.layer and NodeCrypto.layerSecureRandom to GitWorkflowService.layerGitOnly in startup auto-pull tests.",
+  "reason": "Satisfy new Path and SecureRandom dependencies required by GitWorkflowService undo token and path validation.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent GitWorkflowService dependencies or test wiring."
+}

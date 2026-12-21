@@ -1,0 +1,7 @@
+{
+  "id": "dd-939-web-scheduled-tasks-settings-logic",
+  "upstreamPath": "apps/web/src/components/settings/scheduledTasksSettings.logic.ts",
+  "summary": "Update scheduled tasks settings logic for unified bot schedules.",
+  "reason": "Keep web scheduled task settings compatible with extended ScheduledTask contracts.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent scheduled task settings logic."
+}

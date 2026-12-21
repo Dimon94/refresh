@@ -1,0 +1,7 @@
+{
+  "id": "diff-revert-web-file-context-menu",
+  "upstreamPath": "apps/web/src/fileContextMenu.ts",
+  "summary": "Add destructive Discard changes action to the file context menu when enabled.",
+  "reason": "Expose per-file discard from the diff file context menu alongside header controls.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent file context menu discard actions."
+}

@@ -36,7 +36,8 @@ export type FileContextMenuAction =
   | "open"
   /** Submenu parent; never the activated id. */
   | "open-with"
-  | `editor:${EditorId}`;
+  | `editor:${EditorId}`
+  | "discard-changes";
 
 export interface FileContextMenuTarget {
   readonly environmentId: EnvironmentId | null;
@@ -45,6 +46,7 @@ export interface FileContextMenuTarget {
   readonly workspaceRoot: string | undefined;
   readonly repositoryRoot?: string | undefined;
   readonly isDirectory?: boolean;
+  readonly onDiscardChanges?: () => void | Promise<void>;
 }
 
 function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): string | null {
@@ -72,39 +74,50 @@ export interface FileContextMenuCapabilities {
 
 function buildFileContextMenuItems(input: {
   readonly hasAbsolutePath: boolean;
+  readonly canDiscardChanges?: boolean;
   readonly capabilities: FileContextMenuCapabilities;
   readonly editorIcons: ReadonlyMap<EditorId, string>;
   readonly resolve: MessageResolver;
 }): readonly ContextMenuItem<FileContextMenuAction>[] {
-  if (!input.hasAbsolutePath) return [];
   const items: ContextMenuItem<FileContextMenuAction>[] = [];
-  if (input.capabilities.canOpenDefault) {
-    items.push({
-      id: "open",
-      label: input.resolve(msg({ context: "verb, opens a file" })`Open`),
-      icon: "pencil",
-    });
+  if (input.hasAbsolutePath) {
+    if (input.capabilities.canOpenDefault) {
+      items.push({
+        id: "open",
+        label: input.resolve(msg({ context: "verb, opens a file" })`Open`),
+        icon: "pencil",
+      });
+    }
+    if (input.capabilities.revealLabel !== undefined) {
+      items.push({
+        id: "reveal-in-folder",
+        label: input.capabilities.revealLabel,
+        icon: "folder-tree",
+      });
+    }
+    const editorIds = input.capabilities.editorIds.filter((id) => id !== "file-manager");
+    if (editorIds.length > 0) {
+      items.push({
+        id: "open-with",
+        label: input.resolve(msg("Open with")),
+        children: editorIds.map((editorId) => {
+          const iconImage = input.editorIcons.get(editorId);
+          return {
+            id: `editor:${editorId}` as FileContextMenuAction,
+            label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+            ...(iconImage === undefined ? {} : { iconImage }),
+          };
+        }),
+      });
+    }
   }
-  if (input.capabilities.revealLabel !== undefined) {
+  if (input.canDiscardChanges === true) {
     items.push({
-      id: "reveal-in-folder",
-      label: input.capabilities.revealLabel,
-      icon: "folder-tree",
-    });
-  }
-  const editorIds = input.capabilities.editorIds.filter((id) => id !== "file-manager");
-  if (editorIds.length > 0) {
-    items.push({
-      id: "open-with",
-      label: input.resolve(msg("Open with")),
-      children: editorIds.map((editorId) => {
-        const iconImage = input.editorIcons.get(editorId);
-        return {
-          id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-          ...(iconImage === undefined ? {} : { iconImage }),
-        };
-      }),
+      id: "discard-changes",
+      label: input.resolve(msg("Discard changes")),
+      icon: "trash",
+      destructive: true,
+      ...(items.length > 0 ? { separatorBefore: true } : {}),
     });
   }
   return items;
@@ -153,6 +166,10 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     action: FileContextMenuAction,
     target: FileContextMenuTarget,
   ): Promise<void> => {
+    if (action === "discard-changes") {
+      await target.onDiscardChanges?.();
+      return;
+    }
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     if (absolutePath === null || environmentId === null) return;
 
@@ -206,6 +223,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     const api = readLocalApi();
     const items = buildFileContextMenuItems({
       hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
+      canDiscardChanges: target.onDiscardChanges !== undefined,
       capabilities,
       editorIcons,
       resolve,
@@ -220,6 +238,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     buildItems: (target: FileContextMenuTarget) =>
       buildFileContextMenuItems({
         hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
+        canDiscardChanges: target.onDiscardChanges !== undefined,
         capabilities,
         editorIcons,
         resolve,

@@ -111,4 +111,23 @@ describe("useFileContextMenu", () => {
       ],
     ]);
   });
+
+  it("includes Discard changes when target provides onDiscardChanges and invokes it", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    const onDiscardChanges = vi.fn();
+    const target = { ...BASE_TARGET, onDiscardChanges };
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    const items = menu.buildItems(target);
+    expect(items.at(-1)).toEqual({
+      id: "discard-changes",
+      label: "Discard changes",
+      icon: "trash",
+      destructive: true,
+      separatorBefore: true,
+    });
+
+    await menu.activate("discard-changes", target);
+    expect(onDiscardChanges).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-shared-server-settings",
+  "upstreamPath": "packages/shared/src/serverSettings.ts",
+  "summary": "Add Refresh bot tool exposure configuration support in server settings.",
+  "reason": "Configure progressive tool disclosure and per-bot plugin mounting via server settings.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent server settings or settings move to plugins."
+}

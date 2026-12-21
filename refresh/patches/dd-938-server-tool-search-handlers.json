@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-server-tool-search-handlers",
+  "upstreamPath": "apps/server/src/mcp/toolkits/toolSearch/handlers.ts",
+  "summary": "Support bot-thread deferred tool search and disclosure in toolSearch handlers.",
+  "reason": "Allow Refresh bot threads to discover and load deferred plugin tools on demand.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent toolSearch handler support."
+}

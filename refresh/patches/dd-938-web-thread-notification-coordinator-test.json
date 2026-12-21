@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-web-thread-notification-coordinator-test",
+  "upstreamPath": "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
+  "summary": "Add browser test coverage for bot approval summaries and inline approval toasts.",
+  "reason": "Verify notification coordinator badge and toast behavior for Refresh bots.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent notification coordinator tests."
+}

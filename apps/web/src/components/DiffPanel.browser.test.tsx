@@ -53,6 +53,10 @@ const state = vi.hoisted(() => ({
   checkpointDiffReads: 0,
   turnItemDetailReads: 0,
   editorOpens: [] as string[],
+  canWriteSourceControl: true,
+  discardCalls: [] as Array<{ cwd: string; filePaths: ReadonlyArray<string> }>,
+  hunkActionCalls: [] as Array<{ cwd: string; filePath: string; action: string; patch: string }>,
+  undoCalls: [] as Array<{ cwd: string; undoToken: string }>,
 }));
 
 vi.mock("~/state/server", () => ({
@@ -65,6 +69,7 @@ vi.mock("~/state/review", () => ({
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
     diffFileContents: {},
+    markDiffPreviewUserRefresh: () => {},
   },
 }));
 vi.mock("~/state/vcs", () => ({
@@ -73,7 +78,13 @@ vi.mock("~/state/vcs", () => ({
       state.statusByCwd.get(input.cwd) ?? state.status,
     listRefs: ({ input }: { input: { refKind: "local" | "remote" } }) =>
       input.refKind === "local" ? state.localRefs : state.remoteRefs,
+    discardFiles: { _tag: "vcs.discardFiles" },
+    applyHunkAction: { _tag: "vcs.applyHunkAction" },
+    undoDiffAction: { _tag: "vcs.undoDiffAction" },
   },
+}));
+vi.mock("~/state/session", () => ({
+  useEnvironmentScope: () => state.canWriteSourceControl,
 }));
 vi.mock("~/state/entities", () => ({
   useThreadWorkspace: () =>
@@ -114,7 +125,37 @@ vi.mock("~/state/queries", () => ({
   },
   useDebouncedValue: <A,>(value: A) => value,
 }));
-vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
+vi.mock("~/state/use-atom-command", () => ({
+  useAtomCommand:
+    (command: { _tag?: string }) => async (arg: { input?: Record<string, unknown> }) => {
+      if (command?._tag === "vcs.discardFiles" && arg?.input) {
+        const input = arg.input as { cwd: string; filePaths: ReadonlyArray<string> };
+        state.discardCalls.push(input);
+        return {
+          _tag: "Success",
+          value: { discardedPaths: input.filePaths, undoToken: "undo-file-1" },
+        };
+      }
+      if (command?._tag === "vcs.applyHunkAction" && arg?.input) {
+        const input = arg.input as { cwd: string; filePath: string; action: string; patch: string };
+        state.hunkActionCalls.push(input);
+        return {
+          _tag: "Success",
+          value: {
+            action: input.action,
+            filePath: input.filePath,
+            ...(input.action === "revert" ? { undoToken: "undo-hunk-1" } : {}),
+          },
+        };
+      }
+      if (command?._tag === "vcs.undoDiffAction" && arg?.input) {
+        const input = arg.input as { cwd: string; undoToken: string };
+        state.undoCalls.push(input);
+        return { _tag: "Success", value: { restoredPaths: ["src/example.ts"] } };
+      }
+      return { _tag: "Success", value: undefined };
+    },
+}));
 vi.mock("~/editorPreferences", () => ({
   useOpenInPreferredEditor: () => async (target: string) => {
     state.editorOpens.push(target);
@@ -875,4 +916,141 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
     useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
   });
   await expect.element(draftBox).not.toBeInTheDocument();
+});
+
+it("shows file discard and per-hunk Stage/Revert actions only in unstaged scope with write permission", async () => {
+  const multiHunkPatch = [
+    "diff --git a/src/example.ts b/src/example.ts",
+    "--- a/src/example.ts",
+    "+++ b/src/example.ts",
+    "@@ -1,3 +1,3 @@",
+    "-const first = 1;",
+    "+const first = 2;",
+    " const middle = 2;",
+    " const tail = 3;",
+    "@@ -10,3 +10,4 @@",
+    " const x = 10;",
+    " const y = 11;",
+    "+const z = 12;",
+    " const w = 13;",
+    "",
+  ].join("\n");
+
+  state.canWriteSourceControl = true;
+  state.discardCalls = [];
+  state.hunkActionCalls = [];
+  state.undoCalls = [];
+
+  using context = setup(null);
+  state.previews.set(
+    null,
+    Atom.make(
+      AsyncResult.success({
+        cwd,
+        generatedAt: DateTime.makeUnsafe("2026-10-30T00:00:00Z"),
+        sources: [
+          {
+            id: "branch",
+            kind: "branch-range" as const,
+            title: "Changes",
+            baseRef: "main",
+            headRef: "feature",
+            diff: multiHunkPatch,
+            diffHash: "branch-multi",
+            truncated: false,
+            patchesDeferred: false,
+            files: [{ path: "src/example.ts", previousPath: null, additions: 2, deletions: 1 }],
+          },
+          {
+            id: "working-tree",
+            kind: "working-tree" as const,
+            title: "Uncommitted",
+            baseRef: "HEAD",
+            headRef: "WORKTREE",
+            diff: multiHunkPatch,
+            diffHash: "wt-multi",
+            truncated: false,
+            patchesDeferred: false,
+            files: [{ path: "src/example.ts", previousPath: null, additions: 2, deletions: 1 }],
+          },
+        ],
+      }),
+    ),
+  );
+
+  // 1. In branch scope, revert/stage controls must stay hidden.
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "branch");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(page.getByText("src/example.ts")).toBeVisible();
+  expect(
+    screen.container.querySelector('[aria-label="Discard changes in src/example.ts"]'),
+  ).toBeNull();
+  expect(screen.container.querySelector('[aria-label="Revert hunk"]')).toBeNull();
+
+  // 2. Switching to unstaged scope exposes file discard + per-hunk Stage/Revert buttons.
+  await act(() => {
+    useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  });
+
+  const discardButton = screen.getByRole("button", {
+    name: "Discard changes in src/example.ts",
+    exact: true,
+  });
+  await expect.element(discardButton).toBeVisible();
+
+  const stageButtons = screen.getByRole("button", { name: "Stage hunk", exact: true });
+  const revertButtons = screen.getByRole("button", { name: "Revert hunk", exact: true });
+  await expect.element(stageButtons.first()).toBeVisible();
+  await expect.element(revertButtons.first()).toBeVisible();
+
+  await userEvent.click(stageButtons.first());
+  expect(state.hunkActionCalls).toHaveLength(1);
+  expect(state.hunkActionCalls[0]).toMatchObject({
+    cwd,
+    filePath: "src/example.ts",
+    action: "stage",
+  });
+  expect(state.hunkActionCalls[0]!.patch).toContain("@@ -1,3 +1,3 @@");
+
+  await userEvent.click(revertButtons.nth(1));
+  expect(state.hunkActionCalls).toHaveLength(2);
+  expect(state.hunkActionCalls[1]).toMatchObject({
+    cwd,
+    filePath: "src/example.ts",
+    action: "revert",
+  });
+  expect(state.hunkActionCalls[1]!.patch).toContain("@@ -10,3 +10,4 @@");
+
+  await userEvent.click(discardButton);
+  expect(state.discardCalls).toEqual([{ cwd, filePaths: ["src/example.ts"] }]);
+
+  // 3. Without AuthSourceControlWriteScope, controls stay hidden even in unstaged scope.
+  state.canWriteSourceControl = false;
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId="perm-change"
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(discardButton).not.toBeInTheDocument();
+  await expect.element(revertButtons.first()).not.toBeInTheDocument();
+  state.canWriteSourceControl = true;
 });

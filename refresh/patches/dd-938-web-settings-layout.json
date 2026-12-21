@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-web-settings-layout",
+  "upstreamPath": "apps/web/src/components/settings/settingsLayout.tsx",
+  "summary": "Adjust settings layout for Refresh bot plugin and tool disclosure controls.",
+  "reason": "Surface Refresh bot configuration within the settings layout.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent settings layout extension points."
+}

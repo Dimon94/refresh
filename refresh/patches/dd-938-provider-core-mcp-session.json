@@ -1,0 +1,7 @@
+{
+  "id": "dd-938-provider-core-mcp-session",
+  "upstreamPath": "packages/provider-core/src/server/mcpSession.ts",
+  "summary": "Support per-bot plugin mounting and deferred tool exposure metadata on MCP sessions.",
+  "reason": "Allow provider adapters to scope MCP toolsets for Refresh bot threads.",
+  "exitCondition": "Remove when upstream T3 Code adopts equivalent MCP session tool scoping."
+}
