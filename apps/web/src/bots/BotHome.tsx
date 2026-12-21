@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { Bot, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -6,6 +6,7 @@ import { useMessages } from "gt-react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import { useProject } from "../state/entities";
 import { botsMessages } from "./messages";
 import { botEnvironment } from "./state";
@@ -54,7 +55,9 @@ function BotTemplateDefinition({
   templateId: string;
 }) {
   const m = useMessages();
-  const result = useAtomValue(botEnvironment.template({ environmentId, input: { templateId } }));
+  const templateAtom = botEnvironment.template({ environmentId, input: { templateId } });
+  const result = useAtomValue(templateAtom);
+  const refreshTemplate = useAtomRefresh(templateAtom);
   return (
     <SettingsSection title={m(botsMessages.templateDefinition)}>
       {AsyncResult.isSuccess(result) ? (
@@ -82,10 +85,21 @@ function BotTemplateDefinition({
             ),
           )}
         </>
-      ) : (
+      ) : result._tag === "Failure" ? (
         <SettingsRow
-          title={m(result._tag === "Failure" ? botsMessages.templateFailed : botsMessages.loading)}
+          title={
+            <span role="alert" className="text-destructive-foreground">
+              {m(botsMessages.templateFailed)}
+            </span>
+          }
+          control={
+            <Button type="button" size="xs" variant="outline" onClick={refreshTemplate}>
+              {m(botsMessages.avatarRetry)}
+            </Button>
+          }
         />
+      ) : (
+        <SettingsRow title={m(botsMessages.loading)} />
       )}
     </SettingsSection>
   );

@@ -51,17 +51,22 @@ export function BotSettingsForm({
   const navigate = useNavigate();
   const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
   const update = useAtomCommand(botEnvironment.update, { reportFailure: false });
-  const [name, setName] = useState(bot.name);
-  const [avatar, setAvatar] = useState(bot.avatar);
+  const [draftName, setDraftName] = useState<string>();
+  const [draftAvatar, setDraftAvatar] = useState<Bot["avatar"]>();
   const [draftPools, setPools] = useState<BotModelPools>();
+  const name = draftName ?? bot.name;
+  const avatar = draftAvatar ?? bot.avatar;
   const model = draftPools ?? bot.modelPools ?? singleModel(bot.modelSelection);
   const issue = draftPools || bot.modelPools ? poolIssue(model, bot.schedules) : null;
   const initialRefs = bot.credentialRefs.join(", ");
   const initialTopics = bot.allowedTopics.join(", ");
   const initialRuntimeMode = bot.runtimeMode ?? DEFAULT_BOT_RUNTIME_MODE;
-  const [refs, setRefs] = useState(initialRefs);
-  const [topics, setTopics] = useState(initialTopics);
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(initialRuntimeMode);
+  const [draftRefs, setDraftRefs] = useState<string>();
+  const [draftTopics, setDraftTopics] = useState<string>();
+  const [draftRuntimeMode, setDraftRuntimeMode] = useState<RuntimeMode>();
+  const refs = draftRefs ?? initialRefs;
+  const topics = draftTopics ?? initialTopics;
+  const runtimeMode = draftRuntimeMode ?? initialRuntimeMode;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"credentials" | "save" | null>(null);
 
@@ -81,13 +86,17 @@ export function BotSettingsForm({
     });
   };
 
-  const discard = () => {
-    setName(bot.name);
-    setAvatar(bot.avatar);
+  const resetDrafts = () => {
+    setDraftName(undefined);
+    setDraftAvatar(undefined);
     setPools(undefined);
-    setRefs(initialRefs);
-    setTopics(initialTopics);
-    setRuntimeMode(initialRuntimeMode);
+    setDraftRefs(undefined);
+    setDraftTopics(undefined);
+    setDraftRuntimeMode(undefined);
+  };
+
+  const discard = () => {
+    resetDrafts();
     setError(null);
   };
 
@@ -123,7 +132,7 @@ export function BotSettingsForm({
           setError("save");
           return;
         }
-        setPools(undefined);
+        resetDrafts();
         toastManager.add({ type: "success", title: m(botsMessages.settingsSaved) });
       }}
     >
@@ -136,13 +145,20 @@ export function BotSettingsForm({
               aria-label={m(botsMessages.botName)}
               value={name}
               disabled={!canUpdate || busy}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                setDraftName(next === bot.name ? undefined : next);
+              }}
               className="w-full sm:w-64"
               required
             />
           }
         />
-        <BotAvatarField value={avatar} onChange={setAvatar} disabled={!canUpdate || busy} />
+        <BotAvatarField
+          value={avatar}
+          onChange={(next) => setDraftAvatar(Equal.equals(next, bot.avatar) ? undefined : next)}
+          disabled={!canUpdate || busy}
+        />
       </SettingsSection>
 
       <SettingsSection title={m(botsMessages.settingsModelsSection)} variant="plain">
@@ -174,7 +190,7 @@ export function BotSettingsForm({
                     value === "auto" ||
                     value === "full-access"
                   ) {
-                    setRuntimeMode(value);
+                    setDraftRuntimeMode(value === initialRuntimeMode ? undefined : value);
                   }
                 }}
               >
@@ -213,7 +229,10 @@ export function BotSettingsForm({
               disabled={!canUpdate || busy}
               autoComplete="off"
               spellCheck={false}
-              onChange={(event) => setRefs(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                setDraftRefs(next === initialRefs ? undefined : next);
+              }}
               className="w-full sm:w-64"
             />
           }
@@ -227,7 +246,10 @@ export function BotSettingsForm({
               aria-label={m(botsMessages.topics)}
               value={topics}
               disabled={!canUpdate || busy}
-              onChange={(event) => setTopics(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                setDraftTopics(next === initialTopics ? undefined : next);
+              }}
               className="w-full sm:w-64"
             />
           }
@@ -262,7 +284,7 @@ export function BotSettingsForm({
       ) : null}
 
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive-foreground">
           {m(error === "credentials" ? botsMessages.credentialError : botsMessages.saveFailed)}
         </p>
       ) : null}

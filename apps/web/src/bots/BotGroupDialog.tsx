@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { Bot, BotGroup, BotId, EnvironmentId } from "@t3tools/contracts";
@@ -66,7 +66,9 @@ function BotGroupDialogContent({
 }) {
   const m = useMessages();
   const botsResult = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
-  const groupsResult = useAtomValue(botEnvironment.groups.list({ environmentId, input: {} }));
+  const groupsAtom = botEnvironment.groups.list({ environmentId, input: {} });
+  const groupsResult = useAtomValue(groupsAtom);
+  const refreshGroups = useAtomRefresh(groupsAtom);
 
   const bots: ReadonlyArray<Bot> =
     botsResult._tag === "Success" ? botsResult.value.filter((bot) => bot.status === "enabled") : [];
@@ -86,12 +88,63 @@ function BotGroupDialogContent({
     );
   }
 
-  if (mode === "manage" && !editingGroup)
+  if (mode === "manage" && !editingGroup) {
+    if (groupsResult._tag === "Initial") {
+      return (
+        <>
+          <DialogHeader>
+            <DialogTitle>{m(botsMessages.groupLoading)}</DialogTitle>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={closeBotGroupDialog}>
+              {m(botsMessages.cancel)}
+            </Button>
+          </DialogFooter>
+        </>
+      );
+    }
+    if (groupsResult._tag === "Failure") {
+      return (
+        <>
+          <DialogHeader>
+            <DialogTitle>{m(botsMessages.manageGroupTitle)}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <div className="flex items-center justify-between gap-2">
+              <p role="alert" className="text-sm text-destructive-foreground">
+                {m(botsMessages.groupLoadFailed)}
+              </p>
+              <Button type="button" size="xs" variant="outline" onClick={refreshGroups}>
+                {m(botsMessages.avatarRetry)}
+              </Button>
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={closeBotGroupDialog}>
+              {m(botsMessages.close)}
+            </Button>
+          </DialogFooter>
+        </>
+      );
+    }
     return (
-      <DialogHeader>
-        <DialogTitle>{m(botsMessages.groupLoading)}</DialogTitle>
-      </DialogHeader>
+      <>
+        <DialogHeader>
+          <DialogTitle>{m(botsMessages.manageGroupTitle)}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <p role="alert" className="text-sm text-destructive-foreground">
+            {m(botsMessages.groupNotFound)}
+          </p>
+        </DialogPanel>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={closeBotGroupDialog}>
+            {m(botsMessages.close)}
+          </Button>
+        </DialogFooter>
+      </>
     );
+  }
   return (
     <BotGroupEditorForm
       key={editingGroup?.id ?? "create"}
