@@ -26,8 +26,6 @@ import {
 } from "lucide-react";
 import { createElement, lazy, Suspense } from "react";
 
-import { useClientSettings } from "../hooks/useSettings";
-
 const PLUGIN_ICON_MAP: Readonly<Record<string, LucideIcon>> = {
   activity: ActivityIcon,
   "bar-chart-3": BarChart3Icon,
@@ -86,9 +84,6 @@ export function PluginIcon({
   readonly animated?: boolean;
   readonly trigger?: KubaiTrigger;
 }) {
-  const animateSetting = useClientSettings((settings) => settings.animatePluginIcons);
-  const effectiveAnimated = animated ?? animateSetting;
-
   const explicit = parsePluginIcon(icon);
   const resolved =
     explicit ??
@@ -111,7 +106,7 @@ export function PluginIcon({
           style={resolved.style}
           name={resolved.name}
           className={className}
-          animated={effectiveAnimated}
+          {...(animated === undefined ? {} : { animated })}
           trigger={trigger}
         />
       </Suspense>
