@@ -195,7 +195,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       TurnItemPositionStore.layer,
-      BotConversationPrompt.layer,
+      BotConversationPrompt.layer.pipe(Layer.provide(ProjectStore.layer)),
     ),
   ),
 );

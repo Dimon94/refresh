@@ -27,6 +27,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+import { BOT_HEARTBEAT_TEMPLATE, BOT_SYSTEM_RULES } from "../bots/botRuntimeContext.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -397,21 +398,25 @@ const make = Effect.gen(function* () {
     if (repositoryRoot !== null) {
       return yield* new ScratchUnavailableError({ baseDir: config.baseDir, repositoryRoot });
     }
-    const existing = yield* projects.getByWorkspaceRoot(homeDir).pipe(Effect.mapError(unavailable));
-    if (Option.isSome(existing)) return { projectId: existing.value.id, homeDir };
-
     yield* fileSystem
       .makeDirectory(path.join(homeDir, "memory"), { recursive: true })
       .pipe(Effect.mapError(unavailable));
     yield* fileSystem
-      .writeFileString(path.join(homeDir, "MEMORY.md"), "# Memory\n", { flag: "wx" })
-      .pipe(
+      .makeDirectory(path.join(homeDir, "notes"), { recursive: true })
+      .pipe(Effect.mapError(unavailable));
+    const seedFile = (name: string, content: string) =>
+      fileSystem.writeFileString(path.join(homeDir, name), content, { flag: "wx" }).pipe(
         Effect.catchIf(
           (error) => error.reason._tag === "AlreadyExists",
           () => Effect.void,
         ),
         Effect.mapError(unavailable),
       );
+    yield* seedFile("MEMORY.md", "# Memory\n");
+    yield* seedFile("AGENTS.md", `${BOT_SYSTEM_RULES}\n`);
+    yield* seedFile("HEARTBEAT.md", BOT_HEARTBEAT_TEMPLATE);
+    const existing = yield* projects.getByWorkspaceRoot(homeDir).pipe(Effect.mapError(unavailable));
+    if (Option.isSome(existing)) return { projectId: existing.value.id, homeDir };
     const projectId = botHomeProjectId(botId);
     const { project } = yield* projects
       .bootstrap({

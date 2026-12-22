@@ -34,6 +34,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -45,6 +46,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import * as ServerActivation from "../../serverActivation.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import {
   ThreadManagementService,
@@ -53,6 +55,7 @@ import {
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
+import { buildBotRuntimeContext } from "../botRuntimeContext.ts";
 import { cooldownMs, runTopicTriggers } from "./topicTriggers.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import {
@@ -219,6 +222,8 @@ export const make = Effect.gen(function* () {
   const templates = yield* TemplateLoader;
   const providers = yield* ProviderInstanceRegistry;
   const path = yield* Path.Path;
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const random = yield* SecureRandom.SecureRandom;
   const scope = yield* Scope.Scope;
   const folders = yield* ManagedProjectFolders;
@@ -641,10 +646,19 @@ export const make = Effect.gen(function* () {
       const followThrough = yield* BotCommitments.recall(botId).pipe(
         Effect.provideService(BotDatabase, sql),
       );
+      const runtimeContext = yield* buildBotRuntimeContext({
+        botId,
+        homeDir: home.homeDir,
+        sql,
+        projectStore,
+        fs,
+        path,
+      });
       const text = [
         voice.run,
         template?.soul,
         template?.prompt ?? bot.manual_prompt,
+        runtimeContext,
         followThrough,
         advance?.prompt,
         focusedBrief,

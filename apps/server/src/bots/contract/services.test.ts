@@ -612,15 +612,26 @@ it.effect(
       ]);
 
       const memory = path.join(homeDir, "MEMORY.md");
+      const heartbeat = path.join(homeDir, "HEARTBEAT.md");
+      expect(yield* fs.exists(path.join(homeDir, "AGENTS.md"))).toBe(true);
+      expect(yield* fs.exists(heartbeat)).toBe(true);
+      expect(yield* fs.exists(path.join(homeDir, "notes"))).toBe(true);
+      yield* fs.writeFileString(heartbeat, "# Heartbeat Plan\n- Audit GA4 auth\n");
       const template = yield* (yield* Contract.TemplateLoader).load("probe");
       const firstPrompt = yield* prompt(id, 1);
       expect(firstPrompt).toContain(template.soul);
       expect(firstPrompt).toContain("For long work send one short progress sentence");
       expect(firstPrompt).not.toContain("Default is silence");
       expect(firstPrompt).toContain(template.prompt);
+      expect(firstPrompt).toContain("## Bot System Rules (Refresh)");
+      expect(firstPrompt).toContain("t3_thread_launch");
+      expect(firstPrompt).toContain("## Working Plan (HEARTBEAT.md)");
+      expect(firstPrompt).toContain("Audit GA4 auth");
       expect(firstPrompt).toContain("Read-only MEMORY.md snapshot");
       expect(firstPrompt).not.toContain("Read and maintain");
-      expect(firstPrompt).toContain("Do not execute Run steps");
+      expect(firstPrompt).not.toContain("Do not execute Run steps");
+      const nonOwnerFirstPrompt = yield* prompt(id, 1, { text: "hi", owner: false });
+      expect(nonOwnerFirstPrompt).toContain("Do not execute Run steps");
       expect(yield* prompt(id, 2)).toBeUndefined();
       expect(yield* prompt(ThreadId.make("ordinary-thread"), 1)).toBeUndefined();
       expect(

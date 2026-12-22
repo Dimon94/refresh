@@ -21,6 +21,14 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
+const BOT_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "t3_project_list",
+  "t3_thread_list",
+  "t3_thread_launch",
+  "t3_thread_read",
+  "t3_thread_send",
+]);
+
 const MAX_RESULTS = 10;
 const MAX_SCOPE_RESULTS = 25;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
@@ -75,6 +83,7 @@ export class McpToolExposure extends Context.Service<
       providerSessionId: string,
       tool: string,
       mode?: McpToolExposureMode,
+      isBot?: boolean,
     ) => boolean;
   }
 >()("t3/mcp/McpToolExposure") {}
@@ -289,9 +298,10 @@ export const make = (
       }
       return found.map(({ name, description }) => ({ name, description }));
     }),
-    isListed: (providerSessionId, tool, mode = "deferred") =>
+    isListed: (providerSessionId, tool, mode = "deferred", isBot = false) =>
       tool === EXTERNAL_CATALOG_TOOL ||
       tool.startsWith(PLUGIN_CATALOG_PREFIX) ||
+      (isBot && BOT_DIRECT_TOOLS.has(tool)) ||
       (mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
         : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true),

@@ -1,5 +1,6 @@
 import { promptMemory } from "../memory/BotMemory.ts";
 import { voice } from "../BotVoice.ts";
+import { BOT_SYSTEM_RULES } from "../botRuntimeContext.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -724,7 +725,9 @@ it.effect(
         expect(launches[0]).toMatchObject({
           title: "Probe",
           generateTitle: true,
-          text: [voice.run, template.soul, template.prompt, "Run input"].join("\n\n"),
+          text: [voice.run, template.soul, template.prompt, BOT_SYSTEM_RULES, "Run input"].join(
+            "\n\n",
+          ),
           env: { REFRESH_BOT_RUN_ID: first.id },
         });
         expect(yield* Effect.flip(runs.trigger(bot.id, manual))).toMatchObject({
@@ -795,6 +798,7 @@ it.effect(
             voice.run,
             template.soul,
             "Updated template prompt.",
+            BOT_SYSTEM_RULES,
             bot.schedules[0]!.prompt,
             fact,
           ].join("\n\n"),
@@ -1219,7 +1223,7 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
           yield* tick(11);
           yield* Queue.take(opened);
           expect(launches.map((l) => l.text)).toEqual([
-            voice.run + "\n\nCheck status\n\nDaily check\n\nReview #17",
+            [voice.run, "Check status", BOT_SYSTEM_RULES, "Daily check", "Review #17"].join("\n\n"),
           ]);
           expect((yield* registry.list())[0]!.schedules[0]?.id).toBe(schedule.id);
         }),
@@ -1288,7 +1292,9 @@ it.effect("DD-921 aborts a slow probe, never launches late and keeps manual runs
           });
           expect(launches).toHaveLength(0);
           yield* runs.trigger(bot.id, manual);
-          expect(launches.map((l) => l.text)).toEqual([voice.run + "\n\nCheck status"]);
+          expect(launches.map((l) => l.text)).toEqual([
+            [voice.run, "Check status", BOT_SYSTEM_RULES].join("\n\n"),
+          ]);
           expect(gate.calls).toEqual([]);
         }),
       ),

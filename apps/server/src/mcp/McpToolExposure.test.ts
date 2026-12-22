@@ -349,3 +349,19 @@ it.effect("isListed exposes catalog entries in every mode but tools only as load
     assert.isFalse(loading.isListed("session-1", "plugin_x_y", "deferred-proxy"));
   }),
 );
+
+it("isListed exposes cross-project coordination tools directly for bots only", () => {
+  const service = exposure([]);
+  for (const name of [
+    "t3_project_list",
+    "t3_thread_list",
+    "t3_thread_launch",
+    "t3_thread_read",
+    "t3_thread_send",
+  ]) {
+    assert.isFalse(service.isListed("session-1", name, "deferred", false));
+    assert.isFalse(service.isListed("session-1", name, "deferred-proxy", false));
+    assert.isTrue(service.isListed("session-1", name, "deferred", true));
+    assert.isTrue(service.isListed("session-1", name, "deferred-proxy", true));
+  }
+});
