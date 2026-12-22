@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  AuthOrchestrationOperateScope,
   InboxPayload,
   InboxRejectionCode,
   type DecideInboxInput,
@@ -33,9 +35,11 @@ import { Label } from "../components/ui/label";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../components/ui/tabs";
 import { Textarea } from "../components/ui/textarea";
+import { ThreadTopStatusLabel } from "../components/sidebar/SidebarThreadRow";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useMarkThreadVisited } from "../hooks/useThreadActions";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { openPluginThread } from "../plugins/openThread";
@@ -43,6 +47,7 @@ import { openPluginMainView } from "../plugins/pluginHostStore";
 import { usePluginPulseCards } from "../plugins/PulseWidgetHost";
 import { useProjects, useQuietThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { HomeDisclosureRow } from "./HomeDisclosureRow";
 import { ArchiveThreadAction, HomeInterrupts, useDeskInterruptCards } from "./HomeInterrupts";
@@ -57,6 +62,7 @@ import {
   openBotDialog,
   useDeskCommand,
 } from "./state";
+import { type AttentionThread, useAttentionThreads } from "./useAttentionThreads";
 import { useHomeDraft } from "./useHomeDraft";
 import { buildThreadRouteParams } from "../threadRoutes";
 
@@ -465,6 +471,56 @@ function AlertPulseRow({
   );
 }
 
+function AttentionThreadRow({ item }: { item: AttentionThread }) {
+  const { thread, status, topStatus, wokeAt } = item;
+  const m = useMessages();
+  const project = useProjects().find(
+    (candidate) =>
+      candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+  );
+  const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const markThreadVisited = useMarkThreadVisited();
+  const target = scopeThreadRef(thread.environmentId, thread.id);
+  const clearsWhenRead =
+    topStatus.icon === "done" ||
+    topStatus.icon === "woke" ||
+    (status === "failed" && thread.latestRun?.status === "failed");
+  return (
+    <article className="flex items-center gap-2.5 border-b border-border/70 px-3.5 py-2.5 transition-colors last:border-b-0 hover:bg-accent/40">
+      <Link
+        to="/$environmentId/$threadId"
+        params={buildThreadRouteParams(target)}
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{thread.title}</span>
+        {project && (
+          <span className="max-w-28 shrink-0 truncate text-xs text-muted-foreground">
+            {project.title}
+          </span>
+        )}
+        <span className="shrink-0 text-xs tabular-nums">
+          <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
+        </span>
+      </Link>
+      {clearsWhenRead && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={thread.lastVisitedAt !== undefined && !canOperate}
+          onClick={() => {
+            const seen = [thread.updatedAt, thread.latestRun?.completedAt, wokeAt]
+              .map((timestamp) => (timestamp ? Date.parse(timestamp) : Number.NaN))
+              .filter(Number.isFinite);
+            markThreadVisited(target, new Date(Math.max(...seen)).toISOString());
+          }}
+        >
+          {m(botsMessages.homeMarkRead)}
+        </Button>
+      )}
+    </article>
+  );
+}
+
 function RecentThreadsList({ environmentId }: { environmentId: EnvironmentId }) {
   const m = useMessages();
   const threads = useAtomValue(activeDeskThreads(environmentId));
@@ -576,7 +632,9 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
   const running = useRunningPulseCard(environmentId);
   const allPulseCards = sortHomePulseCards([running, ...plugins.cards]);
   const alertCards = allPulseCards.filter((card) => card.tone !== "neutral");
-  const triageCount = interruptCount + pendingInboxCount + alertCards.length;
+  const attentionThreads = useAttentionThreads(environmentId);
+  const triageCount =
+    interruptCount + attentionThreads.length + pendingInboxCount + alertCards.length;
   const hasTriage = triageCount > 0 || pendingInboxFailed;
 
   const [selectedTab, setSelectedTab] = useState<HomePanelTab | null>(null);
@@ -650,6 +708,12 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
             {(hasTriage || hasInFlightTriage) && (
               <TabsPanel value="triage" keepMounted={hasInFlightTriage} data-home-zone="triage">
                 <HomeInterrupts environmentId={environmentId} />
+                {attentionThreads.map((item) => (
+                  <AttentionThreadRow
+                    key={`${item.thread.environmentId}:${item.thread.id}`}
+                    item={item}
+                  />
+                ))}
                 <InboxList environmentId={environmentId} state="pending" />
                 {alertCards.map((card) => (
                   <AlertPulseRow key={card.id} card={card} actions={actions} />
