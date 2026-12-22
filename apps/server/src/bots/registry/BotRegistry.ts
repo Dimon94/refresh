@@ -505,9 +505,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             ? ({ kind: "template", templateId: from.templateId } as const)
             : ({ kind: "manual" } as const);
         yield* sql`
-        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, auto_approved_tools_json,
+        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, runtime_mode, auto_approved_tools_json,
           credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json)
-        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${encodeTools(template?.autoApprovedTools ?? [])},
+        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${template?.runtimeMode ?? null}, ${encodeTools(template?.autoApprovedTools ?? [])},
           ${encodeCredentials(credentialRefs)}, ${encodeTopics(allowedTopics)}, ${encodeSource(source)},
           ${from.kind === "manual" ? from.prompt : null}, 'disabled', ${encodeCreator(by)})
       `.pipe(Effect.orDie);

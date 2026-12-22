@@ -245,6 +245,7 @@ export type CreateBotInput = typeof CreateBotInput.Type;
 
 export const TemplateManifest = Schema.Struct({
   autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
+  runtimeMode: Schema.optionalKey(RuntimeMode),
   defaultModelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   id: Schema.String,
