@@ -469,6 +469,53 @@ it.effect("imports a Template independently of its source and versions fresh fil
     yield* fs.makeDirectory(path.join(source, "skills"));
     yield* fs.writeFileString(path.join(source, "skills", "SKILL.md"), "First version");
     expect(yield* templates.importDir(source)).toEqual(manifest);
+
+    const updatedManifest = {
+      ...manifest,
+      displayName: "Updated Example Bot",
+      runtimeMode: "full-access" as const,
+      defaultSchedules: [{ cron: "0 8 * * *", prompt: "Run the updated Example Bot." }],
+    };
+    yield* fs.writeFileString(path.join(source, "template.json"), JSON.stringify(updatedManifest));
+    yield* fs.writeFileString(path.join(source, "prompt.md"), "Updated prompt");
+    yield* fs.remove(path.join(source, "skills"), { recursive: true });
+    expect(yield* templates.importDir(source)).toEqual(updatedManifest);
+    const updated = yield* templates.load("example");
+    expect(updated).toMatchObject({
+      manifest: updatedManifest,
+      prompt: "Updated prompt",
+    });
+    expect(yield* fs.exists(path.join(updated.dir, "skills", "SKILL.md"))).toBe(false);
+
+    const builtInSource = yield* fs.makeTempDirectoryScoped({
+      prefix: "dd984-built-in-template-source-",
+    });
+    yield* fs.writeFileString(
+      path.join(builtInSource, "template.json"),
+      JSON.stringify({ ...manifest, id: "probe" }),
+    );
+    yield* fs.writeFileString(path.join(builtInSource, "soul.md"), "Built-in replacement");
+    yield* fs.writeFileString(path.join(builtInSource, "prompt.md"), "Built-in replacement");
+    expect(yield* Effect.flip(templates.importDir(builtInSource))).toMatchObject({
+      _tag: "TemplateError",
+      message: "This Template ID is reserved.",
+    });
+
+    const caseConflictSource = yield* fs.makeTempDirectoryScoped({
+      prefix: "dd984-case-conflict-template-source-",
+    });
+    yield* fs.writeFileString(
+      path.join(caseConflictSource, "template.json"),
+      JSON.stringify({ ...updatedManifest, id: "Example" }),
+    );
+    yield* fs.writeFileString(path.join(caseConflictSource, "soul.md"), "Case conflict");
+    yield* fs.writeFileString(path.join(caseConflictSource, "prompt.md"), "Case conflict");
+    expect(yield* Effect.flip(templates.importDir(caseConflictSource))).toMatchObject({
+      _tag: "TemplateError",
+      message: "A Template with this ID already exists.",
+    });
+    expect((yield* templates.load("example")).prompt).toBe("Updated prompt");
+
     yield* fs.remove(source, { recursive: true });
     expect((yield* templates.list()).map(({ id }) => id)).toEqual([
       "probe",
@@ -480,15 +527,15 @@ it.effect("imports a Template independently of its source and versions fresh fil
     expect(bot.autoApprovedTools).toEqual(manifest.autoApprovedTools);
     const initial = yield* templates.load("example");
     expect(initial).toMatchObject({
-      manifest,
-      prompt: "Initial prompt",
+      manifest: updatedManifest,
+      prompt: "Updated prompt",
       version: { kind: "digest" },
     });
 
     const rewrite = (tools: string[]) =>
       fs.writeFileString(
         path.join(initial.dir, "template.json"),
-        JSON.stringify({ ...manifest, autoApprovedTools: tools }),
+        JSON.stringify({ ...updatedManifest, autoApprovedTools: tools }),
       );
     for (const tool of [
       "Bash",
@@ -516,7 +563,8 @@ it.effect("imports a Template independently of its source and versions fresh fil
     expect((yield* registry.list()).find((b) => b.id === bot.id)?.autoApprovedTools).toEqual(
       manifest.autoApprovedTools,
     );
-    yield* rewrite(manifest.autoApprovedTools);
+    yield* rewrite(updatedManifest.autoApprovedTools!);
+    yield* fs.makeDirectory(path.join(initial.dir, "skills"));
     yield* fs.writeFileString(path.join(initial.dir, "skills", "SKILL.md"), "Second version");
     expect((yield* templates.load("example")).version).not.toEqual(initial.version);
     yield* initializeRepo(initial.dir);

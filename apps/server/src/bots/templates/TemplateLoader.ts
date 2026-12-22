@@ -193,9 +193,12 @@ export const make = Effect.gen(function* () {
       if (isBuiltInBotTemplateId(manifest.id))
         return yield* new TemplateError({ message: "This Template ID is reserved." });
       const skills = yield* readSkills(sourceDir, definitionEntries);
-      const target = path.join(templatesRoot, manifest.id);
-      if (yield* fs.exists(target))
+      const existing = (yield* fs.readDirectoryEntries(templatesRoot)).find(
+        ({ name }) => name.toLowerCase() === manifest.id.toLowerCase(),
+      );
+      if (existing && existing.name !== manifest.id)
         return yield* new TemplateError({ message: "A Template with this ID already exists." });
+      const target = path.join(templatesRoot, manifest.id);
       const stage = yield* fs.makeTempDirectory({ directory: templatesRoot, prefix: ".import-" });
       return yield* Effect.gen(function* () {
         yield* fs.writeFileString(path.join(stage, "template.json"), manifestText);
@@ -206,7 +209,27 @@ export const make = Effect.gen(function* () {
           yield* fs.makeDirectory(path.dirname(file), { recursive: true });
           yield* fs.writeFile(file, data);
         }
-        yield* fs.rename(stage, target);
+        if (!existing) {
+          yield* fs.rename(stage, target);
+          return manifest;
+        }
+
+        const backup = yield* fs.makeTempDirectory({
+          directory: templatesRoot,
+          prefix: ".import-",
+        });
+        yield* fs.remove(backup, { recursive: true, force: true });
+        yield* fs
+          .rename(target, backup)
+          .pipe(
+            Effect.andThen(
+              fs
+                .rename(stage, target)
+                .pipe(Effect.onError(() => fs.rename(backup, target).pipe(Effect.ignore))),
+            ),
+            Effect.uninterruptible,
+          );
+        yield* fs.remove(backup, { recursive: true, force: true }).pipe(Effect.ignore);
         return manifest;
       }).pipe(
         Effect.ensuring(fs.remove(stage, { recursive: true, force: true }).pipe(Effect.ignore)),
