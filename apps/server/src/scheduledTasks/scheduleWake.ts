@@ -174,7 +174,7 @@ export const makeWakeEvaluator = Effect.gen(function* () {
           return { status: "errored", reason: "Invalid precheck signal.", gateState: state };
       }
     }
-    if (!gate) return { status: "wake", gateState: state };
+    if (!gate) return { status: "wake", ...(signal ? { brief: signal } : {}), gateState: state };
     if (state.remaining > 0) {
       const gateState = { delay: state.delay, remaining: state.remaining - 1 };
       return {

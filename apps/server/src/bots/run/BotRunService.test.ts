@@ -2907,3 +2907,103 @@ it.effect(
       true,
     ),
 );
+
+it.effect("forwards precheck signal as focused brief when schedule has no gate", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ gate, launches, opened, scan }) =>
+        Effect.gen(function* () {
+          const runs = yield* BotRunService;
+          const { bot } = yield* dailySchedule({
+            precheck: { probeId: "demo:direct" },
+          });
+          yield* runs.registerProbe("demo", bot.id, "direct", async () => ({
+            hasWork: true,
+            signal: '{"kind":"follow_up","findingId":"f-1"}',
+          }));
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+          yield* scan();
+          yield* TestClock.adjust(0);
+          yield* Queue.take(opened);
+          expect(gate.calls).toHaveLength(0);
+          expect(launches.map((l) => l.text)).toEqual([
+            [
+              voice.run,
+              "Check status",
+              BOT_SYSTEM_RULES,
+              "Daily check",
+              '{"kind":"follow_up","findingId":"f-1"}',
+            ].join("\n\n"),
+          ]);
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "alerts refresh.inbox once on 3 consecutive failed runs, ignores skipped runs, and resets after success",
+  () =>
+    beforeDue().pipe(
+      Effect.andThen(
+        withFixture(({ endThread, opened, scan }) =>
+          Effect.gen(function* () {
+            const runs = yield* BotRunService;
+            const bus = yield* TopicBus;
+            const { bot } = yield* dailySchedule({
+              precheck: { probeId: "demo:flaky" },
+            });
+            let mode: "skip" | "fail" | "wake" = "fail";
+            yield* runs.registerProbe("demo", bot.id, "flaky", async () => {
+              if (mode === "skip") return { hasWork: false, reason: "quiet" };
+              if (mode === "fail") throw new Error("boom");
+              return { hasWork: true, signal: "work" };
+            });
+            const tick = Effect.fnUntraced(function* (day: number) {
+              yield* TestClock.setTime(Date.parse(scheduleDay(day, 3)));
+              yield* scan();
+              yield* TestClock.adjust(0);
+            });
+            const readAlerts = () =>
+              bus
+                .read("refresh.inbox", { limit: 20 })
+                .pipe(
+                  Effect.map((messages) =>
+                    messages.filter((m) =>
+                      m.dedupeKey?.startsWith(`bot:${bot.id}:consecutive-failures:`),
+                    ),
+                  ),
+                );
+
+            yield* tick(9);
+            yield* tick(10);
+            mode = "skip";
+            yield* tick(11);
+            expect(yield* readAlerts()).toHaveLength(0);
+
+            mode = "fail";
+            yield* tick(12);
+            expect(yield* readAlerts()).toHaveLength(1);
+
+            yield* tick(13);
+            expect(yield* readAlerts()).toHaveLength(1);
+
+            mode = "wake";
+            yield* tick(14);
+            const threadId = yield* Queue.take(opened);
+            const [running] = yield* runs.listForBot(bot.id, page);
+            yield* runs.finish(running!.id, "recovered");
+            yield* endThread(threadId, "completed");
+            yield* runs.awaitOutcome(running!.id);
+
+            mode = "fail";
+            yield* tick(15);
+            yield* tick(16);
+            expect(yield* readAlerts()).toHaveLength(1);
+            yield* tick(17);
+            expect(yield* readAlerts()).toHaveLength(2);
+          }),
+        ),
+      ),
+    ),
+);

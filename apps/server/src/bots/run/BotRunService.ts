@@ -74,6 +74,11 @@ import { registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
 const RUN_TIMEOUT_MS = 60 * 60_000;
+const CONSECUTIVE_FAILURE_ALERT_THRESHOLD = 3;
+const isFailureRunStatus = (status: BotRunOutcome["status"]) =>
+  status === "errored" || status === "timed_out" || status === "silent_failure";
+const isAutonomousTrigger = (trigger: BotRunTrigger) =>
+  trigger.kind === "schedule" || trigger.kind === "topic" || trigger.kind === "webhook";
 const toolsCodec = Schema.fromJsonString(BotAutoApprovedTools);
 const decodeTools = Schema.decodeUnknownSync(toolsCodec);
 const triggerCodec = Schema.fromJsonString(BotRunTrigger);
@@ -295,8 +300,54 @@ export const make = Effect.gen(function* () {
             endedAt: isoTime(input.now),
           });
         }
+        const trigger = decodeTrigger(row.trigger_json);
+        if (isFailureRunStatus(outcome.status) && isAutonomousTrigger(trigger)) {
+          const recent = yield* sql<{
+            readonly id: BotRunId;
+            readonly status: BotRunOutcome["status"];
+          }>`
+            SELECT id, status FROM bot_runs
+            WHERE bot_id = ${row.bot_id}
+              AND status IN ('succeeded', 'errored', 'timed_out', 'silent_failure')
+            ORDER BY started_at DESC, rowid DESC
+            LIMIT ${CONSECUTIVE_FAILURE_ALERT_THRESHOLD + 1}
+          `.pipe(Effect.orDie);
+          const streakReached =
+            recent.length >= CONSECUTIVE_FAILURE_ALERT_THRESHOLD &&
+            recent
+              .slice(0, CONSECUTIVE_FAILURE_ALERT_THRESHOLD)
+              .every((entry) => isFailureRunStatus(entry.status)) &&
+            (recent.length === CONSECUTIVE_FAILURE_ALERT_THRESHOLD ||
+              !isFailureRunStatus(recent[CONSECUTIVE_FAILURE_ALERT_THRESHOLD]!.status));
+          if (streakReached) {
+            const [botRow] = yield* sql<{ readonly name: string }>`
+              SELECT name FROM bots WHERE id = ${row.bot_id}
+            `.pipe(Effect.orDie);
+            const botName = botRow?.name ?? row.bot_id;
+            const reason =
+              outcome.status === "errored" && outcome.reason.trim()
+                ? outcome.reason.trim()
+                : outcome.status;
+            yield* bus
+              .emit(
+                { kind: "host" },
+                {
+                  topic: "refresh.inbox",
+                  dedupeKey: `bot:${row.bot_id}:consecutive-failures:${row.id}`,
+                  payload: {
+                    title: `${botName} failed ${CONSECUTIVE_FAILURE_ALERT_THRESHOLD} runs in a row`,
+                    detail: `Latest outcome: ${outcome.status} (${reason}). Skipped precheck/gate runs are not counted as failures.`,
+                    basis: `botId=${row.bot_id} · runId=${row.id}`,
+                    proposedAction:
+                      "Inspect the recent failed Bot runs, fix the underlying error, or pause the Bot until resolved.",
+                  },
+                },
+              )
+              .pipe(Effect.orDie);
+          }
+        }
         yield* publish(row);
-        if (decodeTrigger(row.trigger_json).kind === "schedule") {
+        if (trigger.kind === "schedule") {
           yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
         }
       }
