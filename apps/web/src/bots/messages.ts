@@ -285,6 +285,7 @@ export const botsMessages = {
   homeComposerDisconnected: msg("Connect an environment to start a conversation…"),
   homeStartWithoutProject: msg("Start without a project"),
   homeTabTriage: msg("Needs attention"),
+  homeMarkRead: msg("Mark read"),
   homeTabRecent: msg("Recent"),
   homeHistory: msg("History"),
   homeRecentEmpty: msg("No recent conversations yet."),

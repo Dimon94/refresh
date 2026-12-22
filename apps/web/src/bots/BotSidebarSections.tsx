@@ -60,6 +60,8 @@ import {
   primaryPendingBadgeCountAtom,
   useOpenBotConversation,
 } from "./state";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { useAttentionThreads } from "./useAttentionThreads";
 
 type RosterFilter = "all" | "running" | "idle";
 
@@ -68,7 +70,8 @@ export function SidebarBotInbox() {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const selected = useLocation({ select: ({ pathname }) => pathname === "/" });
-  const pendingCount = useAtomValue(primaryPendingBadgeCountAtom);
+  const attentionThreads = useAttentionThreads(useAtomValue(primaryEnvironmentIdAtom));
+  const pendingCount = useAtomValue(primaryPendingBadgeCountAtom) + attentionThreads.length;
   return (
     <SidebarMenu className="mt-2" data-sidebar-inbox>
       <SidebarMenuItem>

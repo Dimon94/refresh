@@ -211,6 +211,7 @@ import {
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
+  filterSidebarThreads,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -307,7 +308,6 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { SidebarBotInbox, SidebarBotsDock } from "../bots/BotSidebarSections";
-import { isEmptyBotConversationThread } from "@t3tools/client-runtime/state/bots";
 import {
   primaryBotGroupsAtom,
   primaryBotsAtom,
@@ -1309,19 +1309,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const hasBotHistory =
     botsByProject.size > 0 ||
     [...projectByKey.values()].some((project) => isBotHomeProject(project.id));
-  const threads = allThreads.filter((thread) => {
-    if (excludedEnvironmentIds.has(thread.environmentId)) return false;
-    if (isEmptyBotConversationThread(thread)) return false;
-    if (
-      thread.environmentId === botEnvironmentId &&
-      botsByProject.has(thread.projectId) &&
-      thread.settledOverride !== "settled" &&
-      thread.archivedAt == null &&
-      thread.deletedAt == null
-    ) {
-      return false;
-    }
-    return true;
+  const threads = filterSidebarThreads(allThreads, {
+    excludedEnvironmentIds,
+    botEnvironmentId,
+    botProjectIds: botsByProject,
   });
   const [preferredSettledFilter, setSettledFilter] = useState<SettledFilter>("all");
   const settledFilter = hasBotHistory ? preferredSettledFilter : "all";

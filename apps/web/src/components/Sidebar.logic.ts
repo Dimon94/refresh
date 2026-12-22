@@ -1,5 +1,7 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { isEmptyBotConversationThread } from "@t3tools/client-runtime/state/bots";
 import {
+  type EnvironmentThreadShell,
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
@@ -1005,6 +1007,29 @@ export function useThreadJumpHintsVisible(
         platform: navigator.platform,
         context: threadShortcutContext(routeThreadRef),
       }),
+  );
+}
+
+/** Threads the sidebar lists at all. Bot home threads show in the bot dock until they settle. */
+export function filterSidebarThreads(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  input: {
+    readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
+    readonly botEnvironmentId: EnvironmentId | null;
+    readonly botProjectIds: { readonly has: (projectId: ProjectId) => boolean };
+  },
+): EnvironmentThreadShell[] {
+  return threads.filter(
+    (thread) =>
+      !input.excludedEnvironmentIds.has(thread.environmentId) &&
+      !isEmptyBotConversationThread(thread) &&
+      !(
+        thread.environmentId === input.botEnvironmentId &&
+        input.botProjectIds.has(thread.projectId) &&
+        thread.settledOverride !== "settled" &&
+        thread.archivedAt == null &&
+        thread.deletedAt == null
+      ),
   );
 }
 
