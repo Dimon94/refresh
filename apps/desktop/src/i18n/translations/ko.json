@@ -1,29 +1,15 @@
 {
   "a296e790f9a214aa": [["requestedApp"], "(으)로 전환하시겠습니까?"],
-  "0ce4afa127b42905": [
-    "전환하면 ",
-    ["runningApp"],
-    "이(가) 종료됩니다. 로컬 터미널의 명령이 중지되고 실행 중인 에이전트가 중단될 수 있습니다."
-  ],
+  "0ce4afa127b42905": ["전환하면 ", ["runningApp"], "이(가) 종료됩니다. 로컬 터미널의 명령이 중지되고 실행 중인 에이전트가 중단될 수 있습니다."],
   "ca6445ddae9080f7": [["requestedApp"], "(으)로 전환"],
   "a1f25b9eb19f653d": [["requestedApp"], "(으)로 전환할 수 없습니다"],
   "e596d72661bcd5cc": "앱이 여전히 설치되어 있고 앱을 열 권한이 있는지 확인하세요.",
-  "bc6141a0927f0417": [
-    "이 메시지 후 ",
-    ["runningApp"],
-    "이(가) 종료됩니다. 계속하려면 ",
-    ["requestedApp"],
-    "을(를) 직접 여세요."
-  ],
+  "bc6141a0927f0417": ["이 메시지 후 ", ["runningApp"], "이(가) 종료됩니다. 계속하려면 ", ["requestedApp"], "을(를) 직접 여세요."],
   "be9c862bf6362cf6": "index.html이 있는 빌드 폴더의 전체 경로를 입력하세요.",
   "2fcf62b16083c240": "프런트엔드 설정을 저장하지 못했습니다",
   "e65bbe9fcd576a10": "확인",
   "0d4569fb5cff90e0": "새 버전을 확인하는 중…",
-  "be924a534cb8ecc5": [
-    "버전 ",
-    ["version"],
-    "을(를) 사용할 수 있습니다. 문제가 수정되었을 수 있습니다."
-  ],
+  "be924a534cb8ecc5": ["버전 ", ["version"], "을(를) 사용할 수 있습니다. 문제가 수정되었을 수 있습니다."],
   "72dea87608e4858d": [["version"], "(으)로 업데이트"],
   "6c20f0e321c37953": [["version"], "을(를) 다운로드하는 중입니다."],
   "c94fd55a1205c79a": [["version"], "을(를) 다운로드하는 중입니다(", ["percent"], "%)."],
@@ -89,17 +75,7 @@
   "2a756fa33474e953": "다시 시작",
   "ff98238d55935e08": "업데이트 확인 실패",
   "fd5639b545281ae6": "업데이트를 확인할 수 없습니다.",
-  "e370358afa225f8f": [
-    "이 ",
-    ["build"],
-    " 빌드는 ",
-    ["saved"],
-    " 트랙에서 스스로 업데이트할 수 없습니다. 업데이트 트랙을 다시 ",
-    ["build"],
-    "(으)로 바꾸거나, 업데이트 트랙 옆의 검토를 사용해 ",
-    ["saved"],
-    "(으)로 전환을 다시 시도하세요."
-  ],
+  "e370358afa225f8f": ["이 ", ["build"], " 빌드는 ", ["saved"], " 트랙에서 스스로 업데이트할 수 없습니다. 업데이트 트랙을 다시 ", ["build"], "(으)로 바꾸거나, 업데이트 트랙 옆의 검토를 사용해 ", ["saved"], "(으)로 전환을 다시 시도하세요."],
   "1f5f812f6dfbddce": "알 수 없는 오류가 발생했습니다. 나중에 다시 시도하세요.",
   "21f3082feec7a4a3": "업데이트를 사용할 수 없음",
   "f50c240922fc42a6": "지금은 자동 업데이트를 사용할 수 없습니다.",
@@ -172,12 +148,7 @@
   "80e6843d56cc6729": "이 기기, LAN 또는 테일넷에서 실행 중인 Refresh 개발 서버의 루트 URL을 입력하세요.",
   "b1f65473d762e842": "조직의 관리 정책 때문에 Refresh를 시작하지 못했습니다. 아래 세부 정보를 IT 관리자에게 보내세요.",
   "0b822a5b04c15680": "이 버전의 Refresh는 데이터베이스의 마이그레이션 기록을 지원하지 않습니다. 데이터베이스에 마지막으로 데이터를 쓴 빌드를 사용하거나 호환되는 업데이트를 설치하세요.",
-  "16c9f654dbe7e579": [
-    "버전 ",
-    ["version"],
-    ". Refresh가 백그라운드에서 다시 시도합니다. 로그: ",
-    ["logDir"]
-  ],
+  "16c9f654dbe7e579": ["버전 ", ["version"], ". Refresh가 백그라운드에서 다시 시도합니다. 로그: ", ["logDir"]],
   "2326b77c808f4e75": "Refresh를 시작할 수 없습니다",
   "9ad3cb800352f417": "이번 실행에서는 Refresh가 Windows 백엔드를 사용하고, 다음에 앱을 시작할 때 WSL을 다시 시도합니다.",
   "875597afadc0c349": "Refresh를 열 수 있도록 Windows 백엔드로 전환합니다. WSL 배포판을 고친 후 설정 > 공유 및 액세스에서 WSL 백엔드를 다시 켜세요.",
@@ -187,26 +158,8 @@
     ["flag"],
     "` to each command. Then reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "486ffb1fa5a47ef5": [
-    "The Refresh background service is using this Refresh home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "8a2cbffb93f41a0a": [
-    "The Refresh background service is using this Refresh home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
+  "486ffb1fa5a47ef5": ["The Refresh background service is using this Refresh home (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stop it with `", ["command"], "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."],
+  "8a2cbffb93f41a0a": ["The Refresh background service is using this Refresh home (PID ", ["pid"], ", port ", ["port"], "). Stop it with `", ["command"], "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."],
   "b05efebd910a40bf": [
     "다른 Refresh 서버(예: `t3 serve` 또는 SSH로 시작한 서버)가 이 Refresh 홈을 사용 중입니다(PID ",
     ["pid"],

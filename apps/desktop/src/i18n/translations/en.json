@@ -1,19 +1,10 @@
 {
   "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Switching will close ",
-    ["runningApp"],
-    ". Commands in local terminals will stop, and running agents may be interrupted."
-  ],
+  "0ce4afa127b42905": ["Switching will close ", ["runningApp"], ". Commands in local terminals will stop, and running agents may be interrupted."],
   "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Can't switch to ", ["requestedApp"]],
   "e596d72661bcd5cc": "Check that the app is still installed and you have permission to open it.",
-  "bc6141a0927f0417": [
-    ["runningApp"],
-    " will close after this message. Open ",
-    ["requestedApp"],
-    " yourself to continue."
-  ],
+  "bc6141a0927f0417": [["runningApp"], " will close after this message. Open ", ["requestedApp"], " yourself to continue."],
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
   "e65bbe9fcd576a10": "OK",
@@ -84,17 +75,7 @@
   "2a756fa33474e953": "Restart",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
-  "e370358afa225f8f": [
-    "This ",
-    ["build"],
-    " build can't update from the ",
-    ["saved"],
-    " track on its own. Switch the update track back to ",
-    ["build"],
-    ", or use Review beside Update track to retry the switch to ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["This ", ["build"], " build can't update from the ", ["saved"], " track on its own. Switch the update track back to ", ["build"], ", or use Review beside Update track to retry the switch to ", ["saved"], "."],
   "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
   "21f3082feec7a4a3": "Updates unavailable",
   "f50c240922fc42a6": "Automatic updates are not available right now.",
@@ -167,12 +148,7 @@
   "80e6843d56cc6729": "Enter the root URL of a running Refresh development server on this device, your LAN or your tailnet.",
   "b1f65473d762e842": "Your organization's managed policy stopped Refresh from starting. Send the details below to your IT administrator.",
   "0b822a5b04c15680": "This version of Refresh does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
-  "16c9f654dbe7e579": [
-    "Version ",
-    ["version"],
-    ". Refresh tries again in the background. Logs: ",
-    ["logDir"]
-  ],
+  "16c9f654dbe7e579": ["Version ", ["version"], ". Refresh tries again in the background. Logs: ", ["logDir"]],
   "2326b77c808f4e75": "Refresh could not start",
   "9ad3cb800352f417": "Refresh will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "875597afadc0c349": "Falling back to the Windows backend so Refresh can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
@@ -182,26 +158,8 @@
     ["flag"],
     "` to each command. Then reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "486ffb1fa5a47ef5": [
-    "The Refresh background service is using this Refresh home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "8a2cbffb93f41a0a": [
-    "The Refresh background service is using this Refresh home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
+  "486ffb1fa5a47ef5": ["The Refresh background service is using this Refresh home (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stop it with `", ["command"], "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."],
+  "8a2cbffb93f41a0a": ["The Refresh background service is using this Refresh home (PID ", ["pid"], ", port ", ["port"], "). Stop it with `", ["command"], "` and reopen Refresh. You can also set a separate T3CODE_HOME and pair with the running server."],
   "b05efebd910a40bf": [
     "Another Refresh server (for example `t3 serve`, or one started over SSH) is using this Refresh home (PID ",
     ["pid"],

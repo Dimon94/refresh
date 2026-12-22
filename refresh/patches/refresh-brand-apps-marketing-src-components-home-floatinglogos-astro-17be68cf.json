@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-marketing-src-components-home-floatinglogos-astro-17be68cf",
+  "upstreamPath": "apps/marketing/src/components/home/FloatingLogos.astro",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
+}
