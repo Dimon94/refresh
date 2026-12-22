@@ -175,7 +175,7 @@ const trigger = Effect.fn("mcp.refreshBots.trigger")(function* (request: Refresh
 const changeSchedule = Effect.fn("mcp.refreshBots.changeSchedule")(function* (
   request: Extract<
     RefreshBotsRequest,
-    { action: "setScheduleEnabled" | "addSchedule" | "removeSchedule" }
+    { action: "setScheduleEnabled" | "addSchedule" | "removeSchedule" | "clearScheduleGate" }
   >,
 ) {
   const registry = yield* BotServices.BotRegistry;
@@ -188,7 +188,9 @@ const changeSchedule = Effect.fn("mcp.refreshBots.changeSchedule")(function* (
             prompt: request.prompt,
             enabled: request.enabled,
           })
-        : registry.removeSchedule(request.botId, request.scheduleId);
+        : request.action === "clearScheduleGate"
+          ? registry.clearScheduleGate(request.botId, request.scheduleId)
+          : registry.removeSchedule(request.botId, request.scheduleId);
   return yield* change.pipe(
     Effect.catchTags({
       BotNotFoundError: () =>
@@ -354,6 +356,7 @@ export const layer = McpToolAccess.toLayer(
         case "setScheduleEnabled":
         case "addSchedule":
         case "removeSchedule":
+        case "clearScheduleGate":
           return changeSchedule(request).pipe(Effect.provide(services));
         case "createGroup":
           return Effect.flatMap(BotServices.BotGroups, (groups) =>

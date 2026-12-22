@@ -3083,3 +3083,34 @@ it.effect(
       true,
     ),
 );
+
+it.effect("clearScheduleGate removes the wake gate while preserving precheck", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ gate, launches, opened, scan }) =>
+        Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const runs = yield* BotRunService;
+          const { bot, schedule } = yield* dailySchedule({
+            precheck: { probeId: "demo:keep" },
+            gate: smallGate,
+          });
+          yield* runs.registerProbe("demo", bot.id, "keep", async () => ({
+            hasWork: true,
+            signal: '{"findingId":"f-keep"}',
+          }));
+          const updated = yield* registry.clearScheduleGate(bot.id, schedule.id);
+          expect(updated.schedules[0]?.precheck?.probeId).toBe("demo:keep");
+          expect(updated.schedules[0]?.gate).toBeUndefined();
+
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+          yield* scan();
+          yield* TestClock.adjust(0);
+          yield* Queue.take(opened);
+          expect(gate.calls).toHaveLength(0);
+          expect(launches.at(-1)?.text).toContain('{"findingId":"f-keep"}');
+        }),
+      ),
+    ),
+  ),
+);

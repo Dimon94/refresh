@@ -749,6 +749,11 @@ export const RefreshBotsRequest = Schema.Union([
     botId: BotId,
     scheduleId: ScheduleId,
   }),
+  Schema.Struct({
+    action: Schema.Literal("clearScheduleGate"),
+    botId: BotId,
+    scheduleId: ScheduleId,
+  }),
   Schema.Struct({ action: Schema.Literal("runStart"), ...OptionalRunId }),
   Schema.Struct({ action: Schema.Literal("runFinish"), ...OptionalRunId, summary: Schema.String }),
   Schema.Struct({

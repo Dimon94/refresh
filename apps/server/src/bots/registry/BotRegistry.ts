@@ -707,6 +707,22 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     return yield* get(botId);
   });
 
+  const clearScheduleGate = Effect.fn("BotRegistry.clearScheduleGate")(function* (
+    botId: BotId,
+    scheduleId: ScheduleId,
+  ) {
+    const bot = yield* get(botId);
+    const schedules = yield* readSchedules(bot);
+    const target = schedules.find(({ id }) => id === scheduleId);
+    if (!target) {
+      return yield* invalid("The Schedule was not found on this Bot.");
+    }
+    if (target.gate === undefined) return bot;
+    const { gate: _removed, ...withoutGate } = target;
+    yield* saveSchedule(botId, bot.homeProjectId, withoutGate);
+    return yield* get(botId);
+  });
+
   const remove = Effect.fn("BotRegistry.remove")(function* (id: BotId) {
     yield* write(
       Effect.gen(function* () {
@@ -749,6 +765,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     setScheduleEnabled,
     addSchedule,
     removeSchedule,
+    clearScheduleGate,
     remove,
     subscribe,
   };

@@ -100,11 +100,23 @@ const scheduleRemoveCommand = Command.make("remove", {
   ),
 );
 
+const scheduleClearGateCommand = Command.make("clear-gate", {
+  baseDir: baseDirFlag,
+  botId: Argument.String("botId"),
+  scheduleId: Argument.String("scheduleId"),
+}).pipe(
+  Command.withDescription("Clear the small-model wake gate from a Bot Schedule."),
+  Command.withHandler(({ baseDir, botId, scheduleId }) =>
+    callBot(baseDir, { action: "clearScheduleGate", botId, scheduleId }).pipe(reportThreadErrors),
+  ),
+);
+
 const scheduleCommand = Command.make("schedule").pipe(
   Command.withDescription("Manage Bot Schedules."),
   Command.withSubcommands([
     scheduleAddCommand,
     scheduleRemoveCommand,
+    scheduleClearGateCommand,
     scheduleToggleCommand("enable"),
     scheduleToggleCommand("disable"),
   ]),
