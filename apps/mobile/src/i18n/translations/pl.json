@@ -2225,12 +2225,6 @@
   "db330a304b3c7a17": "Nie połączono",
   "f642a2c310cf519a": "Cleared.",
   "cb3de01825167957": "Could not clear the cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "This device caches each environment's thread list, opened threads and server config under ",
-    ["path"],
-    " so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low."
-  ],
   "d08ab04f7b784240": "Cached environments",
   "544ce45e6b104f54": "No environments are cached.",
   "1ad69e8ba2851141": ["Clear ", ["environment"]],
@@ -15575,7 +15569,6 @@
   "81db114dcfa23e26": "Informacje zwrotne agentów",
   "84629ebbe25ce4a5": ["Informacje zwrotne agentów · ", ["label"]],
   "889c35cc22f62748": "Brama MCP",
-  "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
   "6c58d7f5133ae3a8": "Zacznij od przykładu",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
   "8c876bf61f962449": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. W przeglądarce i na komputerze wpisuje ją Tab, na telefonie spacja. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
@@ -15763,5 +15756,129 @@
   "3a213909e52af774": "Co 6 godzin",
   "6cb54d08789d796f": "Obserwuj niestabilne testy",
   "0b56144cfba079e9": "Uruchom ponownie niestabilny zestaw i zgłoś testy, które zawiodły dwa razy.",
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "55d6547d5a55c878": "Nie udało się odtworzyć tego nagrania audio. Spróbuj ponownie albo zapisz je, aby otworzyć w innej aplikacji.",
+  "e7f5f1c91048079e": "Otwórz go w przeglądarce lub udostępnij innej aplikacji.",
+  "66029954dc3532cb": "Serwery MCP",
+  "9e2624f11f648c4c": "To urządzenie przechowuje listę wątków każdego środowiska, otwarte wątki, ich obrazy i konfigurację serwera w katalogu pamięci podręcznej aplikacji, aby wątki pojawiały się, zanim się wczytają. Wyczyszczenie pamięci podręcznej nie usuwa Twoich środowisk, logowań ani ustawień; zapełnia się ona ponownie podczas korzystania z aplikacji. Android też może ją wyczyścić, gdy zaczyna brakować miejsca.",
+  "e82d9cb4f8739fb0": [
+    "To urządzenie przechowuje w pamięci podręcznej listę wątków każdego środowiska, otwarte wątki, ich obrazy i konfigurację serwera w ",
+    ["path"],
+    ", aby wątki pojawiały się, zanim się wczytają. Wyczyszczenie pamięci podręcznej nie usuwa Twoich środowisk, logowań ani ustawień; zapełnia się ona ponownie podczas korzystania z aplikacji. iOS też może ją wyczyścić, gdy zaczyna brakować miejsca."
+  ],
+  "26cd67453faa971d": "T3 Code obsługuje logowanie do serwerów MCP przez HTTP. Jeśli logujesz się gdzie indziej, zaloguj się ponownie tutaj. Gdy T3 Code pozna narzędzia, Claude uruchomi serwery poleceń przy pierwszym użyciu. Aby uruchamiać serwer w każdej sesji, wybierz Ustawienia → Narzędzia. Zmiany zaczną obowiązywać po ponownym uruchomieniu agenta.",
+  "6d094f19f872ffda": "Narzędzia",
+  "ee8e6f38359d106a": "Serwery MCP",
+  "5eaae12d8b0208db": "brama",
+  "57f61620a52a9a16": "łącznik",
+  "0019e97b2f3494a0": "Włącz",
+  "10ebf59714ace649": "Serwery z własnych konfiguracji Twoich agentów. Dodaj je do T3 Code w wersji webowej lub na komputerze.",
+  "9f91196ac3d30cab": "Odczytywanie konfiguracji agentów…",
+  "8deba54eb5e045d1": "Nie udało się odczytać konfiguracji agentów",
+  "c0de756bfd28035a": "Nie znaleziono serwerów MCP",
+  "db6d9be9e4adf903": "Żaden z Claude, Codex, Grok Build, Kiro, Antigravity ani fx nie wymienia serwera w swojej konfiguracji.",
+  "5b58929ccaaf1135": "Transport SSE",
+  "e24849f4b9104688": "Dodane",
+  "cef1b6a90a93731d": "Nieobsługiwany",
+  "cbf47c59b0ae22c4": "Zalogowano",
+  "a41f942a5d5544d7": "Wymagają logowania",
+  "c7b3ae5f93e6f973": "Inne serwery",
+  "e68dd637d9cfef4e": "Brama MCP jest wyłączona, więc nie możesz się tu zalogować.",
+  "ebdbdde697bb064d": "Brama MCP jest wyłączona, więc agenci nie korzystają z tych logowań.",
+  "8fe865d8891b046f": "Brama MCP jest wyłączona. Włącz ją w Laboratorium, aby korzystać tu z logowań.",
+  "62f675cebd956a18": "Wyłączony",
+  "85ca7461c03be5a9": "Turned off in settings. Refresh still holds its sign-in.",
+  "0462bb0803bc46c8": "Lokalne",
+  "e2f62faee83acbbe": "Runs on this machine. Refresh still holds its sign-in.",
+  "4fb23f60717d69d3": "Zwykłe HTTP",
+  "035392cb68b3cf2b": "Plain HTTP to another machine; Refresh won't send it a sign-in. Refresh still holds its sign-in.",
+  "500ee9f256ddaf2f": "Niezaufany certyfikat",
+  "a76a08ead2fe5a09": "Refresh couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Refresh server.",
+  "eb18941d08cbd941": "Nieosiągalne",
+  "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
+  "6e26e63dc5feafca": "Używa nagłówków",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
+  "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "599789f783e8fee1": "Bez logowania",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
+  "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "ad480c858a398334": "Działa na tym komputerze.",
+  "1dc273735567ac8f": "Plain HTTP to another machine; Refresh won't send it a sign-in.",
+  "87f474254f5564fe": "Wyłączony w ustawieniach.",
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' przekracza limit załącznika ",
+    ["limit"],
+    " MB przez T3 Connect. Połącz się przez LAN lub Tailscale, aby załączać pliki do ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' przekracza limit załącznika ",
+    ["limit"],
+    " MB dla tego połączenia. Połącz się przez LAN lub Tailscale, aby załączać pliki do ",
+    ["directLimit"],
+    " GB."
+  ],
+  "8d7d4c2cb1e435e6": ["Ponawianie dostawcy (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "few": ["Dostawca odzyskany (", ["progress"], " ponowne próby)"],
+        "many": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"],
+        "one": ["Dostawca odzyskany (", ["progress"], " ponowna próba)"],
+        "other": ["Dostawca odzyskany (", ["progress"], " ponownych prób)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "few": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"],
+        "many": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"],
+        "one": ["Osiągnięto limit użycia po ", ["progress"], " ponownej próbie"],
+        "other": ["Osiągnięto limit użycia po ", ["progress"], " ponownych próbach"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "few": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"],
+        "many": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"],
+        "one": ["Błąd dostawcy po ", ["progress"], " ponownej próbie"],
+        "other": ["Błąd dostawcy po ", ["progress"], " ponownych próbach"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Zatrzymano ponawianie dostawcy (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Ponawianie za ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Ponawianie za ", ["delay"], "s."],
+  "9e0d01a5e08c6f0a": "Ten wiersz jest zbyt długi dla czytników ekranu. Wyłącz zawijanie wierszy, aby go przeczytać.",
+  "01bec54f937f8e44": "Szukanie użytkowników...",
+  "44b60fcd0e8fdf12": "To połączenie nie ma uprawnienia do zmiany ustawień w wybranym środowisku.",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "737cf82c622fa96f": "Uruchamiaj z każdą sesją Claude",
+  "ed16b7112186fcee": "Znalezione u Twoich agentów",
+  "8459848bb2b3b3ec": "Sprawdzanie serwerów MCP…",
+  "01d3bf21b276a7dc": "Nie udało się sprawdzić serwerów MCP",
+  "ab2634e4754978dc": "Brak serwerów MCP",
+  "474caea13d8fc842": "W tym środowisku nie skonfigurowano żadnych serwerów MCP.",
+  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
+  "b29ec552c308203a": "T3 Code wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
+  "4f168b63675a02e1": "Agenci przestają go dostawać od T3 Code.",
+  "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
+  "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
+  "2354a8fa6832f30f": ["Włącz ponownie ", ["server"], " dla agentów w T3 Code"],
+  "961326a902d7b9df": ["Usuń ", ["server"], " z T3 Code"]
 }

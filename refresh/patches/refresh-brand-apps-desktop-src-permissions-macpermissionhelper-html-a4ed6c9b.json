@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-desktop-src-permissions-macpermissionhelper-html-a4ed6c9b",
+  "upstreamPath": "apps/desktop/src/permissions/macPermissionHelper.html",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "Refresh is a separately branded fork and users must see its own name.",
+  "exitCondition": "Remove if upstream makes the product name configurable or Refresh drops its own branding."
+}

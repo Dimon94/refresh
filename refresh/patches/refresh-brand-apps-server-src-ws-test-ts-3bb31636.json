@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-ws-test-ts-3bb31636",
+  "upstreamPath": "apps/server/src/ws.test.ts",
+  "summary": "Use the refresh://app desktop origin in the websocket test.",
+  "reason": "Covers dd759-server-http-cors.",
+  "exitCondition": "Remove with dd759-server-http-cors."
+}

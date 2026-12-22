@@ -1,7 +1,0 @@
-{
-  "id": "refresh-cli-lazy-help-test",
-  "upstreamPath": "apps/server/src/binCli.test.ts",
-  "summary": "Check lazy command help under the Refresh command name.",
-  "reason": "The fork exposes refresh as its command name.",
-  "exitCondition": "Remove when the equivalent change lands upstream."
-}

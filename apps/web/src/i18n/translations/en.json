@@ -5827,36 +5827,6 @@
   "6201064c845571c1": "Reconnect to the environment and try again.",
   "973ddef4f49f2163": "Device",
   "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Provider recovered (", ["progress"], " retries)"],
-        "other": ["Provider recovered (", ["progress"], " retries)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Usage limit reached after ", ["progress"], " retries"],
-        "other": ["Usage limit reached after ", ["progress"], " retries"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Provider error after ", ["progress"], " retries"],
-        "other": ["Provider error after ", ["progress"], " retries"]
-      }
-    ]
-  ],
   "aa136a6a72e0aa8b": ["Provider retry stopped (", ["progress"], ")"],
   "e30ed48a0b98a0ca": ["Retrying in ", ["delay"], "ms."],
   "6a566abbb26c0730": ["Retrying in ", ["delay"], "s."],
@@ -16956,6 +16926,7 @@
   "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "bfe8496c33b2169d": "Background compaction",
+  "7adf0d13749fc1ac": "Refresh handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once Refresh knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
   "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
   "eaa192350a5a77de": "Fast worktree checkout",
@@ -20075,7 +20046,6 @@
   "599789f783e8fee1": "No sign-in",
   "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
   "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
-  "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
   "87f474254f5564fe": "Turned off in settings.",
   "d7bf7c4fdd617190": "Checking your MCP servers…",
   "0b5843cf39b250c2": "Couldn't check your MCP servers",
@@ -20084,13 +20054,7 @@
   "dd2e77252c30ab9d": "No MCP servers configured on this environment.",
   "d2186474e9a34805": "Server",
   "e0f1789c4964d62c": "Address or command",
-  "27e7ad8e58037a82": "The MCP gateway is off, so you can't sign in here.",
-  "19eb5d33bba23381": "The MCP gateway is off, so agents don't use these sign-ins.",
-  "412211be51fc42c1": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
   "96a93da2b0cbb58c": "Open Labs",
-  "1513719fec2eab1c": "Signed in",
-  "09699211838572a5": "Needs sign-in",
-  "4cfc9c05b5b568d7": "Other servers",
   "ce3e67b64d87bb9c": "Signing out…",
   "7d15dc75ec276b91": "Reading your agents' configs…",
   "14f96c8b70800339": "Couldn't read your agents' configs",
@@ -21658,10 +21622,6 @@
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " maps this model. Remove it from \"Apply to\" or clear its mapping first."
-  ],
   "bb2db27d3ed868e3": "Map to a different model.",
   "71d97f138542bbf4": [["field"], " is required on ", ["target"], "."],
   "e54f751c41b4342b": "Use non-negative numbers for prices.",
@@ -23618,7 +23578,6 @@
   "370bb23e4b6e1e86": "Reset open pull requests in Refresh to default",
   "158728c3a6f4c03c": "Open pull requests in Refresh",
   "4d8f46100c139817": "Refresh does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
-  "580e7a4dfe36730a": "Agents reach HTTP MCP servers through Refresh, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "41ea4cb31fee897f": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -24189,5 +24148,104 @@
     ]
   ],
   "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
-  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running."
+  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running.",
+  "cbf47c59b0ae22c4": "Signed in",
+  "a41f942a5d5544d7": "Needs sign-in",
+  "c7b3ae5f93e6f973": "Other servers",
+  "e68dd637d9cfef4e": "The MCP gateway is off, so you can't sign in here.",
+  "ebdbdde697bb064d": "The MCP gateway is off, so agents don't use these sign-ins.",
+  "8fe865d8891b046f": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' exceeds the ",
+    ["limit"],
+    " MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' exceeds the ",
+    ["limit"],
+    " MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ",
+    ["directLimit"],
+    " GB."
+  ],
+  "24d9cbd49d4a3685": "The connection dropped before this finished.",
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider recovered (", ["progress"], " retry)"],
+        "other": ["Provider recovered (", ["progress"], " retries)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Usage limit reached after ", ["progress"], " retry"],
+        "other": ["Usage limit reached after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider error after ", ["progress"], " retry"],
+        "other": ["Provider error after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "4c0c891c91aca1dd": "Could not mark thread unread",
+  "9e0d01a5e08c6f0a": "This line is too long for screen readers. Disable line wrapping to read it.",
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob: ", ["count"], " byte]"],
+        "other": ["[blob: ", ["count"], " bytes]"]
+      }
+    ]
+  ],
+  "f05f9e7ce750bfdf": [
+    ["path"],
+    " changed on disk while you were editing. Open it again to choose which version to keep."
+  ],
+  "e3dc3aec2178d44a": "Start with every Claude session",
+  "500ee9f256ddaf2f": "Untrusted certificate",
+  "a76a08ead2fe5a09": "Refresh couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Refresh server.",
+  "ad480c858a398334": "Runs on this machine.",
+  "49a7a4ee4cebf518": "Model mappings cannot form a cycle.",
+  "479fd7841e2bcf7c": [["field"], " is required."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " maps this model. Remove it from \"Apply to\" or clear its mapping first."
+        ],
+        "other": [
+          ["target"],
+          " map this model. Remove them from \"Apply to\" or clear their mappings first."
+        ]
+      }
+    ]
+  ],
+  "0a3aced20df43c2c": "Add machine to T3 Connect?",
+  "a45e9ac0fee48bf8": "Review",
+  "c92bbabf1eecd3d7": "T3 Connect join requests",
+  "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
+  "01a419e11bbdf6df": "Add machine",
+  "db97f5806fa2df30": "Reported name"
 }

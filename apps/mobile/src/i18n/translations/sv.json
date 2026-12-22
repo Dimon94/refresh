@@ -2109,12 +2109,6 @@
   "db330a304b3c7a17": "Inte ansluten",
   "f642a2c310cf519a": "Rensad.",
   "cb3de01825167957": "Kunde inte rensa cachen.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Den här enheten cachar varje miljös trådlista, öppnade trådar och serverkonfiguration under ",
-    ["path"],
-    " så att trådar visas innan de läses in. Att rensa den behåller dina miljöer, inloggningar och inställningar; cachen fylls på igen när du använder appen. iOS kan också rensa den när lagringsutrymmet tar slut."
-  ],
   "d08ab04f7b784240": "Cachade miljöer",
   "544ce45e6b104f54": "Inga miljöer är cachade.",
   "1ad69e8ba2851141": ["Rensa ", ["environment"]],
@@ -14308,7 +14302,6 @@
   "81db114dcfa23e26": "Återkoppling från agenter",
   "84629ebbe25ce4a5": ["Återkoppling från agenter · ", ["label"]],
   "889c35cc22f62748": "MCP-gateway",
-  "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "6c58d7f5133ae3a8": "Börja från ett exempel",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
@@ -14496,5 +14489,123 @@
   "3a213909e52af774": "Var 6:e timme",
   "6cb54d08789d796f": "Bevaka instabila tester",
   "0b56144cfba079e9": "Kör den instabila testsviten igen och rapportera tester som misslyckats två gånger.",
-  "69b9a667f6add019": ["Referens i ", ["source"]]
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "55d6547d5a55c878": "Ljudet kunde inte spelas upp. Försök igen eller spara det för att öppna i en annan app.",
+  "e7f5f1c91048079e": "Öppna den i webbläsaren eller dela den till en annan app.",
+  "66029954dc3532cb": "MCP-servrar",
+  "9e2624f11f648c4c": "Den här enheten cachar varje miljös trådlista, öppnade trådar, deras bilder och serverkonfiguration i appens cachekatalog så att trådar visas innan de läses in. Att rensa den behåller dina miljöer, inloggningar och inställningar; cachen fylls på igen när du använder appen. Android kan också rensa den när lagringsutrymmet tar slut.",
+  "e82d9cb4f8739fb0": [
+    "Den här enheten cachar varje miljös trådlista, öppnade trådar, deras bilder och serverkonfiguration under ",
+    ["path"],
+    " så att trådar visas innan de läses in. Att rensa den behåller dina miljöer, inloggningar och inställningar; cachen fylls på igen när du använder appen. iOS kan också rensa den när lagringsutrymmet tar slut."
+  ],
+  "26cd67453faa971d": "T3 Code hanterar inloggning på MCP-servrar via HTTP. Om du loggade in någon annanstans loggar du in igen här. När T3 Code känner till verktygen startar Claude kommandoservrar vid första användningen. Om en server ska starta vid varje session väljer du Inställningar → Verktyg. Ändringarna gäller när agenten startas om.",
+  "6d094f19f872ffda": "Verktyg",
+  "ee8e6f38359d106a": "MCP-servrar",
+  "5eaae12d8b0208db": "gateway",
+  "57f61620a52a9a16": "anslutning",
+  "0019e97b2f3494a0": "Slå på",
+  "10ebf59714ace649": "Servrar från dina agenters egna konfigurationer. Lägg till en i T3 Code från webben eller datorn.",
+  "9f91196ac3d30cab": "Läser dina agenters konfigurationer …",
+  "8deba54eb5e045d1": "Det gick inte att läsa dina agenters konfigurationer",
+  "c0de756bfd28035a": "Inga MCP-servrar hittades",
+  "db6d9be9e4adf903": "Varken Claude, Codex, Grok Build, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
+  "5b58929ccaaf1135": "SSE-transport",
+  "e24849f4b9104688": "Tillagd",
+  "cef1b6a90a93731d": "Stöds inte",
+  "cbf47c59b0ae22c4": "Inloggad",
+  "a41f942a5d5544d7": "Kräver inloggning",
+  "c7b3ae5f93e6f973": "Andra servrar",
+  "e68dd637d9cfef4e": "MCP-gatewayen är avstängd, så du kan inte logga in här.",
+  "ebdbdde697bb064d": "MCP-gatewayen är avstängd, så agenter använder inte de här inloggningarna.",
+  "8fe865d8891b046f": "MCP-gatewayen är avstängd. Slå på den i Labs för att använda inloggningar här.",
+  "62f675cebd956a18": "Avstängd",
+  "85ca7461c03be5a9": "Turned off in settings. Refresh still holds its sign-in.",
+  "0462bb0803bc46c8": "Lokal",
+  "e2f62faee83acbbe": "Runs on this machine. Refresh still holds its sign-in.",
+  "4fb23f60717d69d3": "Okrypterad HTTP",
+  "035392cb68b3cf2b": "Plain HTTP to another machine; Refresh won't send it a sign-in. Refresh still holds its sign-in.",
+  "500ee9f256ddaf2f": "Certifikatet är inte betrott",
+  "a76a08ead2fe5a09": "Refresh couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Refresh server.",
+  "eb18941d08cbd941": "Inte nåbar",
+  "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
+  "6e26e63dc5feafca": "Använder HTTP-huvuden",
+  "2c61b7165fa9c4bb": "Använder HTTP-huvudena som anges här. Alla agenter i det här projektet får den.",
+  "f32721eb9465ffc3": "Använder HTTP-huvudena som anges här. Alla agenter får den.",
+  "599789f783e8fee1": "Ingen inloggning",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
+  "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
+  "ad480c858a398334": "Körs på den här datorn.",
+  "1dc273735567ac8f": "Plain HTTP to another machine; Refresh won't send it a sign-in.",
+  "87f474254f5564fe": "Avstängd i inställningarna.",
+  "2aabcddd7a2b2a6b": [
+    "”",
+    ["name"],
+    "” överskrider gränsen på ",
+    ["limit"],
+    " MB för bilagor via T3 Connect. Anslut via LAN eller Tailscale för att bifoga filer på upp till ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "”",
+    ["name"],
+    "” överskrider gränsen på ",
+    ["limit"],
+    " MB för bilagor på den här anslutningen. Anslut via LAN eller Tailscale för att bifoga filer på upp till ",
+    ["directLimit"],
+    " GB."
+  ],
+  "8d7d4c2cb1e435e6": ["Försöker igen med leverantören (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantören återhämtade sig (", ["progress"], " försök)"],
+        "other": ["Leverantören återhämtade sig (", ["progress"], " försök)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Användningsgränsen nåddes efter ", ["progress"], " försök"],
+        "other": ["Användningsgränsen nåddes efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantörsfel efter ", ["progress"], " försök"],
+        "other": ["Leverantörsfel efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Nya försök med leverantören stoppades (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Försöker igen om ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Försöker igen om ", ["delay"], " s."],
+  "9e0d01a5e08c6f0a": "Den här raden är för lång för skärmläsare. Inaktivera radbrytning för att läsa den.",
+  "01bec54f937f8e44": "Söker användare...",
+  "44b60fcd0e8fdf12": "Den här anslutningen saknar behörighet att ändra inställningar i den valda miljön.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "737cf82c622fa96f": "Starta med varje Claude-session",
+  "ed16b7112186fcee": "Hittade i dina agenter",
+  "8459848bb2b3b3ec": "Kontrollerar dina MCP-servrar …",
+  "01d3bf21b276a7dc": "Kunde inte kontrollera dina MCP-servrar",
+  "ab2634e4754978dc": "Inga MCP-servrar",
+  "474caea13d8fc842": "Inga MCP-servrar är konfigurerade i den här miljön.",
+  "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "b29ec552c308203a": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
+  "4f168b63675a02e1": "Agenterna slutar få den från T3 Code.",
+  "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
+  "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
+  "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
+  "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"]
 }

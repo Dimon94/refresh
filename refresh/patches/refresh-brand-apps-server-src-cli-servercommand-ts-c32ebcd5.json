@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-cli-servercommand-ts-c32ebcd5",
+  "upstreamPath": "apps/server/src/cli/serverCommand.ts",
+  "summary": "Preserve Refresh branding in server command help.",
+  "reason": "Upstream moved the server command out of binCli.ts.",
+  "exitCondition": "Remove when upstream derives CLI copy from distribution identity."
+}

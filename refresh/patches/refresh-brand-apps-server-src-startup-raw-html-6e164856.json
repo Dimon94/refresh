@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-startup-raw-html-6e164856",
+  "upstreamPath": "apps/server/src/startup.raw.html",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "Refresh is a separately branded fork and users must see its own name.",
+  "exitCondition": "Remove if upstream makes the product name configurable or Refresh drops its own branding."
+}

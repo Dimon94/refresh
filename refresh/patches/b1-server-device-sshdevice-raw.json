@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-device-sshdevice-raw",
+  "upstreamPath": "apps/server/src/device/sshDevice.raw.cjs",
+  "summary": "Keep device state on the remote host under the Refresh home and initialize it safely.",
+  "reason": "The remote SSH device host must not share the .t3 directory of a T3 Code install.",
+  "exitCondition": "Remove if upstream lets the remote device root be configured and initialized by the caller."
+}

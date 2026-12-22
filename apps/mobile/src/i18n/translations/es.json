@@ -2118,12 +2118,6 @@
   "db330a304b3c7a17": "Sin conexión",
   "f642a2c310cf519a": "Borrada.",
   "cb3de01825167957": "No se pudo borrar la caché.",
-  "bb9c3e90a29d5145": "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos y la configuración del servidor en el directorio de caché de la app para que los hilos se muestren antes de cargarse. Al borrarla se mantienen tus entornos, sesiones y ajustes; la caché se volverá a llenar mientras usas la app. Android también puede borrarla cuando quede poco almacenamiento.",
-  "fc4c03fcf791c13d": [
-    "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos y la configuración del servidor en ",
-    ["path"],
-    " para que los hilos se muestren antes de cargarse. Borrarla conserva tus entornos, inicios de sesión y ajustes; la caché se vuelve a llenar mientras usas la app. iOS también puede borrarla cuando queda poco almacenamiento."
-  ],
   "d08ab04f7b784240": "Entornos en caché",
   "544ce45e6b104f54": "No hay entornos en caché.",
   "1ad69e8ba2851141": ["Borrar ", ["environment"]],
@@ -14465,7 +14459,6 @@
   "81db114dcfa23e26": "Comentarios de agentes",
   "84629ebbe25ce4a5": ["Comentarios de agentes · ", ["label"]],
   "889c35cc22f62748": "Pasarela MCP",
-  "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
   "6c58d7f5133ae3a8": "Empezar desde un ejemplo",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "8c876bf61f962449": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno, en los proveedores que lo admiten. Tab lo usa en la web y el escritorio, y Espacio en el móvil. Cada uno es una solicitud extra en caché de tu plan. Los hilos abiertos pueden necesitar reiniciarse para aplicar un cambio.",
@@ -14653,5 +14646,123 @@
   "3a213909e52af774": "Cada 6 horas",
   "6cb54d08789d796f": "Vigilar pruebas inestables",
   "0b56144cfba079e9": "Vuelve a ejecutar la suite inestable e informa de las pruebas que fallaron dos veces.",
-  "69b9a667f6add019": ["Referencia en ", ["source"]]
+  "69b9a667f6add019": ["Referencia en ", ["source"]],
+  "55d6547d5a55c878": "No se pudo reproducir este audio. Inténtalo de nuevo o guárdalo para abrirlo en otra app.",
+  "e7f5f1c91048079e": "Ábrelo en el navegador o compártelo con otra app.",
+  "66029954dc3532cb": "Servidores MCP",
+  "9e2624f11f648c4c": "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos, sus imágenes y la configuración del servidor en el directorio de caché de la app para que los hilos se muestren antes de cargarse. Al borrarla se mantienen tus entornos, sesiones y ajustes; la caché se volverá a llenar mientras usas la app. Android también puede borrarla cuando quede poco almacenamiento.",
+  "e82d9cb4f8739fb0": [
+    "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos, sus imágenes y la configuración del servidor en ",
+    ["path"],
+    " para que los hilos se muestren antes de cargarse. Borrarla conserva tus entornos, inicios de sesión y ajustes; la caché se vuelve a llenar mientras usas la app. iOS también puede borrarla cuando queda poco almacenamiento."
+  ],
+  "26cd67453faa971d": "T3 Code gestiona el inicio de sesión en servidores MCP HTTP. Si iniciaste sesión en otro lugar, vuelve a hacerlo aquí. Una vez que T3 Code conoce las herramientas, Claude inicia los servidores de comandos al usarlos por primera vez. Para iniciar un servidor en cada sesión, ve a Configuración → Herramientas. Los cambios se aplican al reiniciar el agente.",
+  "6d094f19f872ffda": "Herramientas",
+  "ee8e6f38359d106a": "Servidores MCP",
+  "5eaae12d8b0208db": "pasarela",
+  "57f61620a52a9a16": "conector",
+  "0019e97b2f3494a0": "Activar",
+  "10ebf59714ace649": "Servidores de las configuraciones propias de tus agentes. Añade uno a T3 Code desde la web o el escritorio.",
+  "9f91196ac3d30cab": "Leyendo las configuraciones de tus agentes…",
+  "8deba54eb5e045d1": "No se pudieron leer las configuraciones de tus agentes",
+  "c0de756bfd28035a": "No se encontraron servidores MCP",
+  "db6d9be9e4adf903": "Ni Claude, Codex, Grok Build, Kiro, Antigravity ni fx nombran ninguno en su configuración.",
+  "5b58929ccaaf1135": "Transporte SSE",
+  "e24849f4b9104688": "Añadido",
+  "cef1b6a90a93731d": "No compatible",
+  "cbf47c59b0ae22c4": "Sesión iniciada",
+  "a41f942a5d5544d7": "Requiere inicio de sesión",
+  "c7b3ae5f93e6f973": "Otros servidores",
+  "e68dd637d9cfef4e": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
+  "ebdbdde697bb064d": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
+  "8fe865d8891b046f": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
+  "62f675cebd956a18": "Desactivado",
+  "85ca7461c03be5a9": "Turned off in settings. Refresh still holds its sign-in.",
+  "0462bb0803bc46c8": "Local",
+  "e2f62faee83acbbe": "Runs on this machine. Refresh still holds its sign-in.",
+  "4fb23f60717d69d3": "HTTP sin cifrar",
+  "035392cb68b3cf2b": "Plain HTTP to another machine; Refresh won't send it a sign-in. Refresh still holds its sign-in.",
+  "500ee9f256ddaf2f": "Certificado no confiable",
+  "a76a08ead2fe5a09": "Refresh couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Refresh server.",
+  "eb18941d08cbd941": "Inaccesible",
+  "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
+  "6e26e63dc5feafca": "Usa encabezados",
+  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
+  "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
+  "599789f783e8fee1": "Sin inicio de sesión",
+  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
+  "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
+  "ad480c858a398334": "Se ejecuta en esta máquina.",
+  "1dc273735567ac8f": "Plain HTTP to another machine; Refresh won't send it a sign-in.",
+  "87f474254f5564fe": "Desactivado en la configuración.",
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' supera el límite de adjuntos de ",
+    ["limit"],
+    " MB a través de T3 Connect. Conéctate por LAN o Tailscale para adjuntar archivos de hasta ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' supera el límite de adjuntos de ",
+    ["limit"],
+    " MB en esta conexión. Conéctate por LAN o Tailscale para adjuntar archivos de hasta ",
+    ["directLimit"],
+    " GB."
+  ],
+  "8d7d4c2cb1e435e6": ["Reintentando con el proveedor (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["El proveedor se recuperó (", ["progress"], " reintento)"],
+        "other": ["El proveedor se recuperó (", ["progress"], " reintentos)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintento"],
+        "other": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Error del proveedor tras ", ["progress"], " reintento"],
+        "other": ["Error del proveedor tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Se detuvieron los reintentos con el proveedor (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Reintentando en ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Reintentando en ", ["delay"], " s."],
+  "9e0d01a5e08c6f0a": "Esta línea es demasiado larga para los lectores de pantalla. Desactiva el ajuste de línea para leerla.",
+  "01bec54f937f8e44": "Buscando usuarios...",
+  "44b60fcd0e8fdf12": "Esta conexión no tiene permiso para cambiar los ajustes del entorno seleccionado.",
+  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "737cf82c622fa96f": "Iniciar con cada sesión de Claude",
+  "ed16b7112186fcee": "Encontrados en tus agentes",
+  "8459848bb2b3b3ec": "Comprobando tus servidores MCP…",
+  "01d3bf21b276a7dc": "No se pudieron comprobar tus servidores MCP",
+  "ab2634e4754978dc": "No hay servidores MCP",
+  "474caea13d8fc842": "No hay servidores MCP configurados en este entorno.",
+  "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
+  "b29ec552c308203a": "T3 Code cierra la sesión a menos que otra configuración la use.",
+  "4f168b63675a02e1": "Los agentes dejan de recibirlo de T3 Code.",
+  "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
+  "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
+  "2354a8fa6832f30f": ["Volver a activar ", ["server"], " para los agentes en T3 Code"],
+  "961326a902d7b9df": ["Quitar ", ["server"], " de T3 Code"]
 }

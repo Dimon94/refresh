@@ -2056,12 +2056,6 @@
   "db330a304b3c7a17": "연결되지 않음",
   "f642a2c310cf519a": "지웠습니다.",
   "cb3de01825167957": "캐시를 지울 수 없습니다.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "이 기기는 스레드가 로드되기 전에 표시되도록 각 환경의 스레드 목록, 연 스레드, 서버 구성을 ",
-    ["path"],
-    "에 캐시합니다. 지워도 환경, 로그인 정보, 설정은 유지되며 앱을 사용하면 캐시가 다시 채워집니다. 저장 공간이 부족하면 iOS가 지울 수도 있습니다."
-  ],
   "d08ab04f7b784240": "캐시된 환경",
   "544ce45e6b104f54": "캐시된 환경이 없습니다.",
   "1ad69e8ba2851141": [["environment"], " 지우기"],
@@ -13611,7 +13605,6 @@
   "81db114dcfa23e26": "에이전트 피드백",
   "84629ebbe25ce4a5": ["에이전트 피드백 · ", ["label"]],
   "889c35cc22f62748": "MCP 게이트웨이",
-  "4674823505f89562": "에이전트가 T3 Code를 거쳐 HTTP MCP 서버에 연결합니다. T3 Code가 로그인하고 로그인 정보를 에이전트 설정에 남기지 않습니다. 다른 곳에서 로그인한 서버는 여기서 다시 로그인합니다. 열려 있는 스레드는 에이전트가 다시 시작될 때 전환됩니다.",
   "6c58d7f5133ae3a8": "예시로 시작",
   "ab8c13ed56c1c28b": "다음 프롬프트 제안",
   "8c876bf61f962449": "지원하는 제공자에서는 턴이 끝난 뒤 빈 입력창에 예상되는 다음 메시지를 표시합니다. 웹과 데스크톱에서는 Tab, 모바일에서는 스페이스로 사용합니다. 제안마다 요금제에서 캐시된 요청이 하나 더 발생합니다. 열려 있는 스레드는 변경 사항을 반영하려면 다시 시작해야 할 수 있습니다.",
@@ -13793,5 +13786,120 @@
   "3a213909e52af774": "6시간마다",
   "6cb54d08789d796f": "불안정한 테스트 감시",
   "0b56144cfba079e9": "불안정한 테스트 묶음을 다시 실행하고 두 번 실패한 테스트를 보고합니다.",
-  "69b9a667f6add019": [["source"], "의 참조"]
+  "69b9a667f6add019": [["source"], "의 참조"],
+  "55d6547d5a55c878": "이 오디오를 재생할 수 없습니다. 다시 시도하거나 저장해 다른 앱에서 여세요.",
+  "e7f5f1c91048079e": "브라우저에서 열거나 다른 앱으로 공유하세요.",
+  "66029954dc3532cb": "MCP 서버",
+  "9e2624f11f648c4c": "이 기기는 스레드가 로드되기 전에 표시되도록 각 환경의 스레드 목록, 연 스레드와 그 이미지, 서버 구성을 앱 캐시 디렉터리에 캐시합니다. 지워도 환경, 로그인 정보, 설정은 유지되며 앱을 사용하면 캐시가 다시 채워집니다. 저장 공간이 부족하면 Android가 지울 수도 있습니다.",
+  "e82d9cb4f8739fb0": [
+    "이 기기는 스레드가 로드되기 전에 표시되도록 각 환경의 스레드 목록, 연 스레드와 그 이미지, 서버 구성을 ",
+    ["path"],
+    "에 캐시합니다. 지워도 환경, 로그인 정보, 설정은 유지되며 앱을 사용하면 캐시가 다시 채워집니다. 저장 공간이 부족하면 iOS가 지울 수도 있습니다."
+  ],
+  "26cd67453faa971d": "T3 Code가 HTTP MCP 서버 로그인을 관리합니다. 다른 곳에서 로그인했다면 여기서 다시 로그인하세요. T3 Code가 도구 목록을 파악하면 Claude는 명령 서버를 처음 사용할 때 시작합니다. 매 세션마다 서버를 시작하려면 설정 → 도구에서 지정하세요. 에이전트를 다시 시작하면 변경 사항이 적용됩니다.",
+  "6d094f19f872ffda": "도구",
+  "ee8e6f38359d106a": "MCP 서버",
+  "5eaae12d8b0208db": "게이트웨이",
+  "57f61620a52a9a16": "커넥터",
+  "0019e97b2f3494a0": "켜기",
+  "10ebf59714ace649": "에이전트 자체 설정에 있는 서버입니다. T3 Code에 추가하려면 웹이나 데스크톱을 사용하세요.",
+  "9f91196ac3d30cab": "에이전트 설정을 읽는 중…",
+  "8deba54eb5e045d1": "에이전트 설정을 읽지 못했습니다",
+  "c0de756bfd28035a": "MCP 서버를 찾지 못했습니다",
+  "db6d9be9e4adf903": "Claude, Codex, Grok Build, Kiro, Antigravity, fx 중 어느 설정에도 서버가 없습니다.",
+  "5b58929ccaaf1135": "SSE 전송",
+  "e24849f4b9104688": "추가됨",
+  "cef1b6a90a93731d": "지원되지 않음",
+  "cbf47c59b0ae22c4": "로그인됨",
+  "a41f942a5d5544d7": "로그인 필요",
+  "c7b3ae5f93e6f973": "기타 서버",
+  "e68dd637d9cfef4e": "MCP 게이트웨이가 꺼져 있어 여기서 로그인할 수 없습니다.",
+  "ebdbdde697bb064d": "MCP 게이트웨이가 꺼져 있어 에이전트가 이 로그인을 사용하지 않습니다.",
+  "8fe865d8891b046f": "MCP 게이트웨이가 꺼져 있습니다. 여기서 로그인을 사용하려면 실험 기능에서 켜세요.",
+  "62f675cebd956a18": "꺼짐",
+  "85ca7461c03be5a9": "Turned off in settings. Refresh still holds its sign-in.",
+  "0462bb0803bc46c8": "로컬",
+  "e2f62faee83acbbe": "Runs on this machine. Refresh still holds its sign-in.",
+  "4fb23f60717d69d3": "일반 HTTP",
+  "035392cb68b3cf2b": "Plain HTTP to another machine; Refresh won't send it a sign-in. Refresh still holds its sign-in.",
+  "500ee9f256ddaf2f": "신뢰할 수 없는 인증서",
+  "a76a08ead2fe5a09": "Refresh couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the Refresh server.",
+  "eb18941d08cbd941": "연결할 수 없음",
+  "56f2dbd498ad43c7": "로그인 필요 여부를 확인하려 했지만 연결하지 못했습니다.",
+  "6e26e63dc5feafca": "헤더 사용",
+  "2c61b7165fa9c4bb": "여기서 설정한 헤더를 사용합니다. 이 프로젝트의 모든 에이전트가 받습니다.",
+  "f32721eb9465ffc3": "여기서 설정한 헤더를 사용합니다. 모든 에이전트가 받습니다.",
+  "599789f783e8fee1": "로그인 불필요",
+  "c81395b5770debd2": "로그인이 필요 없습니다. 이 프로젝트의 모든 에이전트가 받습니다.",
+  "9eac33b5dfe37339": "로그인이 필요 없습니다. 모든 에이전트가 받습니다.",
+  "ad480c858a398334": "이 컴퓨터에서 실행됩니다.",
+  "1dc273735567ac8f": "Plain HTTP to another machine; Refresh won't send it a sign-in.",
+  "87f474254f5564fe": "설정에서 꺼져 있습니다.",
+  "2aabcddd7a2b2a6b": [
+    "‘",
+    ["name"],
+    "’이(가) T3 Connect 연결의 첨부 파일 한도 ",
+    ["limit"],
+    " MB를 초과합니다. LAN 또는 Tailscale로 연결하면 최대 ",
+    ["directLimit"],
+    " GB 파일을 첨부할 수 있습니다."
+  ],
+  "41bbc658cf19dbe0": [
+    "‘",
+    ["name"],
+    "’이(가) 이 연결의 첨부 파일 한도 ",
+    ["limit"],
+    " MB를 초과합니다. LAN 또는 Tailscale로 연결하면 최대 ",
+    ["directLimit"],
+    " GB 파일을 첨부할 수 있습니다."
+  ],
+  "8d7d4c2cb1e435e6": ["제공자 재시도 중(", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["제공자 복구됨(재시도 ", ["progress"], "회)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["재시도 ", ["progress"], "회 후 사용량 한도에 도달함"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["재시도 ", ["progress"], "회 후 제공자 오류"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["제공자 재시도 중지됨(", ["progress"], ")"],
+  "e30ed48a0b98a0ca": [["delay"], "ms 후 다시 시도합니다."],
+  "6a566abbb26c0730": [["delay"], "초 후 다시 시도합니다."],
+  "9e0d01a5e08c6f0a": "이 줄은 스크린 리더로 읽기에는 너무 깁니다. 읽으려면 줄 바꿈을 끄세요.",
+  "01bec54f937f8e44": "사용자를 검색하는 중...",
+  "44b60fcd0e8fdf12": "이 연결에는 선택한 환경의 설정을 변경할 권한이 없습니다.",
+  "a9a28873cfcc18bd": "이 서버들은 환경 전체에 적용됩니다. 변경하려면 모든 프로젝트를 선택하세요.",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "737cf82c622fa96f": "모든 Claude 세션에서 시작",
+  "ed16b7112186fcee": "에이전트에서 찾은 서버",
+  "8459848bb2b3b3ec": "MCP 서버를 확인하는 중…",
+  "01d3bf21b276a7dc": "MCP 서버를 확인하지 못했습니다",
+  "ab2634e4754978dc": "MCP 서버 없음",
+  "474caea13d8fc842": "이 환경에 구성된 MCP 서버가 없습니다.",
+  "68175de4e6df4d1d": [["server"], "을(를) 삭제할까요?"],
+  "b29ec552c308203a": "다른 설정에서 이 로그인을 사용하지 않으면 T3 Code에서 로그아웃합니다.",
+  "4f168b63675a02e1": "에이전트가 더 이상 T3 Code에서 받지 않습니다.",
+  "3945df5ce3096fc9": ["로그아웃: ", ["server"]],
+  "ca1bdac0c5379462": [["server"], " 다시 확인"],
+  "2354a8fa6832f30f": ["T3 Code 에이전트에서 ", ["server"], " 다시 켜기"],
+  "961326a902d7b9df": ["T3 Code에서 ", ["server"], " 삭제"]
 }

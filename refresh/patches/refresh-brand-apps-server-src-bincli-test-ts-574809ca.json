@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-bincli-test-ts-574809ca",
+  "upstreamPath": "apps/server/src/binCli.test.ts",
+  "summary": "Check lazy command help under the Refresh command name.",
+  "reason": "The fork exposes refresh as its command name.",
+  "exitCondition": "Remove when the equivalent change lands upstream."
+}

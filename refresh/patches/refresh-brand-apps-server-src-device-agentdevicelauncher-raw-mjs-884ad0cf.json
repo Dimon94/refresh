@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-device-agentdevicelauncher-raw-mjs-884ad0cf",
+  "upstreamPath": "apps/server/src/device/agentDeviceLauncher.raw.mjs",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "Refresh is a separately branded fork and users must see its own name.",
+  "exitCondition": "Remove if upstream makes the product name configurable or Refresh drops its own branding."
+}

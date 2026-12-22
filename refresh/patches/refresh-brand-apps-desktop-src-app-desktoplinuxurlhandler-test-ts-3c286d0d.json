@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-desktop-src-app-desktoplinuxurlhandler-test-ts-3c286d0d",
+  "upstreamPath": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
+  "summary": "Expect the refresh and refresh-dev URL schemes in desktop tests.",
+  "reason": "DD-759 gave Refresh its own URL schemes; these tests still asserted the upstream t3code schemes.",
+  "exitCondition": "Remove when upstream derives URL schemes from distribution branding."
+}

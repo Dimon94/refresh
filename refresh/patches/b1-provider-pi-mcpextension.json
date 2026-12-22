@@ -1,0 +1,7 @@
+{
+  "id": "b1-provider-pi-mcpextension",
+  "upstreamPath": "packages/provider-pi/src/server/mcpExtension.ts",
+  "summary": "Send the tool exposure header and proxy deferred T3 tools through tool_search and tool_call.",
+  "reason": "Completion gateways can drop calls to undeclared tools, and Refresh adds its own tool exposure control.",
+  "exitCondition": "Remove if upstream adopts deferred tool proxying and a tool exposure header in the Pi extension."
+}
