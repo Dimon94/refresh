@@ -1,7 +1,0 @@
-{
-  "id": "dd-938-server-opencode2-adapter-test",
-  "upstreamPath": "apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts",
-  "summary": "Add coverage for bot tool disclosure behavior in OpenCode2Adapter tests.",
-  "reason": "Verify OpenCode2 adapter respects bot-thread MCP tool exposure settings.",
-  "exitCondition": "Remove when upstream T3 Code adopts equivalent OpenCode2Adapter tests."
-}
