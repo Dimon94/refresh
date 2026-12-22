@@ -1,0 +1,7 @@
+{
+  "id": "b1-macos-test-server-vcs-gitvcsdriver",
+  "upstreamPath": "apps/server/src/vcs/GitVcsDriver.test.ts",
+  "summary": "Let this upstream test pass on macOS.",
+  "reason": "Refresh is developed and verified on macOS, where /var is a symlink, the filesystem ignores case, paths stop at 1024 bytes, or keys and system binaries behave differently.",
+  "exitCondition": "Remove once upstream runs this test on macOS."
+}
