@@ -1,7 +1,0 @@
-{
-  "id": "dd938-server-opencode2-adapter-test",
-  "upstreamPath": "apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts",
-  "summary": "Update OpenCode2Adapter test fixtures for MCP session plugin exposure.",
-  "reason": "DD-938 adds plugin mount context to MCP session setup tested by OpenCode2Adapter.",
-  "exitCondition": "Remove when upstream OpenCode2Adapter tests include equivalent MCP plugin session context."
-}
