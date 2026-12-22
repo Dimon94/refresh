@@ -102,6 +102,10 @@ export class BotRegistry extends Context.Service<
       botId: BotId,
       scheduleId: ScheduleId,
     ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
+    readonly clearScheduleGate: (
+      botId: BotId,
+      scheduleId: ScheduleId,
+    ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly remove: (id: BotId) => Effect.Effect<void, BotNotFoundError | BotStillEnabledError>;
     readonly subscribe: () => Stream.Stream<readonly Bot[]>;
   }

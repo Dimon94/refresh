@@ -46,6 +46,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import * as ServerActivation from "../../serverActivation.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import {
@@ -229,6 +233,9 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
   const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const eventSinkOption = yield* Effect.serviceOption(EventSink.EventSinkV2);
+  const idsOption = yield* Effect.serviceOption(IdAllocator.IdAllocatorV2);
+  const serverEnvOption = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
   const random = yield* SecureRandom.SecureRandom;
   const scope = yield* Scope.Scope;
   const folders = yield* ManagedProjectFolders;
@@ -266,11 +273,89 @@ export const make = Effect.gen(function* () {
     registrations.delete(threadId);
   };
 
+  const postRunReportToConversation = Effect.fn("BotRunService.postRunReportToConversation")(
+    function* (row: RunRow, summary: string) {
+      if (
+        Option.isNone(eventSinkOption) ||
+        Option.isNone(idsOption) ||
+        Option.isNone(serverEnvOption)
+      )
+        return;
+      const trimmed = summary.trim();
+      if (!trimmed) return;
+      const [botRow] = yield* sql<{ readonly conversation_thread_id: ThreadId | null }>`
+        SELECT conversation_thread_id FROM bots WHERE id = ${row.bot_id} AND status <> 'deleted'
+      `.pipe(Effect.orDie);
+      const conversationThreadId = botRow?.conversation_thread_id ?? null;
+      if (conversationThreadId === null || conversationThreadId === row.thread_id) return;
+      const shell = yield* threads
+        .getThreadShell(conversationThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        shell === null ||
+        shell.deletedAt !== null ||
+        (shell.archivedAt ?? null) !== null ||
+        shell.settledOverride === "settled"
+      )
+        return;
+      const environmentId = yield* serverEnvOption.value.getEnvironmentId;
+      const runTitle =
+        row.thread_id === null
+          ? null
+          : ((yield* threads
+              .getThreadTitles([row.thread_id])
+              .pipe(Effect.orElseSucceed(() => ({}) as Record<ThreadId, string>)))[row.thread_id] ??
+            null);
+      const link =
+        row.thread_id === null
+          ? null
+          : formatThreadLink(
+              { environmentId, threadId: row.thread_id },
+              runTitle || `Run ${row.id.slice(0, 8)}`,
+            );
+      const text = link === null ? trimmed : `${trimmed}\n\n${link}`;
+      const now = yield* DateTime.now;
+      const commandId = CommandId.make(`bot-run-report:${row.id}`);
+      yield* eventSinkOption.value.write({
+        events: [
+          {
+            id: yield* idsOption.value.allocate.event({
+              threadId: conversationThreadId,
+              commandId,
+            }),
+            type: "message.updated",
+            threadId: conversationThreadId,
+            occurredAt: now,
+            payload: {
+              createdBy: "agent",
+              creationSource: "server",
+              id: MessageId.make(`bot-run-report:${row.id}`),
+              threadId: conversationThreadId,
+              runId: null,
+              nodeId: null,
+              role: "assistant",
+              text,
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+              ...(row.thread_id === null ? {} : { senderThreadId: row.thread_id }),
+            },
+          },
+        ],
+      });
+    },
+    (effect) => effect.pipe(Effect.ignore),
+  );
+
   const publish = (row: RunRow) =>
     sql.afterCommit(
       Effect.gen(function* () {
         if (row.status !== "running" && row.thread_id !== null) stopTracking(row.thread_id);
         yield* PubSub.publish(changes, toRun(row));
+        if (row.status === "succeeded" && row.finish_summary !== null) {
+          yield* postRunReportToConversation(row, row.finish_summary).pipe(Effect.forkIn(scope));
+        }
       }),
     );
 
