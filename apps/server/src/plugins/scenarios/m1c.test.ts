@@ -712,9 +712,7 @@ describe("M1c scenarios index", () => {
       if (requests.length === 2) {
         response.writeHead(400).end(JSON.stringify({ error: { message: failure } }));
       } else {
-        response.end(
-          JSON.stringify({ choices: [{ message: { content: '{"transcription":"A"}' } }] }),
-        );
+        response.end(JSON.stringify({ choices: [{ message: { content: "A" } }] }));
       }
     });
     await new Promise<void>((resolve) => generator.listen(0, "127.0.0.1", resolve));
