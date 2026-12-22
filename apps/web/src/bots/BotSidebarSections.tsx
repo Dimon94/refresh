@@ -296,7 +296,7 @@ export function SidebarBotsDock({
                           data-bot-phase={entry.activityPhase}
                           aria-current={selected ? "page" : undefined}
                           aria-label={tooltip}
-                          onClick={() => openBot(entry.bot, entry.threadId)}
+                          onClick={() => openBot(entry.bot)}
                           className={cn(
                             "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                             entry.activityPhase === "tool"
@@ -470,7 +470,7 @@ export function SidebarBotsDock({
                           key={entry.bot.id}
                           type="button"
                           data-bot-roster-item={entry.bot.id}
-                          onClick={() => openBot(entry.bot, entry.threadId)}
+                          onClick={() => openBot(entry.bot)}
                           className={cn(
                             "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent",
                             selected && "bg-accent font-medium",
@@ -564,7 +564,7 @@ export function SidebarBotsDock({
                 <button
                   type="button"
                   aria-current={selected ? "page" : undefined}
-                  onClick={() => openBot(entry.bot, entry.threadId)}
+                  onClick={() => openBot(entry.bot)}
                   className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <span className="mt-0.5 shrink-0">
