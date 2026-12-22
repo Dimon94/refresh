@@ -56,6 +56,13 @@ export const botsMessages = {
   // DD-784
   runs: msg("Runs"),
   schedule: msg("Schedule"),
+  addSchedule: msg("Add schedule"),
+  editSchedule: msg("Edit schedule"),
+  deleteSchedule: msg("Delete schedule"),
+  scheduleCron: msg("Cron expression"),
+  scheduleCronHint: msg("Minute, hour, day, month and weekday, in the server's time zone."),
+  scheduleCronInvalid: msg("Enter a valid cron expression, such as 0 9 * * *."),
+  schedulePrompt: msg("Prompt"),
   scheduleSaveFailed: msg("Could not update the Schedule."),
   runNow: msg("Run now"),
   runBusy: msg("The previous run is still running."),

@@ -171,24 +171,35 @@ const trigger = Effect.fn("mcp.refreshBots.trigger")(function* (request: Refresh
     );
 });
 
-const setScheduleEnabled = Effect.fn("mcp.refreshBots.setScheduleEnabled")(function* (
-  request: Extract<RefreshBotsRequest, { action: "setScheduleEnabled" }>,
+const changeSchedule = Effect.fn("mcp.refreshBots.changeSchedule")(function* (
+  request: Extract<
+    RefreshBotsRequest,
+    { action: "setScheduleEnabled" | "addSchedule" | "removeSchedule" }
+  >,
 ) {
   const registry = yield* BotServices.BotRegistry;
-  return yield* registry
-    .setScheduleEnabled(request.botId, request.scheduleId, request.enabled)
-    .pipe(
-      Effect.catchTags({
-        BotNotFoundError: () =>
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "The Bot was not found.",
-          }),
-        BotValidationError: (error) =>
-          new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
-      }),
-      Effect.flatMap(result),
-    );
+  const change =
+    request.action === "setScheduleEnabled"
+      ? registry.setScheduleEnabled(request.botId, request.scheduleId, request.enabled)
+      : request.action === "addSchedule"
+        ? registry.addSchedule(request.botId, {
+            cron: request.cron,
+            prompt: request.prompt,
+            enabled: request.enabled,
+          })
+        : registry.removeSchedule(request.botId, request.scheduleId);
+  return yield* change.pipe(
+    Effect.catchTags({
+      BotNotFoundError: () =>
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The Bot was not found.",
+        }),
+      BotValidationError: (error) =>
+        new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+    }),
+    Effect.flatMap(result),
+  );
 });
 
 export const layer = McpToolAccess.toLayer(
@@ -325,7 +336,9 @@ export const layer = McpToolAccess.toLayer(
             Effect.provide(services),
           );
         case "setScheduleEnabled":
-          return setScheduleEnabled(request).pipe(Effect.provide(services));
+        case "addSchedule":
+        case "removeSchedule":
+          return changeSchedule(request).pipe(Effect.provide(services));
         case "createGroup":
           return Effect.flatMap(BotServices.BotGroups, (groups) =>
             groups.create({

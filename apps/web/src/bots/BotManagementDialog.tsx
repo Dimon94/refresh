@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, BotId, BotSchedule, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotId, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { useLocale, useMessages } from "gt-react";
+import { useMessages } from "gt-react";
 import {
   ActivityIcon,
   BotIcon,
@@ -20,8 +20,6 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 
-import { SettingsGroup } from "../components/settings/SettingsGroup";
-import { SettingsRow } from "../components/settings/settingsLayout";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -54,9 +52,10 @@ import { BotHome } from "./BotHome";
 import { BotMailStrip } from "./BotMailStrip";
 import { BotModelSummary } from "./BotModelField";
 import { BotRunList } from "./BotRunList";
+import { BotSchedules } from "./BotSchedules";
 import { BotSettingsForm } from "./BotSettingsForm";
 import { NewBotForm } from "./NewBotForm";
-import { botsMessages, runStatusMessages } from "./messages";
+import { botsMessages } from "./messages";
 import {
   botDialog,
   botEnvironment,
@@ -254,7 +253,6 @@ function BotDetails({
   initialTab: BotDialogTab | undefined;
 }) {
   const m = useMessages();
-  const locale = useLocale();
   const canToggle = useAtomValue(botEnvironment.setEnabled.permissionAtom(environmentId));
   const canRemove = useAtomValue(botEnvironment.remove.permissionAtom(environmentId));
   const setEnabled = useAtomCommand(botEnvironment.setEnabled, { reportFailure: false });
@@ -271,7 +269,6 @@ function BotDetails({
   const [error, setError] = useState<"enabled" | "failed" | null>(null);
   const enabled = bot.status === "enabled";
   const statusLabelId = useId();
-  const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
 
   const toggle = async (next: boolean) => {
     setBusy(true);
@@ -392,29 +389,7 @@ function BotDetails({
       {tab === "runs" ? (
         <BotRunList bot={bot} environmentId={environmentId} />
       ) : tab === "schedule" ? (
-        bot.schedules.length > 0 ? (
-          <SettingsGroup>
-            {bot.schedules.map((schedule) => (
-              <ScheduleRow
-                key={schedule.id}
-                botId={bot.id}
-                botEnabled={enabled}
-                environmentId={environmentId}
-                formatter={formatter}
-                schedule={schedule}
-              />
-            ))}
-          </SettingsGroup>
-        ) : (
-          <Empty size="compact">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <CalendarClockIcon />
-              </EmptyMedia>
-              <EmptyTitle>{m(botsMessages.none)}</EmptyTitle>
-            </EmptyHeader>
-          </Empty>
-        )
+        <BotSchedules bot={bot} environmentId={environmentId} />
       ) : tab === "home" ? (
         <BotHome bot={bot} environmentId={environmentId} />
       ) : (
@@ -458,108 +433,5 @@ function BotDetails({
         </AlertDialogPopup>
       </AlertDialog>
     </section>
-  );
-}
-
-function ScheduleRow({
-  botId,
-  botEnabled,
-  environmentId,
-  formatter,
-  schedule,
-}: {
-  botId: BotId;
-  botEnabled: boolean;
-  environmentId: EnvironmentId;
-  formatter: Intl.DateTimeFormat;
-  schedule: BotSchedule;
-}) {
-  const m = useMessages();
-  const promptId = useId();
-  const canToggle = useAtomValue(botEnvironment.setScheduleEnabled.permissionAtom(environmentId));
-  const setEnabled = useAtomCommand(botEnvironment.setScheduleEnabled, { reportFailure: false });
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const toggle = async (enabled: boolean) => {
-    setPending(true);
-    setFailed(false);
-    const result = await setEnabled({
-      environmentId,
-      input: { botId, scheduleId: schedule.id, enabled },
-    });
-    setPending(false);
-    setFailed(result._tag === "Failure");
-  };
-
-  return (
-    <SettingsRow
-      title={
-        <span id={promptId} className="wrap-break-word">
-          {schedule.prompt}
-        </span>
-      }
-      description={
-        <span className="inline-flex flex-wrap items-center gap-1.5">
-          <Badge variant="outline" size="sm">
-            <span className="font-mono">{schedule.cron}</span>
-          </Badge>
-          {botEnabled && schedule.enabled && schedule.nextDueAt ? (
-            <span>
-              {m(botsMessages.nextDue)} ·{" "}
-              <time dateTime={schedule.nextDueAt}>
-                {formatter.format(new Date(schedule.nextDueAt))}
-              </time>
-            </span>
-          ) : null}
-        </span>
-      }
-      status={
-        <div className="grid gap-1">
-          <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span>{m(botsMessages.scheduleLastResult)}:</span>
-            {schedule.lastResult == null ? (
-              <span>{m(botsMessages.none)}</span>
-            ) : (
-              <Badge
-                variant={
-                  schedule.lastResult.status === "succeeded"
-                    ? "success"
-                    : schedule.lastResult.status === "running"
-                      ? "info"
-                      : schedule.lastResult.status === "errored" ||
-                          schedule.lastResult.status === "timed_out"
-                        ? "error"
-                        : "secondary"
-                }
-                size="sm"
-              >
-                {schedule.lastResult.status === "skipped"
-                  ? m(botsMessages.scheduleSkippedBusy)
-                  : m(runStatusMessages[schedule.lastResult.status])}
-              </Badge>
-            )}
-            {schedule.lastResult &&
-            "runId" in schedule.lastResult &&
-            "reason" in schedule.lastResult ? (
-              <span className="wrap-anywhere">{schedule.lastResult.reason}</span>
-            ) : null}
-          </span>
-          {failed ? (
-            <p role="alert" className="text-xs text-destructive">
-              {m(botsMessages.scheduleSaveFailed)}
-            </p>
-          ) : null}
-        </div>
-      }
-      control={
-        <Switch
-          aria-labelledby={promptId}
-          checked={schedule.enabled}
-          disabled={!canToggle || pending}
-          onCheckedChange={(enabled) => void toggle(enabled)}
-        />
-      }
-    />
   );
 }

@@ -24,6 +24,7 @@ import {
   type BotPatch,
   type ModelSelection,
   type BotSchedule,
+  type BotScheduleEdit,
   type CreateBotInput,
   type LoadedTemplate,
   type TemplateError,
@@ -357,15 +358,15 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       )
     )
       return yield* invalid("Enter valid Bot topics.");
-    if (
-      patch.schedules?.some(
-        (definition) =>
-          Result.isFailure(parseCronExpression(definition.cron)) ||
-          !definition.prompt.trim() ||
-          !validChecks(definition),
-      )
-    ) {
-      return yield* invalid("Enter a valid cron expression and prompt for every Schedule.");
+    for (const definition of patch.schedules ?? []) {
+      const parsed = parseCronExpression(definition.cron);
+      if (Result.isFailure(parsed))
+        return yield* invalid(
+          `Invalid cron expression "${definition.cron}": ${parsed.failure.message}`,
+        );
+      if (!definition.prompt.trim()) return yield* invalid("Enter a prompt for every Schedule.");
+      if (!validChecks(definition))
+        return yield* invalid("Enter a valid precheck and gate for every Schedule.");
     }
   });
 
@@ -448,15 +449,73 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         Effect.andThen(PubSub.publish(changes, undefined)),
       );
 
-  const newSchedule = (definition: Pick<BotSchedule, "cron" | "prompt"> & ScheduleChecks) =>
+  const newSchedule = (
+    definition: Pick<BotSchedule, "cron" | "prompt"> & ScheduleChecks,
+    enabled = false,
+  ) =>
     random.uuidV4().pipe(
-      Effect.map((id) => ({
-        ...definition,
-        id: ScheduleId.make(id),
-        enabled: false,
-      })),
+      Effect.map((id) => ({ ...definition, id: ScheduleId.make(id), enabled })),
       Effect.orDie,
     );
+
+  // Edits work from a read that fails: an unreadable store shown as an empty list would let a
+  // save drop every Schedule it did not see.
+  const readSchedules = Effect.fn("BotRegistry.readSchedules")(function* (bot: Bot) {
+    const botTasks = yield* tasks
+      .listBotTasks(bot.id)
+      .pipe(Effect.mapError((error) => invalid(error.message)));
+    return yield* composeSchedules(bot, botTasks);
+  });
+
+  const deleteSchedule = (id: ScheduleId) =>
+    tasks.delete({ id: id as never }).pipe(
+      Effect.mapError((error) => invalid(error.message)),
+      Effect.andThen(PubSub.publish(changes, undefined)),
+    );
+
+  const planSchedules = Effect.fn("BotRegistry.planSchedules")(function* (
+    current: readonly BotSchedule[],
+    edits: readonly BotScheduleEdit[],
+  ) {
+    const remaining = new Map(current.map((schedule) => [schedule.id, schedule]));
+    const kept = new Map<BotScheduleEdit, BotSchedule>();
+    for (const edit of edits) {
+      if (edit.id === undefined) continue;
+      const stored = remaining.get(edit.id);
+      if (!stored) return yield* invalid("The Schedule was not found on this Bot.");
+      remaining.delete(edit.id);
+      kept.set(edit, stored);
+    }
+    for (const edit of edits) {
+      if (edit.id !== undefined) continue;
+      const stored = [...remaining.values()].find(
+        (schedule) =>
+          schedule.cron === edit.cron &&
+          schedule.prompt === edit.prompt &&
+          encodeChecks(schedule) === encodeChecks(edit),
+      );
+      if (!stored) continue;
+      remaining.delete(stored.id);
+      kept.set(edit, stored);
+    }
+    const schedules = yield* Effect.forEach(edits, (edit) => {
+      const stored = kept.get(edit);
+      return stored
+        ? Effect.succeed({ ...stored, ...edit, id: stored.id })
+        : newSchedule(edit, edit.enabled);
+    });
+    const saved = schedules.filter((schedule) => {
+      const stored = current.find(({ id }) => id === schedule.id);
+      return (
+        !stored ||
+        stored.cron !== schedule.cron ||
+        stored.prompt !== schedule.prompt ||
+        stored.enabled !== schedule.enabled ||
+        encodeChecks(stored) !== encodeChecks(schedule)
+      );
+    });
+    return { schedules, saved, removed: [...remaining.keys()] };
+  });
 
   const create = Effect.fn("BotRegistry.create")(function* (
     input: CreateBotInput,
@@ -488,7 +547,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     const { projectId } = yield* folders
       .ensureBotHomeProject(id, name)
       .pipe(Effect.mapError(() => invalid("The Bot home directory could not be created.")));
-    const schedules = yield* Effect.forEach(definitions, newSchedule);
+    const schedules = yield* Effect.forEach(definitions, (definition) => newSchedule(definition));
     yield* write(
       Effect.gen(function* () {
         const occupied = new Set(
@@ -520,9 +579,12 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
 
   const update = Effect.fn("BotRegistry.update")(function* (id: BotId, patch: BotPatch) {
     yield* validate(patch);
-    const created = yield* write(
+    const { bot: updated, plan } = yield* write(
       Effect.gen(function* () {
         const bot = yield* get(id);
+        const plan = patch.schedules
+          ? yield* planSchedules(yield* readSchedules(bot), patch.schedules)
+          : undefined;
         const pools = patch.modelPools ?? bot.modelPools;
         if (
           bot.modelPools &&
@@ -532,8 +594,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         )
           return yield* invalid("Edit the Bot model pools instead.");
         const selection =
-          pools && (patch.modelPools || patch.schedules)
-            ? yield* projectPool(pools, patch.schedules ?? bot.schedules)
+          pools && (patch.modelPools || plan)
+            ? yield* projectPool(pools, plan?.schedules ?? bot.schedules)
             : (patch.modelSelection ?? bot.modelSelection);
         yield* sql`
         UPDATE bots SET runtime_mode = COALESCE(${patch.runtimeMode ?? null}, runtime_mode),
@@ -546,7 +608,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       `.pipe(Effect.orDie);
 
         if (patch.topicSubscriptions !== undefined) yield* setRules(id, patch.topicSubscriptions);
-        return bot;
+        return { bot, plan };
       }),
     );
     if (patch.mail !== undefined) {
@@ -555,11 +617,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const current = yield* serverSettings.value.getSettings.pipe(
           Effect.mapError((error) => invalid(error.message)),
         );
-        const existing = current.projectSettingsOverrides[created.homeProjectId];
+        const existing = current.projectSettingsOverrides[updated.homeProjectId];
         yield* serverSettings.value
           .updateSettings({
             projectSettingsOverrides: {
-              [created.homeProjectId]: {
+              [updated.homeProjectId]: {
                 ...existing,
                 plugins: {
                   ...existing?.plugins,
@@ -577,28 +639,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       }
       yield* PubSub.publish(changes, undefined);
     }
-    if (patch.schedules !== undefined) {
-      const unmatched = [...created.schedules];
-      for (const definition of patch.schedules) {
-        const index = unmatched.findIndex(
-          (current) =>
-            current.cron === definition.cron &&
-            current.prompt === definition.prompt &&
-            encodeChecks(current) === encodeChecks(definition),
-        );
-        if (index >= 0) unmatched.splice(index, 1);
-        else yield* saveSchedule(id, created.homeProjectId, yield* newSchedule(definition));
-      }
-      for (const { id: scheduleId } of unmatched) {
-        yield* tasks.delete({ id: scheduleId as never }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not delete a replaced Bot schedule", {
-              scheduleId,
-              cause: error,
-            }),
-          ),
-        );
-      }
+    if (plan) {
+      yield* Effect.forEach(plan.saved, (schedule) =>
+        saveSchedule(id, updated.homeProjectId, schedule),
+      );
+      yield* Effect.forEach(plan.removed, deleteSchedule);
     }
     return yield* get(id);
   });
@@ -640,6 +685,28 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     return yield* get(botId);
   });
 
+  const addSchedule = Effect.fn("BotRegistry.addSchedule")(function* (
+    botId: BotId,
+    { cron, prompt, enabled }: Pick<BotSchedule, "cron" | "prompt" | "enabled">,
+  ) {
+    yield* validate({ schedules: [{ cron, prompt }] });
+    const bot = yield* get(botId);
+    yield* saveSchedule(botId, bot.homeProjectId, yield* newSchedule({ cron, prompt }, enabled));
+    return yield* get(botId);
+  });
+
+  const removeSchedule = Effect.fn("BotRegistry.removeSchedule")(function* (
+    botId: BotId,
+    scheduleId: ScheduleId,
+  ) {
+    const schedules = yield* readSchedules(yield* get(botId));
+    if (!schedules.some(({ id }) => id === scheduleId)) {
+      return yield* invalid("The Schedule was not found on this Bot.");
+    }
+    yield* deleteSchedule(scheduleId);
+    return yield* get(botId);
+  });
+
   const remove = Effect.fn("BotRegistry.remove")(function* (id: BotId) {
     yield* write(
       Effect.gen(function* () {
@@ -674,7 +741,17 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       }),
     );
 
-  return { list, create, update, setEnabled, setScheduleEnabled, remove, subscribe };
+  return {
+    list,
+    create,
+    update,
+    setEnabled,
+    setScheduleEnabled,
+    addSchedule,
+    removeSchedule,
+    remove,
+    subscribe,
+  };
 });
 
 function botFromRow(row: BotRow): Bot {

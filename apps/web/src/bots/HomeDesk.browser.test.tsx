@@ -43,6 +43,7 @@ import { toastManager } from "../components/ui/toast";
 import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
+import { BotSchedules } from "./BotSchedules";
 import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
 import { BotWorkbench } from "./BotWorkbench";
 import { SidebarUtilityPlugins } from "../plugins/SidebarUtilityPlugins";
@@ -1694,6 +1695,81 @@ it("BotManagementDialog status switch announces Enabled or Disabled matching vis
   const disabledSwitch = page.getByRole("switch", { name: "Disabled" });
   await expect.element(disabledSwitch).toBeVisible();
   await expect.element(disabledSwitch).toHaveAttribute("aria-checked", "false");
+});
+
+it("adds, edits and deletes one Schedule without dropping or rewriting the others", async () => {
+  setup();
+  vi.spyOn(botEnvironment.update, "permissionAtom").mockReturnValue(Atom.make(true));
+  const morning = {
+    id: ScheduleId.make("schedule-morning"),
+    cron: "0 9 * * *",
+    prompt: "Morning",
+    enabled: true,
+    nextDueAt: null,
+    lastResult: null,
+    precheck: { probeId: "test:ready" },
+  };
+  const evening = {
+    ...morning,
+    id: ScheduleId.make("schedule-evening"),
+    cron: "0 18 * * *",
+    prompt: "Evening",
+  };
+  const bot: Bot = {
+    id: BotId.make("bot-schedules"),
+    name: "Planner",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("project:bot-schedules"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [morning, evening],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const savedSchedules = () =>
+    channel.send.mock.lastCall?.[1] as { input: { patch: { schedules: unknown } } } | undefined;
+  await using _screen = await render(
+    <>
+      <style>{appCss}</style>
+      <BotSchedules bot={bot} environmentId={env} />
+    </>,
+  );
+
+  await page.getByRole("button", { name: "Add schedule" }).click();
+  await page.getByLabelText("Cron expression").fill("every day");
+  await page.getByLabelText("Prompt").fill("Noon");
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Enter a valid cron expression, such as 0 9 * * *.");
+  await expect.element(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await page.getByLabelText("Cron expression").fill("0 12 * * *");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.element(page.getByRole("button", { name: "Add schedule" })).toBeVisible();
+  const keptMorning = { id: morning.id, cron: morning.cron, prompt: morning.prompt };
+  const keptEvening = { id: evening.id, cron: evening.cron, prompt: evening.prompt };
+  expect(savedSchedules()?.input.patch.schedules).toEqual([
+    keptMorning,
+    keptEvening,
+    { cron: "0 12 * * *", prompt: "Noon", enabled: true },
+  ]);
+
+  await page.getByRole("button", { name: "Edit schedule" }).first().click();
+  await page.getByLabelText("Cron expression").fill("30 8 * * *");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.element(page.getByLabelText("Cron expression")).not.toBeInTheDocument();
+  expect(savedSchedules()?.input.patch.schedules).toEqual([
+    { ...keptMorning, cron: "30 8 * * *", enabled: true },
+    keptEvening,
+  ]);
+
+  await page.getByRole("button", { name: "Delete schedule" }).first().click();
+  const confirm = page.getByRole("alertdialog");
+  await confirm.getByRole("button", { name: "Delete schedule" }).click();
+  await expect.element(confirm).not.toBeInTheDocument();
+  expect(savedSchedules()?.input.patch.schedules).toEqual([keptEvening]);
 });
 
 it("lazy-mounts inbox row source lookups only when a row expands", async () => {

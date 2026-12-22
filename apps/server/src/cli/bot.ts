@@ -57,9 +57,57 @@ const scheduleToggleCommand = (action: "enable" | "disable") =>
     ),
   );
 
+const scheduleAddCommand = Command.make("add", {
+  baseDir: baseDirFlag,
+  botId: Argument.String("botId"),
+  cron: Flag.String("cron").pipe(
+    Flag.withDescription("Cron expression in the server's time zone, such as '0 9 * * *'."),
+  ),
+  prompt: Flag.String("prompt").pipe(Flag.withDescription("What the Bot does on each run.")),
+  disabled: Flag.Boolean("disabled").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Add the Schedule without turning it on."),
+  ),
+}).pipe(
+  Command.withDescription("Add a Schedule to a Bot."),
+  Command.withHandler(({ baseDir, botId, cron, prompt, disabled }) =>
+    callBot(baseDir, { action: "addSchedule", botId, cron, prompt, enabled: !disabled }).pipe(
+      reportThreadErrors,
+    ),
+  ),
+);
+
+const scheduleRemoveCommand = Command.make("remove", {
+  baseDir: baseDirFlag,
+  botId: Argument.String("botId"),
+  scheduleId: Argument.String("scheduleId").pipe(Argument.optional),
+  scheduleIdFlag: Flag.String("schedule-id").pipe(
+    Flag.withDescription("The Schedule to remove, instead of the scheduleId argument."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription("Remove a Schedule from a Bot."),
+  Command.withHandler(({ baseDir, botId, scheduleId, scheduleIdFlag }) =>
+    Effect.gen(function* () {
+      if (Option.isSome(scheduleId) === Option.isSome(scheduleIdFlag)) {
+        return yield* new ThreadUsageError({
+          detail: "Pass the Schedule ID once, as an argument or with --schedule-id.",
+        });
+      }
+      const id = Option.getOrElse(scheduleId, () => Option.getOrThrow(scheduleIdFlag));
+      yield* callBot(baseDir, { action: "removeSchedule", botId, scheduleId: id });
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const scheduleCommand = Command.make("schedule").pipe(
   Command.withDescription("Manage Bot Schedules."),
-  Command.withSubcommands([scheduleToggleCommand("enable"), scheduleToggleCommand("disable")]),
+  Command.withSubcommands([
+    scheduleAddCommand,
+    scheduleRemoveCommand,
+    scheduleToggleCommand("enable"),
+    scheduleToggleCommand("disable"),
+  ]),
 );
 
 const runStartCommand = Command.make("start", {

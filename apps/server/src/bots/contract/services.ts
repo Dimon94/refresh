@@ -23,6 +23,7 @@ import {
   type BotRunNotFoundError,
   type BotRunPage,
   type BotRunTrigger,
+  type BotSchedule,
   type BotScheduleProbe,
   type BotStillEnabledError,
   type BotThreadLink,
@@ -92,6 +93,14 @@ export class BotRegistry extends Context.Service<
       botId: BotId,
       scheduleId: ScheduleId,
       enabled: boolean,
+    ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
+    readonly addSchedule: (
+      botId: BotId,
+      schedule: Pick<BotSchedule, "cron" | "prompt" | "enabled">,
+    ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
+    readonly removeSchedule: (
+      botId: BotId,
+      scheduleId: ScheduleId,
     ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly remove: (id: BotId) => Effect.Effect<void, BotNotFoundError | BotStillEnabledError>;
     readonly subscribe: () => Stream.Stream<readonly Bot[]>;

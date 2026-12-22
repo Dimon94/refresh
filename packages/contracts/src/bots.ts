@@ -228,8 +228,19 @@ const BotSettings = Schema.Struct({
   allowedTopics: Schema.optionalKey(Schema.Array(Schema.String)),
   schedules: Schema.optionalKey(Schema.Array(ScheduleDefinition)),
 });
+/**
+ * One entry of the complete list a patch saves. With an id, omitted enabled, precheck and gate
+ * keep their stored values. Without one, it reuses an identical Schedule or adds a disabled one.
+ */
+export const BotScheduleEdit = Schema.Struct({
+  ...ScheduleDefinition.fields,
+  id: Schema.optionalKey(ScheduleId),
+  enabled: Schema.optionalKey(Schema.Boolean),
+});
+export type BotScheduleEdit = typeof BotScheduleEdit.Type;
 export const BotPatch = Schema.Struct({
   ...BotSettings.fields,
+  schedules: Schema.optionalKey(Schema.Array(BotScheduleEdit)),
   mail: Schema.optionalKey(BotMailAction),
   runtimeMode: Schema.optionalKey(RuntimeMode),
 });
@@ -725,6 +736,18 @@ export const RefreshBotsRequest = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("setScheduleEnabled"),
     ...BotScheduleSetEnabledInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("addSchedule"),
+    botId: BotId,
+    cron: Schema.String,
+    prompt: Schema.String,
+    enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("removeSchedule"),
+    botId: BotId,
+    scheduleId: ScheduleId,
   }),
   Schema.Struct({ action: Schema.Literal("runStart"), ...OptionalRunId }),
   Schema.Struct({ action: Schema.Literal("runFinish"), ...OptionalRunId, summary: Schema.String }),

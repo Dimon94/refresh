@@ -25,6 +25,7 @@ import {
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
+  type BotScheduleEdit,
   type OrchestrationV2ThreadDetailSnapshot,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -258,6 +259,61 @@ it("toggles a Schedule through WebSocket RPC and CLI with owner authorization", 
         expect(yield* rpc[WS_METHODS.botsList]({})).toMatchObject([
           { schedules: [{ enabled: true }] },
         ]);
+
+        const schedules = Effect.map(rpc[WS_METHODS.botsList]({}), ([entry]) => entry!.schedules);
+        const save = (edits: readonly BotScheduleEdit[]) =>
+          rpc[WS_METHODS.botsUpdate]({ botId: bot.id, patch: { schedules: edits } });
+        const checks = {
+          precheck: { probeId: "test:ready" },
+          gate: { model: bot.modelSelection, prompt: "Is there work?" },
+        };
+        const kept = { id: schedule!.id, cron: schedule!.cron, prompt: schedule!.prompt };
+        yield* save([
+          { ...kept, ...checks },
+          { cron: "0 9 * * *", prompt: "Morning", enabled: true },
+        ]);
+        const added = (yield* schedules).find(({ prompt }) => prompt === "Morning")!;
+        expect(added).toMatchObject({ cron: "0 9 * * *", enabled: true });
+        expect(added.id).not.toBe(schedule!.id);
+
+        const failure = yield* Effect.flip(save([{ ...kept, cron: "every day" }]));
+        expect(failure).toMatchObject({
+          _tag: "BotValidationError",
+          message: expect.stringContaining('Invalid cron expression "every day"'),
+        });
+        expect(yield* schedules).toHaveLength(2);
+
+        yield* save([{ ...kept, cron: "30 8 * * *", prompt: "Edited" }]);
+        expect(yield* schedules).toMatchObject([
+          { id: schedule!.id, cron: "30 8 * * *", prompt: "Edited", enabled: true, ...checks },
+        ]);
+        expect(yield* schedules).toHaveLength(1);
+
+        yield* Effect.promise(() =>
+          cli("bot", "schedule", "add", bot.id, "--cron", "0 18 * * *", "--prompt", "Evening"),
+        );
+        yield* Effect.promise(() =>
+          cli(
+            "bot",
+            "schedule",
+            "add",
+            bot.id,
+            "--cron",
+            "0 20 * * *",
+            "--prompt",
+            "Night",
+            "--disabled",
+          ),
+        );
+        const evening = (yield* schedules).find(({ prompt }) => prompt === "Evening")!;
+        const night = (yield* schedules).find(({ prompt }) => prompt === "Night")!;
+        expect(evening).toMatchObject({ cron: "0 18 * * *", enabled: true });
+        expect(night).toMatchObject({ cron: "0 20 * * *", enabled: false });
+        yield* Effect.promise(() => cli("bot", "schedule", "remove", bot.id, evening.id));
+        yield* Effect.promise(() =>
+          cli("bot", "schedule", "remove", bot.id, "--schedule-id", night.id),
+        );
+        expect((yield* schedules).map(({ id }) => id)).toEqual([schedule!.id]);
       }).pipe(Effect.provide(protocol(owner.token)));
     }).pipe(Effect.provide(authLayer), Effect.scoped, Effect.runPromise);
   });
