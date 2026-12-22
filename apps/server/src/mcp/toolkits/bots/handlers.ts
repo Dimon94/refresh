@@ -69,6 +69,7 @@ const commitment = Effect.fn("mcp.refreshBots.commitment")(function* (
                 topic: request.topic,
                 ...(request.botId === undefined ? {} : { sourceBotId: request.botId }),
               },
+          request.executionThreadId,
         )
       : request.action === "commitments"
         ? runs.listCommitments(thread.threadId, request.input)
@@ -255,10 +256,25 @@ export const layer = McpToolAccess.toLayer(
             Effect.orDie,
           );
           if (run && run.status !== "running") return yield* denied;
+          const runTrigger = run
+            ? yield* decodeWake(run.trigger_json).pipe(Effect.mapError(() => denied))
+            : undefined;
+          if (
+            request.action !== "bot_recall" &&
+            runTrigger !== undefined &&
+            (runTrigger.kind === "schedule" ||
+              runTrigger.kind === "topic" ||
+              runTrigger.kind === "webhook")
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Background runs cannot write to long-term memory.",
+            });
+          }
           const scope = group
             ? "group:" + group.groupId
-            : run
-              ? wakeScope(yield* decodeWake(run.trigger_json).pipe(Effect.mapError(() => denied)))
+            : runTrigger
+              ? wakeScope(runTrigger)
               : "private";
           return yield* memory(
             botHomeDirectory(config.value.baseDir, id, path),

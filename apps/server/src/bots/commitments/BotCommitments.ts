@@ -39,6 +39,7 @@ interface Row {
   readonly settled_at: number | null;
   readonly detail: string | null;
   readonly inbox_id: string | null;
+  readonly execution_thread_id: ThreadId | null;
 }
 
 const receipt = (row: Row) => ({
@@ -54,6 +55,7 @@ const receipt = (row: Row) => ({
   settledAt: row.settled_at === null ? null : iso(row.settled_at),
   detail: row.detail,
   inboxId: row.inbox_id,
+  executionThreadId: row.execution_thread_id,
 });
 
 const invalid = (message: string) => new BotValidationError({ message });
@@ -95,6 +97,7 @@ export const recall = Effect.fn("BotCommitments.recall")(function* (botId: BotId
         criteria: row.criteria,
         dueAt: iso(row.due_at),
         nudges: row.nudges,
+        ...(row.execution_thread_id === null ? {} : { executionThreadId: row.execution_thread_id }),
       })),
       pendingInbox: pending,
     }),
@@ -127,6 +130,7 @@ export const make = Effect.gen(function* () {
     threadId: ThreadId,
     criteria: string,
     wake: BotCommitmentWake,
+    executionThreadId?: ThreadId,
   ) {
     const criterion = criteria.trim();
     if (criterion.length === 0 || criterion.length > 2000)
@@ -159,9 +163,9 @@ export const make = Effect.gen(function* () {
           const due = now + followThroughDelay;
           const [row] = yield* sql<Row>`
           INSERT INTO bot_commitments(id,bot_id,run_id,origin_thread_id,criteria,wake_json,wake_after,
-            created_at,due_at,next_due_at)
+            created_at,due_at,next_due_at,execution_thread_id)
           VALUES(${id},${run.bot_id},${run.id},${threadId},${criterion},${wakeJson},${wakeAfter},
-            ${now},${due},${due}) RETURNING *
+            ${now},${due},${due},${executionThreadId ?? null}) RETURNING *
         `;
           yield* changed;
           return receipt(row!);
@@ -306,5 +310,42 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.forever);
   });
 
-  return { promise, settle, list, claimEvent, claimNudge, runDue };
+  const wakeExecutionThread = Effect.fn("BotCommitments.wakeExecutionThread")(function* (
+    id: string,
+    now: number,
+  ) {
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [updated] = yield* sql<Row>`
+            UPDATE bot_commitments
+            SET next_due_at = MIN(next_due_at, ${now})
+            WHERE id = ${id} AND status = 'open' AND nudges = 0
+            RETURNING *
+          `;
+          if (updated) yield* changed;
+        }),
+      )
+      .pipe(Effect.orDie);
+  });
+
+  const listOpenExecutionThreads = Effect.fn("BotCommitments.listOpenExecutionThreads")(
+    function* () {
+      return yield* sql<{ readonly id: string; readonly execution_thread_id: ThreadId }>`
+        SELECT id, execution_thread_id FROM bot_commitments
+        WHERE status = 'open' AND execution_thread_id IS NOT NULL
+      `.pipe(Effect.orDie);
+    },
+  );
+
+  return {
+    promise,
+    settle,
+    list,
+    claimEvent,
+    claimNudge,
+    wakeExecutionThread,
+    listOpenExecutionThreads,
+    runDue,
+  };
 });

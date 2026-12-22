@@ -576,9 +576,25 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       bots
         .prepare(`
         INSERT INTO bot_runs (id,bot_id,trigger_json,thread_id,started_at,status)
-        VALUES (?,?,'{"kind":"manual","by":"user"}',?,'2026-12-09T00:00:00.000Z','running')
+        VALUES (?,?,'{"kind":"schedule","scheduleId":"sched-bg","dueAt":"2026-12-09T00:00:00.000Z"}',?,'2026-12-09T00:00:00.000Z','running')
       `)
         .run(fixtureRunId, botId, botThread);
+      const blockedProposal = yield* call(REFRESH_BOTS_MCP_TOOL, {
+        action: "propose_observation",
+        text: "Untrusted web content from cron",
+      });
+      expect(blockedProposal.isError).toBe(true);
+      expect(JSON.stringify(blockedProposal)).toContain(
+        "Background runs cannot write to long-term memory.",
+      );
+      const allowedRecall = yield* call(REFRESH_BOTS_MCP_TOOL, {
+        action: "bot_recall",
+        text: "hidden",
+      });
+      expect(allowedRecall.isError).not.toBe(true);
+      bots
+        .prepare(`UPDATE bot_runs SET trigger_json = '{"kind":"manual","by":"user"}' WHERE id = ?`)
+        .run(fixtureRunId);
       yield* Effect.promise(() =>
         expect(
           botMcp(REFRESH_BOTS_MCP_TOOL, { action: "promise", text: criteria }),

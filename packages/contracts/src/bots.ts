@@ -756,6 +756,7 @@ export const RefreshBotsRequest = Schema.Union([
     text: TrimmedNonEmptyString,
     topic: TrimmedNonEmptyString,
     botId: Schema.optionalKey(BotId),
+    executionThreadId: Schema.optionalKey(ThreadId),
   }),
   Schema.Struct({
     action: Schema.Literal("fulfill"),

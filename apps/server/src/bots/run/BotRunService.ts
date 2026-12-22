@@ -999,8 +999,59 @@ export const make = Effect.gen(function* () {
 
   yield* migrateLegacyBotSchedules(sql, tasks);
 
+  const watchedCommitments = new Set<string>();
+  const watchExecutionThread = (commitmentId: string, executionThreadId: ThreadId) => {
+    if (watchedCommitments.has(commitmentId)) return Effect.void;
+    watchedCommitments.add(commitmentId);
+    return Effect.gen(function* () {
+      const projection = yield* threads
+        .getThreadRecords(executionThreadId, ["runs"])
+        .pipe(
+          Effect.catchTags({ OrchestratorProjectionError: () => Effect.succeed(null) }),
+          Effect.orDie,
+        );
+      if (projection === null) return;
+      const latest = projection.runs.at(-1);
+      if (latest === undefined) return;
+      if (!isTerminalRunStatus(latest.status)) {
+        const { timedOut } = yield* threads.waitForThread({
+          projectId: projection.thread.projectId,
+          threadId: executionThreadId,
+          runId: latest.id,
+          timeoutMs: RUN_TIMEOUT_MS,
+        });
+        if (timedOut) return;
+      }
+      yield* commitments.wakeExecutionThread(commitmentId, yield* Clock.currentTimeMillis);
+    }).pipe(
+      Effect.ignore,
+      Effect.ensuring(Effect.sync(() => watchedCommitments.delete(commitmentId))),
+      Effect.interruptible,
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
+  };
+
+  const promiseCommitment: typeof commitments.promise = Effect.fn("BotRunService.promise")(
+    function* (threadId, criteria, wake, executionThreadId) {
+      const record = yield* commitments.promise(threadId, criteria, wake, executionThreadId);
+      if (record.status === "open" && record.executionThreadId !== null) {
+        yield* watchExecutionThread(record.id, record.executionThreadId);
+      }
+      return record;
+    },
+  );
+
   yield* ServerActivation.forkParked(
     restoreRuns.pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          const openExecutions = yield* commitments.listOpenExecutionThreads();
+          for (const entry of openExecutions) {
+            yield* watchExecutionThread(entry.id, entry.execution_thread_id);
+          }
+        }),
+      ),
       Effect.andThen(
         Effect.all(
           [
@@ -1010,7 +1061,9 @@ export const make = Effect.gen(function* () {
                 trigger(
                   row.bot_id,
                   { kind: "agent", threadId: row.origin_thread_id, commitmentId: row.id },
-                  `Review commitment ${row.id}. Check the current evidence before continuing.`,
+                  row.execution_thread_id === null
+                    ? `Review commitment ${row.id}. Check the current evidence before continuing.`
+                    : `Review commitment ${row.id} (executionThreadId=${row.execution_thread_id}). Check the current evidence before continuing.`,
                   undefined,
                   () =>
                     Clock.currentTimeMillis.pipe(
@@ -1115,7 +1168,7 @@ export const make = Effect.gen(function* () {
     };
   });
   return {
-    promise: commitments.promise,
+    promise: promiseCommitment,
     settleCommitment: commitments.settle,
     listCommitments: commitments.list,
     registerProbe,

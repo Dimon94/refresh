@@ -22,7 +22,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -3005,5 +3005,81 @@ it.effect(
           }),
         ),
       ),
+    ),
+);
+
+it.effect(
+  "links a commitment to an executionThreadId, recalls it, and wakes verification when the thread completes",
+  () =>
+    withFixture(
+      ({ endThread, launches, opened, threads }) =>
+        Effect.gen(function* () {
+          const registry = yield* BotRegistry;
+          const runs = yield* BotRunService;
+          const ceo = yield* registry.create(
+            { name: "CEO", from: { kind: "manual", prompt: "Lead" } },
+            { kind: "user" },
+          );
+          yield* registry.setEnabled(ceo.id, true);
+          const executionThreadId = ThreadId.make("exec-thread-1");
+          const now = yield* DateTime.now;
+          const execRun: OrchestrationV2Run = {
+            id: RunId.make(`first:${executionThreadId}`),
+            ordinal: 1,
+            threadId: executionThreadId,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            providerThreadId: null,
+            rootNodeId: null,
+            activeAttemptId: null,
+            userMessageId: MessageId.make("exec-msg-1"),
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          };
+          threads.set(executionThreadId, {
+            projection: {
+              thread: {
+                id: executionThreadId,
+                projectId: ProjectId.make("project-1"),
+                deletedAt: null,
+              },
+              runs: [execRun],
+              messages: [],
+            } as unknown as OrchestrationV2ThreadProjection,
+            events: yield* Queue.unbounded<OrchestrationV2StoredEvent>(),
+            error: null,
+            deleted: false,
+          });
+
+          const ceoRun = yield* runs.trigger(ceo.id, manual);
+          const ceoThreadId = yield* Queue.take(opened);
+          const created = yield* runs.promise(
+            ceoThreadId,
+            "Verify fix PR",
+            { kind: "deadline" },
+            executionThreadId,
+          );
+          expect(created.executionThreadId).toBe(executionThreadId);
+
+          const recalled = yield* BotCommitments.recall(ceo.id);
+          expect(recalled).toContain(`"executionThreadId":"${executionThreadId}"`);
+
+          yield* runs.finish(ceoRun.id, "waiting for execution thread");
+          yield* endThread(ceoThreadId, "completed");
+          yield* runs.awaitOutcome(ceoRun.id);
+
+          yield* endThread(executionThreadId, "completed");
+          yield* TestClock.adjust(0);
+
+          yield* Queue.take(opened);
+          expect(launches.at(-1)?.text).toContain(
+            `Review commitment ${created.id} (executionThreadId=${executionThreadId})`,
+          );
+        }),
+      true,
     ),
 );

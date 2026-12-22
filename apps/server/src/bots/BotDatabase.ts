@@ -100,6 +100,7 @@ const make = Effect.gen(function* () {
           settled_at INTEGER,
           detail TEXT,
           inbox_id TEXT,
+          execution_thread_id TEXT,
           UNIQUE (run_id, criteria, wake_json),
           CHECK ((status = 'open') = (settled_at IS NULL)),
           CHECK ((status = 'escalated') = (inbox_id IS NOT NULL))
@@ -116,6 +117,14 @@ const make = Effect.gen(function* () {
       yield* sql`
         CREATE INDEX IF NOT EXISTS bot_commitments_by_inbox
           ON bot_commitments (bot_id, inbox_id) WHERE inbox_id IS NOT NULL
+      `;
+      const commitmentColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_commitments)`;
+      if (!commitmentColumns.some((column) => column.name === "execution_thread_id")) {
+        yield* sql`ALTER TABLE bot_commitments ADD COLUMN execution_thread_id TEXT`;
+      }
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_commitments_by_execution_thread
+          ON bot_commitments (execution_thread_id) WHERE status = 'open' AND execution_thread_id IS NOT NULL
       `;
       yield* sql`
       CREATE TABLE IF NOT EXISTS topic_messages (
