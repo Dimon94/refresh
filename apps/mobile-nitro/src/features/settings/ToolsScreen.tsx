@@ -352,8 +352,8 @@ function McpServerRow(props: {
     const confirmed = await confirmAlert({
       title: m(msg`Remove ${{ server: server.name }}?`),
       message: http
-        ? m(msg("T3 Code signs out unless another configuration uses this sign-in."))
-        : m(msg("Agents stop getting it from T3 Code.")),
+        ? m(msg("Refresh signs out unless another configuration uses this sign-in."))
+        : m(msg("Agents stop getting it from Refresh.")),
       confirmTitle: m(msg("Remove")),
       destructive: true,
     });
@@ -484,7 +484,7 @@ function AgentMcpServerSection(props: {
     />,
   ];
   const footer = [
-    m(msg("Servers from your agents' own configs. Add one to T3 Code from web or desktop.")),
+    m(msg("Servers from your agents' own configs. Add one to Refresh from web or desktop.")),
     props.lockedReason,
   ]
     .filter((line) => line !== undefined)
@@ -557,7 +557,7 @@ function AgentMcpServerSection(props: {
                 off
                   ? undefined
                   : added
-                    ? m(msg({ context: "agent MCP server already added to T3 Code" })`Added`)
+                    ? m(msg({ context: "agent MCP server already added to Refresh" })`Added`)
                     : server.transport === undefined
                       ? m(
                           msg({

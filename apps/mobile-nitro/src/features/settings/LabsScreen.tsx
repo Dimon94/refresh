@@ -247,7 +247,7 @@ function LabsSettings() {
           title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
           footer={m(
             msg(
-              "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
+              "Refresh handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once Refresh knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
             ),
           )}
         >

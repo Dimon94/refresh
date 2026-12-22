@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-web-src-components-guest-guestpage-browser-test-tsx-4cd57b0d",
+  "upstreamPath": "apps/web/src/components/guest/GuestPage.browser.test.tsx",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "Refresh is a separately branded fork and users must see its own name.",
+  "exitCondition": "Remove if upstream makes the product name configurable or Refresh drops its own branding."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-apps-server-src-cloud-hostenrollment-test-ts-1c6321a5",
+  "upstreamPath": "apps/server/src/cloud/HostEnrollment.test.ts",
+  "summary": "Use Refresh branding and distribution references for this surface.",
+  "reason": "Refresh is a separately branded fork and users must see its own name.",
+  "exitCondition": "Remove if upstream makes the product name configurable or Refresh drops its own branding."
+}

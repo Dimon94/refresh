@@ -1,0 +1,7 @@
+{
+  "id": "b1-web-components-sidebar-logic",
+  "upstreamPath": "apps/web/src/components/Sidebar.logic.ts",
+  "summary": "Keep bot home threads out of the sidebar list until they settle.",
+  "reason": "Refresh shows bot conversations in the bot dock, and Home shares the same sidebar filter.",
+  "exitCondition": "Remove if upstream exposes a sidebar thread filter that Refresh can extend."
+}
