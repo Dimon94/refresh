@@ -129,6 +129,14 @@ export interface BotIdlePresence {
 
 export type BotPresenceEntry = BotRunningPresence | BotTodoPresence | BotIdlePresence;
 
+export function resolveBotOpenThreadId(
+  entry: BotPresenceEntry,
+  shells: ReadonlyArray<BotConversationShellSummary>,
+): ThreadId | null {
+  const conversationThreadId = resolveBotActiveThreadId(entry.bot, shells);
+  return entry.bucket === "todo" ? entry.threadId : (conversationThreadId ?? entry.threadId);
+}
+
 export interface BotPresenceSlice<T> {
   readonly all: ReadonlyArray<T>;
   readonly visible: ReadonlyArray<T>;

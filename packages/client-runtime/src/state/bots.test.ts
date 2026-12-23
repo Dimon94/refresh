@@ -26,6 +26,7 @@ import {
   projectBotPresence,
   reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
+  resolveBotOpenThreadId,
   type BotConversationShellSummary,
   type BotPresenceThreadShell,
 } from "./bots.ts";
@@ -229,6 +230,31 @@ describe("projectBotPresence", () => {
     expect(projection.idle.total).toBe(4);
     expect(projection.idle.visible).toHaveLength(3);
     expect(projection.idle.overflowCount).toBe(1);
+  });
+
+  it("opens the thread behind a Bot's status instead of an empty conversation", () => {
+    const withoutConversation = { ...makeBot("inspection"), conversationThreadId: null };
+    const withConversation = makeBot("ceo");
+    const runThreadId = ThreadId.make("background-run");
+    const completed = {
+      id: runThreadId,
+      latestRun: makeRunSummary("r-done", "completed", "2026-12-16T02:00:00.000Z"),
+      lastVisitedAt: "2026-12-16T01:00:00.000Z",
+    };
+    const running = { id: runThreadId, runtime: makeRuntime("running", "r-live") };
+    const openTarget = (bot: Bot, run: Partial<BotPresenceThreadShell>) => {
+      const shells = [
+        makePresenceShell(bot, run),
+        ...(bot.conversationThreadId === null ? [] : [makePresenceShell(bot)]),
+      ];
+      const entry = projectBotPresence({ bots: [bot], shells }).byBotId.get(bot.id)!;
+      return resolveBotOpenThreadId(entry, shells);
+    };
+
+    expect(openTarget(withoutConversation, completed)).toBe(runThreadId);
+    expect(openTarget(withConversation, completed)).toBe(runThreadId);
+    expect(openTarget(withoutConversation, running)).toBe(runThreadId);
+    expect(openTarget(withConversation, running)).toBe(withConversation.conversationThreadId);
   });
 
   it("converges Quiet Runs directly to idle without surfacing an unseen todo", () => {

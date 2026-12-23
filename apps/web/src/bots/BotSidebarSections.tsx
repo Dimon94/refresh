@@ -14,6 +14,7 @@ import { botEnvironment } from "./state";
 import { useAtomValue } from "@effect/atom-react";
 import {
   projectBotPresence,
+  resolveBotOpenThreadId,
   type BotPresenceEntry,
   type BotPresenceThreadShell,
   type BotTodoKind,
@@ -229,10 +230,12 @@ export function SidebarBotsDock({
     activeBotId === bot.id ||
     (activeThreadId !== null && bot.conversationThreadId === activeThreadId);
 
-  const openBot = (bot: Bot, targetThreadId?: ThreadId | null) => {
+  const openBot = (entry: BotPresenceEntry) => {
+    const { bot } = entry;
     if (!conversation.canOpen || clearingBotId === bot.id) return;
     setRosterOpen(false);
-    if (targetThreadId && targetThreadId !== bot.conversationThreadId) {
+    const targetThreadId = resolveBotOpenThreadId(entry, shells);
+    if (targetThreadId !== null && targetThreadId !== bot.conversationThreadId) {
       void conversation.openThread(bot.id, targetThreadId, closeMobile);
       return;
     }
@@ -296,7 +299,7 @@ export function SidebarBotsDock({
                           data-bot-phase={entry.activityPhase}
                           aria-current={selected ? "page" : undefined}
                           aria-label={tooltip}
-                          onClick={() => openBot(entry.bot)}
+                          onClick={() => openBot(entry)}
                           className={cn(
                             "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                             entry.activityPhase === "tool"
@@ -364,7 +367,7 @@ export function SidebarBotsDock({
                       aria-current={selected ? "page" : undefined}
                       aria-label={`${entry.bot.name} · ${m(botsMessages.dockIdleLabel)}`}
                       style={{ zIndex: projection.idle.visible.length - index }}
-                      onClick={() => openBot(entry.bot)}
+                      onClick={() => openBot(entry)}
                       className={cn(
                         "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-transform duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         selected && "border-primary",
@@ -470,7 +473,7 @@ export function SidebarBotsDock({
                           key={entry.bot.id}
                           type="button"
                           data-bot-roster-item={entry.bot.id}
-                          onClick={() => openBot(entry.bot)}
+                          onClick={() => openBot(entry)}
                           className={cn(
                             "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent",
                             selected && "bg-accent font-medium",
@@ -564,7 +567,7 @@ export function SidebarBotsDock({
                 <button
                   type="button"
                   aria-current={selected ? "page" : undefined}
-                  onClick={() => openBot(entry.bot)}
+                  onClick={() => openBot(entry)}
                   className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <span className="mt-0.5 shrink-0">
