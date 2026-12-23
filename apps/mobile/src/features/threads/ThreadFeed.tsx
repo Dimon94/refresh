@@ -333,6 +333,9 @@ import {
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
+import { mergeBotMentionsIntoFeed } from "@t3tools/client-runtime/bot-mentions";
+import { useThreadBotMentions } from "../../state/bots";
+import { BotMentionFeedRow } from "./BotMentionFeedRow";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
@@ -2387,6 +2390,28 @@ function renderFeedEntry(
             onPressPreview={props.onPressPreview}
             onPlaybackStart={props.onPlaybackStart}
           />
+        )}
+      />
+    );
+  }
+
+  if (entry.type === "bot-mention") {
+    return (
+      <BotMentionFeedRow
+        mention={entry.mention}
+        environmentId={props.environmentId}
+        userBubbleColor={userBubbleColor}
+        userBubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+        renderReply={(markdown) => (
+          <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+            <AssistantMarkdownContent
+              markdown={markdown}
+              environmentId={props.environmentId}
+              markdownStyles={markdownStyles.assistant}
+              linkHandlers={props.markdownLinkHandlers}
+              renderImage={props.renderMarkdownImage}
+            />
+          </MarkdownImageAvailableWidthContext>
         )}
       />
     );
@@ -4646,15 +4671,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
-  const presentedFeed = useMemo(
-    () =>
-      appendGuestPendingMessages(
-        appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
-        guestShare,
-        m,
-      ),
-    [appendPendingTurn, basePresentedFeed, props.toolCallVisibility, m, guestShare],
+  const botMentions = useThreadBotMentions(
+    props.environmentId,
+    props.detailRef === null ? null : props.threadId,
   );
+  const presentedFeed = useMemo((): ReadonlyArray<ThreadFeedRow> => {
+    const rows = appendGuestPendingMessages(
+      appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
+      guestShare,
+      m,
+    );
+    return botMentions.length === 0 ? rows : mergeBotMentionsIntoFeed(rows, botMentions);
+  }, [appendPendingTurn, basePresentedFeed, props.toolCallVisibility, m, guestShare, botMentions]);
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
   const jumpRunId =
@@ -4710,7 +4738,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         props.historyControls?.gaps,
         groupedFeed,
         (row) =>
-          row.type === "guest-pending" || row.type === "pending-fold"
+          row.type === "guest-pending" || row.type === "pending-fold" || row.type === "bot-mention"
             ? undefined
             : feedEntryHistoryEndOrdinal(row),
         (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
@@ -5272,7 +5300,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // corrects each row's height as it mounts — the feed visibly jumps.
   const getFixedItemSize = (entry: ThreadFeedRow) => {
     if (gapSeamsByRow.has(entry.id)) return undefined;
-    if (entry.type === "guest-pending") return undefined;
+    if (entry.type === "guest-pending" || entry.type === "bot-mention") return undefined;
     if (entry.type === "pending-fold") {
       return workRowSizing.fixedRowHeight === undefined
         ? undefined
@@ -5396,6 +5424,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         props.syncing === true &&
         info.item.type !== "guest-pending" &&
         info.item.type !== "pending-fold" &&
+        info.item.type !== "bot-mention" &&
         info.item.pendingMessage === undefined
       }
     >

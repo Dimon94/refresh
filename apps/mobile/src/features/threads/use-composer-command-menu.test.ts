@@ -87,6 +87,25 @@ describe("mobile slash commands", () => {
   });
 });
 
+describe("mobile bot mentions", () => {
+  it("puts the bot's name at the start of the message", () => {
+    expect(
+      resolveComposerCommandSelection({
+        draftMessage: "@ad",
+        trigger: { rangeStart: 0, rangeEnd: 3 },
+        item: {
+          id: "bot:ada",
+          type: "bot",
+          name: "Ada",
+          avatar: { shape: "blob", color: "orange", eyes: "dot" },
+          label: "Ada",
+          description: "Bot",
+        },
+      }),
+    ).toEqual({ text: "@Ada ", cursor: 5 });
+  });
+});
+
 describe("mobile model mentions", () => {
   const provider = (
     instanceId: string,
