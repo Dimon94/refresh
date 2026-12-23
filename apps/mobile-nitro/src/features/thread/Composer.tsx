@@ -8,7 +8,13 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { parseLeadingBotSummon } from "@t3tools/client-runtime/bot-mentions";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  executeAtomQuery,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -28,6 +34,7 @@ import {
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
+  BotMentionId,
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
@@ -92,7 +99,9 @@ import {
   isModelSelectionUnavailable,
 } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { botEnvironment, useMentionableBots } from "../../state/bots.ts";
 import {
   addPastedImages,
   addPastedTextAttachment,
@@ -684,6 +693,10 @@ export const Composer = memo(function Composer(props: {
   const [handingOff, setHandingOff] = useState(false);
   const [sendInFlight, setSendInFlight] = useState(false);
   const sendInFlightRef = useRef(false);
+  const bots = useMentionableBots(
+    props.threadRef.environmentId,
+    props.run === undefined ? null : props.threadRef.threadId,
+  );
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -1468,6 +1481,50 @@ export const Composer = memo(function Composer(props: {
       keptAttachments.length === 0 &&
       (props.run === undefined || queuedEdit !== null || sendingReviewCommentIds.size === 0)
     ) {
+      return;
+    }
+    // Ahead of commands, approvals and turns: a message to a bot must not reach this thread's agent.
+    const botMention =
+      props.run !== undefined && queuedEdit === null ? parseLeadingBotSummon(typed, bots) : null;
+    if (botMention !== null) {
+      const name = botMention.bot.name;
+      if (botMention.instruction === "") {
+        void showAlert(m(msg`Add what you want ${{ name }} to do.`), "");
+        return;
+      }
+      if (sending.length > 0 || keptAttachments.length > 0 || records.length > 0) {
+        void showAlert(
+          m(msg`Only text can be sent to ${{ name }}`),
+          m(msg("Remove the attachments, then send again.")),
+        );
+        return;
+      }
+      setError(null);
+      sendInFlightRef.current = true;
+      setSendInFlight(true);
+      const result = await runAtomCommand(appAtomRegistry, botEnvironment.mentions.summon, {
+        environmentId,
+        input: {
+          mentionId: BotMentionId.make(randomUUID()),
+          originThreadId: props.threadRef.threadId,
+          botId: botMention.bot.id,
+          instruction: botMention.instruction,
+        },
+      });
+      sendInFlightRef.current = false;
+      setSendInFlight(false);
+      if (result._tag !== "Success") {
+        const failure = squashAtomCommandFailure(result);
+        setError(
+          `${m(msg`Message not sent to ${{ name }}`)}: ${
+            failure instanceof Error
+              ? (errorDisplayMessage(failure) ?? failure.message)
+              : m(msg("An error occurred."))
+          }`,
+        );
+        return;
+      }
+      if (latestDraftKey.current === draftKey && draftRef.current === typed) clearDraft();
       return;
     }
     sendInFlightRef.current = true;
