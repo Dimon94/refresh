@@ -90,6 +90,10 @@ export const RPC_REQUIRED_SCOPES = {
     BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsClearContext],
   [WS_METHODS.botGroupsRevokeLegacyRelay]:
     BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botGroupsRevokeLegacyRelay],
+  [WS_METHODS.botMentionsSubscribeThread]: AuthOrchestrationReadScope,
+  [WS_METHODS.botMentionsListThread]: AuthOrchestrationReadScope,
+  [WS_METHODS.botMentionsSummon]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botMentionsSummon],
+  [WS_METHODS.botMentionsRetry]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botMentionsRetry],
   [WS_METHODS.botMemoryList]: AuthOrchestrationReadScope,
   [WS_METHODS.botMemorySetLocked]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botMemorySetLocked],
   [WS_METHODS.botUserProfileGet]: AuthOrchestrationReadScope,

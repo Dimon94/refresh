@@ -68,6 +68,7 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
+  type BotMention,
   type MessageId,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadReference,
@@ -756,6 +757,12 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       text: string;
+    }
+  | {
+      kind: "bot-mention";
+      id: string;
+      createdAt: string;
+      mention: BotMention;
     }
   | {
       kind: "home-widget";
@@ -2755,6 +2762,17 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    if (timelineEntry.kind === "bot-mention") {
+      nextRows.push({
+        kind: "bot-mention",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        mention: timelineEntry.mention,
+      });
+      continue;
+    }
+
     if (timelineEntry.kind === "sent-message") {
       nextRows.push({
         kind: "sent-message",
@@ -3434,6 +3452,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       // Tool updates rebuild entries; preserve frames for unchanged pages.
       const bh = b as typeof a;
       return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
+    }
+
+    case "bot-mention": {
+      const bb = b as typeof a;
+      return a.createdAt === bb.createdAt && a.mention === bb.mention;
     }
 
     case "sent-message": {

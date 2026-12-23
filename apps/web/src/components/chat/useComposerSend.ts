@@ -28,6 +28,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
+  BotMentionId,
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
@@ -78,7 +79,7 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -113,6 +114,8 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { botEnvironment } from "../../bots/state";
+import { useMentionableBots } from "../../bots/useBotMentions";
+import { parseLeadingBotSummon } from "@t3tools/client-runtime/bot-mentions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
@@ -438,6 +441,11 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const clearBotConversation = useAtomCommand(botEnvironment.clearConversation);
+  const summonBot = useAtomCommand(botEnvironment.mentions.summon);
+  const mentionBots = useMentionableBots(
+    environmentId,
+    isServerThread ? (activeThread?.id ?? null) : null,
+  );
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const sendToMultipleModels = useMultipleModelSend({
@@ -666,6 +674,60 @@ export function useComposerSend(input: ComposerSendInput) {
           environmentContexts: draftAfterHold.environmentContexts,
         };
       }
+    }
+    // Ahead of side chats, approvals and turns: a message to a bot must not reach this thread's agent.
+    const botSummon =
+      isServerThread && !directAnnotation && !queuedRunEdit.isEditing
+        ? parseLeadingBotSummon(promptAtSend, mentionBots)
+        : null;
+    if (botSummon) {
+      const name = botSummon.bot.name;
+      if (botSummon.instruction === "" || draftHasNonPromptContent(composerDraftTarget)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            title:
+              botSummon.instruction === ""
+                ? m(msg`Add what you want ${{ name }} to do.`)
+                : m(msg`Only text can be sent to ${{ name }}`),
+            ...(botSummon.instruction === ""
+              ? {}
+              : { description: m(msg("Remove the attachments, then send again.")) }),
+          }),
+        );
+        return;
+      }
+      sendInFlightRef.current = true;
+      const summoned = await summonBot({
+        environmentId,
+        input: {
+          mentionId: BotMentionId.make(randomUUID()),
+          originThreadId: activeThread.id,
+          botId: botSummon.bot.id,
+          instruction: botSummon.instruction,
+        },
+      }).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (summoned._tag !== "Success") {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg`Message not sent to ${{ name }}`),
+            description: thrownErrorMessage(squashAtomCommandFailure(summoned), m),
+          }),
+        );
+        return;
+      }
+      const draftNow = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      if (draftNow?.prompt === promptAtSend) {
+        setComposerDraftPrompt(composerDraftTarget, "");
+        if (isCurrentRouteThread()) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+      }
+      return;
     }
     const startDraftAttachmentUploads = (
       attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,

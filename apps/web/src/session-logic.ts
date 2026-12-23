@@ -3,6 +3,7 @@ import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
+  type BotMention,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
@@ -138,6 +139,12 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly widgetId: string;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "bot-mention";
+      readonly createdAt: string;
+      readonly mention: BotMention;
     }
   | {
       readonly id: string;

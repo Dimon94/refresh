@@ -38,6 +38,12 @@ const decodeConversationBot = Schema.decodeUnknownSync(
     conversation_count: Schema.Number,
   }),
 );
+export interface InitialMessage {
+  readonly messageId: MessageId;
+  readonly text: string;
+  /** Makes delivery repeatable: resending the same command never posts the message twice. */
+  readonly commandId?: CommandId;
+}
 const decodeLink = Schema.decodeUnknownSync(BotThreadLink);
 
 export const make = Effect.gen(function* () {
@@ -77,14 +83,11 @@ export const make = Effect.gen(function* () {
     (thread.archivedAt ?? null) === null &&
     thread.settledOverride !== "settled";
 
-  const dispatchInitialMessage = (
-    threadId: ThreadId,
-    initialMessage: { readonly messageId: MessageId; readonly text: string },
-  ) =>
+  const dispatchInitialMessage = (threadId: ThreadId, initialMessage: InitialMessage) =>
     threads
       .dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make(SecureRandom.uuidV4Unsafe()),
+        commandId: initialMessage.commandId ?? CommandId.make(SecureRandom.uuidV4Unsafe()),
         createdBy: "user",
         creationSource: "web",
         threadId,
@@ -98,7 +101,7 @@ export const make = Effect.gen(function* () {
   const create = Effect.fn("BotConversations.create")(function* (
     botId: BotId,
     bot: ReturnType<typeof decodeConversationBot>,
-    initialMessage?: { readonly messageId: MessageId; readonly text: string },
+    initialMessage?: InitialMessage,
   ) {
     const { projectId } = yield* folders.ensureBotHomeProject(botId, bot.name).pipe(Effect.orDie);
     const threadId = botConversationThreadId(botId, bot.conversation_count + 1);
@@ -116,7 +119,7 @@ export const make = Effect.gen(function* () {
           runtimeMode: bot.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE,
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
-          ...(initialMessage
+          ...(initialMessage !== undefined && initialMessage.commandId === undefined
             ? {
                 initialMessage: {
                   messageId: initialMessage.messageId,
@@ -129,7 +132,12 @@ export const make = Effect.gen(function* () {
           creationSource: "server",
         })
         .pipe(Effect.orDie);
-    } else if (initialMessage !== undefined) {
+    }
+    // A launch message uses the launch's own command ID, so a caller's ID needs its own dispatch.
+    if (
+      initialMessage !== undefined &&
+      (existing !== null || initialMessage.commandId !== undefined)
+    ) {
       yield* dispatchInitialMessage(threadId, initialMessage);
     }
 
@@ -143,10 +151,7 @@ export const make = Effect.gen(function* () {
   });
 
   const open = Effect.fn("BotConversations.open")(
-    function* (
-      botId: BotId,
-      initialMessage?: { readonly messageId: MessageId; readonly text: string },
-    ) {
+    function* (botId: BotId, initialMessage?: InitialMessage) {
       const bot = yield* readBot(botId);
       if (bot.conversation_thread_id !== null) {
         const thread = yield* threads.getThreadShell(bot.conversation_thread_id).pipe(Effect.orDie);

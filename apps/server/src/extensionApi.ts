@@ -10,6 +10,7 @@ export { BotDatabase } from "./bots/BotDatabase.ts";
 export {
   BotConversations,
   BotGroups,
+  BotMentions,
   BotRegistry,
   BotRunService,
   BotThreadGuard,

@@ -36,6 +36,8 @@ import {
   trackPendingUserInputRequest,
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
+import { parseLeadingBotSummon } from "@t3tools/client-runtime/bot-mentions";
+import { useMentionableBots } from "../../bots/useBotMentions";
 import type {
   KeybindingCommand,
   AssistantCitation,
@@ -1569,6 +1571,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const canMentionBots =
+    routeKind === "server" &&
+    activeThread !== undefined &&
+    questionAttachmentTarget === null &&
+    editingQueuedAttachments == null;
+  const mentionBots = useMentionableBots(environmentId, canMentionBots ? activeThreadId : null);
+  const botSummon = canMentionBots ? parseLeadingBotSummon(prompt, mentionBots) : null;
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1600,6 +1609,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     workspaceSkillsScanning,
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
+    mentionBots:
+      canMentionBots && composerTrigger && isTriggerAtPromptStart(prompt, composerTrigger)
+        ? mentionBots
+        : null,
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
@@ -2668,6 +2681,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "bot") {
+      const replacement = `@${item.name} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) setComposerHighlightedItemId(null);
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -5391,6 +5417,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
                 </ComposerContextActionsContext>
+                {botSummon !== null ? (
+                  <p
+                    role="status"
+                    className="pt-1.5 text-xs text-muted-foreground"
+                    data-bot-mention-hint=""
+                  >
+                    {botSummon.instruction === ""
+                      ? gt`Add what you want ${{ botName: botSummon.bot.name }} to do.`
+                      : gt`Goes to ${{ botName: botSummon.bot.name }}. The agent in this thread won't run.`}
+                  </p>
+                ) : null}
                 {showMobilePendingAnswerActions ? (
                   <div
                     data-chat-composer-mobile-pending-actions="true"

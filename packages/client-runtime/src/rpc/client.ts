@@ -75,6 +75,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.botsSubscribe
   | typeof WS_METHODS.botGroupsSubscribe
   | typeof WS_METHODS.botGroupsSubscribeRoom
+  | typeof WS_METHODS.botMentionsSubscribeThread
   | typeof WS_METHODS.botRunsSubscribe
   | typeof WS_METHODS.botRunsSubscribeRunning
   | typeof WS_METHODS.botActivitySubscribe
