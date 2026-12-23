@@ -43,6 +43,9 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import { BotDatabase } from "../BotDatabase.ts";
+import { isBotRunThreadQuiet } from "./botRunEnv.ts";
+import { resolveAgentAwarenessRelayPublishSnapshot } from "../../relay/AgentAwarenessRelay.ts";
+import * as Option from "effect/Option";
 import {
   BotRegistry,
   BotRunService,
@@ -306,6 +309,38 @@ it.effect("suppresses DM report and settles run thread when runFinish marks quie
     expect(finished.notificationDisposition).toBe("quiet");
     expect(dmReports).toHaveLength(0);
     expect(settledThreads).toContain(started.threadId);
+    expect(isBotRunThreadQuiet(started.threadId!)).toBe(true);
+
+    // Even outside DND with default notify settings, AgentAwarenessRelay suppresses completed push for quiet runs.
+    const suppressed = resolveAgentAwarenessRelayPublishSnapshot({
+      environmentId: "env-test" as never,
+      thread: Option.some({
+        id: started.threadId!,
+        projectId: ProjectId.make(`bot:${bot.id}`),
+        title: "Monitor run",
+        status: "completed",
+        activityRunStatus: "completed",
+        latestRunCompletedAt: DateTime.makeUnsafe(Date.UTC(2026, 11, 22, 15, 0)),
+        latestRunId: null,
+        latestRunBackgroundWake: false,
+        latestRunQuiet: false,
+        latestRunStopRequested: false,
+        lineage: { relationshipToParent: null, sideChat: false },
+        delegatedFrom: null,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex-main"), model: "gpt-5" },
+        pendingBackgroundTasks: [],
+        pendingRuntimeRequest: null,
+        settledOverride: null,
+        snoozedAt: null,
+        snoozedUntil: null,
+        archivedAt: null,
+        updatedAt: DateTime.makeUnsafe(Date.UTC(2026, 11, 22, 15, 0)),
+      } as never),
+      project: Option.some({ id: ProjectId.make(`bot:${bot.id}`), title: "Monitor" } as never),
+      pendingSubagentRequest: null,
+      now: Date.UTC(2026, 11, 22, 15, 0),
+    });
+    expect(suppressed.state).toBeNull();
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

@@ -8,6 +8,22 @@ const runningByThread = new Map<
   { runId: BotRunId; claimed: boolean; tools: readonly string[]; commitmentId: string | undefined }
 >();
 
+const MAX_QUIET_BOT_RUN_THREADS = 500;
+const quietBotRunThreads = new Set<ThreadId>();
+
+export function markBotRunThreadQuiet(threadId: ThreadId): void {
+  quietBotRunThreads.delete(threadId);
+  quietBotRunThreads.add(threadId);
+  if (quietBotRunThreads.size > MAX_QUIET_BOT_RUN_THREADS) {
+    const oldest = quietBotRunThreads.values().next().value;
+    if (oldest !== undefined) quietBotRunThreads.delete(oldest);
+  }
+}
+
+export function isBotRunThreadQuiet(threadId: ThreadId): boolean {
+  return quietBotRunThreads.has(threadId);
+}
+
 export function registerBotRunThread(
   threadId: ThreadId,
   runId: BotRunId,

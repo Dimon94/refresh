@@ -78,7 +78,7 @@ import {
   type BotScheduleRunInput,
 } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { promptMemory, wakeScope } from "../memory/BotMemory.ts";
-import { registerBotRunThread } from "./botRunEnv.ts";
+import { markBotRunThreadQuiet, registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
 const RUN_TIMEOUT_MS = 60 * 60_000;
@@ -960,6 +960,10 @@ export const make = Effect.gen(function* () {
         UPDATE bot_runs SET finish_received_at = ${isoTime(now)}, finish_summary = ${summary}, quiet = ${quietFlag}
         WHERE id = ${id} RETURNING *
       `;
+          if (quietFlag === 1 && received?.thread_id != null) {
+            const quietThreadId = received.thread_id;
+            yield* sql.afterCommit(Effect.sync(() => markBotRunThreadQuiet(quietThreadId)));
+          }
           const updated = yield* judgeCompleted(received!, now);
           if (updated.status === "running") yield* publish(updated);
           return true;

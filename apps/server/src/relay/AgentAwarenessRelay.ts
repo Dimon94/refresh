@@ -60,6 +60,8 @@ import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import { BotDatabase } from "../bots/BotDatabase.ts";
+import { isBotRunThreadQuiet } from "../bots/run/botRunEnv.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -342,12 +344,13 @@ interface SubagentWait extends SubagentRequestAwareness {
 const waitingUser = (thread: AgentAwarenessThread | null) =>
   thread !== null && thread.archivedAt === null ? subagentUserWait(thread) : null;
 
-function resolveAgentAwarenessRelayPublishSnapshot(input: {
+export function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
   readonly pendingSubagentRequest: SubagentWait | null;
   readonly botNotifications?: BotNotificationSettings;
+  readonly quietBotRun?: boolean;
   readonly now?: number;
 }): {
   readonly projectId: string | null;
@@ -394,7 +397,13 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     projectId: input.thread.value.projectId,
     state:
       snoozedCompletion(input.thread.value, state) ||
-      suppressedBotCompletion(input.thread.value, state, input.botNotifications, input.now)
+      suppressedBotCompletion(
+        input.thread.value,
+        state,
+        input.botNotifications,
+        input.quietBotRun,
+        input.now,
+      )
         ? null
         : sanitizeRelayAgentActivityState(state),
     subagentWait,
@@ -409,17 +418,22 @@ function suppressedBotCompletion(
   thread: AgentAwarenessThread,
   state: { readonly phase: string } | null,
   botNotifications?: BotNotificationSettings,
+  quietBotRun?: boolean,
   now?: number,
 ): boolean {
-  if (state?.phase !== "completed" || botNotifications === undefined) return false;
+  if (state?.phase !== "completed") return false;
+  if (quietBotRun === true || isBotRunThreadQuiet(thread.id)) return true;
+  if (botNotifications === undefined) return false;
   const isConversation = isBotConversationThread(thread.id);
   if (!isConversation && !isBotHomeProject(thread.projectId)) return false;
   const completedAt =
-    thread.latestRunCompletedAt != null ? DateTime.toEpochMillis(thread.latestRunCompletedAt) : now;
-  if (completedAt === undefined) return false;
+    thread.latestRunCompletedAt != null
+      ? DateTime.toEpochMillis(thread.latestRunCompletedAt)
+      : (now ?? 0);
   return (
     resolveBotNotificationPolicy({
       tier: isConversation ? "direct_reply" : "background_run",
+      quiet: false,
       settings: botNotifications,
       now: completedAt,
     }) !== "notify"
@@ -494,6 +508,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const botDbOption = yield* Effect.serviceOption(BotDatabase);
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
@@ -768,12 +783,25 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ? (yield* serverSettingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => null)))
           ?.botNotifications
       : undefined;
+    let quietBotRun = isBotRunThreadQuiet(threadId);
+    if (
+      !quietBotRun &&
+      Option.isSome(thread) &&
+      isBotHomeProject(thread.value.projectId) &&
+      Option.isSome(botDbOption)
+    ) {
+      const [quietRow] = yield* botDbOption.value<{ readonly quiet: number }>`
+        SELECT quiet FROM bot_runs WHERE thread_id = ${threadId} LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => [] as const));
+      quietBotRun = quietRow?.quiet === 1;
+    }
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
       ...(botNotifications === undefined ? {} : { botNotifications }),
+      quietBotRun,
       now: yield* Clock.currentTimeMillis,
     });
     const publishIdentity = agentAwarenessPublishIdentity(
