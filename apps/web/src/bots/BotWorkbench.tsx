@@ -18,13 +18,7 @@ import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useLocale, useMessages } from "gt-react";
-import {
-  ArrowUpRightIcon,
-  ChevronDownIcon,
-  PaletteIcon,
-  PlusIcon,
-  Settings2Icon,
-} from "lucide-react";
+import { ChevronDownIcon, PaletteIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 
 import ChatView from "../components/ChatView";
@@ -270,16 +264,6 @@ function BotWorkbenchHeader({
   const clearCommand = useAtomCommand(botEnvironment.clearConversation);
   const canClear = useAtomValue(botEnvironment.clearConversation.permissionAtom(environmentId));
   const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
-  const runningRunsResult = useAtomValue(botEnvironment.runningRuns({ environmentId, input: {} }));
-  const activeBackgroundRuns = AsyncResult.isSuccess(runningRunsResult)
-    ? runningRunsResult.value.filter(
-        (run) =>
-          run.botId === bot.id &&
-          run.threadState === "opened" &&
-          run.threadId !== null &&
-          run.threadId !== activeThreadId,
-      )
-    : [];
 
   const shellById = new Map(envShells.map((shell) => [shell.id, shell] as const));
   const activeShell = activeThreadId ? shellById.get(activeThreadId) : undefined;
@@ -413,7 +397,7 @@ function BotWorkbenchHeader({
         </PopoverPopup>
       </Popover>
 
-      {isViewingHistory ? (
+      {isViewingHistory && (
         <>
           <span aria-hidden className="text-muted-foreground/50">
             /
@@ -422,28 +406,7 @@ function BotWorkbenchHeader({
             {historyTitle}
           </span>
         </>
-      ) : activeBackgroundRuns.length > 0 ? (
-        <div className="ml-auto flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-          {activeBackgroundRuns.map((run) => {
-            const runThreadId = run.threadId!;
-            const runTitle = shellById.get(runThreadId)?.title ?? m(botsMessages.backgroundRuns);
-            return (
-              <button
-                key={run.id}
-                type="button"
-                data-bot-active-run={run.id}
-                onClick={() => navigateToThread(runThreadId)}
-                className="inline-flex min-w-0 max-w-64 cursor-pointer items-center gap-1.5 rounded-full border border-info/40 bg-info/10 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-info/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />
-                <span className="shrink-0 text-muted-foreground">{m(botsMessages.runRunning)}</span>
-                <span className="min-w-0 truncate">{runTitle}</span>
-                <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground" />
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+      )}
     </header>
   );
 }

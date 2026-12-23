@@ -41,6 +41,7 @@ import {
 } from "../questionAttachments";
 import { toastManager } from "../components/ui/toast";
 import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
+import { BotBackgroundRunsPanel } from "./BotBackgroundRunsPanel";
 import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
 import { BotSchedules } from "./BotSchedules";
@@ -1626,6 +1627,47 @@ it("BotWorkbench header menu trigger accessible name starts with visible bot nam
   expect(document.querySelector("[data-bot-header-menu-trigger]")?.textContent).toContain(
     "Research Bot",
   );
+});
+
+it("lists only this Bot's other open runs in thread details and opens the clicked one", async () => {
+  const botId = BotId.make("bot-research");
+  const environmentId = EnvironmentId.make("local");
+  const conversationId = botConversationThreadId(botId, 1);
+  const run = (id: string, overrides: Partial<BotRun> = {}): BotRun => ({
+    id: BotRunId.make(id),
+    botId,
+    trigger: { kind: "topic", topic: "vos.signal", messageId: "m1", seq: 1 },
+    input: null,
+    templateVersion: null,
+    startedAt: now,
+    startReceivedAt: null,
+    finishReceivedAt: null,
+    endedAt: null,
+    outcome: { status: "running" },
+    outputCount: 0,
+    threadId: ThreadId.make(`thread-${id}`),
+    threadState: "opened",
+    ...overrides,
+  });
+  const { registry } = setup({
+    runs: [
+      run("active"),
+      run("current", { threadId: conversationId }),
+      run("deleted", { threadState: "deleted" }),
+      run("other-bot", { botId: BotId.make("bot-other") }),
+    ],
+  });
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <BotBackgroundRunsPanel environmentId={environmentId} threadId={conversationId} />
+    </RegistryContext>,
+  );
+  const section = screen.getByRole("region", { name: "Background runs" });
+  await expect.element(section).toBeVisible();
+  expect(section.getByRole("button").all()).toHaveLength(1);
+  await section.getByRole("button").click();
+  expect(screen.router?.state.location.pathname).toBe("/bots/local/bot-research");
+  expect(screen.router?.state.location.search).toEqual({ threadId: "thread-active" });
 });
 
 it("BotManagementDialog status switch announces Enabled or Disabled matching visible label", async () => {
