@@ -74,6 +74,7 @@ import {
   type BotScheduleRunInput,
 } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { promptMemory, wakeScope } from "../memory/BotMemory.ts";
+import { readUserProfilePrompt } from "../memory/BotUserProfile.ts";
 import { registerBotRunThread } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
@@ -790,10 +791,12 @@ export const make = Effect.gen(function* () {
         fs,
         path,
       });
+      const userProfile = yield* readUserProfilePrompt(sql);
       const text = [
         voice.run,
         template?.soul,
         template?.prompt ?? bot.manual_prompt,
+        userProfile,
         runtimeContext,
         followThrough,
         advance?.prompt,

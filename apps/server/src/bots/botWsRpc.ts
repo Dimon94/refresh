@@ -19,6 +19,8 @@ import {
   BotGroups,
   botGroupsLayer,
   botManagementLayer,
+  botMemoryLayer,
+  BotMemoryService,
   BotRegistry,
   botRunLayer,
   BotRunService,
@@ -36,7 +38,8 @@ export type BotWsServices =
   | BotConversations
   | BotRunService
   | BuiltInDesk
-  | BotThreadGuard;
+  | BotThreadGuard
+  | BotMemoryService;
 
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
@@ -64,6 +67,7 @@ export const botWsLayer = Layer.mergeAll(
   botRunLayer,
   builtInDeskLayer,
   botThreadGuardLayer,
+  botMemoryLayer,
 );
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
@@ -76,6 +80,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const desk = yield* BuiltInDesk;
     const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
     const threadGuard = yield* BotThreadGuard;
+    const botMemory = yield* BotMemoryService;
     return {
       [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
         threadGuard.handTo(botId, threadId, { kind: "user" }),
@@ -146,6 +151,11 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botGroupsCancelQueue]: ({ groupId }) => groups.cancelQueue(groupId),
       [WS_METHODS.botGroupsClearContext]: ({ groupId }) => groups.clearContext(groupId),
       [WS_METHODS.botGroupsRevokeLegacyRelay]: ({ groupId }) => groups.revokeLegacyRelay(groupId),
+      [WS_METHODS.botMemoryList]: ({ botId }) => botMemory.list(botId),
+      [WS_METHODS.botMemorySetLocked]: ({ botId, factId, locked }) =>
+        botMemory.setLocked(botId, factId, locked),
+      [WS_METHODS.botUserProfileGet]: () => botMemory.getUserProfile(),
+      [WS_METHODS.botUserProfileSet]: ({ content }) => botMemory.setUserProfile(content),
     };
   }),
 );
@@ -168,5 +178,6 @@ export const readBotWsServices = Effect.gen(function* () {
     Context.add(BotRunService, yield* BotRunService),
     Context.add(BuiltInDesk, yield* BuiltInDesk),
     Context.add(BotThreadGuard, yield* BotThreadGuard),
+    Context.add(BotMemoryService, yield* BotMemoryService),
   );
 });

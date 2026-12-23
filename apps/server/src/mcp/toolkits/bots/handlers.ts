@@ -15,7 +15,7 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { memory, wakeScope } from "../../../bots/memory/BotMemory.ts";
+import { isLockedMemoryError, memory, wakeScope } from "../../../bots/memory/BotMemory.ts";
 import { ServerConfig } from "../../../config.ts";
 import { botHomeDirectory } from "../../../project/ManagedProjectFolders.ts";
 import { BotDatabase } from "../../../bots/BotDatabase.ts";
@@ -290,7 +290,14 @@ export const layer = McpToolAccess.toLayer(
                   scope,
                 },
           ).pipe(
-            Effect.mapError(() => denied),
+            Effect.mapError((error) =>
+              isLockedMemoryError(error.cause)
+                ? new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: error.cause.message,
+                  })
+                : denied,
+            ),
             Effect.flatMap(result),
           );
         }

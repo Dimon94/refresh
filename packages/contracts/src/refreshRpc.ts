@@ -21,6 +21,8 @@ import {
   BotGroupRoomStreamEvent,
   BotHandoffThreadNotFoundError,
   BotId,
+  BotMemorySetLockedInput,
+  BotMemorySnapshot,
   BotNotFoundError,
   BotPatch,
   BotRun,
@@ -33,6 +35,8 @@ import {
   BotThreadAttribution,
   BotThreadAttributionInput,
   BotThreadLink,
+  BotUserProfile,
+  BotUserProfileSetInput,
   BotValidationError,
   CreateBotGroupInput,
   CreateBotInput,
@@ -91,6 +95,10 @@ export const BOT_WS_METHODS = {
   botGroupsCancelQueue: "botGroups.cancelQueue",
   botGroupsClearContext: "botGroups.clearContext",
   botGroupsRevokeLegacyRelay: "botGroups.revokeLegacyRelay",
+  botMemoryList: "botMemory.list",
+  botMemorySetLocked: "botMemory.setLocked",
+  botUserProfileGet: "botUserProfile.get",
+  botUserProfileSet: "botUserProfile.set",
 } as const;
 
 export const BotManagementWsRpcs = [
@@ -312,6 +320,26 @@ export const BotManagementWsRpcs = [
   Rpc.make(BOT_WS_METHODS.botInboxSourceOf, {
     payload: Schema.Struct({ messageId: Schema.String }),
     success: InboxSource,
+  }),
+  Rpc.make(BOT_WS_METHODS.botMemoryList, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: BotMemorySnapshot,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botMemorySetLocked, {
+    payload: BotMemorySetLockedInput,
+    success: BotMemorySnapshot,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botUserProfileGet, {
+    payload: Schema.Struct({}),
+    success: BotUserProfile,
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(BOT_WS_METHODS.botUserProfileSet, {
+    payload: BotUserProfileSetInput,
+    success: BotUserProfile,
+    error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
   }),
 ] as const;
 

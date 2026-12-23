@@ -58,6 +58,7 @@ const botTables = [
   "bot_thread_links",
   "bot_topic_pending",
   "bot_topic_rules",
+  "bot_user_profile",
   "bots",
   "desk_decisions",
   "topic_messages",

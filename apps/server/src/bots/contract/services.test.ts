@@ -1,5 +1,12 @@
 import { hash } from "../memory/storage.ts";
-import { memory as requestMemory, promptMemory, resident } from "../memory/BotMemory.ts";
+import {
+  listMemory,
+  LockedMemoryError,
+  memory as requestMemory,
+  promptMemory,
+  resident,
+  setMemoryLocked,
+} from "../memory/BotMemory.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -1548,4 +1555,163 @@ it.effect(
       launches,
     );
   },
+);
+
+it.effect(
+  "DD-990 locks facts via Remember: or settings, rejects consolidate and Bot proposals with reasons, and preserves undo and 14-day protection",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const owner = (command: unknown) =>
+          promptMemory(home, "!memory " + JSON.stringify(command), true);
+
+        // Non-owner Remember: does not save a locked fact.
+        yield* promptMemory(home, "Remember: unauthorized rule", false);
+        expect((yield* listMemory(home)).facts).toHaveLength(0);
+
+        // Owner Remember: saves explicit locked fact.
+        const remembered = yield* promptMemory(
+          home,
+          "Remember: Always ask before spending money",
+          true,
+          "msg-remember-1",
+        );
+        expect(remembered).toContain("Locked memory saved");
+        expect(remembered).toContain("Always ask before spending money");
+
+        // Add an unlocked fact so consolidation has >1 resident items.
+        yield* owner({ action: "remember", text: "Weekly report is due Friday" });
+        const snapList = yield* listMemory(home);
+        const lockedFact = snapList.facts.find(
+          (f) => f.text === "Always ask before spending money",
+        );
+        const unlockedFact = snapList.facts.find((f) => f.text === "Weekly report is due Friday");
+        expect(lockedFact?.locked).toBe(true);
+        expect(unlockedFact?.locked).toBe(false);
+
+        // Bot proposal conflicting with locked fact is rejected with explicit reason.
+        const proposeErr = yield* Effect.flip(
+          requestMemory(home, {
+            action: "bot_propose",
+            origin: "inferred",
+            text: "Always ask before spending money",
+            source: "bot-run-1",
+          }),
+        );
+        expect(proposeErr.cause).toBeInstanceOf(LockedMemoryError);
+        expect((proposeErr.cause as Error).message).toContain("Locked memory");
+
+        // Consolidation targeting a locked fact (retire / demote / merge drop) is rejected with explicit reason.
+        const snap = JSON.parse(yield* owner({ action: "snapshot" })) as {
+          lines: Array<{ ref: string; text: string }>;
+        };
+        const lockedRef = snap.lines.find(
+          (l) => l.text === "Always ask before spending money",
+        )!.ref;
+        const unlockedRef = snap.lines.find((l) => l.text === "Weekly report is due Friday")!.ref;
+
+        for (const ops of [
+          [{ op: "retire", line: lockedRef, reason: "stale" }],
+          [{ op: "demote", lines: [lockedRef], topic: "finance" }],
+          [{ op: "merge", lines: [unlockedRef, lockedRef], keep: unlockedRef }],
+        ]) {
+          const out = yield* owner({ action: "consolidate", ops });
+          expect(out).toContain("Locked memory cannot be modified or removed by consolidation");
+        }
+        expect((yield* listMemory(home)).facts.some((f) => f.id === lockedFact!.id)).toBe(true);
+
+        // Unlock via service API, then retire + undo + 14-day writeback guard still work.
+        const unlocked = yield* setMemoryLocked(home, lockedFact!.id, false);
+        expect(unlocked.facts.find((f) => f.id === lockedFact!.id)?.locked).toBe(false);
+
+        const freshSnap = JSON.parse(yield* owner({ action: "snapshot" })) as {
+          lines: Array<{ ref: string; text: string }>;
+        };
+        const targetRef = freshSnap.lines.find(
+          (l) => l.text === "Always ask before spending money",
+        )!.ref;
+        const batchOut = yield* owner({
+          action: "consolidate",
+          ops: [{ op: "retire", line: targetRef, reason: "done" }],
+        });
+        expect(batchOut).toContain("Memory batch ");
+        const batchId = batchOut.split("\n")[0]!.slice("Memory batch ".length);
+        yield* owner({ action: "undo", id: batchId });
+        expect(
+          (yield* listMemory(home)).facts.some(
+            (f) => f.text === "Always ask before spending money",
+          ),
+        ).toBe(true);
+
+        // Re-retire and confirm 14-day writeback protection rejects re-proposal.
+        const snap2 = JSON.parse(yield* owner({ action: "snapshot" })) as {
+          lines: Array<{ ref: string; text: string }>;
+        };
+        const ref2 = snap2.lines.find((l) => l.text === "Always ask before spending money")!.ref;
+        yield* owner({
+          action: "consolidate",
+          ops: [{ op: "retire", line: ref2, reason: "done" }],
+        });
+        yield* requestMemory(home, {
+          action: "bot_propose",
+          origin: "inferred",
+          text: "Always ask before spending money",
+          source: "bot-run-2",
+        });
+        const reviewPrompt = yield* promptMemory(home, "hello", true);
+        const { batch, items } = JSON.parse(reviewPrompt.slice(reviewPrompt.indexOf("{")));
+        yield* TestClock.adjust("14 days");
+        expect(yield* owner({ action: "review", batch, accept: [items[0].id] })).toContain(
+          "Recently removed proposal rejected",
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "DD-990 validates and stores global User Profile once and injects it read-only into existing and newly created Bots",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const conversations = yield* Contract.BotConversations;
+        const memoryService = yield* Contract.BotMemoryService;
+        const prompt = yield* ConversationPrompt.BotConversationPrompt;
+
+        const existingBot = yield* registry.create(probe, by);
+        const { threadId: existingThread } = yield* conversations.open(existingBot.id);
+
+        // Rejects secrets and >4,000 chars.
+        const secretErr = yield* Effect.flip(
+          memoryService.setUserProfile("api_key=sk-1234567890abcdef"),
+        );
+        expect(secretErr._tag).toBe("BotValidationError");
+        const lengthErr = yield* Effect.flip(memoryService.setUserProfile("a".repeat(4001)));
+        expect(lengthErr._tag).toBe("BotValidationError");
+
+        // Saves valid profile and injects into existing Bot AND a newly created Bot on turn 1.
+        const saved = yield* memoryService.setUserProfile(
+          "Reply in Chinese, conclusion first.\nNo non-urgent pings after 22:00.",
+        );
+        expect(saved.content).toContain("Reply in Chinese");
+        expect((yield* memoryService.getUserProfile()).content).toBe(saved.content);
+
+        const existingPrompt1 = yield* prompt(existingThread, 1, { text: "hi", owner: true });
+        expect(existingPrompt1).toContain("## User Profile (Read-Only)");
+        expect(existingPrompt1).toContain("Reply in Chinese, conclusion first.");
+        const existingPrompt2 = yield* prompt(existingThread, 2, {
+          text: "follow up",
+          owner: true,
+        });
+        expect(existingPrompt2 ?? "").not.toContain("## User Profile (Read-Only)");
+
+        const newBot = yield* registry.create({ ...probe, name: "Brand New Bot" }, by);
+        const { threadId: newThread } = yield* conversations.open(newBot.id);
+        const newPrompt1 = yield* prompt(newThread, 1, { text: "hello", owner: true });
+        expect(newPrompt1).toContain("## User Profile (Read-Only)");
+        expect(newPrompt1).toContain("No non-urgent pings after 22:00.");
+      }),
+    ),
 );

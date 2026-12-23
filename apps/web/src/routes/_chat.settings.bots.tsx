@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute } from "@tanstack/react-router";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthFilesystemReadScope,
+  BOT_USER_PROFILE_MAX_CHARS,
   isBuiltInBotTemplateId,
   type Bot,
   type EnvironmentId,
@@ -32,6 +34,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -42,6 +45,7 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/emp
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Switch } from "../components/ui/switch";
+import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
@@ -439,6 +443,152 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
   );
 }
 
+function EditUserProfileDialog({
+  environmentId,
+  initialContent,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  initialContent: string;
+  onClose: () => void;
+}) {
+  const m = useMessages();
+  const [content, setContent] = useState(initialContent);
+  const [busy, setBusy] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const setUserProfile = useAtomCommand(botEnvironment.setUserProfile, { reportFailure: false });
+  const charCount = Array.from(content).length;
+  const overLimit = charCount > BOT_USER_PROFILE_MAX_CHARS;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>{m(botsMessages.userProfileEditTitle)}</DialogTitle>
+          <DialogDescription>{m(botsMessages.userProfileEditHint)}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex min-h-0 flex-col"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (busy || overLimit) return;
+            setBusy(true);
+            setErrorMessage(null);
+            const result = await setUserProfile({ environmentId, input: { content } });
+            setBusy(false);
+            if (result._tag === "Success") {
+              toastManager.add({ type: "success", title: m(botsMessages.userProfileSaved) });
+              onClose();
+            } else {
+              setErrorMessage(
+                thrownErrorMessage(result.cause) || m(botsMessages.userProfileSaveFailed),
+              );
+            }
+          }}
+        >
+          <DialogPanel>
+            <div className="grid gap-2">
+              <Textarea
+                aria-label={m(botsMessages.userProfile)}
+                rows={6}
+                maxLength={BOT_USER_PROFILE_MAX_CHARS}
+                placeholder={m(botsMessages.userProfilePlaceholder)}
+                value={content}
+                onChange={(event) => setContent(event.target.value)}
+              />
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>{`${charCount.toLocaleString()} / ${BOT_USER_PROFILE_MAX_CHARS.toLocaleString()}`}</span>
+                <span>{m(botsMessages.userProfileReadOnlyBadge)}</span>
+              </div>
+            </div>
+            {errorMessage ? (
+              <p role="alert" className="text-sm text-destructive">
+                {errorMessage}
+              </p>
+            ) : null}
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {m(botsMessages.cancel)}
+            </Button>
+            <Button type="submit" disabled={busy || overLimit}>
+              {m(botsMessages.save)}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function UserProfileSettings({ environmentId }: { environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const profileResult = useAtomValue(botEnvironment.userProfile({ environmentId, input: {} }));
+  const canWrite = useAtomValue(botEnvironment.setUserProfile.permissionAtom(environmentId));
+  const [editOpen, setEditOpen] = useState(false);
+  const content = AsyncResult.isSuccess(profileResult) ? profileResult.value.content : "";
+  const charCount = Array.from(content).length;
+
+  return (
+    <>
+      <SettingsSection
+        id="user-profile"
+        title={m(botsMessages.userProfile)}
+        headerAction={
+          <div className="flex items-center gap-2">
+            <Badge variant="info" size="sm">
+              {m(botsMessages.userProfileReadOnlyBadge)}
+            </Badge>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!canWrite || profileResult._tag !== "Success"}
+              onClick={() => setEditOpen(true)}
+            >
+              {m(botsMessages.userProfileEdit)}
+            </Button>
+          </div>
+        }
+      >
+        {profileResult._tag !== "Success" ? (
+          <SettingsRow
+            title={m(
+              profileResult._tag === "Failure"
+                ? botsMessages.userProfileLoadFailed
+                : botsMessages.loading,
+            )}
+          />
+        ) : (
+          <SettingsRow
+            title={
+              content.trim() ? (
+                <span className="whitespace-pre-line font-normal">{content}</span>
+              ) : (
+                <span className="font-normal text-muted-foreground">
+                  {m(botsMessages.userProfileEmpty)}
+                </span>
+              )
+            }
+            description={`${charCount.toLocaleString()} / ${BOT_USER_PROFILE_MAX_CHARS.toLocaleString()} · ${m(botsMessages.userProfileAppliedHint)}`}
+          />
+        )}
+      </SettingsSection>
+      {editOpen ? (
+        <EditUserProfileDialog
+          environmentId={environmentId}
+          initialContent={content}
+          onClose={() => setEditOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function BotSettings() {
   const environmentId = usePrimaryEnvironmentId();
   return (
@@ -446,6 +596,7 @@ function BotSettings() {
       {environmentId ? (
         <>
           <BotsAppearanceSettings key={`bots-${environmentId}`} environmentId={environmentId} />
+          <UserProfileSettings key={`profile-${environmentId}`} environmentId={environmentId} />
           <TemplateSettings key={environmentId} environmentId={environmentId} />
         </>
       ) : null}

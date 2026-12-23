@@ -1,5 +1,11 @@
 import * as DateTime from "effect/DateTime";
-import type { BotRunTrigger } from "@t3tools/contracts";
+import {
+  NonNegativeInt,
+  PositiveInt,
+  type BotMemoryFact,
+  type BotMemorySnapshot,
+  type BotRunTrigger,
+} from "@t3tools/contracts";
 
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -9,6 +15,25 @@ import { hash, newId, serialized, storage, type Change } from "./storage.ts";
 
 const index = "MEMORY.md";
 const day = 86400000;
+const BOT_MEMORY_RESIDENT_BUDGET = 8000;
+const MEMORY_SECRET_PATTERN =
+  /(?:password|token|secret|api[_ -]?key|密码|密钥)\s*[:=：]|-----BEGIN .*PRIVATE KEY|\b(?:sk-|gh[pousr]_|AKIA|xox[baprs]-)[a-z0-9_-]{8,}/iu;
+const REMEMBER_PREFIX = /^remember\s*[:：]\s*(.+)$/i;
+
+export const containsMemorySecret = (text: string) => MEMORY_SECRET_PATTERN.test(text);
+
+export class LockedMemoryError extends Schema.TaggedError<LockedMemoryError>()(
+  "LockedMemoryError",
+  { message: Schema.String },
+) {}
+
+export class MemoryFactNotFoundError extends Schema.TaggedError<MemoryFactNotFoundError>()(
+  "MemoryFactNotFoundError",
+  { message: Schema.String },
+) {}
+
+export const isLockedMemoryError = Schema.is(LockedMemoryError);
+export const isMemoryFactNotFoundError = Schema.is(MemoryFactNotFoundError);
 const strings = Schema.Array(Schema.String);
 const operation = Schema.Union([
   Schema.Struct({ op: Schema.Literal("merge"), lines: strings, keep: Schema.String }),
@@ -24,7 +49,13 @@ const command = Schema.Union([
     action: Schema.Literal("remember"),
     text: Schema.String,
     pinned: Schema.optionalKey(Schema.Boolean),
+    locked: Schema.optionalKey(Schema.Boolean),
     constraint: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("lock"),
+    id: Schema.String,
+    locked: Schema.Boolean,
   }),
   Schema.Struct({
     action: Schema.Literal("scope"),
@@ -49,6 +80,7 @@ type Fact = Omit<Proposal, "origin"> & {
   original?: string;
   at: number;
   pinned: boolean;
+  locked?: boolean;
   file: string;
 };
 type Batch = {
@@ -107,9 +139,8 @@ function clean(text: string) {
   if (
     !text.trim() ||
     size(text) > 16000 ||
-    /[\r\n\u2028\u2029]| · from: |(?:password|token|secret|api[_ -]?key|密码|密钥)\s*[:=：]|-----BEGIN .*PRIVATE KEY|\b(?:sk-|gh[pousr]_|AKIA|xox[baprs]-)[a-z0-9_-]{8,}/iu.test(
-      text,
-    )
+    /[\r\n\u2028\u2029]| · from: /u.test(text) ||
+    MEMORY_SECRET_PATTERN.test(text)
   )
     throw Error("Unsafe memory");
   return text.trim();
@@ -127,11 +158,11 @@ function score(text: string, query: string) {
 export function resident(
   facts: readonly Fact[],
   query: string,
-  budget = 8000,
+  budget = BOT_MEMORY_RESIDENT_BUDGET,
   similarity?: (text: string, query: string) => number,
 ) {
-  const pinned = facts.filter((f) => f.pinned);
-  const others = facts.filter((f) => !f.pinned);
+  const priority = facts.filter((f) => f.locked || f.pinned);
+  const others = facts.filter((f) => !f.locked && !f.pinned);
   const useSemantic = similarity && query.trim();
   const relevant =
     similarity && useSemantic
@@ -140,7 +171,7 @@ export function resident(
           .slice(0, 20)
       : [];
   const auto = [
-    ...new Set([...pinned, ...relevant, ...others.slice(0, useSemantic ? 10 : 40)]),
+    ...new Set([...priority, ...relevant, ...others.slice(0, useSemantic ? 10 : 40)]),
   ].slice(0, 40);
   const selected = [...new Set([...auto, ...facts.filter((f) => f.file === index)])];
   const lines: string[] = [];
@@ -236,10 +267,16 @@ async function execute(home: string, r: Request, now: number) {
       (b) =>
         b.undoable && now - b.at <= 14 * day && b.removed.some((old) => matches(text, old.text)),
     );
+  const findLockedConflict = (text: string) =>
+    state.facts.find(
+      (f) =>
+        f.locked === true && (f.venture === null || f.venture === venture) && matches(text, f.text),
+    );
   const add = async (p: Omit<Fact, "at" | "file">, constraint = false, words = "") => {
     if (protectedLine(p.text) && lineCoverage(p.text, words) < 0.5) throw Error("Recently removed");
     const existing = state.facts.find((f) => f.text === p.text && f.venture === p.venture);
     if (existing) {
+      if (p.locked && !existing.locked) existing.locked = true;
       if (
         p.origin === "explicit" &&
         !(await read(existing.file))?.split(/\r?\n/).includes(onDisk(existing))
@@ -257,6 +294,12 @@ async function execute(home: string, r: Request, now: number) {
   };
   if (r.action === "bot_propose") {
     const text = clean(r.text);
+    const conflict = findLockedConflict(text);
+    if (conflict) {
+      throw new LockedMemoryError({
+        message: `Locked memory cannot be modified by Bot proposal: "${conflict.text}".`,
+      });
+    }
     if (size(JSON.stringify({ text, source: r.source, venture })) > 7800)
       throw Error("Proposal exceeds review budget");
     if (
@@ -284,7 +327,32 @@ async function execute(home: string, r: Request, now: number) {
       ref: "L" + (i + 1) + "#" + hash(JSON.stringify([digest, fact.id, fact.file])).slice(0, 24),
     }));
   };
-  if (
+  const rememberMatch =
+    r.action === "turn" &&
+    r.owner &&
+    !r.text.startsWith("!memory ") &&
+    (!r.messageId || !state.seen.includes(r.messageId))
+      ? REMEMBER_PREFIX.exec(r.text.trim())
+      : null;
+  if (r.action === "turn" && rememberMatch) {
+    const text = clean(rememberMatch[1]!);
+    await add(
+      {
+        text,
+        pinned: false,
+        locked: true,
+        id: newId(),
+        origin: "explicit",
+        source: r.messageId ?? "owner",
+        venture,
+      },
+      false,
+      text,
+    );
+    if (r.messageId) state.seen.push(r.messageId);
+    await save();
+    result = "Locked memory saved: " + text;
+  } else if (
     r.action === "turn" &&
     r.text !== "!memory review" &&
     r.owner &&
@@ -307,6 +375,7 @@ async function execute(home: string, r: Request, now: number) {
           {
             text: clean(c.text),
             pinned: c.pinned ?? false,
+            locked: c.locked ?? false,
             id: newId(),
             origin: "explicit",
             source: r.messageId ?? "owner",
@@ -316,17 +385,29 @@ async function execute(home: string, r: Request, now: number) {
           c.text,
         );
         break;
+      case "lock": {
+        const target = state.facts.find((f) => f.id === c.id);
+        if (!target) throw new MemoryFactNotFoundError({ message: "Unknown memory fact" });
+        target.locked = c.locked;
+        result = c.locked ? "Memory locked: " + target.text : "Memory unlocked: " + target.text;
+        break;
+      }
       case "review":
         if (c.batch !== batch() || c.accept.some((id) => !eligible().some((p) => p.id === id)))
           throw Error("Stale batch");
         const reviewed = new Set<string>();
         for (const p of eligible()) {
           if (c.accept.includes(p.id)) {
+            const lockedConflict = findLockedConflict(p.text);
+            if (lockedConflict) {
+              result = `Locked memory cannot be modified by proposal: "${lockedConflict.text}".`;
+              continue;
+            }
             if (protectedLine(p.text)) {
               result = "Recently removed proposal rejected.";
               continue;
             }
-            await add({ ...p, pinned: false });
+            await add({ ...p, pinned: false, locked: false });
           }
           reviewed.add(p.id);
         }
@@ -376,6 +457,11 @@ async function execute(home: string, r: Request, now: number) {
               throw Error("Ambiguous or missing line");
             touched.add(id);
             if (op.op === "merge" && id === op.keep) continue;
+            if (fact.locked) {
+              throw new LockedMemoryError({
+                message: `Locked memory cannot be modified or removed by consolidation: "${fact.text}". Unlock it in Bot settings first.`,
+              });
+            }
             const lines = moving.get(fact.file) ?? new Set<string>();
             lines.add(onDisk(fact));
             moving.set(fact.file, lines);
@@ -477,6 +563,67 @@ async function execute(home: string, r: Request, now: number) {
   }
   return [result, resident(valid, r.text), review].filter(Boolean).join("\n");
 }
+function toMemorySnapshot(facts: readonly Fact[]): BotMemorySnapshot {
+  const mapped: BotMemoryFact[] = facts.map((f) => ({
+    id: f.id,
+    text: f.text,
+    origin: f.origin,
+    source: f.source,
+    at: f.at,
+    pinned: f.pinned,
+    locked: Boolean(f.locked),
+    file: f.file,
+  }));
+  const residentText = resident(facts, "", BOT_MEMORY_RESIDENT_BUDGET);
+  return {
+    facts: mapped,
+    residentChars: NonNegativeInt.make(size(residentText)),
+    residentBudget: PositiveInt.make(BOT_MEMORY_RESIDENT_BUDGET),
+  };
+}
+
+async function readSnapshot(home: string, now: number): Promise<BotMemorySnapshot> {
+  const disk = await storage(home);
+  const state: State = disk.initial
+    ? JSON.parse(disk.initial)
+    : { facts: [], history: [], pending: [], scopes: {}, seen: [] };
+  if (disk.initial === null) {
+    for (const doc of await disk.legacy()) state.facts.push(...legacyFacts(doc.file, doc.raw, now));
+    if (state.facts.length) {
+      await disk.commit([], JSON.stringify(state));
+      return readSnapshot(home, now);
+    }
+    await disk.markEmpty();
+  }
+  return toMemorySnapshot(state.facts);
+}
+
+async function updateLock(
+  home: string,
+  factId: string,
+  locked: boolean,
+  now: number,
+): Promise<BotMemorySnapshot> {
+  const disk = await storage(home);
+  const state: State = disk.initial
+    ? JSON.parse(disk.initial)
+    : { facts: [], history: [], pending: [], scopes: {}, seen: [] };
+  if (disk.initial === null) {
+    for (const doc of await disk.legacy()) state.facts.push(...legacyFacts(doc.file, doc.raw, now));
+    if (state.facts.length) {
+      await disk.commit([], JSON.stringify(state));
+      return updateLock(home, factId, locked, now);
+    }
+    await disk.markEmpty();
+  }
+  const fact = state.facts.find((f) => f.id === factId);
+  if (!fact)
+    throw new MemoryFactNotFoundError({ message: `Memory fact "${factId}" was not found.` });
+  fact.locked = locked;
+  await disk.commit([], JSON.stringify(state));
+  return toMemorySnapshot(state.facts);
+}
+
 class MemoryError extends Schema.TaggedError<MemoryError>()("MemoryError", {
   cause: Schema.Defect(),
 }) {}
@@ -484,6 +631,24 @@ export const memory = Effect.fn("BotMemory.request")(function* (home: string, re
   const now = yield* Clock.currentTimeMillis;
   return yield* Effect.tryPromise({
     try: () => serialized(home, () => execute(home, request, now)),
+    catch: (cause) => new MemoryError({ cause }),
+  });
+});
+export const listMemory = Effect.fn("BotMemory.list")(function* (home: string) {
+  const now = yield* Clock.currentTimeMillis;
+  return yield* Effect.tryPromise({
+    try: () => serialized(home, () => readSnapshot(home, now)),
+    catch: (cause) => new MemoryError({ cause }),
+  });
+});
+export const setMemoryLocked = Effect.fn("BotMemory.setLocked")(function* (
+  home: string,
+  factId: string,
+  locked: boolean,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  return yield* Effect.tryPromise({
+    try: () => serialized(home, () => updateLock(home, factId, locked, now)),
     catch: (cause) => new MemoryError({ cause }),
   });
 });
@@ -495,14 +660,15 @@ export const promptMemory = (
   scope = "private",
 ) =>
   memory(home, { action: "turn", text, owner, scope, ...(messageId ? { messageId } : {}) }).pipe(
-    Effect.catch(() =>
-      owner && text.startsWith("!memory ")
+    Effect.catch((error) => {
+      const reason = isLockedMemoryError(error.cause)
+        ? error.cause.message
+        : "Memory unavailable or change rejected.";
+      return owner && (text.startsWith("!memory ") || REMEMBER_PREFIX.test(text.trim()))
         ? memory(home, { action: "turn", text: "", owner: false, scope }).pipe(
-            Effect.map((context) =>
-              ["Memory unavailable or change rejected.", context].filter(Boolean).join("\n"),
-            ),
-            Effect.orElseSucceed(() => "Memory unavailable or change rejected."),
+            Effect.map((context) => [reason, context].filter(Boolean).join("\n")),
+            Effect.orElseSucceed(() => reason),
           )
-        : Effect.succeed("Memory unavailable or change rejected."),
-    ),
+        : Effect.succeed(reason);
+    }),
   );
