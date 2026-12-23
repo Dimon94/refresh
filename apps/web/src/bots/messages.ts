@@ -332,6 +332,48 @@ export const botsMessages = {
   close: msg("Close"),
   soulPlaceholder: msg("Define role, tone, and operating principles…"),
   promptPlaceholder: msg("Describe what this Bot should do when triggered…"),
+  memory: msg("Memory"),
+  memoryLocked: msg("Locked"),
+  memoryLock: msg("Lock"),
+  memoryUnlock: msg("Unlock"),
+  memoryEmpty: msg(
+    "No saved memory yet. Send Remember: followed by a fact in DM to save and lock it.",
+  ),
+  memoryLoadFailed: msg("Could not load Bot memory."),
+  memoryLockFailed: msg("Could not update the memory lock."),
+  memoryHint: msg(
+    "Locked facts can only be changed by you and are skipped during consolidation. Send Remember: followed by a fact in DM to save and lock it.",
+  ),
+  memoryUnlockTitle: msg("Unlock this memory?"),
+  memoryUnlockDescription: msg(
+    "Unlocking removes lock protection. Memory consolidation may merge, demote, or retire this fact.",
+  ),
+  memoryOriginExplicit: msg("Saved by you"),
+  memoryOriginInferred: msg("Proposed by Bot, confirmed"),
+  memoryOriginExecution: msg("From run, confirmed"),
+  memoryOriginLegacy: msg("Imported note"),
+  userProfile: msg("User Profile"),
+  userProfileGlobalTitle: msg("Global User Profile"),
+  userProfileEdit: msg("Edit"),
+  userProfileEditTitle: msg("Edit User Profile"),
+  userProfileEditHint: msg(
+    "Shared read-only across all Bots. Write preferences and habits; do not include passwords or API keys.",
+  ),
+  userProfilePlaceholder: msg(
+    "Write preferences, tone, or working hours that all Bots should follow…",
+  ),
+  userProfileEmpty: msg(
+    "No User Profile set yet. Add your preferences once so every Bot inherits them read-only.",
+  ),
+  userProfileReadOnlyBadge: msg("Read-only for all Bots"),
+  userProfileBotReadOnly: msg(
+    "This Bot reads your global User Profile automatically and cannot modify it.",
+  ),
+  userProfileManageInSettings: msg("Manage in Settings"),
+  userProfileAppliedHint: msg("Applied read-only to all existing and newly created Bots."),
+  userProfileLoadFailed: msg("Could not load User Profile."),
+  userProfileSaveFailed: msg("Could not save User Profile."),
+  userProfileSaved: msg("User Profile saved."),
 } as const;
 
 export const runStatusMessages = {

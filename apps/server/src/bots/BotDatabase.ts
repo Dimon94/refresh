@@ -476,6 +476,13 @@ const make = Effect.gen(function* () {
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_group_turns_by_group ON bot_group_turns (group_id, status, position, created_at)
     `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_user_profile (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        content TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      )
+    `;
     }),
   );
   return sql;

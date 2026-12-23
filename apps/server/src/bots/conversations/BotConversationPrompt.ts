@@ -22,6 +22,7 @@ import * as BotDatabase from "../BotDatabase.ts";
 import { buildBotRuntimeContext } from "../botRuntimeContext.ts";
 import { recall } from "../commitments/BotCommitments.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
+import { readUserProfilePrompt } from "../memory/BotUserProfile.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
 
 const decodeBot = Schema.decodeUnknownSync(
@@ -146,10 +147,13 @@ const make = Effect.gen(function* () {
         })
       : undefined;
 
+    const userProfile = yield* readUserProfilePrompt(sql);
+
     return [
       parsedGroup ? voice.group : voice.direct,
       template?.soul,
       template?.prompt ?? bot.manual_prompt,
+      userProfile,
       runtimeContext,
       commitments,
       recentRuns,

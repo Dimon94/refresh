@@ -1163,3 +1163,45 @@ export function parseBotGroupThreadId(
     epoch: Number(epochStr),
   };
 }
+
+export const BOT_USER_PROFILE_MAX_CHARS = 4000;
+
+export const BotMemoryFactOrigin = Schema.Literals(["explicit", "inferred", "execution", "legacy"]);
+export type BotMemoryFactOrigin = typeof BotMemoryFactOrigin.Type;
+
+export const BotMemoryFact = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  origin: BotMemoryFactOrigin,
+  source: Schema.String,
+  at: Schema.Number,
+  pinned: Schema.Boolean,
+  locked: Schema.Boolean,
+  file: Schema.String,
+});
+export type BotMemoryFact = typeof BotMemoryFact.Type;
+
+export const BotMemorySnapshot = Schema.Struct({
+  facts: Schema.Array(BotMemoryFact),
+  residentChars: NonNegativeInt,
+  residentBudget: PositiveInt,
+});
+export type BotMemorySnapshot = typeof BotMemorySnapshot.Type;
+
+export const BotMemorySetLockedInput = Schema.Struct({
+  botId: BotId,
+  factId: TrimmedNonEmptyString,
+  locked: Schema.Boolean,
+});
+export type BotMemorySetLockedInput = typeof BotMemorySetLockedInput.Type;
+
+export const BotUserProfile = Schema.Struct({
+  content: Schema.String,
+  updatedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotUserProfile = typeof BotUserProfile.Type;
+
+export const BotUserProfileSetInput = Schema.Struct({
+  content: Schema.String,
+});
+export type BotUserProfileSetInput = typeof BotUserProfileSetInput.Type;

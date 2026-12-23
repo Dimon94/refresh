@@ -10,7 +10,7 @@
     "invariant.bot_commitment_admission": {
       "verifier_files": {
         "apps/server/src/bots/contract/entrypoints.test.ts": {
-          "content_hash": "6833c7e17dd65982a902c9f7657362838d299cf030275ff89aad8c2ab3c0d3a1"
+          "content_hash": "af78cef55ca4b28ece6092a635d8ad3d9f208e9b9aef01d2e93998a690f281d7"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "6dcc1cf30b3d956f844e8cc4bfcbdce76dbf840ad721285601600f7bd50011a6"
@@ -70,10 +70,10 @@
     "invariant.bot_memory_isolation": {
       "verifier_files": {
         "apps/server/src/bots/contract/entrypoints.test.ts": {
-          "content_hash": "6833c7e17dd65982a902c9f7657362838d299cf030275ff89aad8c2ab3c0d3a1"
+          "content_hash": "af78cef55ca4b28ece6092a635d8ad3d9f208e9b9aef01d2e93998a690f281d7"
         },
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "a8b31eb4facc66fd6797026b9ff088a78213b5191a8e4406cdd1c5eb9d095d2b"
+          "content_hash": "b679aa9fc0162f17f18a670c3741d8f5660b1c5d475df5c3bb4f27ffd55ba21d"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "b5cec3a4e4861bd4076dfc085a6636c2e0b73b1ebccc7ee4ef668b48f7907372"
@@ -86,14 +86,14 @@
     "invariant.bot_memory_reversal": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "a8b31eb4facc66fd6797026b9ff088a78213b5191a8e4406cdd1c5eb9d095d2b"
+          "content_hash": "b679aa9fc0162f17f18a670c3741d8f5660b1c5d475df5c3bb4f27ffd55ba21d"
         }
       }
     },
     "invariant.bot_room_voice": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "a8b31eb4facc66fd6797026b9ff088a78213b5191a8e4406cdd1c5eb9d095d2b"
+          "content_hash": "b679aa9fc0162f17f18a670c3741d8f5660b1c5d475df5c3bb4f27ffd55ba21d"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "b5cec3a4e4861bd4076dfc085a6636c2e0b73b1ebccc7ee4ef668b48f7907372"

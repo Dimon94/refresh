@@ -450,6 +450,26 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "bots:activity-undo",
     tag: WS_METHODS.botActivityUndo,
   });
+  const memory = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:memory",
+    tag: WS_METHODS.botMemoryList,
+  });
+  const setMemoryLocked = createEnvironmentRpcCommand(runtime, {
+    label: "bots:set-memory-locked",
+    tag: WS_METHODS.botMemorySetLocked,
+    onSuccess: ({ environmentId, input }, registry) =>
+      Effect.sync(() => registry.refresh(memory({ environmentId, input: { botId: input.botId } }))),
+  });
+  const userProfile = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:user-profile",
+    tag: WS_METHODS.botUserProfileGet,
+  });
+  const setUserProfile = createEnvironmentRpcCommand(runtime, {
+    label: "bots:set-user-profile",
+    tag: WS_METHODS.botUserProfileSet,
+    onSuccess: ({ environmentId }, registry) =>
+      Effect.sync(() => registry.refresh(userProfile({ environmentId, input: {} }))),
+  });
   return {
     handTo: createEnvironmentRpcCommand(runtime, {
       label: "bots:hand-to",
@@ -478,6 +498,10 @@ export function createBotEnvironmentAtoms<R, E>(
     activityList,
     activityGet,
     activityUndo,
+    memory,
+    setMemoryLocked,
+    userProfile,
+    setUserProfile,
     inbox: createInboxEnvironmentAtoms(runtime),
     groups: createBotGroupsEnvironmentAtoms(runtime),
   };

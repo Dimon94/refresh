@@ -1,22 +1,201 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { Bot, BotMemoryFact, EnvironmentId } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages } from "gt-react";
+import { useState } from "react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { toastManager } from "../components/ui/toast";
 import { useProject } from "../state/entities";
+import { useAtomCommand } from "../state/use-atom-command";
 import { botsMessages } from "./messages";
-import { botEnvironment } from "./state";
+import { botEnvironment, closeBotDialog } from "./state";
 
 const memoryEntries = ["MEMORY.md", "memory/"];
+
+const originMessage = (origin: BotMemoryFact["origin"]) => {
+  switch (origin) {
+    case "explicit":
+      return botsMessages.memoryOriginExplicit;
+    case "inferred":
+      return botsMessages.memoryOriginInferred;
+    case "execution":
+      return botsMessages.memoryOriginExecution;
+    case "legacy":
+      return botsMessages.memoryOriginLegacy;
+  }
+};
+
+function formatFactDate(at: number) {
+  try {
+    return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(
+      new Date(at),
+    );
+  } catch {
+    return "";
+  }
+}
+
+function BotMemorySection({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const result = useAtomValue(botEnvironment.memory({ environmentId, input: { botId: bot.id } }));
+  const canLock = useAtomValue(botEnvironment.setMemoryLocked.permissionAtom(environmentId));
+  const setMemoryLocked = useAtomCommand(botEnvironment.setMemoryLocked, { reportFailure: false });
+  const [busyFactId, setBusyFactId] = useState<string | null>(null);
+  const [confirmUnlock, setConfirmUnlock] = useState<BotMemoryFact | null>(null);
+
+  const toggleLock = async (fact: BotMemoryFact, locked: boolean) => {
+    setBusyFactId(fact.id);
+    const outcome = await setMemoryLocked({
+      environmentId,
+      input: { botId: bot.id, factId: fact.id, locked },
+    });
+    setBusyFactId(null);
+    if (outcome._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: m(botsMessages.memoryLockFailed),
+        description: thrownErrorMessage(outcome.cause),
+      });
+    }
+  };
+
+  return (
+    <>
+      <div className="space-y-2">
+        <SettingsSection
+          title={m(botsMessages.memory)}
+          headerAction={
+            AsyncResult.isSuccess(result) ? (
+              <span className="text-xs text-muted-foreground">
+                {`${result.value.residentChars.toLocaleString()} / ${result.value.residentBudget.toLocaleString()}`}
+              </span>
+            ) : null
+          }
+        >
+          {AsyncResult.isSuccess(result) ? (
+            result.value.facts.length === 0 ? (
+              <SettingsRow title={m(botsMessages.memoryEmpty)} />
+            ) : (
+              result.value.facts.map((fact) => {
+                const dateLabel = formatFactDate(fact.at);
+                const meta = dateLabel
+                  ? `${m(originMessage(fact.origin))} · ${dateLabel}`
+                  : m(originMessage(fact.origin));
+                return (
+                  <SettingsRow
+                    key={fact.id}
+                    data-bot-memory-fact={fact.id}
+                    title={
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        <span>{fact.text}</span>
+                        {fact.locked ? (
+                          <Badge variant="info" size="sm">
+                            {m(botsMessages.memoryLocked)}
+                          </Badge>
+                        ) : null}
+                      </span>
+                    }
+                    description={meta}
+                    control={
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!canLock || busyFactId === fact.id}
+                        onClick={() => {
+                          if (fact.locked) setConfirmUnlock(fact);
+                          else void toggleLock(fact, true);
+                        }}
+                      >
+                        {m(fact.locked ? botsMessages.memoryUnlock : botsMessages.memoryLock)}
+                      </Button>
+                    }
+                  />
+                );
+              })
+            )
+          ) : (
+            <SettingsRow
+              title={m(
+                result._tag === "Failure" ? botsMessages.memoryLoadFailed : botsMessages.loading,
+              )}
+            />
+          )}
+        </SettingsSection>
+        <p className="px-3 text-xs text-muted-foreground sm:px-4">{m(botsMessages.memoryHint)}</p>
+      </div>
+      <AlertDialog
+        open={confirmUnlock !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmUnlock(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{m(botsMessages.memoryUnlockTitle)}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmUnlock
+                ? `“${confirmUnlock.text}”. ${m(botsMessages.memoryUnlockDescription)}`
+                : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              render={<Button variant="outline">{m(botsMessages.cancel)}</Button>}
+            />
+            <Button
+              disabled={confirmUnlock === null || busyFactId === confirmUnlock.id}
+              onClick={() => {
+                if (!confirmUnlock) return;
+                const target = confirmUnlock;
+                setConfirmUnlock(null);
+                void toggleLock(target, false);
+              }}
+            >
+              {m(botsMessages.memoryUnlock)}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
+}
 
 export function BotHome({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
   const m = useMessages();
   const project = useProject(scopeProjectRef(environmentId, bot.homeProjectId));
   return (
     <div className="grid min-w-0 gap-5 text-sm">
+      <BotMemorySection bot={bot} environmentId={environmentId} />
+      <SettingsSection title={m(botsMessages.userProfile)}>
+        <SettingsRow
+          title={m(botsMessages.userProfileGlobalTitle)}
+          description={m(botsMessages.userProfileBotReadOnly)}
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              render={<Link to="/settings/bots" hash="user-profile" onClick={closeBotDialog} />}
+            >
+              {m(botsMessages.userProfileManageInSettings)}
+            </Button>
+          }
+        />
+      </SettingsSection>
       <SettingsSection title={m(botsMessages.home)}>
         <SettingsRow
           title={m(botsMessages.templateDirectory)}
