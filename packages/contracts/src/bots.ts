@@ -85,6 +85,8 @@ export type BotAvatar = typeof BotAvatar.Type;
 const ScheduleDefinition = Schema.Struct({
   cron: Schema.String,
   prompt: Schema.String,
+  /** Skip an occurrence while the Bot's last one is unfinished. Defaults to true. */
+  skipIfRunning: Schema.optionalKey(Schema.Boolean),
   ...ScheduleChecks.fields,
 });
 const ScheduleSkip = Schema.Struct({
@@ -197,11 +199,24 @@ export const BotMailSendResult = Schema.Struct({
   deduped: Schema.Boolean,
 });
 export type BotMailSendResult = typeof BotMailSendResult.Type;
+export const BOT_DEFAULT_MAX_RUNS_PER_HOUR = 20;
+export const BOT_MAX_RUNS_PER_HOUR_LIMIT = 200;
+export const BotMaxRunsPerHour = PositiveInt.check(
+  Schema.isLessThanOrEqualTo(BOT_MAX_RUNS_PER_HOUR_LIMIT),
+);
+export const BotWakeBreaker = Schema.Struct({
+  maxRunsPerHour: BotMaxRunsPerHour,
+  /** Set while background runs are stopped; only an explicit reset clears it. */
+  trippedAt: Schema.NullOr(IsoDateTime),
+  trippedReason: Schema.NullOr(Schema.String),
+});
+export type BotWakeBreaker = typeof BotWakeBreaker.Type;
 export const Bot = Schema.Struct({
   autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
   modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
   mail: Schema.optionalKey(BotMailSender),
+  wakeBreaker: Schema.optionalKey(BotWakeBreaker),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   id: BotId,
   name: Schema.String,
@@ -242,6 +257,7 @@ export const BotPatch = Schema.Struct({
   ...BotSettings.fields,
   schedules: Schema.optionalKey(Schema.Array(BotScheduleEdit)),
   mail: Schema.optionalKey(BotMailAction),
+  maxRunsPerHour: Schema.optionalKey(BotMaxRunsPerHour),
   runtimeMode: Schema.optionalKey(RuntimeMode),
 });
 export type BotPatch = typeof BotPatch.Type;
@@ -353,6 +369,8 @@ export const BotRun = Schema.Struct({
   endedAt: Schema.NullOr(IsoDateTime),
   outcome: BotRunOutcome,
   outputCount: NonNegativeInt,
+  /** Background wakes carried by this Run. */
+  coalescedCount: Schema.optionalKey(PositiveInt),
   quiet: Schema.optionalKey(Schema.Boolean),
   notificationDisposition: Schema.optionalKey(BotRunNotificationDisposition),
 });
@@ -752,7 +770,14 @@ export const RefreshBotsRequest = Schema.Union([
     cron: Schema.String,
     prompt: Schema.String,
     enabled: Schema.Boolean,
+    skipIfRunning: ScheduleDefinition.fields.skipIfRunning,
   }),
+  Schema.Struct({
+    action: Schema.Literal("setMaxRunsPerHour"),
+    botId: BotId,
+    maxRunsPerHour: BotMaxRunsPerHour,
+  }),
+  Schema.Struct({ action: Schema.Literal("resetWakeBreaker"), botId: BotId }),
   Schema.Struct({
     action: Schema.Literal("removeSchedule"),
     botId: BotId,
@@ -858,6 +883,15 @@ export class BotBusyError extends Schema.TaggedError<BotBusyError>()("BotBusyErr
 }) {
   override get message() {
     return "上一轮仍在运行";
+  }
+}
+
+export class BotCircuitBreakerError extends Schema.TaggedError<BotCircuitBreakerError>()(
+  "BotCircuitBreakerError",
+  { botId: BotId, maxRunsPerHour: Schema.Int },
+) {
+  override get message() {
+    return `已达到每小时 ${this.maxRunsPerHour} 次后台运行上限，需先解除熔断`;
   }
 }
 export class BotRunNotFoundError extends Schema.TaggedError<BotRunNotFoundError>()(

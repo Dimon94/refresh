@@ -104,6 +104,8 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botSchedulesSetEnabled]: ({ botId, scheduleId, enabled }) =>
         bots.setScheduleEnabled(botId, scheduleId, enabled),
       [WS_METHODS.botsRemove]: ({ botId }) => bots.remove(botId),
+      [WS_METHODS.botsResetWakeBreaker]: ({ botId }) =>
+        runs.resetWakeBreaker(botId).pipe(Effect.andThen(bots.get(botId))),
       [WS_METHODS.botTemplatesList]: () => templates.list(),
       [WS_METHODS.botTemplatesGet]: ({ templateId }) =>
         templates.load(templateId).pipe(

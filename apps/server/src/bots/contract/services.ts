@@ -6,6 +6,7 @@ import {
   type ActivitySummary,
   BotGroupId,
   type BotBusyError,
+  type BotCircuitBreakerError,
   type BotNotFoundError,
   type BotValidationError,
   MessageId,
@@ -82,6 +83,7 @@ export class BotRegistry extends Context.Service<
   BotRegistry,
   {
     readonly list: () => Effect.Effect<readonly Bot[]>;
+    readonly get: (id: BotId) => Effect.Effect<Bot, BotNotFoundError>;
     readonly create: (
       input: CreateBotInput,
       by: Bot["createdBy"],
@@ -98,7 +100,7 @@ export class BotRegistry extends Context.Service<
     ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly addSchedule: (
       botId: BotId,
-      schedule: Pick<BotSchedule, "cron" | "prompt" | "enabled">,
+      schedule: Pick<BotSchedule, "cron" | "prompt" | "enabled" | "skipIfRunning">,
     ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly removeSchedule: (
       botId: BotId,
@@ -171,7 +173,9 @@ export class BotRunService extends Context.Service<
       botId: BotId,
       trigger: BotRunTrigger,
       input?: string,
-    ) => Effect.Effect<BotRun, BotNotFoundError | BotBusyError>;
+    ) => Effect.Effect<BotRun, BotNotFoundError | BotBusyError | BotCircuitBreakerError>;
+    readonly requestWake: Effect.Success<typeof Runs.make>["requestWake"];
+    readonly resetWakeBreaker: Effect.Success<typeof Runs.make>["resetWakeBreaker"];
     readonly start: (
       id: BotRunId,
     ) => Effect.Effect<RunStartReceipt, BotRunNotFoundError | BotRunEndedError>;
@@ -356,12 +360,15 @@ const botMailLayer = Layer.effect(
           const text =
             `Your BotMail ${receipt.mailId} finished (${receipt.status}).\n` +
             (receipt.summary ?? "The Run ended without a summary.");
-          return yield* runs.trigger(receipt.fromBotId, trigger, text).pipe(
+          const request = {
+            botId: receipt.fromBotId,
+            trigger,
+            input: text,
+            dedupeKey: `mail-receipt:${receipt.mailId}`,
+          };
+          return yield* runs.requestWake(request).pipe(
             Effect.as(Mail.deliveryOk),
             Effect.catchTags({
-              // Busy is a wait, not a miss: the receipt is retried after the sender's
-              // run ends or on the next scan, and never consumes the retry budget.
-              BotBusyError: () => Effect.succeed(Mail.deliveryBusy("The sender Bot is busy.")),
               // A deleted sender Bot is exactly the permanent target DD-951 makes visible:
               // the receipt cannot be retried into existence, so it fails terminally.
               BotNotFoundError: () =>

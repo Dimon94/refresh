@@ -23,6 +23,7 @@ export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsResetWakeBreaker]: AuthOrchestrationOperateScope,
   [WS_METHODS.botTemplatesImport]: AuthSettingsWriteScope,
   [WS_METHODS.botRunsTrigger]: AuthOrchestrationOperateScope,
   [WS_METHODS.botSchedulesSetEnabled]: AuthOrchestrationOperateScope,

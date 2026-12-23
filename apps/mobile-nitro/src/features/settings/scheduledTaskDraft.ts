@@ -40,6 +40,7 @@ export type ScheduledTaskDraft = {
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly gateScript: string;
+  readonly skipIfRunning: boolean;
 };
 
 export type ScheduledTaskEditorSession = {
@@ -132,6 +133,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.startFromOrigin,
     draft.runtimeMode,
     draft.gateScript,
+    draft.skipIfRunning,
   ]);
 }
 
@@ -204,6 +206,7 @@ export function createDraft(
     startFromOrigin: true,
     runtimeMode: "full-access",
     gateScript: "",
+    skipIfRunning: false,
   };
 }
 
@@ -223,6 +226,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     enabled: task.enabled,
     runtimeMode: task.runtimeMode,
     gateScript: task.gateScript ?? "",
+    skipIfRunning: task.skipIfRunning ?? false,
   };
 }
 
@@ -235,6 +239,7 @@ const DRAFT_FIELD_GROUPS: FieldGroups<ScheduledTaskDraft> = [
   ["runtimeMode"],
   ["sendMode"],
   ["gateScript"],
+  ["skipIfRunning"],
   ["modelSelection", "modelSelectionIsExplicit"],
 ];
 const DESTINATION_FIELDS = ["projectId", "threadId", "threadMode"] as const;

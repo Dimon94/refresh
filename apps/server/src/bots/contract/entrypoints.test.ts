@@ -59,6 +59,8 @@ const botTables = [
   "bot_topic_pending",
   "bot_topic_rules",
   "bot_user_profile",
+  "bot_wake_breakers",
+  "bot_wake_queue",
   "bots",
   "desk_decisions",
   "topic_messages",

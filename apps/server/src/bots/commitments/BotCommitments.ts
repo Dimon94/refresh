@@ -293,6 +293,10 @@ export const make = Effect.gen(function* () {
         SELECT c.* FROM bot_commitments c JOIN bots b ON b.id=c.bot_id
         WHERE c.status='open' AND b.status='enabled'
           AND NOT EXISTS(SELECT 1 FROM bot_runs WHERE bot_id=c.bot_id AND status='running')
+          AND NOT EXISTS(SELECT 1 FROM bot_wake_breakers
+            WHERE bot_id=c.bot_id AND tripped_at IS NOT NULL)
+          AND NOT EXISTS(SELECT 1 FROM bot_wake_queue WHERE bot_id=c.bot_id AND state='queued'
+            AND json_extract(trigger_json,'$.commitmentId')=c.id)
         ORDER BY c.next_due_at,c.id LIMIT 64
       `.pipe(Effect.orDie);
       const first = rows[0];

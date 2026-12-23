@@ -3,7 +3,6 @@ import {
   BOT_MAIL_MOUNT_ID,
   BOT_MAIL_SEND_TOOL,
   BOT_MAIL_STATUS_TOOL,
-  BotBusyError,
   BotMailReplyTo,
   BotNotFoundError,
   BotValidationError,
@@ -12,10 +11,8 @@ import {
   type BotMailAction,
   type BotMailSendInput,
   type BotMailSender,
-  type BotRun,
   BotRunEndedNotification,
   type BotRunId,
-  type BotRunTrigger,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -38,6 +35,7 @@ import {
   followThroughMailInboxKey,
 } from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
+import type { WakeRequest, WakeTicket } from "../run/wakeQueue.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
 
@@ -288,11 +286,9 @@ export const applyLegacyMailMounts = Effect.fn("BotMail.applyLegacyMailMounts")(
 });
 
 export interface BotMailRuns {
-  readonly trigger: (
-    botId: BotId,
-    trigger: BotRunTrigger,
-    input?: string,
-  ) => Effect.Effect<BotRun, BotNotFoundError | BotBusyError>;
+  readonly requestWake: (
+    request: Omit<WakeRequest, "now">,
+  ) => Effect.Effect<WakeTicket | undefined, BotNotFoundError>;
 }
 
 export interface BotMailDeps {
@@ -432,65 +428,44 @@ export const make = (deps: BotMailDeps) => {
       return { mailId, runId: orphan.id, replyTo, deduped: true };
     }
 
-    // The budget reservation is the atomic authority: one UPDATE either claims a round
-    // or rejects the send, so concurrent sends can never push used_rounds past max_rounds.
-    const reserved = yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          yield* sql`INSERT OR IGNORE INTO bot_mail_senders (bot_id) VALUES (${fromBotId})`;
-          return yield* sql<{ generation: number }>`
-            UPDATE bot_mail_senders SET used_rounds = used_rounds + 1
-            WHERE bot_id = ${fromBotId} AND paused = 0 AND tripped = 0 AND used_rounds < max_rounds
-            RETURNING generation
-          `;
-        }),
-      )
-      .pipe(Effect.orDie);
-    const [reservation] = reserved;
-    if (reservation === undefined) {
+    // The round, the mail and its wake commit together: a refused or failed wake spends
+    // nothing, and the target Run cannot end before its receipt row exists.
+    const claim = Effect.fn("BotMail.claimRound")(function* (runId: BotRunId) {
+      yield* sql`INSERT OR IGNORE INTO bot_mail_senders (bot_id) VALUES (${fromBotId})`;
+      const [reservation] = yield* sql<{ generation: number }>`
+        UPDATE bot_mail_senders SET used_rounds = used_rounds + 1
+        WHERE bot_id = ${fromBotId} AND paused = 0 AND tripped = 0 AND used_rounds < max_rounds
+        RETURNING generation
+      `;
+      if (reservation === undefined) return false;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO bot_mail (
+          id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+          reply_to_json, text, state, created_at
+        ) VALUES (
+          ${mailId}, ${fromBotId}, ${input.toBotId}, ${reservation.generation},
+          ${input.dispatchKey ?? null}, ${runId}, ${encodeReplyTo(replyTo)},
+          ${input.text}, 'running', ${now}
+        )
+      `;
+      return true;
+    }, Effect.orDie);
+
+    const ticket = yield* runs.requestWake({
+      botId: input.toBotId,
+      trigger: { kind: "agent", threadId: callerThreadId, mailId },
+      input: input.text,
+      dedupeKey: `mail:${mailId}`,
+      claim,
+    });
+    if (ticket === undefined) {
       const sender = yield* readMailSender(sql, fromBotId, true);
       if (sender.paused) return yield* invalid("BotMail is paused for this Bot.");
       if (sender.tripped) return yield* invalid("BotMail tripped its breaker; reset it first.");
-      if (sender.usedRounds >= sender.maxRounds)
-        return yield* invalid("BotMail round budget is exhausted.");
       return yield* invalid("BotMail round budget is exhausted.");
     }
-
-    // Any failure to place the mail refunds the reserved round.
-    const refundRound = sql`UPDATE bot_mail_senders SET used_rounds = MAX(used_rounds - 1, 0)
-      WHERE bot_id = ${fromBotId}`.pipe(Effect.orDie);
-
-    const run = yield* runs
-      .trigger(input.toBotId, { kind: "agent", threadId: callerThreadId, mailId }, input.text)
-      .pipe(Effect.onError(() => refundRound));
-    yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          yield* sql`
-            INSERT INTO bot_mail (
-              id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
-              reply_to_json, text, state, created_at
-            ) VALUES (
-              ${mailId}, ${fromBotId}, ${input.toBotId}, ${reservation.generation},
-              ${input.dispatchKey ?? null}, ${run.id}, ${encodeReplyTo(replyTo)},
-              ${input.text}, 'running', ${now}
-            )
-          `;
-        }),
-      )
-      .pipe(
-        Effect.orDie,
-        Effect.onError(() => refundRound),
-      );
-    // The Run can end before this receipt row commits (Run-before-mail race). The fresh
-    // post-commit read must run outside the insert transaction so its snapshot includes a
-    // concurrently committed run end; then the receipt is recorded and delivery attempted
-    // immediately against the same mail identity.
-    yield* processRun(run.id).pipe(
-      Effect.catchCause((cause) => Effect.logError("BotMail post-persist delivery failed", cause)),
-    );
-    return { mailId, runId: run.id, replyTo, deduped: false };
+    return { mailId, runId: ticket.runId, replyTo, deduped: ticket.deduped };
   });
 
   const send = Effect.fn("BotMail.send")(function* (
@@ -623,6 +598,9 @@ export const make = (deps: BotMailDeps) => {
         )
       )
         return { action: "wait" } as const;
+      // A follow-up still queued behind the target's other work has not had its chance yet.
+      if (receipts.some((receipt) => receipt.state === "running" && receipt.run_status === null))
+        return { action: "wait" } as const;
       const n = receipts.length;
       const nowMs = yield* Clock.currentTimeMillis;
       if (n > 0) {
@@ -689,6 +667,15 @@ export const make = (deps: BotMailDeps) => {
             )
         `;
       }).pipe(Effect.orDie);
+      // A Run already carrying this mail is a crashed delivery that `deliver` repairs, not other work.
+      const [busyTarget] = yield* sql`
+        SELECT 1 FROM bot_runs WHERE bot_id = ${target} AND status = 'running'
+          AND json_extract(trigger_json, '$.mailId') IS NOT ${claimedMailId} LIMIT 1
+      `.pipe(Effect.orDie);
+      if (busyTarget !== undefined) {
+        yield* cleanupInitialClaim;
+        return { action: "wait" } as const;
+      }
       const result = yield* deliver(
         sender,
         { kind: "run", runId: senderRunId },
@@ -703,7 +690,6 @@ export const make = (deps: BotMailDeps) => {
         // Slot claims for later nudges survive a busy gate. A failed slot-0 admission
         // removes its fresh claim and work row, so the next call starts cleanly.
         Effect.catchTags({
-          BotBusyError: () => cleanupInitialClaim.pipe(Effect.as(null)),
           BotValidationError: () => cleanupInitialClaim.pipe(Effect.as(null)),
           BotNotFoundError: () => cleanupInitialClaim.pipe(Effect.andThen(Effect.fail(denied()))),
         }),
@@ -752,10 +738,10 @@ export const make = (deps: BotMailDeps) => {
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const [mail] = yield* sql<MailRow>`
-            SELECT * FROM bot_mail WHERE run_id = ${runId} AND state = 'running'
+          const mails = yield* sql<MailRow>`
+            SELECT * FROM bot_mail WHERE run_id = ${runId} AND state = 'running' ORDER BY rowid
           `;
-          if (mail === undefined) return;
+          if (mails.length === 0) return;
           const [runRow] = yield* sql<{
             status: string;
             error_reason: string | null;
@@ -765,25 +751,27 @@ export const make = (deps: BotMailDeps) => {
           const receiptStatus = runRow.status;
           const receiptSummary = runRow.finish_summary ?? runRow.error_reason;
           const now = DateTime.formatIso(yield* DateTime.now);
-          const [sender] = yield* sql<SenderRow>`
-            SELECT * FROM bot_mail_senders WHERE bot_id = ${mail.from_bot_id}
-          `;
-          // A receipt for a mail written before a reset belongs to the old generation:
-          // record it as closed evidence and never wake the sender.
-          if ((sender?.generation ?? 0) !== mail.generation) {
-            yield* sql`UPDATE bot_mail SET state = 'closed', receipt_status = ${receiptStatus},
-              receipt_summary = ${receiptSummary}, completed_at = ${now}
+          for (const mail of mails) {
+            const [sender] = yield* sql<SenderRow>`
+              SELECT * FROM bot_mail_senders WHERE bot_id = ${mail.from_bot_id}
+            `;
+            // A receipt for a mail written before a reset belongs to the old generation:
+            // record it as closed evidence and never wake the sender.
+            if ((sender?.generation ?? 0) !== mail.generation) {
+              yield* sql`UPDATE bot_mail SET state = 'closed', receipt_status = ${receiptStatus},
+                receipt_summary = ${receiptSummary}, completed_at = ${now}
+                WHERE id = ${mail.id} AND state = 'running'`;
+              continue;
+            }
+            if (runRow.status === "timed_out") {
+              yield* sql`UPDATE bot_mail_senders SET tripped = 1 WHERE bot_id = ${mail.from_bot_id}`;
+            }
+            // Delivery is due immediately; a paused sender's claim query excludes it, so the
+            // mail simply waits for resume here rather than carrying its own pending branch.
+            yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = ${receiptStatus},
+              receipt_summary = ${receiptSummary}, completed_at = ${now}, next_attempt_at = ${now}
               WHERE id = ${mail.id} AND state = 'running'`;
-            return;
           }
-          if (runRow.status === "timed_out") {
-            yield* sql`UPDATE bot_mail_senders SET tripped = 1 WHERE bot_id = ${mail.from_bot_id}`;
-          }
-          // Delivery is due immediately; a paused sender's claim query excludes it, so the
-          // mail simply waits for resume here rather than carrying its own pending branch.
-          yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = ${receiptStatus},
-            receipt_summary = ${receiptSummary}, completed_at = ${now}, next_attempt_at = ${now}
-            WHERE id = ${mail.id} AND state = 'running'`;
         }),
       )
       .pipe(Effect.orDie);
@@ -887,10 +875,10 @@ export const make = (deps: BotMailDeps) => {
 
   const processRun = Effect.fn("BotMail.processRun")(function* (runId: BotRunId) {
     yield* recordReceipt(runId);
-    const [mail] = yield* sql<{ id: string }>`
-      SELECT id FROM bot_mail WHERE run_id = ${runId} AND state = 'pending'
+    const mails = yield* sql<{ id: string }>`
+      SELECT id FROM bot_mail WHERE run_id = ${runId} AND state = 'pending' ORDER BY rowid
     `.pipe(Effect.orDie);
-    if (mail !== undefined) yield* attemptDelivery(mail.id);
+    yield* Effect.forEach(mails, (mail) => attemptDelivery(mail.id), { discard: true });
   });
 
   const onRunEnded = Effect.fn("BotMail.onRunEnded")(function* (runId: BotRunId) {

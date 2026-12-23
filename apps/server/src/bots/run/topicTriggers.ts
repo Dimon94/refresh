@@ -1,10 +1,4 @@
-import type {
-  BotId,
-  BotRunTrigger,
-  BotRun,
-  BotBusyError,
-  BotNotFoundError,
-} from "@t3tools/contracts";
+import type { BotId, BotNotFoundError } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -14,7 +8,6 @@ import * as Stream from "effect/Stream";
 import type { BotDatabase } from "../BotDatabase.ts";
 
 export const cooldownMs = 30_000;
-type TopicTrigger = Extract<BotRunTrigger, { kind: "topic" }>;
 interface EventRow {
   bot_id: BotId;
   seq: number;
@@ -69,30 +62,29 @@ const collect = (sql: BotDatabase["Service"], through: number) =>
     }),
   );
 
-const ready = (sql: BotDatabase["Service"]) => sql<{
-  bot_id: BotId;
-  seq: number;
-  topic: string;
-  id: string;
-  payload_json: string;
-  due: number;
-}>`SELECT p.bot_id,p.seq,m.topic,m.id,m.payload_json,
+interface ReadyEvent {
+  readonly bot_id: BotId;
+  readonly seq: number;
+  readonly topic: string;
+  readonly id: string;
+  readonly payload_json: string;
+  readonly due: number;
+}
+
+const ready = (
+  sql: BotDatabase["Service"],
+) => sql<ReadyEvent>`SELECT p.bot_id,p.seq,m.topic,m.id,m.payload_json,
   MAX(p.due,COALESCE((SELECT CAST(ROUND(unixepoch(started_at,'subsec')*1000) AS INTEGER)+${cooldownMs}
     FROM bot_runs WHERE bot_id=p.bot_id AND json_extract(trigger_json,'$.kind')='topic'
     ORDER BY started_at DESC LIMIT 1),0)) AS due
   FROM bot_topic_pending p JOIN topic_messages m ON m.seq=p.seq
   JOIN bots b ON b.id=p.bot_id AND b.status='enabled'
-  WHERE NOT EXISTS (SELECT 1 FROM bot_runs WHERE bot_id=p.bot_id AND status='running')
-    AND p.seq=(SELECT MIN(seq) FROM bot_topic_pending WHERE bot_id=p.bot_id)`;
+  ORDER BY p.seq`;
 
 export const runTopicTriggers = Effect.fn("BotRunService.runTopicTriggers")(function* (
   sql: BotDatabase["Service"],
   commits: Stream.Stream<void>,
-  trigger: (
-    id: BotId,
-    by: TopicTrigger,
-    input: string,
-  ) => Effect.Effect<BotRun, BotBusyError | BotNotFoundError>,
+  request: (event: ReadyEvent) => Effect.Effect<unknown, BotNotFoundError>,
 ) {
   const wake = yield* Queue.sliding<void>(1);
   yield* Stream.runForEach(commits, () => Queue.offer(wake, undefined)).pipe(Effect.forkScoped);
@@ -109,18 +101,14 @@ export const runTopicTriggers = Effect.fn("BotRunService.runTopicTriggers")(func
     if (due.length) {
       yield* Effect.forEach(
         due,
-        (r) =>
-          trigger(
-            r.bot_id,
-            { kind: "topic", topic: r.topic, messageId: r.id, seq: r.seq },
-            r.payload_json,
-          ).pipe(
+        (event) =>
+          request(event).pipe(
             Effect.ignore,
             Effect.catchDefect((cause) =>
               isSqlError(cause) ? Effect.fail(cause) : Effect.die(cause),
             ),
           ),
-        { discard: true, concurrency: 8 },
+        { discard: true },
       );
       return;
     }

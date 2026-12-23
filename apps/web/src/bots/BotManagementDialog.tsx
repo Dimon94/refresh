@@ -50,6 +50,7 @@ import { BotActivityView } from "./BotActivityView";
 import { BotAvatar } from "./BotAvatar";
 import { BotHome } from "./BotHome";
 import { BotMailStrip } from "./BotMailStrip";
+import { BotWakeBreakerStrip } from "./BotWakeBreakerStrip";
 import { BotModelSummary } from "./BotModelField";
 import { BotRunList } from "./BotRunList";
 import { BotSchedules } from "./BotSchedules";
@@ -361,6 +362,7 @@ function BotDetails({
       </header>
 
       <BotMailStrip environmentId={environmentId} bot={bot} />
+      <BotWakeBreakerStrip environmentId={environmentId} bot={bot} />
 
       <div data-bot-management-tabs>
         <ToggleGroup

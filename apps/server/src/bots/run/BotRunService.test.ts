@@ -63,6 +63,7 @@ import * as BotCommitments from "../commitments/BotCommitments.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import { makeRelay } from "../groups/ControlledRelay.ts";
 import { isClaimToolApproved } from "./botRunEnv.ts";
+import { BotWakeWindow } from "./wakeQueue.ts";
 import {
   BotRegistry,
   BuiltInDesk,
@@ -87,7 +88,7 @@ interface FixtureThread {
   deleted: boolean;
 }
 
-const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
+const fixture = Effect.fnUntraced(function* (allowClaimed = false, wakeWindowMs = 0) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* fs.makeTempDirectoryScoped({ prefix: "dd782-" });
@@ -206,6 +207,9 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
                   : ({ runtimeMode } as unknown as OrchestrationV2ThreadShell)
                 : ({
                     lastError: thread.error,
+                    projectId: thread.projection.thread.projectId,
+                    activeRunId:
+                      thread.projection.runs.find((run) => run.status === "running")?.id ?? null,
                     ...(runtimeMode === undefined ? {} : { runtimeMode }),
                   } as unknown as OrchestrationV2ThreadShell);
             }),
@@ -304,6 +308,7 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
         Layer.provide(textGenerationMock),
       ),
     ),
+    Layer.provide(Layer.succeed(BotWakeWindow, wakeWindowMs)),
   );
   const open = Effect.fnUntraced(function* () {
     const scope = yield* Scope.make();
@@ -361,9 +366,10 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false) {
 const withFixture = <A, E, R>(
   test: (harness: Effect.Success<ReturnType<typeof fixture>>) => Effect.Effect<A, E, R>,
   allowClaimed = false,
+  wakeWindowMs = 0,
 ) =>
   Effect.gen(function* () {
-    const harness = yield* fixture(allowClaimed);
+    const harness = yield* fixture(allowClaimed, wakeWindowMs);
     return yield* test(harness).pipe(Effect.provide(harness.context));
   }).pipe(
     Effect.provide(
@@ -785,11 +791,11 @@ it.effect(
         expect(fact).toContain("Use the UTC clock");
         threads.get(threadId)!.deleted = true;
         const dueAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-        const second = yield* runs.trigger(bot.id, {
-          kind: "schedule",
-          scheduleId: bot.schedules[0]!.id,
-          dueAt,
-        });
+        const second = yield* runs.trigger(
+          bot.id,
+          { kind: "schedule", scheduleId: bot.schedules[0]!.id, dueAt },
+          bot.schedules[0]!.prompt,
+        );
         const updated = yield* templates.load("probe");
         expect(updated.version).not.toEqual(template.version);
         expect(second.templateVersion).toEqual(updated.version);
@@ -799,8 +805,8 @@ it.effect(
             template.soul,
             "Updated template prompt.",
             BOT_SYSTEM_RULES,
-            bot.schedules[0]!.prompt,
             fact,
+            bot.schedules[0]!.prompt,
           ].join("\n\n"),
         );
         expect(yield* runs.listForBot(bot.id, page)).toContainEqual({
@@ -1020,7 +1026,10 @@ it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their
       yield* Queue.take(opened);
       const [second] = yield* runs.listForBot(author.id, page);
       expect(second?.trigger).toMatchObject({ kind: "topic", topic: "refresh.inbox.decided" });
-      expect(JSON.parse((yield* runs.start(second!.id)).input!)).toEqual(a);
+      expect(second?.coalescedCount).toBe(2);
+      const { input } = yield* runs.start(second!.id);
+      const events = input!.split("\n").filter((line) => line.startsWith("{"));
+      expect(events.map((line) => JSON.parse(line))).toEqual([a, b]);
       const retry = { ...source, botRunId: second!.id };
       expect(yield* bus.emit(retry, escalation)).toEqual({
         message: original.message,
@@ -1034,13 +1043,8 @@ it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their
         })).duplicate,
       ).toBe(false);
       yield* finish(second!);
-      yield* TestClock.adjust("29 seconds");
+      yield* TestClock.adjust("31 seconds");
       expect(launches).toHaveLength(2);
-      yield* TestClock.adjust("1 second");
-      yield* Queue.take(opened);
-      const [third] = yield* runs.listForBot(author.id, page);
-      expect(JSON.parse(third!.input!)).toEqual(b);
-      expect(launches).toHaveLength(3);
       expect(yield* runs.listForBot(observer.id, page)).toHaveLength(0);
     }),
   ),
@@ -1108,9 +1112,6 @@ it.effect(
             (yield* reg.update(bot.id, { topicSubscriptions: [] })).topicSubscriptions,
           ).toEqual([]);
           yield* TestClock.adjust("61 minutes");
-          expect(yield* Effect.flip(runs.trigger(bot.id, run!.trigger, run!.input!))).toMatchObject(
-            { _tag: "BotBusyError" },
-          );
           expect(launches).toHaveLength(1);
           expect((yield* events.readRunEnded(run!.id))?.payload).toMatchObject({
             runId: run!.id,
@@ -1119,6 +1120,229 @@ it.effect(
         }).pipe(Effect.provide(restarted.context));
       }),
     ),
+);
+
+it.effect("DD-991 unsubscribing or disabling drops topic wakes already queued behind a Run", () =>
+  withFixture(({ endThread, launches, opened }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const runs = yield* BotRunService;
+      const bus = yield* TopicBus;
+      const sql = yield* BotDatabase;
+      const topicSubscriptions = [{ topic: "vos.signal" }];
+      const bot = yield* registry.create(
+        { name: "Listener", from: { kind: "manual", prompt: "Check" }, topicSubscriptions },
+        { kind: "user" },
+      );
+      yield* registry.setEnabled(bot.id, true);
+      const run = yield* runs.trigger(bot.id, manual);
+      yield* Queue.take(opened);
+      const queueEvent = (n: number) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(0);
+          yield* bus.emit({ kind: "user" }, { topic: "vos.signal", payload: { n } });
+          yield* TestClock.adjust("2 seconds");
+          expect(yield* sql`SELECT 1 FROM bot_wake_queue WHERE state = 'queued'`).toHaveLength(1);
+        });
+      yield* queueEvent(1);
+      yield* registry.update(bot.id, { topicSubscriptions: [] });
+      yield* registry.update(bot.id, { topicSubscriptions });
+      yield* queueEvent(2);
+      yield* registry.setEnabled(bot.id, false);
+      yield* registry.setEnabled(bot.id, true);
+      yield* runs.finish(run.id, "done");
+      yield* endThread(run.threadId!, "completed");
+      yield* runs.awaitOutcome(run.id);
+      yield* TestClock.adjust("2 minutes");
+      expect(launches).toHaveLength(1);
+    }),
+  ),
+);
+
+const mailTrigger = (mailId: string) =>
+  ({ kind: "agent", threadId: ThreadId.make("sender"), mailId }) as const;
+
+it.effect("DD-991 merges topics and BotMail from one window into a single Run", () =>
+  withFixture(
+    ({ launches, opened }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const runs = yield* BotRunService;
+        const bus = yield* TopicBus;
+        const bot = yield* registry.create(
+          {
+            name: "Listener",
+            from: { kind: "manual", prompt: "Check" },
+            topicSubscriptions: [{ topic: "vos.*" }],
+          },
+          { kind: "user" },
+        );
+        yield* registry.setEnabled(bot.id, true);
+        yield* TestClock.adjust(0);
+        for (const id of ["mail-1", "mail-2"])
+          yield* runs.requestWake({
+            botId: bot.id,
+            trigger: mailTrigger(id),
+            input: `body of ${id}`,
+            dedupeKey: `mail:${id}`,
+          });
+        for (const name of ["a", "b", "c"])
+          yield* bus.emit({ kind: "user" }, { topic: `vos.${name}`, payload: { from: name } });
+        // Topics join one second in; the first mail alone decides when the window ends.
+        yield* TestClock.adjust("4999 millis");
+        expect(launches).toHaveLength(0);
+        yield* TestClock.adjust("1 millis");
+        yield* Queue.take(opened);
+        yield* TestClock.adjust("2 minutes");
+        expect(launches).toHaveLength(1);
+        const all = yield* runs.listForBot(bot.id, page);
+        expect(all).toMatchObject([{ coalescedCount: 5 }]);
+        for (const part of [
+          "BotMail mail-1\nbody of mail-1",
+          "BotMail mail-2\nbody of mail-2",
+          'topic vos.a\n{"from":"a"}',
+          'topic vos.b\n{"from":"b"}',
+          'topic vos.c\n{"from":"c"}',
+        ])
+          expect(all[0]!.input).toContain(part);
+      }),
+    true,
+    5_000,
+  ),
+);
+
+it.effect("DD-991 background wakes wait for the user's conversation turn", () =>
+  withFixture(
+    ({ endThread, launches, opened, threads }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const runs = yield* BotRunService;
+        const botSql = yield* BotDatabase;
+        const bot = yield* registry.create(
+          { name: "Chatty", from: { kind: "manual", prompt: "Check" } },
+          { kind: "user" },
+        );
+        yield* registry.setEnabled(bot.id, true);
+        const conversation = ThreadId.make("conversation");
+        const now = yield* DateTime.now;
+        threads.set(conversation, {
+          projection: {
+            thread: {
+              id: conversation,
+              projectId: ProjectId.make(`bot:${bot.id}`),
+              deletedAt: null,
+            },
+            runs: [
+              {
+                id: RunId.make("chat"),
+                ordinal: 1,
+                threadId: conversation,
+                status: "running",
+                requestedAt: now,
+              },
+            ],
+            messages: [],
+          } as unknown as OrchestrationV2ThreadProjection,
+          events: yield* Queue.unbounded<OrchestrationV2StoredEvent>(),
+          error: null,
+          deleted: false,
+        });
+        yield* botSql`UPDATE bots SET conversation_thread_id = ${conversation} WHERE id = ${bot.id}`;
+        const wake = (id: string) =>
+          runs.requestWake({
+            botId: bot.id,
+            trigger: mailTrigger(id),
+            input: id,
+            dedupeKey: `mail:${id}`,
+          });
+        yield* wake("held");
+        yield* TestClock.adjust("1 minute");
+        expect(launches).toHaveLength(0);
+        // The user's own trigger does not wait behind the queued wake.
+        const own = yield* runs.trigger(bot.id, manual);
+        expect(yield* Queue.take(opened)).toBe(own.threadId);
+        yield* runs.finish(own.id, "done");
+        yield* endThread(own.threadId!, "completed");
+        yield* runs.awaitOutcome(own.id);
+        yield* TestClock.adjust("1 minute");
+        expect(launches).toHaveLength(1);
+        yield* endThread(conversation, "completed");
+        yield* TestClock.adjust("10 seconds");
+        yield* Queue.take(opened);
+        expect((yield* runs.listForBot(bot.id, page)).map((run) => run.trigger)).toContainEqual(
+          mailTrigger("held"),
+        );
+      }),
+    true,
+  ),
+);
+
+it.effect("DD-991 the hourly breaker survives a restart and only a reset clears it", () =>
+  withFixture(
+    ({ endThread, launches, open, opened, stop }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+        const registry = yield* BotRegistry;
+        const runs = yield* BotRunService;
+        const bot = yield* registry.create(
+          { name: "Busy", from: { kind: "manual", prompt: "Check" } },
+          { kind: "user" },
+        );
+        yield* registry.update(bot.id, { maxRunsPerHour: 2 });
+        yield* registry.setEnabled(bot.id, true);
+        const wake = (service: BotRunService["Service"], id: string) =>
+          service.requestWake({
+            botId: bot.id,
+            trigger: mailTrigger(id),
+            input: id,
+            dedupeKey: `mail:${id}`,
+          });
+        const complete = (service: BotRunService["Service"], run: BotRun) =>
+          Effect.gen(function* () {
+            yield* service.finish(run.id, "done");
+            yield* endThread(run.threadId!, "completed");
+            yield* service.awaitOutcome(run.id);
+          });
+        const latest = (service: BotRunService["Service"]) =>
+          service.listForBot(bot.id, page).pipe(Effect.map((all) => all[0]!));
+        for (const id of ["one", "two"]) {
+          yield* wake(runs, id);
+          yield* Queue.take(opened);
+          yield* complete(runs, yield* latest(runs));
+          yield* TestClock.adjust("1 second");
+        }
+        yield* wake(runs, "three");
+        yield* wake(runs, "four");
+        yield* TestClock.adjust("1 minute");
+        expect(launches).toHaveLength(2);
+        expect((yield* registry.get(bot.id)).wakeBreaker?.trippedAt).toBeTruthy();
+        const alerts = yield* (yield* TopicBus).read("refresh.inbox", page);
+        expect(alerts).toHaveLength(1);
+        yield* stop;
+
+        const restarted = yield* open();
+        yield* Effect.gen(function* () {
+          const again = yield* BotRunService;
+          const reg = yield* BotRegistry;
+          // Waiting out the window is not enough; the trip needs an explicit reset.
+          yield* TestClock.adjust("2 hours");
+          expect(launches).toHaveLength(2);
+          expect((yield* reg.get(bot.id)).wakeBreaker?.trippedAt).toBeTruthy();
+          const own = yield* again.trigger(bot.id, manual);
+          yield* Queue.take(opened);
+          yield* complete(again, own);
+          yield* TestClock.adjust("1 second");
+          yield* again.resetWakeBreaker(bot.id);
+          yield* TestClock.adjust("1 second");
+          yield* Queue.take(opened);
+          expect((yield* reg.get(bot.id)).wakeBreaker?.trippedAt).toBeFalsy();
+          expect(yield* latest(again)).toMatchObject({ coalescedCount: 2 });
+          expect(launches).toHaveLength(4);
+          expect(yield* (yield* TopicBus).read("refresh.inbox", page)).toHaveLength(1);
+        }).pipe(Effect.provide(restarted.context));
+      }),
+    true,
+  ),
 );
 
 it.effect("DD-920 S4 publishes one terminal event and rejects cyclic subscriptions", () =>

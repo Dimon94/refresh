@@ -834,6 +834,7 @@ function TaskForm({
     draft.task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
+  const offersSkipIfRunning = config?.environment.capabilities.scheduledTaskSkipIfRunning === true;
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -940,6 +941,7 @@ function TaskForm({
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
+      ...(offersSkipIfRunning ? { skipIfRunning: draft.skipIfRunning } : {}),
       creationSource: draft.task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -1536,6 +1538,25 @@ function TaskForm({
                 <T>Runs before each scheduled run. The agent starts only if it exits 0.</T>
               </Text>
             </>
+          ) : null}
+          {offersSkipIfRunning && draft.schedule.mode !== "webhook" ? (
+            <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+              <View className="min-w-0 flex-1 gap-1">
+                <Text textRole="body" className="text-foreground">
+                  <T>Skip if previous run is still active</T>
+                </Text>
+                <Text className="text-sm text-foreground-muted">
+                  <T>A run that comes due before the last one finishes is skipped, not queued.</T>
+                </Text>
+              </View>
+              <ThemedSwitch
+                accessibilityLabel={gt`Skip if previous run is still active`}
+                value={draft.skipIfRunning}
+                onValueChange={(skipIfRunning) =>
+                  setDraft((current) => ({ ...current, skipIfRunning }))
+                }
+              />
+            </View>
           ) : null}
           <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
             <Text textRole="body" className="min-w-0 flex-1 text-foreground">

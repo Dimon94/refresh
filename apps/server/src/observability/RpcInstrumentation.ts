@@ -139,6 +139,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsUpdate]: "bots",
   [WS_METHODS.botsSetEnabled]: "bots",
   [WS_METHODS.botsRemove]: "bots",
+  [WS_METHODS.botsResetWakeBreaker]: "bots",
   [WS_METHODS.botsOpenConversation]: "bots",
   [WS_METHODS.botsResetConversation]: "bots",
   [WS_METHODS.botsClearConversation]: "bots",

@@ -63,6 +63,18 @@ export const botsMessages = {
   scheduleCronHint: msg("Minute, hour, day, month and weekday, in the server's time zone."),
   scheduleCronInvalid: msg("Enter a valid cron expression, such as 0 9 * * *."),
   schedulePrompt: msg("Prompt"),
+  scheduleSkipIfRunning: msg("Skip if previous run is still active"),
+  settingsWakeSection: msg("Background runs"),
+  hourlyLimit: msg("Hourly run limit"),
+  hourlyLimitHint: msg(
+    "From 1 to 200. Background runs stop at the limit until you reset them. Your messages and skipped runs do not count.",
+  ),
+  hourlyLimitInvalid: msg("Enter a whole number from 1 to 200."),
+  coalescing: msg("Combine wake-ups"),
+  coalescingHint: msg(
+    "Wake-ups that arrive within 5 seconds share one run. They wait while you are messaging this Bot.",
+  ),
+  alwaysOn: msg("Always on"),
   scheduleSaveFailed: msg("Could not update the Schedule."),
   runNow: msg("Run now"),
   runBusy: msg("The previous run is still running."),

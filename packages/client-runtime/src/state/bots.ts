@@ -398,6 +398,10 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "bots:remove",
     tag: WS_METHODS.botsRemove,
   });
+  const resetWakeBreaker = createEnvironmentRpcCommand(runtime, {
+    label: "bots:reset-wake-breaker",
+    tag: WS_METHODS.botsResetWakeBreaker,
+  });
   const openConversation = createEnvironmentRpcCommand(runtime, {
     label: "bots:open-conversation",
     tag: WS_METHODS.botsOpenConversation,
@@ -488,6 +492,7 @@ export function createBotEnvironmentAtoms<R, E>(
     setScheduleEnabled,
     remove,
     importTemplate,
+    resetWakeBreaker,
     openConversation,
     resetConversation,
     clearConversation,

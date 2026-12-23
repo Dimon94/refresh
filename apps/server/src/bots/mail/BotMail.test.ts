@@ -1,15 +1,14 @@
 import { expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   BOT_MAIL_MOUNT_ID,
-  BotBusyError,
   BotId,
   BotNotFoundError,
   BotRunId,
   BotRunTrigger,
   CommandId,
   ThreadId,
-  type BotRun,
   type EmitInput,
   type MessageSource,
   type ProjectId,
@@ -49,6 +48,7 @@ import {
   type BotMailReceipt,
   type BotMailRuns,
 } from "./BotMail.ts";
+import * as Wakes from "../run/wakeQueue.ts";
 import { makeThreadDelivery } from "./threadDelivery.ts";
 
 const encodeTrigger = Schema.encodeSync(Schema.fromJsonString(BotRunTrigger));
@@ -98,46 +98,34 @@ const insertGroupThread = (
     }
   });
 
-const runningBotRun = (
-  id: BotRunId,
-  target: BotId,
-  trigger: BotRunTrigger,
-  input: string | null,
-  startedAt: string,
-): BotRun => ({
-  id,
-  botId: target,
-  trigger,
-  input,
-  threadId: null,
-  templateVersion: null,
-  startedAt,
-  startReceivedAt: null,
-  finishReceivedAt: null,
-  endedAt: null,
-  outcome: { status: "running" },
-  outputCount: 0,
-});
-
-/** The real single-flight reserve, minimal: one running run per Bot, inserted into bot_runs. */
-const fakeTrigger = (sql: SqlClient): BotMailRuns["trigger"] =>
-  Effect.fnUntraced(function* (target: BotId, trigger: BotRunTrigger, input?: string) {
-    const id = BotRunId.make(SecureRandom.uuidV4Unsafe());
-    const now = yield* isoNow;
-    const rows = yield* sql<{ id: BotRunId }>`
+/** The real wake queue without a window; a free target starts its Run at once. */
+const fakeRequestWake = (
+  sql: SqlClient,
+  random: SecureRandom.SecureRandom["Service"],
+): BotMailRuns["requestWake"] =>
+  Effect.fnUntraced(function* (request) {
+    const startedAt = yield* isoNow;
+    const ticket = yield* Wakes.enqueue(sql, random, {
+      ...request,
+      now: DateTime.toEpochMillis(DateTime.makeUnsafe(startedAt)),
+    }).pipe(Effect.provideService(Wakes.BotWakeWindow, 0));
+    if (ticket === undefined) {
+      const [bot] = yield* sql`
+        SELECT id FROM bots WHERE id = ${request.botId} AND status <> 'deleted'
+      `.pipe(Effect.orDie);
+      return bot === undefined ? yield* new BotNotFoundError({ botId: request.botId }) : undefined;
+    }
+    const started = yield* sql`
       INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status)
-      SELECT ${id}, id, ${encodeTrigger(trigger)}, ${input ?? null}, ${now}, 'running'
-      FROM bots WHERE id = ${target} AND status <> 'deleted'
-      ON CONFLICT (bot_id) WHERE status = 'running' DO NOTHING RETURNING id
+      VALUES (${ticket.runId}, ${request.botId}, ${encodeTrigger(request.trigger)},
+        ${request.input ?? null}, ${startedAt}, 'running')
+      ON CONFLICT DO NOTHING RETURNING id
     `.pipe(Effect.orDie);
-    const [row] = rows;
-    if (row !== undefined) return runningBotRun(row.id, target, trigger, input ?? null, now);
-    const [bot] = yield* sql<{ id: BotId }>`
-      SELECT id FROM bots WHERE id = ${target} AND status <> 'deleted'
-    `.pipe(Effect.orDie);
-    return bot === undefined
-      ? yield* new BotNotFoundError({ botId: target })
-      : yield* new BotBusyError({ botId: target });
+    if (started.length > 0)
+      yield* sql`
+        UPDATE bot_wake_queue SET state = 'dispatched' WHERE batch_run_id = ${ticket.runId}
+      `.pipe(Effect.orDie);
+    return ticket;
   });
 
 const endRun = (
@@ -188,7 +176,7 @@ const setup = Effect.gen(function* () {
     })) as BotMailDeps["bus"]["emit"];
   const mail = make({
     sql,
-    runs: { trigger: fakeTrigger(sql) },
+    runs: { requestWake: fakeRequestWake(sql, yield* SecureRandom.SecureRandom) },
     bus: { subscribe: () => Stream.never, emit },
     wake,
     delivery: {
@@ -270,7 +258,7 @@ const withBotDb = <A, E, R>(test: Effect.Effect<A, E, R>) =>
     return yield* test.pipe(
       Effect.provide(BotDatabase.layer.pipe(Layer.provide(ServerConfig.layerTest(home, home)))),
     );
-  }).pipe(Effect.provide(NodeServices.layer));
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
 
 it.effect("send derives the sender and receipt target from the caller thread", () =>
   withBotDb(
@@ -429,29 +417,55 @@ it.effect(
         // Free the target so the race below contends on the run reservation itself.
         yield* endRun(sql, alpha.runId, "succeeded", { summary: "done" });
 
-        // Racing two mails at the same target: exactly one wins the run, the loser is busy
-        // and consumes no round.
-        const outcomes = yield* Effect.all(
+        // Two concurrent mails to the same target share one Run; each spends its own round.
+        const [first, second] = yield* Effect.all(
           [
-            Effect.result(mail.send(caller, { toBotId: botId("alpha"), text: "race a" })),
-            Effect.result(mail.send(caller, { toBotId: botId("alpha"), text: "race b" })),
+            mail.send(caller, { toBotId: botId("alpha"), text: "race a" }),
+            mail.send(caller, { toBotId: botId("alpha"), text: "race b" }),
           ],
           { concurrency: 2 },
         );
-        const succeeded = outcomes.filter((outcome) => outcome._tag === "Success");
-        const failed = outcomes.filter((outcome) => outcome._tag === "Failure");
-        expect(succeeded).toHaveLength(1);
-        expect(failed).toHaveLength(1);
-        expect(failed[0]).toMatchObject({
-          _tag: "Failure",
-          failure: { _tag: "BotBusyError" },
-        });
+        expect(first.mailId).not.toBe(second.mailId);
         const senderRows = yield* sql<{ used_rounds: number }>`
           SELECT used_rounds FROM bot_mail_senders WHERE bot_id = ${sender}
         `.pipe(Effect.orDie);
-        expect(senderRows[0]?.used_rounds).toBe(3);
+        expect(senderRows[0]?.used_rounds).toBe(4);
       }),
     ),
+);
+
+it.effect("DD-991 mails merged into one Run each get their own receipt", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const target = botId("target");
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, target, threadId("target-run"), "run-busy");
+      const sent = [];
+      for (const name of ["alpha", "beta"]) {
+        yield* insertBot(sql, botId(name), { conversationThreadId: threadId(`${name}-chat`) });
+        sent.push(yield* mail.send(threadId(`${name}-chat`), { toBotId: target, text: name }));
+      }
+      const [first, second] = sent;
+      expect(second!.runId).toBe(first!.runId);
+      yield* endRun(sql, "run-busy" as BotRunId, "succeeded");
+      const now = yield* isoNow;
+      yield* sql`
+        INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status)
+        VALUES (${first!.runId}, ${target}, '{"kind":"manual","by":"user"}', NULL, ${now}, 'running')
+      `.pipe(Effect.orDie);
+      yield* endRun(sql, first!.runId, "succeeded", { summary: "both handled" });
+      yield* mail.onRunEnded(first!.runId);
+      yield* mail.onRunEnded(first!.runId);
+      expect(deliveries.map((receipt) => receipt.mailId).sort()).toEqual(
+        sent.map((entry) => entry.mailId).sort(),
+      );
+      expect(yield* sql`SELECT state, receipt_summary FROM bot_mail`).toEqual([
+        { state: "delivered", receipt_summary: "both handled" },
+        { state: "delivered", receipt_summary: "both handled" },
+      ]);
+    }),
+  ),
 );
 
 it.effect("a busy sender keeps the receipt pending and a later reconcile delivers it once", () =>
@@ -1069,21 +1083,22 @@ it.effect("DD-951: a dead worker's expired lease is reclaimed; a live lease is n
   ),
 );
 
-it.effect("DD-951: a run that ended before its mail commits is delivered exactly once", () =>
+it.effect("DD-951: a run whose end event was missed is delivered exactly once", () =>
   withBotDb(
     Effect.gen(function* () {
       const sql = yield* BotDatabase.BotDatabase;
       const wake = yield* BotDatabase.BotMailWake;
       const deliveries: BotMailReceipt[] = [];
-      const baseTrigger = fakeTrigger(sql);
-      // The race: the target run finishes between the trigger and the receipt insert,
-      // so no run-end event can ever carry this receipt. The post-persist pass must
-      // record and deliver it against the same mail identity.
+      const requestWake = fakeRequestWake(sql, yield* SecureRandom.SecureRandom);
+      // The target run finishes without its end event reaching BotMail. The receipt row
+      // committed with the wake, so reconciling delivers it against the same mail identity.
       const runs: BotMailRuns = {
-        trigger: (bot, trigger, input) =>
-          baseTrigger(bot, trigger, input).pipe(
-            Effect.tap((run) =>
-              endRun(sql, run.id, "succeeded", { summary: "done before persist" }),
+        requestWake: (request) =>
+          requestWake(request).pipe(
+            Effect.tap((ticket) =>
+              ticket === undefined
+                ? Effect.void
+                : endRun(sql, ticket.runId, "succeeded", { summary: "done before persist" }),
             ),
           ),
       };
@@ -1121,6 +1136,7 @@ it.effect("DD-951: a run that ended before its mail commits is delivered exactly
       const caller = threadId("sender-chat");
 
       const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      yield* mail.reconcile(sender);
       expect(deliveries).toHaveLength(1);
       expect(deliveries[0]).toMatchObject({
         mailId: sent.mailId,
@@ -1480,7 +1496,7 @@ it.effect(
         yield* insertBot(sql, sender);
         yield* insertBot(sql, target);
         yield* insertRunningRun(sql, sender, caller, "run-dd956-delete-sender");
-        // Force the target to disappear after adoption but before fakeTrigger reads it.
+        // Force the target to disappear after adoption but before fakeRequestWake reads it.
         yield* sql`
         CREATE TRIGGER delete_dd956_target AFTER INSERT ON bot_mail_follow_up_work
         BEGIN UPDATE bots SET status = 'deleted' WHERE id = 'bot-target'; END

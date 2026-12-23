@@ -638,6 +638,7 @@ function ScheduledTaskEditor(props: {
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
+  const offersSkipIfRunning = config?.environment.capabilities.scheduledTaskSkipIfRunning === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
@@ -794,6 +795,7 @@ function ScheduledTaskEditor(props: {
         currentDraft.runtimeMode,
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
+      ...(offersSkipIfRunning ? { skipIfRunning: currentDraft.skipIfRunning } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -1378,6 +1380,35 @@ function ScheduledTaskEditor(props: {
             />
             <Caption>
               {m(msg("Runs before each scheduled run. The agent starts only if it exits 0."))}
+            </Caption>
+          </View>
+        ) : null}
+        {offersSkipIfRunning && draft.schedule.mode !== "webhook" ? (
+          <View key="skip-if-running">
+            <Hairline />
+            <View
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                minHeight: 52,
+                paddingLeft: 18,
+                paddingRight: 18,
+              }}
+            >
+              <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+                {m(msg("Skip if previous run is still active"))}
+              </Text>
+              <Switch
+                value={draft.skipIfRunning}
+                disabled={disabled}
+                onChange={(skipIfRunning) =>
+                  updateDraft((current) => ({ ...current, skipIfRunning }))
+                }
+              />
+            </View>
+            <Caption>
+              {m(msg("A run that comes due before the last one finishes is skipped, not queued."))}
             </Caption>
           </View>
         ) : null}

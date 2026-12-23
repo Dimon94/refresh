@@ -31,6 +31,8 @@ import {
 } from "@t3tools/contracts";
 import { resolveSelectableModel, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
@@ -44,6 +46,7 @@ import { BotDatabase, BotMailWake, BotScheduleResults } from "../BotDatabase.ts"
 import { applyLegacyMailMounts, applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
 import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
+import * as Wakes from "../run/wakeQueue.ts";
 import { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 import { parseCronExpression } from "../../scheduledTasks/Schedule.ts";
 import {
@@ -161,6 +164,19 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     return yield* readMailSender(sql, botId, mounted);
   });
 
+  const readWakeBreaker = Effect.fn("BotRegistry.readWakeBreaker")(function* (botId: BotId) {
+    const { maxRunsPerHour, trippedAt, trippedReason } = yield* Wakes.readBreaker(
+      sql,
+      botId,
+      yield* Clock.currentTimeMillis,
+    );
+    return {
+      maxRunsPerHour,
+      trippedAt: trippedAt === null ? null : DateTime.formatIso(DateTime.makeUnsafe(trippedAt)),
+      trippedReason,
+    };
+  });
+
   const readRows = (id?: BotId) =>
     sql<BotRow>`
     SELECT bots.*, (
@@ -173,8 +189,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   `.pipe(Effect.orDie);
 
   // Schedule rows live in the unified task store; the wire shape is composed here
-  // from those rows plus the Bot run history they left behind. A busy skip has no
-  // Run, so the task row's own bookkeeping reports it instead.
+  // from those rows plus the Bot run history they left behind. A Run that carried
+  // several wakes names only the first, so the wake queue finds it for the others.
+  // A busy skip has no Run, so the task row's own bookkeeping reports it instead.
   const composeSchedules = Effect.fn("BotRegistry.composeSchedules")(function* (
     bot: Bot,
     botTasks: readonly ScheduledBotTask[],
@@ -191,10 +208,17 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             error_reason: string | null;
           }>`
         SELECT id, json_extract(trigger_json, '$.scheduleId') AS schedule_id,
-          json_extract(trigger_json, '$.dueAt') AS due_at, status, error_reason
+          json_extract(trigger_json, '$.dueAt') AS due_at, status, error_reason, started_at
         FROM bot_runs
         WHERE bot_id = ${bot.id} AND json_extract(trigger_json, '$.kind') = 'schedule'
           AND json_extract(trigger_json, '$.scheduleId') IN ${sql.in(ids)}
+        UNION
+        SELECT r.id, json_extract(q.trigger_json, '$.scheduleId'),
+          json_extract(q.trigger_json, '$.dueAt'), r.status, r.error_reason, r.started_at
+        FROM bot_wake_queue q JOIN bot_runs r ON r.id = q.batch_run_id
+        WHERE q.bot_id = ${bot.id} AND q.state = 'dispatched'
+          AND json_extract(q.trigger_json, '$.kind') = 'schedule'
+          AND json_extract(q.trigger_json, '$.scheduleId') IN ${sql.in(ids)}
         ORDER BY started_at DESC, id DESC
       `.pipe(Effect.orDie);
     const latestBySchedule = new Map<string, (typeof runRows)[number]>();
@@ -237,6 +261,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         id: botTask.task.id as unknown as ScheduleId,
         cron: botTask.cron,
         prompt: record.prompt,
+        skipIfRunning: record.skipIfRunning ?? true,
         ...(checks.precheck === undefined ? {} : { precheck: checks.precheck }),
         ...(checks.gate === undefined ? {} : { gate: checks.gate }),
         enabled: record.enabled,
@@ -272,7 +297,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         const bot = botFromRow(row);
         const schedules = yield* composeSchedules(bot, byBot.get(bot.id) ?? []);
         const mail = yield* readMail(bot.id, bot.homeProjectId);
-        return { ...bot, mail, schedules };
+        return { ...bot, mail, schedules, wakeBreaker: yield* readWakeBreaker(bot.id) };
       }),
     );
   });
@@ -283,7 +308,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     const bot = botFromRow(row);
     const schedules = yield* composeSchedules(bot, yield* listBotTasksOrEmpty(id));
     const mail = yield* readMail(bot.id, bot.homeProjectId);
-    return { ...bot, mail, schedules };
+    return { ...bot, mail, schedules, wakeBreaker: yield* readWakeBreaker(bot.id) };
   });
 
   const projectPool = Effect.fn("BotRegistry.projectPool")(function* (
@@ -396,6 +421,13 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       WHERE r.bot_id=p.bot_id AND m.seq>r.active_after AND m.topic GLOB r.topic
       AND (r.source='' OR r.source=json_extract(m.payload_json,'$.botId'))
     )`.pipe(Effect.orDie);
+    // Events already admitted to the wake queue left bot_topic_pending, so they unsubscribe here.
+    yield* sql`DELETE FROM bot_wake_queue AS q WHERE bot_id=${id} AND state='queued'
+      AND json_extract(q.trigger_json,'$.kind')='topic' AND NOT EXISTS (
+      SELECT 1 FROM bot_topic_rules r JOIN topic_messages m ON m.seq=json_extract(q.trigger_json,'$.seq')
+      WHERE r.bot_id=q.bot_id AND m.seq>r.active_after AND m.topic GLOB r.topic
+      AND (r.source='' OR r.source=json_extract(m.payload_json,'$.botId'))
+    )`.pipe(Effect.orDie);
     for (const { topic, sourceBotId } of rules) {
       const ended = topic === "refresh.bot.run.ended";
       if (
@@ -429,7 +461,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const saveSchedule = (
     botId: BotId,
     projectId: ProjectId,
-    schedule: Pick<BotSchedule, "id" | "cron" | "prompt" | "enabled"> & ScheduleChecks,
+    schedule: Pick<BotSchedule, "id" | "cron" | "prompt" | "enabled" | "skipIfRunning"> &
+      ScheduleChecks,
   ) =>
     tasks
       .upsertBotTask({
@@ -439,6 +472,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         cron: schedule.cron,
         prompt: schedule.prompt,
         enabled: schedule.enabled,
+        ...(schedule.skipIfRunning === undefined ? {} : { skipIfRunning: schedule.skipIfRunning }),
         checks: {
           ...(schedule.precheck === undefined ? {} : { precheck: schedule.precheck }),
           ...(schedule.gate === undefined ? {} : { gate: schedule.gate }),
@@ -450,7 +484,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       );
 
   const newSchedule = (
-    definition: Pick<BotSchedule, "cron" | "prompt"> & ScheduleChecks,
+    definition: Pick<BotSchedule, "cron" | "prompt" | "skipIfRunning"> & ScheduleChecks,
     enabled = false,
   ) =>
     random.uuidV4().pipe(
@@ -511,6 +545,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         stored.cron !== schedule.cron ||
         stored.prompt !== schedule.prompt ||
         stored.enabled !== schedule.enabled ||
+        stored.skipIfRunning !== schedule.skipIfRunning ||
         encodeChecks(stored) !== encodeChecks(schedule)
       );
     });
@@ -608,6 +643,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       `.pipe(Effect.orDie);
 
         if (patch.topicSubscriptions !== undefined) yield* setRules(id, patch.topicSubscriptions);
+        if (patch.maxRunsPerHour !== undefined)
+          yield* Wakes.setMaxRunsPerHour(sql, id, patch.maxRunsPerHour);
         return { bot, plan };
       }),
     );
@@ -659,6 +696,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             Effect.orDie,
           );
           yield* sql`DELETE FROM bot_topic_pending WHERE bot_id=${id}`.pipe(Effect.orDie);
+          yield* sql`DELETE FROM bot_wake_queue WHERE bot_id=${id} AND state='queued'
+            AND json_extract(trigger_json,'$.kind')='topic'`.pipe(Effect.orDie);
         }
         // Disabling a Bot only gates evaluation inside the runner; the unified
         // task rows keep their slots, so re-enabling resumes the cadence as before.
@@ -687,11 +726,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
 
   const addSchedule = Effect.fn("BotRegistry.addSchedule")(function* (
     botId: BotId,
-    { cron, prompt, enabled }: Pick<BotSchedule, "cron" | "prompt" | "enabled">,
+    { enabled, ...definition }: Pick<BotSchedule, "cron" | "prompt" | "enabled" | "skipIfRunning">,
   ) {
-    yield* validate({ schedules: [{ cron, prompt }] });
+    yield* validate({ schedules: [definition] });
     const bot = yield* get(botId);
-    yield* saveSchedule(botId, bot.homeProjectId, yield* newSchedule({ cron, prompt }, enabled));
+    yield* saveSchedule(botId, bot.homeProjectId, yield* newSchedule(definition, enabled));
     return yield* get(botId);
   });
 
@@ -759,6 +798,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
 
   return {
     list,
+    get,
     create,
     update,
     setEnabled,

@@ -5,13 +5,13 @@ import {
   BotModelPools,
   BotAutoApprovedTools,
   BotBusyError,
+  BotCircuitBreakerError,
   type BotValidationError,
   BotNotFoundError,
   BotRunEndedError,
   BotRunId,
   BotRunNotFoundError,
   BotRunTrigger,
-  ScheduleChecks,
   ScheduledTaskId,
   BotScheduleResult,
   CommandId,
@@ -41,6 +41,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Scope from "effect/Scope";
@@ -65,6 +66,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { buildBotRuntimeContext } from "../botRuntimeContext.ts";
 import { cooldownMs, runTopicTriggers } from "./topicTriggers.ts";
+import * as Wakes from "./wakeQueue.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import {
   TopicBus,
@@ -92,7 +94,6 @@ const toolsCodec = Schema.fromJsonString(BotAutoApprovedTools);
 const decodeTools = Schema.decodeUnknownSync(toolsCodec);
 const triggerCodec = Schema.fromJsonString(BotRunTrigger);
 const decodeLegacyResult = Schema.decodeUnknownOption(Schema.fromJsonString(BotScheduleResult));
-const encodeChecks = Schema.encodeSync(Schema.fromJsonString(ScheduleChecks));
 const isBotNotFoundError = Schema.is(BotNotFoundError);
 const versionCodec = Schema.fromJsonString(Schema.NullOr(TemplateVersion));
 const receiptCodec = Schema.fromJsonString(RunStartReceipt);
@@ -134,6 +135,7 @@ interface RunRow {
   readonly status: BotRunOutcome["status"];
   readonly error_reason: string | null;
   readonly output_count: number;
+  readonly coalesced_count: number;
   readonly quiet?: number | null;
   readonly notification_disposition?: BotRunNotificationDisposition | null;
 }
@@ -162,6 +164,7 @@ function toRun(row: RunRow): BotRun {
     endedAt: row.ended_at,
     outcome,
     outputCount: row.output_count,
+    ...(row.coalesced_count > 1 ? { coalescedCount: row.coalesced_count } : {}),
     ...(row.quiet === 1 ? { quiet: true } : row.quiet === 0 ? { quiet: false } : {}),
     ...(row.notification_disposition
       ? { notificationDisposition: row.notification_disposition }
@@ -252,6 +255,10 @@ export const make = Effect.gen(function* () {
   const scope = yield* Scope.Scope;
   const folders = yield* ManagedProjectFolders;
   const changes = yield* PubSub.unbounded<BotRun>();
+  const wakeWindow = yield* Wakes.BotWakeWindow;
+  const dispatchSignal = yield* Queue.sliding<void>(1);
+  const signalDispatch = Queue.offer(dispatchSignal, undefined).pipe(Effect.asVoid);
+  const breakerResets = yield* PubSub.unbounded<void>();
   const registrations = new Map<ThreadId, () => void>();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
@@ -604,121 +611,101 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const trigger = Effect.fn("BotRunService.trigger")(function* (
-    botId: BotId,
-    by: BotRunTrigger,
-    input?: string,
-    advance?: {
-      readonly cron: string;
-      readonly prompt: string;
-      readonly checksJson: string | null;
-      /** Persisted backoff state, updated in place so the caller can store it. */
-      readonly gateState: GateState;
-    },
-    claim?: (id: BotRunId) => Effect.Effect<boolean>,
-  ) {
-    let derivedAdvance = false;
-    if (by.kind === "schedule" && advance === undefined) {
-      // A hand-fired schedule trigger (tests, debugging) derives its evaluation
-      // inputs from the unified row; the scanner always passes them explicitly.
-      const unified = yield* tasks
-        .find(by.scheduleId as never)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (unified !== null && unified.schedule.type === "cron") {
-        derivedAdvance = true;
-        advance = {
-          cron: unified.schedule.expression,
-          prompt: unified.prompt,
-          checksJson: unified.checks === undefined ? null : encodeChecks(unified.checks),
-          gateState: { delay: 0, remaining: 0 },
-        };
-      }
-    }
+  const loadBot = Effect.fn("BotRunService.loadBot")(function* (botId: BotId) {
     const [source] = yield* sql`
       SELECT name, source_json, auto_approved_tools_json, model_pools_json, model_selection_json, credential_refs_json, allowed_topics_json,
         runtime_mode, manual_prompt
       FROM bots WHERE id = ${botId} AND status <> 'deleted'
     `.pipe(Effect.orDie);
-    if (source === undefined) return yield* new BotNotFoundError({ botId });
+    if (source === undefined) return undefined;
     const bot = decodeBot(source);
     const loaded =
       bot.source_json.kind === "template"
         ? yield* templates.load(bot.source_json.templateId).pipe(Effect.result)
         : null;
-    const template = loaded?._tag === "Success" ? loaded.success : null;
-    const id = BotRunId.make(yield* random.uuidV4().pipe(Effect.orDie));
-    const startedAt = yield* Clock.currentTimeMillis;
-    const reserve = sql<RunRow>`
-      INSERT INTO bot_runs (id, bot_id, trigger_json, input, template_version_json, started_at, status)
-      SELECT ${id}, id, ${encodeTrigger(by)}, ${input ?? null},
-        ${template === null ? null : encodeVersion(template.version)}, ${isoTime(startedAt)}, 'running'
-      FROM bots WHERE id = ${botId} AND status <> 'deleted'
-      ON CONFLICT (bot_id) WHERE status = 'running' DO NOTHING RETURNING *
-    `;
-    // The unified scheduler owns the due-time claim, so a schedule reserve is the
-    // bare single-flight insert; its skip bookkeeping lives in the task store.
-    const [reserved] =
-      (by.kind === "schedule" && advance !== undefined) || by.kind === "webhook"
-        ? yield* sql
-            .withTransaction(
-              Effect.gen(function* () {
-                const previous = yield* sql<RunRow>`
-                  SELECT * FROM bot_runs WHERE bot_id = ${botId} AND trigger_json = ${encodeTrigger(by)}
-                  LIMIT 1
-                `;
-                if (previous.length > 0) return previous;
-                const rows = yield* reserve;
-                if (rows.length > 0) {
-                  yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
-                }
-                return rows;
-              }),
-            )
-            .pipe(Effect.catchTags({ SqlError: Effect.die }))
-        : by.kind === "topic"
-          ? yield* sql
-              .withTransaction(
-                Effect.gen(function* () {
-                  const [pending] =
-                    yield* sql`SELECT p.seq FROM bot_topic_pending p JOIN topic_messages m ON m.seq=p.seq
-            JOIN bots b ON b.id=p.bot_id WHERE p.bot_id=${botId} AND b.status='enabled'
-            AND p.seq=${by.seq} AND m.id=${by.messageId} AND m.topic=${by.topic} AND m.payload_json=${input ?? null}
-            AND p.due<=${startedAt} AND NOT EXISTS (SELECT 1 FROM bot_runs WHERE bot_id=${botId}
-              AND started_at>${isoTime(startedAt - cooldownMs)} AND json_extract(trigger_json,'$.kind')='topic')`;
-                  if (!pending) return [];
-                  const rows = yield* reserve;
-                  if (rows.length) {
-                    yield* commitments.claimEvent(botId, by.seq, startedAt);
-                    yield* sql`DELETE FROM bot_topic_pending WHERE bot_id=${botId} AND seq=${by.seq}`;
-                  }
-                  return rows;
-                }),
-              )
-              .pipe(Effect.orDie)
-          : claim
-            ? yield* sql
-                .withTransaction(
-                  Effect.gen(function* () {
-                    const rows = yield* reserve;
-                    if (rows.length && !(yield* claim(id)))
-                      return yield* new BotBusyError({ botId });
-                    return rows;
-                  }),
-                )
-                .pipe(Effect.catchTags({ SqlError: Effect.die }))
-            : yield* reserve.pipe(Effect.orDie);
-    if (reserved === undefined) {
-      const [bot] =
-        yield* sql`SELECT id FROM bots WHERE id = ${botId} AND status <> 'deleted'`.pipe(
-          Effect.orDie,
-        );
-      return bot === undefined
-        ? yield* new BotNotFoundError({ botId })
-        : yield* new BotBusyError({ botId });
+    return {
+      bot,
+      template: loaded?._tag === "Success" ? loaded.success : null,
+      templateFailed: loaded?._tag === "Failure",
+    };
+  });
+  type LoadedBot = NonNullable<Effect.Success<ReturnType<typeof loadBot>>>;
+
+  /** Empty when the Bot already has a running Run. */
+  const insertRun = (input: {
+    readonly id: BotRunId;
+    readonly botId: BotId;
+    readonly by: BotRunTrigger;
+    readonly input?: string | undefined;
+    readonly template: LoadedBot["template"];
+    readonly now: number;
+    readonly coalescedCount?: number;
+    readonly modelAttempts?: string | null;
+  }) => sql<RunRow>`
+    INSERT INTO bot_runs (id, bot_id, trigger_json, input, template_version_json, started_at, status,
+      coalesced_count, model_attempts_json)
+    SELECT ${input.id}, id, ${encodeTrigger(input.by)}, ${input.input ?? null},
+      ${input.template === null ? null : encodeVersion(input.template.version)}, ${isoTime(input.now)},
+      'running', ${input.coalescedCount ?? 1}, ${input.modelAttempts ?? null}
+    FROM bots WHERE id = ${input.botId} AND status <> 'deleted'
+    ON CONFLICT (bot_id) WHERE status = 'running' DO NOTHING RETURNING *
+  `;
+
+  /** Call in the reserving transaction, so the trip and its alert commit together. */
+  const breakerOpen = Effect.fn("BotRunService.breakerOpen")(function* (botId: BotId, now: number) {
+    const { open, tripped, breaker } = yield* Wakes.checkBreaker(sql, botId, now);
+    if (tripped) {
+      yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+      const [row] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM bots WHERE id = ${botId}
+      `.pipe(Effect.orDie);
+      yield* bus
+        .emit(
+          { kind: "host" },
+          {
+            topic: "refresh.inbox",
+            dedupeKey: `bot:${botId}:wake-breaker:${now}`,
+            payload: {
+              title: `${row?.name ?? botId} reached its hourly background run limit`,
+              detail: `${breaker.trippedReason} Background wakes are paused. Direct messages still work.`,
+              basis: `botId=${botId}`,
+              proposedAction:
+                "Check what keeps waking this Bot, then reset the breaker in its settings or raise the hourly limit.",
+            },
+          },
+        )
+        .pipe(Effect.orDie);
+      yield* sql.afterCommit(PubSub.publish(breakerResets, undefined));
     }
+    return open;
+  });
 
-    if (reserved.id !== id) return toRun(reserved);
+  /** A Run carrying agent wakes never runs broader than any conversation that sent one. */
+  const runtimeModeFor = Effect.fn("BotRunService.runtimeModeFor")(function* (
+    configured: RuntimeMode | null,
+    triggers: readonly BotRunTrigger[],
+  ) {
+    const agents = triggers.filter((trigger) => trigger.kind === "agent");
+    let mode: RuntimeMode = configured ?? (agents.length > 0 ? DEFAULT_BOT_RUNTIME_MODE : "auto");
+    for (const { threadId } of agents) {
+      const caller = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+      // A missing caller shell caps fail-closed at approval-required rather
+      // than letting the run inherit the Bot's potentially broader mode.
+      const callerMode = caller?.runtimeMode ?? "approval-required";
+      if (runtimeModeRank(mode) > runtimeModeRank(callerMode)) mode = callerMode;
+    }
+    return mode;
+  });
 
+  const launchRun = Effect.fn("BotRunService.launchRun")(function* (request: {
+    readonly row: RunRow;
+    readonly source: LoadedBot;
+    /** Every wake this Run carries; the first one is recorded as its trigger. */
+    readonly triggers: readonly [BotRunTrigger, ...BotRunTrigger[]];
+  }) {
+    const { id, bot_id: botId, input } = request.row;
+    const { bot, template, templateFailed } = request.source;
+    const by = request.triggers[0];
     let threadId: ThreadId | null = null;
     const failLaunch = Effect.fn("BotRunService.failLaunch")(function* (reason: string) {
       const opened =
@@ -738,44 +725,14 @@ export const make = Effect.gen(function* () {
     });
 
     yield* Effect.gen(function* () {
-      if (loaded?._tag === "Failure") {
+      if (templateFailed) {
         yield* failLaunch("Template 缺失或无效");
         return;
       }
+      const spent = request.row.model_attempts_json;
       const pool = bot.model_pools_json
-        ? runPool(bot.model_pools_json, providers, sql, id)
+        ? runPool(bot.model_pools_json, providers, sql, id, spent ? decodeAttempts(spent) : [])
         : undefined;
-      let focusedBrief: string | undefined;
-      if (by.kind === "schedule" && advance !== undefined) {
-        const decision = yield* wake
-          .evaluate({
-            botId,
-            scheduleId: by.scheduleId,
-            dueAt: by.dueAt,
-            checksJson: advance.checksJson,
-            prompt: advance.prompt,
-            main: bot.model_selection_json,
-            ...(pool === undefined ? {} : { pooled: pool.gate }),
-            gateState: advance.gateState,
-          })
-          .pipe(Effect.interruptible);
-        advance.gateState.delay = decision.gateState.delay;
-        advance.gateState.remaining = decision.gateState.remaining;
-        if (decision.status !== "wake") {
-          yield* end({
-            id,
-            status: decision.status,
-            ...(decision.status === "skipped_precheck" ||
-            decision.status === "skipped_gate" ||
-            decision.status === "errored"
-              ? { reason: decision.reason }
-              : {}),
-            now: yield* Clock.currentTimeMillis,
-          });
-          return;
-        }
-        focusedBrief = decision.brief;
-      }
       const selection = pool ? yield* pool.next("run") : bot.model_selection_json;
       if (!selection) return yield* failLaunch("Run model pool exhausted.");
       const driver =
@@ -800,28 +757,8 @@ export const make = Effect.gen(function* () {
           version === undefined ? "" : version.kind === "git" ? version.sha : version.sha256,
         credentialRefs: bot.credential_refs_json,
         allowedTopics: bot.allowed_topics_json,
-        input: input ?? null,
+        input,
       };
-      if (by.kind === "schedule" && advance !== undefined) {
-        // An edit or pause between evaluation and launch wins: the unified row
-        // must still be enabled with the same cron, and the Bot still enabled.
-        const current = yield* tasks
-          .find(by.scheduleId as never)
-          .pipe(Effect.orElseSucceed(() => null));
-        const [enabledBot] =
-          yield* sql`SELECT 1 FROM bots WHERE id = ${botId} AND status = 'enabled'`.pipe(
-            Effect.orDie,
-          );
-        if (
-          current === null ||
-          (!derivedAdvance && !current.enabled) ||
-          current.schedule.type !== "cron" ||
-          current.schedule.expression.trim() !== advance.cron.trim() ||
-          enabledBot === undefined
-        ) {
-          return yield* failLaunch("Schedule is no longer active.");
-        }
-      }
       yield* sql`
         UPDATE bot_runs SET thread_id = ${allocated}, start_receipt_json = ${encodeReceipt(receipt)}
         WHERE id = ${id}
@@ -831,7 +768,7 @@ export const make = Effect.gen(function* () {
         registerBotRunThread(
           allocated,
           id,
-          claim !== undefined,
+          Wakes.isExclusiveWake(by),
           bot.auto_approved_tools_json,
           by.kind === "agent" ? by.commitmentId : undefined,
         ),
@@ -857,15 +794,7 @@ export const make = Effect.gen(function* () {
         userProfile,
         runtimeContext,
         followThrough,
-        advance?.prompt,
-        focusedBrief,
-        yield* promptMemory(
-          home.homeDir,
-          input ?? focusedBrief ?? advance?.prompt ?? "",
-          false,
-          undefined,
-          wakeScope(by),
-        ),
+        yield* promptMemory(home.homeDir, input ?? "", false, undefined, wakeScope(by)),
         input,
       ]
         .filter((part) => part?.trim())
@@ -878,22 +807,7 @@ export const make = Effect.gen(function* () {
           title: bot.name,
           generateTitle: true,
           modelSelection: selection,
-          // An agent-triggered run never runs broader than the conversation that
-          // triggered it, even when the Bot itself is allowed more.
-          runtimeMode: yield* by.kind === "agent"
-            ? Effect.map(
-                threads.getThreadShell(by.threadId).pipe(Effect.orElseSucceed(() => null)),
-                (callerShell) => {
-                  const targetMode = bot.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE;
-                  // A missing caller shell caps fail-closed at approval-required rather
-                  // than letting the run inherit the Bot's potentially broader mode.
-                  const callerMode = callerShell?.runtimeMode ?? "approval-required";
-                  return runtimeModeRank(targetMode) > runtimeModeRank(callerMode)
-                    ? callerMode
-                    : targetMode;
-                },
-              )
-            : Effect.succeed(bot.runtime_mode ?? (claim ? "approval-required" : "auto")),
+          runtimeMode: yield* runtimeModeFor(bot.runtime_mode, request.triggers),
           interactionMode: "default",
           workspaceStrategy: { type: "root" },
           initialMessage: { messageId, text, attachments: [] },
@@ -920,8 +834,227 @@ export const make = Effect.gen(function* () {
       Effect.catch((error) => failLaunch(error.message)),
       Effect.onInterrupt(() => failLaunch("线程启动被中断")),
     );
+  }, Effect.uninterruptible);
+
+  /**
+   * Starts a Run now or fails busy. For callers that need the Run id synchronously; event sources
+   * go through requestWake.
+   */
+  const trigger = Effect.fn("BotRunService.trigger")(function* (
+    botId: BotId,
+    by: BotRunTrigger,
+    input?: string,
+    claim?: (id: BotRunId) => Effect.Effect<boolean>,
+  ) {
+    const source = yield* loadBot(botId);
+    if (source === undefined) return yield* new BotNotFoundError({ botId });
+    const id = BotRunId.make(yield* random.uuidV4().pipe(Effect.orDie));
+    const now = yield* Clock.currentTimeMillis;
+    const background = by.kind !== "manual";
+    // The breaker verdict leaves the transaction as a value: failing inside would undo the trip.
+    const reserved = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (background && (yield* breakerOpen(botId, now))) return "breaker" as const;
+          const [row] = yield* insertRun({ id, botId, by, input, template: source.template, now });
+          if (row === undefined) return undefined;
+          if (claim !== undefined && !(yield* claim(id))) return yield* new BotBusyError({ botId });
+          if (background) yield* breakerOpen(botId, now);
+          return row;
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+    if (reserved === "breaker") {
+      const { maxRunsPerHour } = yield* Wakes.readBreaker(sql, botId, now);
+      return yield* new BotCircuitBreakerError({ botId, maxRunsPerHour });
+    }
+    if (reserved === undefined) {
+      const [bot] =
+        yield* sql`SELECT id FROM bots WHERE id = ${botId} AND status <> 'deleted'`.pipe(
+          Effect.orDie,
+        );
+      return bot === undefined
+        ? yield* new BotNotFoundError({ botId })
+        : yield* new BotBusyError({ botId });
+    }
+    yield* launchRun({ row: reserved, source, triggers: [by] });
     return (yield* withThreadState([toRun(yield* readRow(id).pipe(Effect.orDie))]))[0]!;
   }, Effect.uninterruptible);
+
+  const watchedConversationRuns = new Set<RunId>();
+  /** True while the user's own conversation with the Bot has a turn running. */
+  const heldByConversation = Effect.fn("BotRunService.heldByConversation")(function* (
+    botId: BotId,
+  ) {
+    const [bot] = yield* sql<{ conversation_thread_id: ThreadId | null }>`
+      SELECT conversation_thread_id FROM bots WHERE id = ${botId}
+    `.pipe(Effect.orDie);
+    const threadId = bot?.conversation_thread_id;
+    if (!threadId) return false;
+    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    const runId = shell?.activeRunId;
+    if (!shell || !runId) return false;
+    if (watchedConversationRuns.has(runId)) return true;
+    watchedConversationRuns.add(runId);
+    yield* threads
+      .waitForThread({
+        projectId: shell.projectId,
+        threadId,
+        runId,
+        timeoutMs: RUN_TIMEOUT_MS,
+      })
+      .pipe(
+        Effect.catch(() => Effect.sleep("5 seconds")),
+        Effect.ensuring(Effect.sync(() => watchedConversationRuns.delete(runId))),
+        Effect.andThen(signalDispatch),
+        Effect.interruptible,
+        Effect.forkIn(scope),
+      );
+    return true;
+  });
+
+  const dropInactiveSchedules = Effect.fn("BotRunService.dropInactiveSchedules")(function* (
+    runId: BotRunId,
+  ) {
+    for (const { trigger: by } of yield* Wakes.readBatch(sql, runId)) {
+      if (by.kind !== "schedule") continue;
+      const active = yield* tasks.find(by.scheduleId as never).pipe(
+        Effect.map((task) => task?.enabled === true),
+        Effect.orElseSucceed(() => true),
+      );
+      if (active) continue;
+      yield* sql`
+        DELETE FROM bot_wake_queue WHERE batch_run_id = ${runId} AND state = 'queued'
+          AND json_extract(trigger_json, '$.scheduleId') = ${by.scheduleId}
+      `.pipe(Effect.orDie);
+      yield* signalDispatch;
+    }
+  });
+
+  /** Reserves the Run for one due batch and returns its launch, or undefined while it must wait. */
+  const reserveBatch = Effect.fn("BotRunService.reserveBatch")(function* (head: Wakes.WakeHead) {
+    const { bot_id: botId, batch_run_id: id } = head;
+    if (yield* heldByConversation(botId)) return undefined;
+    yield* dropInactiveSchedules(id);
+    const source = yield* loadBot(botId);
+    if (source === undefined) return undefined;
+    const now = yield* Clock.currentTimeMillis;
+    const reserved = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const wakes = yield* Wakes.readBatch(sql, id);
+          const [first, ...rest] = wakes;
+          if (first === undefined || (yield* breakerOpen(botId, now))) return undefined;
+          const [row] = yield* insertRun({
+            id,
+            botId,
+            by: first.trigger,
+            input: Wakes.renderInput(wakes),
+            template: source.template,
+            now,
+            coalescedCount: wakes.length,
+            modelAttempts:
+              wakes.find((entry) => entry.modelAttempts !== null)?.modelAttempts ?? null,
+          });
+          if (row === undefined) return undefined;
+          yield* Wakes.markDispatched(sql, id, now);
+          yield* breakerOpen(botId, now);
+          yield* sql.afterCommit(PubSub.publish(scheduleResults, undefined));
+          const triggers = [first.trigger, ...rest.map((entry) => entry.trigger)] as const;
+          return { row, source, triggers };
+        }),
+      )
+      .pipe(Effect.orDie);
+    return reserved === undefined ? undefined : launchRun(reserved);
+  });
+
+  /** Launches a Bot's batch in the caller once its window is over, and leaves the rest to the loop. */
+  const afterEnqueue = Effect.fn("BotRunService.afterEnqueue")(function* (botId: BotId) {
+    const now = yield* Clock.currentTimeMillis;
+    const head = (yield* Wakes.heads(sql)).find((entry) => entry.bot_id === botId);
+    if (head !== undefined && head.ready_at <= now) {
+      const launching = yield* reserveBatch(head);
+      if (launching !== undefined) yield* launching;
+    }
+    yield* signalDispatch;
+  }, Effect.uninterruptible);
+
+  /**
+   * The one entry for background work: it queues the wake, merges it with others in the same
+   * window, and starts a Run when the Bot is free. Resolves to undefined when `claim` refuses.
+   */
+  const requestWake = Effect.fn("BotRunService.requestWake")(function* (
+    request: Omit<Wakes.WakeRequest, "now">,
+  ) {
+    const ticket = yield* Wakes.enqueue(sql, random, {
+      ...request,
+      now: yield* Clock.currentTimeMillis,
+    }).pipe(Effect.provideService(Wakes.BotWakeWindow, wakeWindow));
+    if (ticket === undefined) {
+      const [bot] = yield* sql`
+        SELECT 1 FROM bots WHERE id = ${request.botId} AND status <> 'deleted'
+      `.pipe(Effect.orDie);
+      return bot === undefined ? yield* new BotNotFoundError({ botId: request.botId }) : undefined;
+    }
+    yield* afterEnqueue(request.botId);
+    return ticket;
+  });
+
+  const resetWakeBreaker = Effect.fn("BotRunService.resetWakeBreaker")(function* (botId: BotId) {
+    const [bot] = yield* sql`SELECT 1 FROM bots WHERE id = ${botId} AND status <> 'deleted'`.pipe(
+      Effect.orDie,
+    );
+    if (bot === undefined) return yield* new BotNotFoundError({ botId });
+    yield* Wakes.resetBreaker(sql, botId, yield* Clock.currentTimeMillis);
+    yield* PubSub.publish(scheduleResults, undefined);
+    yield* PubSub.publish(breakerResets, undefined);
+  });
+
+  /** Anything that can free a Bot to take queued or due work. */
+  const wakeConditions = Stream.mergeAll(
+    [
+      registry.subscribe().pipe(Stream.map(() => undefined)),
+      Stream.fromPubSub(changes).pipe(Stream.map(() => undefined)),
+      Stream.fromPubSub(breakerResets),
+    ],
+    { concurrency: "unbounded" },
+  );
+
+  const runDispatcher = Effect.gen(function* () {
+    yield* wakeConditions.pipe(
+      Stream.runForEach(() => signalDispatch),
+      Effect.forkScoped,
+    );
+    return yield* Effect.gen(function* () {
+      yield* sql`
+        DELETE FROM bot_wake_queue WHERE state = 'queued'
+          AND bot_id IN (SELECT id FROM bots WHERE status = 'deleted')
+      `;
+      const now = yield* Clock.currentTimeMillis;
+      const heads = yield* Wakes.heads(sql);
+      for (const head of heads.filter((entry) => entry.ready_at <= now)) {
+        // Reserving and handing over the launch must not be separated by an interrupt.
+        yield* reserveBatch(head).pipe(
+          Effect.flatMap((launching) =>
+            launching === undefined ? Effect.void : Effect.forkIn(launching, scope),
+          ),
+          Effect.uninterruptible,
+        );
+      }
+      const next = heads.find((entry) => entry.ready_at > now);
+      const signalled = Queue.take(dispatchSignal);
+      yield* next === undefined
+        ? signalled
+        : signalled.pipe(Effect.timeoutOption(next.ready_at - now));
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Bot wake dispatch failed", cause).pipe(
+          Effect.andThen(Effect.sleep("5 seconds")),
+        ),
+      ),
+      Effect.forever,
+    );
+  });
 
   const start = Effect.fn("BotRunService.start")(function* (id: BotRunId) {
     return yield* sql
@@ -1063,6 +1196,131 @@ export const make = Effect.gen(function* () {
       }),
     { discard: true },
   );
+  const scheduleOutcome = (outcome: BotRunOutcome) =>
+    outcome.status === "errored"
+      ? ({ kind: "error", reason: outcome.reason } as const)
+      : outcome.status === "skipped_precheck" || outcome.status === "skipped_gate"
+        ? ({ kind: "skipped", reason: outcome.reason } as const)
+        : ({ kind: "dispatched" } as const);
+
+  /**
+   * Checks and gates run under a provisional Run row, which keeps the Bot single-flight while they
+   * decide. A wake replaces that row with a queued wake, so it can merge with other sources.
+   */
+  const runCronOccurrence = Effect.fn("BotRunService.runCronOccurrence")(function* (
+    input: BotScheduleRunInput,
+  ) {
+    const { botId, task, dueAt } = input;
+    const settled = (
+      outcome: ReturnType<typeof scheduleOutcome> | { readonly kind: "inactive" },
+      gateState: GateState = input.gateState,
+    ) => ({ outcome, gateState });
+    if (task.schedule.type !== "cron") {
+      return settled({ kind: "error", reason: "The Bot schedule was not a cron task." });
+    }
+    const by: BotRunTrigger = { kind: "schedule", scheduleId: task.id as never, dueAt };
+    const dedupeKey = `schedule:${task.id}:${dueAt}`;
+    // A crash after the wake or skip committed replays this occurrence; report what it did.
+    const [queued] = yield* sql`
+      SELECT 1 FROM bot_wake_queue WHERE bot_id = ${botId} AND dedupe_key = ${dedupeKey}
+    `.pipe(Effect.orDie);
+    if (queued !== undefined) return settled({ kind: "dispatched" });
+    const [previous] = yield* sql<RunRow>`
+      SELECT * FROM bot_runs WHERE bot_id = ${botId} AND trigger_json = ${encodeTrigger(by)} LIMIT 1
+    `.pipe(Effect.orDie);
+    if (previous !== undefined) return settled(scheduleOutcome(toRun(previous).outcome));
+
+    const now = yield* Clock.currentTimeMillis;
+    const breaker = yield* Wakes.readBreaker(sql, botId, now);
+    if (breaker.trippedAt !== null) {
+      const { message } = new BotCircuitBreakerError({
+        botId,
+        maxRunsPerHour: breaker.maxRunsPerHour,
+      });
+      return settled({ kind: "skipped", reason: message });
+    }
+    const source = yield* loadBot(botId);
+    if (source === undefined) return settled({ kind: "inactive" });
+    const skipIfRunning = task.skipIfRunning ?? true;
+    const [waiting] = yield* sql`
+      SELECT 1 FROM bot_wake_queue WHERE bot_id = ${botId} AND state = 'queued'
+        AND json_extract(trigger_json, '$.scheduleId') = ${task.id}
+    `.pipe(Effect.orDie);
+    const busy = settled({ kind: "skipped", reason: new BotBusyError({ botId }).message });
+    if (waiting !== undefined && skipIfRunning) return busy;
+    const id = BotRunId.make(yield* random.uuidV4().pipe(Effect.orDie));
+    const provisional = yield* insertRun({ id, botId, by, template: source.template, now }).pipe(
+      Effect.orDie,
+    );
+    if (provisional.length === 0 && skipIfRunning) return busy;
+    yield* PubSub.publish(scheduleResults, undefined);
+
+    const { bot } = source;
+    const fail = (reason: string) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((at) => end({ id, status: "errored", now: at, reason })),
+        Effect.as(settled({ kind: "error", reason })),
+      );
+    if (source.templateFailed) return yield* fail("Template 缺失或无效");
+    const pool = bot.model_pools_json
+      ? runPool(bot.model_pools_json, providers, sql, id)
+      : undefined;
+    return yield* Effect.gen(function* () {
+      const decision = yield* wake
+        .evaluate({
+          botId,
+          scheduleId: by.scheduleId,
+          dueAt,
+          checksJson: input.checksJson,
+          prompt: task.prompt,
+          main: bot.model_selection_json,
+          ...(pool === undefined ? {} : { pooled: pool.gate }),
+          gateState: { ...input.gateState },
+        })
+        .pipe(Effect.interruptible);
+      const gateState: GateState = { ...decision.gateState };
+      if (decision.status !== "wake") {
+        const reason = "reason" in decision ? decision.reason : undefined;
+        const ended = yield* end({
+          id,
+          status: decision.status,
+          ...(reason === undefined ? {} : { reason }),
+          now: yield* Clock.currentTimeMillis,
+        });
+        return settled(
+          ended !== undefined
+            ? scheduleOutcome(toRun(ended).outcome)
+            : { kind: "skipped", reason: reason ?? decision.status },
+          gateState,
+        );
+      }
+      const enqueuedAt = yield* Clock.currentTimeMillis;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [spent] = yield* sql<{ model_attempts_json: string | null }>`
+              DELETE FROM bot_runs WHERE id = ${id} AND status = 'running'
+              RETURNING model_attempts_json
+            `;
+            yield* Wakes.enqueue(sql, random, {
+              botId,
+              trigger: by,
+              input: [task.prompt, decision.brief].filter((part) => part?.trim()).join("\n\n"),
+              dedupeKey,
+              now: enqueuedAt,
+            });
+            yield* sql`
+              UPDATE bot_wake_queue SET model_attempts_json = ${spent?.model_attempts_json ?? null}
+              WHERE bot_id = ${botId} AND dedupe_key = ${dedupeKey}
+            `;
+          }),
+        )
+        .pipe(Effect.provideService(Wakes.BotWakeWindow, wakeWindow), Effect.orDie);
+      yield* afterEnqueue(botId);
+      return settled({ kind: "dispatched" }, gateState);
+    }).pipe(Effect.onInterrupt(() => fail("线程启动被中断")));
+  }, Effect.uninterruptible);
+
   // The unified scheduler owns the clock; this callback is its only entry into
   // Bot runs. Manual and webhook fires skip evaluation because a human or an
   // already-accepted delivery asked for the run.
@@ -1078,72 +1336,39 @@ export const make = Effect.gen(function* () {
     );
     if (botRow === undefined || botRow.status !== "enabled") return inactive;
 
-    // The trigger failure channel is exactly this union: a missing Bot is the same
-    // as a disabled one for scheduling, anything else is a busy single-flight run.
-    const failureOutcome = (error: BotBusyError | BotNotFoundError) => {
-      if (isBotNotFoundError(error)) return inactive;
-      return {
-        outcome: { kind: "skipped", reason: error.message } as const,
-        gateState: input.gateState,
-      };
-    };
+    if (input.trigger === "scheduled") return yield* runCronOccurrence(input);
 
-    if (input.trigger === "scheduled") {
-      if (input.task.schedule.type !== "cron") {
-        return {
-          outcome: { kind: "error", reason: "The Bot schedule was not a cron task." } as const,
-          gateState: input.gateState,
-        };
-      }
-      const advance = {
-        cron: input.task.schedule.expression,
-        prompt: input.task.prompt,
-        checksJson: input.checksJson,
-        gateState: { ...input.gateState } as GateState,
-      };
-      const result = yield* Effect.result(
-        trigger(
-          input.botId,
-          { kind: "schedule", scheduleId: input.task.id as never, dueAt: input.dueAt },
-          undefined,
-          advance,
-        ),
+    if (input.trigger === "webhook") {
+      const deliveryId = input.deliveryId ?? input.dueAt;
+      const queued = yield* Effect.result(
+        requestWake({
+          botId: input.botId,
+          trigger: {
+            kind: "webhook",
+            taskId: input.task.id as never,
+            deliveryId: deliveryId as never,
+          },
+          input: input.webhookPrompt,
+          dedupeKey: `webhook:${input.task.id}:${deliveryId}`,
+        }),
       );
-      if (result._tag === "Failure") return failureOutcome(result.failure);
-      const { outcome } = result.success;
-      return {
-        outcome:
-          outcome.status === "errored"
-            ? ({ kind: "error", reason: outcome.reason } as const)
-            : outcome.status === "skipped_precheck" || outcome.status === "skipped_gate"
-              ? ({ kind: "skipped", reason: outcome.reason } as const)
-              : ({ kind: "dispatched" } as const),
-        gateState: advance.gateState,
-      };
+      return queued._tag === "Failure"
+        ? inactive
+        : { outcome: { kind: "dispatched" } as const, gateState: input.gateState };
     }
 
     const result = yield* Effect.result(
-      trigger(
-        input.botId,
-        input.trigger === "manual"
-          ? { kind: "manual", by: "user" }
-          : {
-              kind: "webhook",
-              taskId: input.task.id as never,
-              deliveryId: (input.deliveryId ?? input.dueAt) as never,
-            },
-        input.webhookPrompt,
-      ),
+      trigger(input.botId, { kind: "manual", by: "user" }, input.webhookPrompt),
     );
-    if (result._tag === "Failure") return failureOutcome(result.failure);
-    const outcome = result.success.outcome;
-    return {
-      outcome:
-        outcome.status === "errored"
-          ? ({ kind: "error", reason: outcome.reason } as const)
-          : ({ kind: "dispatched" } as const),
-      gateState: input.gateState,
-    };
+    if (result._tag === "Failure") {
+      return isBotNotFoundError(result.failure)
+        ? inactive
+        : {
+            outcome: { kind: "skipped", reason: result.failure.message } as const,
+            gateState: input.gateState,
+          };
+    }
+    return { outcome: scheduleOutcome(result.success.outcome), gateState: input.gateState };
   });
 
   const unregisterRunner = yield* tasks.registerBotScheduleRunner(runScheduled);
@@ -1210,22 +1435,22 @@ export const make = Effect.gen(function* () {
       Effect.andThen(
         Effect.all(
           [
-            commitments.runDue(
-              Stream.merge(registry.subscribe(), Stream.fromPubSub(changes)),
-              (row) =>
-                trigger(
-                  row.bot_id,
-                  { kind: "agent", threadId: row.origin_thread_id, commitmentId: row.id },
+            commitments.runDue(wakeConditions, (row) =>
+              requestWake({
+                botId: row.bot_id,
+                trigger: { kind: "agent", threadId: row.origin_thread_id, commitmentId: row.id },
+                input:
                   row.execution_thread_id === null
                     ? `Review commitment ${row.id}. Check the current evidence before continuing.`
                     : `Review commitment ${row.id} (executionThreadId=${row.execution_thread_id}). Check the current evidence before continuing.`,
-                  undefined,
-                  () =>
-                    Clock.currentTimeMillis.pipe(
-                      Effect.flatMap((now) => commitments.claimNudge(row.id, now)),
-                    ),
-                ).pipe(Effect.ignore),
+                dedupeKey: `commitment:${row.id}:${row.nudges}`,
+                claim: () =>
+                  Clock.currentTimeMillis.pipe(
+                    Effect.flatMap((now) => commitments.claimNudge(row.id, now)),
+                  ),
+              }).pipe(Effect.ignore),
             ),
+            runDispatcher,
           ],
           { concurrency: "unbounded", discard: true },
         ),
@@ -1233,7 +1458,34 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  yield* ServerActivation.forkParked(runTopicTriggers(sql, bus.commits, trigger));
+  yield* ServerActivation.forkParked(
+    runTopicTriggers(sql, bus.commits, (event) =>
+      requestWake({
+        botId: event.bot_id,
+        trigger: { kind: "topic", topic: event.topic, messageId: event.id, seq: event.seq },
+        input: event.payload_json,
+        dedupeKey: `topic:${event.seq}`,
+        claim: Effect.fn("BotRunService.claimTopicEvent")(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          // A newer event may have replaced this one, or a topic Run started, since it was read.
+          const [pending] = yield* sql`
+              SELECT 1 FROM bot_topic_pending p JOIN bots b ON b.id = p.bot_id
+              WHERE p.bot_id = ${event.bot_id} AND p.seq = ${event.seq} AND p.due <= ${now}
+                AND b.status = 'enabled'
+                AND NOT EXISTS (SELECT 1 FROM bot_runs WHERE bot_id = ${event.bot_id}
+                  AND started_at > ${isoTime(now - cooldownMs)}
+                  AND json_extract(trigger_json, '$.kind') = 'topic')
+            `;
+          if (pending === undefined) return false;
+          yield* commitments.claimEvent(event.bot_id, event.seq, now);
+          yield* sql`
+              DELETE FROM bot_topic_pending WHERE bot_id = ${event.bot_id} AND seq = ${event.seq}
+            `;
+          return true;
+        }, Effect.orDie),
+      }),
+    ),
+  );
 
   const awaitOutcome = Effect.fn("BotRunService.awaitOutcome")(function* (id: BotRunId) {
     const subscription = yield* PubSub.subscribe(changes);
@@ -1252,7 +1504,7 @@ export const make = Effect.gen(function* () {
     input: string,
     dispatchGroupId: string,
     claim: (id: BotRunId) => Effect.Effect<boolean>,
-  ) => trigger(botId, { kind: "agent", threadId, dispatchGroupId }, input, undefined, claim);
+  ) => trigger(botId, { kind: "agent", threadId, dispatchGroupId }, input, claim);
   const revision = (row: RunRow) =>
     JSON.stringify([
       row.id,
@@ -1331,6 +1583,8 @@ export const make = Effect.gen(function* () {
     diagnose,
     repair,
     trigger,
+    requestWake,
+    resetWakeBreaker,
     start,
     finish,
     get,

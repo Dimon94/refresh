@@ -48,6 +48,7 @@ import { LiveBotAvatarCustomizer } from "./BotAvatarCustomizer";
 import type { BotAvatarActivityState } from "./botAvatarEngine";
 import { botsMessages, runStatusMessages } from "./messages";
 import { botEnvironment, openBotDialog } from "./state";
+import { BotWakeBreakerStrip } from "./BotWakeBreakerStrip";
 
 const RUNS_LIMIT = 15;
 
@@ -206,6 +207,11 @@ function BotWorkbenchShell({
         avatarPopoverOpen={avatarPopoverOpen}
         onAvatarPopoverOpenChange={setAvatarPopoverOpen}
       />
+      {bot.wakeBreaker?.trippedAt ? (
+        <div className="shrink-0 px-4 pt-3">
+          <BotWakeBreakerStrip environmentId={environmentId} bot={bot} />
+        </div>
+      ) : null}
       {viewedThreadId === null ? (
         <BotDraftStage
           bot={bot}

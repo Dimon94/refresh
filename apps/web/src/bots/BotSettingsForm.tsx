@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  BOT_MAX_RUNS_PER_HOUR_LIMIT,
   DEFAULT_BOT_RUNTIME_MODE,
   isBotCredentialReferenceName,
   type Bot,
@@ -62,6 +63,16 @@ export function BotSettingsForm({
   const [refs, setRefs] = useState(initialRefs);
   const [topics, setTopics] = useState(initialTopics);
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(initialRuntimeMode);
+  const initialLimit = bot.wakeBreaker ? String(bot.wakeBreaker.maxRunsPerHour) : "";
+  const [limit, setLimit] = useState(initialLimit);
+  const maxRunsPerHour = Number(limit);
+  const limitInvalid =
+    bot.wakeBreaker !== undefined &&
+    !(
+      Number.isInteger(maxRunsPerHour) &&
+      maxRunsPerHour >= 1 &&
+      maxRunsPerHour <= BOT_MAX_RUNS_PER_HOUR_LIMIT
+    );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"credentials" | "save" | null>(null);
 
@@ -71,7 +82,8 @@ export function BotSettingsForm({
     draftPools !== undefined ||
     refs !== initialRefs ||
     topics !== initialTopics ||
-    runtimeMode !== initialRuntimeMode;
+    runtimeMode !== initialRuntimeMode ||
+    limit !== initialLimit;
 
   const openProviderSetup = (instanceId: ProviderInstanceId) => {
     onNavigate();
@@ -88,6 +100,7 @@ export function BotSettingsForm({
     setRefs(initialRefs);
     setTopics(initialTopics);
     setRuntimeMode(initialRuntimeMode);
+    setLimit(initialLimit);
     setError(null);
   };
 
@@ -96,7 +109,7 @@ export function BotSettingsForm({
       className="grid min-w-0 gap-5"
       onSubmit={async (event) => {
         event.preventDefault();
-        if (issue || !canUpdate || busy || !isDirty) return;
+        if (issue || limitInvalid || !canUpdate || busy || !isDirty) return;
         const credentialRefs = commaList(refs);
         if (credentialRefs.some((ref) => !isBotCredentialReferenceName(ref))) {
           setError("credentials");
@@ -113,6 +126,7 @@ export function BotSettingsForm({
               avatar,
               ...(draftPools ? { modelPools: draftPools } : {}),
               ...(runtimeMode !== initialRuntimeMode ? { runtimeMode } : {}),
+              ...(limit !== initialLimit ? { maxRunsPerHour } : {}),
               credentialRefs,
               allowedTopics: commaList(topics),
             },
@@ -157,6 +171,46 @@ export function BotSettingsForm({
           onOpenProviderSetup={openProviderSetup}
         />
       </SettingsSection>
+
+      {bot.wakeBreaker ? (
+        <SettingsSection title={m(botsMessages.settingsWakeSection)}>
+          <SettingsRow
+            title={m(botsMessages.hourlyLimit)}
+            description={m(botsMessages.hourlyLimitHint)}
+            status={
+              limitInvalid ? (
+                <span role="alert" className="text-destructive">
+                  {m(botsMessages.hourlyLimitInvalid)}
+                </span>
+              ) : undefined
+            }
+            control={
+              <Input
+                id="bot-settings-hourly-limit"
+                type="number"
+                min={1}
+                max={BOT_MAX_RUNS_PER_HOUR_LIMIT}
+                step={1}
+                aria-label={m(botsMessages.hourlyLimit)}
+                aria-invalid={limitInvalid}
+                value={limit}
+                disabled={!canUpdate || busy}
+                onChange={(event) => setLimit(event.target.value)}
+                className="w-full sm:w-24"
+              />
+            }
+          />
+          <SettingsRow
+            title={m(botsMessages.coalescing)}
+            description={m(botsMessages.coalescingHint)}
+            control={
+              <Badge variant="secondary" size="sm">
+                {m(botsMessages.alwaysOn)}
+              </Badge>
+            }
+          />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection title={m(botsMessages.settingsAccessSection)}>
         <SettingsRow
@@ -276,7 +330,7 @@ export function BotSettingsForm({
         <Button
           type="submit"
           size="sm"
-          disabled={!isDirty || !!issue || !canUpdate || busy || !name.trim()}
+          disabled={!isDirty || !!issue || limitInvalid || !canUpdate || busy || !name.trim()}
         >
           {m(botsMessages.save)}
         </Button>

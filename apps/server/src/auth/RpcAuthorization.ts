@@ -50,6 +50,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botsUpdate]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsUpdate],
   [WS_METHODS.botsSetEnabled]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsSetEnabled],
   [WS_METHODS.botsRemove]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsRemove],
+  [WS_METHODS.botsResetWakeBreaker]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsResetWakeBreaker],
   [WS_METHODS.botsOpenConversation]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsOpenConversation],
   [WS_METHODS.botsResetConversation]:
     BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botsResetConversation],

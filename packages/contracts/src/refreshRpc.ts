@@ -10,6 +10,7 @@ import {
   AlreadyUndoneError,
   Bot,
   BotBusyError,
+  BotCircuitBreakerError,
   BotConversation,
   BotConversationClearResult,
   BotConversationResetError,
@@ -64,6 +65,7 @@ export const BOT_WS_METHODS = {
   botsUpdate: "bots.update",
   botsSetEnabled: "bots.setEnabled",
   botsRemove: "bots.remove",
+  botsResetWakeBreaker: "bots.resetWakeBreaker",
   botTemplatesList: "botTemplates.list",
   botTemplatesGet: "botTemplates.get",
   botTemplatesImport: "botTemplates.import",
@@ -137,6 +139,11 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ botId: BotId }),
     success: Schema.Void,
     error: Schema.Union([BotNotFoundError, BotStillEnabledError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botsResetWakeBreaker, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: Bot,
+    error: Schema.Union([BotNotFoundError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.botTemplatesList, {
     payload: Schema.Struct({}),
@@ -347,7 +354,12 @@ export const BotRunWsRpcs = [
   Rpc.make(BOT_WS_METHODS.botRunsTrigger, {
     payload: Schema.Struct({ botId: BotId }),
     success: BotRun,
-    error: Schema.Union([BotBusyError, BotNotFoundError, EnvironmentAuthorizationError]),
+    error: Schema.Union([
+      BotBusyError,
+      BotCircuitBreakerError,
+      BotNotFoundError,
+      EnvironmentAuthorizationError,
+    ]),
   }),
   Rpc.make(BOT_WS_METHODS.botRunsGet, {
     payload: Schema.Struct({ runId: BotRunId }),

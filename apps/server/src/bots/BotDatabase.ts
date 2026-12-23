@@ -68,7 +68,8 @@ const make = Effect.gen(function* () {
         start_receipt_json TEXT,
         finish_deadline_ms INTEGER,
         quiet INTEGER NOT NULL DEFAULT 0,
-        notification_disposition TEXT
+        notification_disposition TEXT,
+        coalesced_count INTEGER NOT NULL DEFAULT 1
       )
     `;
       if (legacy) {
@@ -254,6 +255,8 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE bot_runs ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0`;
       if (!runColumns.some(({ name }) => name === "notification_disposition"))
         yield* sql`ALTER TABLE bot_runs ADD COLUMN notification_disposition TEXT`;
+      if (!runColumns.some(({ name }) => name === "coalesced_count"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN coalesced_count INTEGER NOT NULL DEFAULT 1`;
       if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
         yield* sql`ALTER TABLE bots ADD COLUMN can_manage_bots INTEGER NOT NULL DEFAULT 0`;
       }
@@ -313,7 +316,7 @@ const make = Effect.gen(function* () {
           to_bot_id TEXT NOT NULL REFERENCES bots(id),
           generation INTEGER NOT NULL,
           dispatch_key TEXT,
-          run_id TEXT UNIQUE NOT NULL,
+          run_id TEXT NOT NULL,
           reply_to_json TEXT NOT NULL,
           text TEXT NOT NULL,
           state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'failed', 'closed')),
@@ -337,7 +340,10 @@ const make = Effect.gen(function* () {
       `;
       if (
         mailSchema !== undefined &&
-        (!mailSchema.sql.includes("'failed'") || !mailSchema.sql.includes("lease_owner"))
+        (!mailSchema.sql.includes("'failed'") ||
+          !mailSchema.sql.includes("lease_owner") ||
+          // DD-991: mails coalesced into one wake share its run id.
+          /run_id\s+TEXT\s+UNIQUE/.test(mailSchema.sql))
       ) {
         yield* sql`ALTER TABLE bot_mail RENAME TO bot_mail_legacy`;
         yield* sql`
@@ -347,7 +353,7 @@ const make = Effect.gen(function* () {
             to_bot_id TEXT NOT NULL REFERENCES bots(id),
             generation INTEGER NOT NULL,
             dispatch_key TEXT,
-            run_id TEXT UNIQUE NOT NULL,
+            run_id TEXT NOT NULL,
             reply_to_json TEXT NOT NULL,
             text TEXT NOT NULL,
             state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'failed', 'closed')),
@@ -362,16 +368,11 @@ const make = Effect.gen(function* () {
             next_attempt_at TEXT
           )
         `;
-        yield* sql`
-          INSERT INTO bot_mail (
-            id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
-            reply_to_json, text, state, receipt_status, receipt_summary, created_at, completed_at
-          )
-          SELECT
-            id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
-            reply_to_json, text, state, receipt_status, receipt_summary, created_at, completed_at
-          FROM bot_mail_legacy
-        `;
+        const legacyMailColumns = yield* sql<{
+          name: string;
+        }>`PRAGMA table_info(bot_mail_legacy)`;
+        const mailNames = sql.csv(legacyMailColumns.map(({ name }) => sql`${sql(name)}`));
+        yield* sql`INSERT INTO bot_mail (${mailNames}) SELECT ${mailNames} FROM bot_mail_legacy`;
         yield* sql`DROP TABLE bot_mail_legacy`;
       }
       yield* sql`
@@ -380,6 +381,37 @@ const make = Effect.gen(function* () {
       `;
       yield* sql`
         CREATE INDEX IF NOT EXISTS bot_mail_by_from ON bot_mail (from_bot_id, created_at DESC)
+      `;
+      yield* sql`CREATE INDEX IF NOT EXISTS bot_mail_by_run ON bot_mail (run_id)`;
+      // DD-991: queued rows sharing a batch_run_id become one Bot Run. Dispatched rows stay
+      // for a while so a replayed delivery resolves to the Run that already carried it.
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_wake_queue (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          bot_id TEXT NOT NULL REFERENCES bots(id),
+          batch_run_id TEXT NOT NULL,
+          dedupe_key TEXT NOT NULL,
+          trigger_json TEXT NOT NULL,
+          input TEXT,
+          model_attempts_json TEXT,
+          ready_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'dispatched')),
+          UNIQUE (bot_id, dedupe_key)
+        )
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_wake_queue_ready
+          ON bot_wake_queue (ready_at, seq) WHERE state = 'queued'
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_wake_breakers (
+          bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id),
+          max_runs_per_hour INTEGER NOT NULL DEFAULT 20 CHECK (max_runs_per_hour BETWEEN 1 AND 200),
+          tripped_at INTEGER,
+          tripped_reason TEXT,
+          reset_at INTEGER
+        )
       `;
       yield* sql`
         CREATE TABLE IF NOT EXISTS bot_commitment_coordinator_work (

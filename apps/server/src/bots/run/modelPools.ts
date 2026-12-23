@@ -24,9 +24,13 @@ export function runPool(
   providers: ProviderInstanceRegistry["Service"],
   sql: BotDatabase["Service"],
   id: BotRunId,
+  /** Attempts the gate already recorded for this Run. */
+  prior: readonly BotModelAttempt[] = [],
 ) {
-  const attempts: BotModelAttempt[] = [];
-  const exhausted = new Set<string>();
+  const attempts: BotModelAttempt[] = [...prior];
+  const exhausted = new Set<string>(
+    prior.filter((a) => a.reason === "quota_exhausted").map((a) => a.selection.instanceId),
+  );
   const save = () =>
     sql`UPDATE bot_runs SET model_attempts_json=${encode(attempts)} WHERE id=${id}`.pipe(
       Effect.orDie,

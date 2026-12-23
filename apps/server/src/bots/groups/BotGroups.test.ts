@@ -1,6 +1,7 @@
 import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
 import { isClaimToolApproved } from "../run/botRunEnv.ts";
+import { BotWakeWindow } from "../run/wakeQueue.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Queue from "effect/Queue";
 import * as DateTime from "effect/DateTime";
@@ -383,6 +384,7 @@ function makeTestHarness(
   const layer = Layer.mergeAll(Contract.layer, ConversationPrompt.layer, BotDatabase.layer).pipe(
     Layer.provideMerge(stsWiring(Layer.mergeAll(launchLayer, managementLayer, projectsLayer))),
     Layer.provideMerge(infraLayer),
+    Layer.provide(Layer.succeed(BotWakeWindow, 0)),
   );
 
   const endThread = (id: ThreadId, status: "completed") =>
@@ -1317,6 +1319,7 @@ it.effect("recovers a paused assignment after restart and enforces the twentieth
       );
       yield* registry.setEnabled(chief.id, true);
       yield* registry.setEnabled(worker.id, true);
+      yield* registry.update(worker.id, { maxRunsPerHour: 200 });
       yield* grantBotControl(chief.id);
       const room = yield* groups.create({
         name: "Relay",

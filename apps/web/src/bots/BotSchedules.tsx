@@ -28,9 +28,9 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { botsMessages, runStatusMessages } from "./messages";
 import { botEnvironment } from "./state";
 
-type ScheduleDraft = Pick<BotSchedule, "cron" | "prompt" | "enabled">;
+type ScheduleDraft = Pick<BotSchedule, "cron" | "prompt" | "enabled" | "skipIfRunning">;
 
-/** Leaves out enabled, precheck and gate, which the server then keeps as stored. */
+/** Leaves out enabled, skipIfRunning, precheck and gate, which the server then keeps as stored. */
 const unchanged = ({ id, cron, prompt }: BotSchedule): BotScheduleEdit => ({ id, cron, prompt });
 
 export function BotSchedules({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
@@ -61,6 +61,7 @@ export function BotSchedules({ bot, environmentId }: { bot: Bot; environmentId: 
               <ScheduleForm
                 key={schedule.id}
                 initial={schedule}
+                offersSkipIfRunning={bot.wakeBreaker !== undefined}
                 canUpdate={canUpdate}
                 onCancel={() => setEditing(null)}
                 onSave={async (draft) => {
@@ -106,6 +107,7 @@ export function BotSchedules({ bot, environmentId }: { bot: Bot; environmentId: 
         <SettingsGroup>
           <ScheduleForm
             initial={{ cron: "", prompt: "", enabled: true }}
+            offersSkipIfRunning={bot.wakeBreaker !== undefined}
             canUpdate={canUpdate}
             onCancel={() => setEditing(null)}
             onSave={async (draft) => {
@@ -174,11 +176,14 @@ export function BotSchedules({ bot, environmentId }: { bot: Bot; environmentId: 
 
 function ScheduleForm({
   initial,
+  offersSkipIfRunning,
   canUpdate,
   onCancel,
   onSave,
 }: {
   initial: ScheduleDraft;
+  /** False on servers that ignore the setting. */
+  offersSkipIfRunning: boolean;
   canUpdate: boolean;
   onCancel: () => void;
   onSave: (draft: ScheduleDraft) => Promise<boolean>;
@@ -188,6 +193,7 @@ function ScheduleForm({
   const [cron, setCron] = useState(initial.cron);
   const [prompt, setPrompt] = useState(initial.prompt);
   const [enabled, setEnabled] = useState(initial.enabled);
+  const [skipIfRunning, setSkipIfRunning] = useState(initial.skipIfRunning ?? true);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const validCron = Result.isSuccess(Cron.parse(cron.trim()));
@@ -202,7 +208,12 @@ function ScheduleForm({
         if (disabled || !validCron || !prompt.trim()) return;
         setPending(true);
         setFailed(false);
-        const saved = await onSave({ cron: cron.trim(), prompt: prompt.trim(), enabled });
+        const saved = await onSave({
+          cron: cron.trim(),
+          prompt: prompt.trim(),
+          enabled,
+          ...(offersSkipIfRunning ? { skipIfRunning } : {}),
+        });
         setPending(false);
         setFailed(!saved);
       }}
@@ -239,6 +250,17 @@ function ScheduleForm({
           onChange={(event) => setPrompt(event.target.value)}
         />
       </div>
+      {offersSkipIfRunning ? (
+        <div className="flex items-center gap-2">
+          <Switch
+            id={`${id}-skip`}
+            checked={skipIfRunning}
+            disabled={disabled}
+            onCheckedChange={setSkipIfRunning}
+          />
+          <Label htmlFor={`${id}-skip`}>{m(botsMessages.scheduleSkipIfRunning)}</Label>
+        </div>
+      ) : null}
       <div className="flex items-center gap-2">
         <Switch
           id={`${id}-enabled`}

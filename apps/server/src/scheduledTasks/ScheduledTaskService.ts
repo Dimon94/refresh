@@ -292,6 +292,7 @@ interface ScheduledTaskRow {
   readonly checks_json: string | null;
   readonly gate_delay: number;
   readonly gate_remaining: number;
+  readonly skip_if_running: number | null;
 }
 
 interface WebhookDeliverySummaryRow {
@@ -388,6 +389,7 @@ export interface ScheduledBotTaskUpsert {
   readonly prompt: string;
   readonly enabled: boolean;
   readonly checks: ScheduleChecks | null;
+  readonly skipIfRunning?: boolean;
   readonly legacy?: {
     readonly nextRunAt: string | null;
     readonly lastRunAt: string | null;
@@ -449,6 +451,7 @@ function iso(value: DateTime.DateTime): string {
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
+const OVERLAP_SKIP_REASON = "The previous run has not finished.";
 const UNSUCCESSFUL_RUN_ERRORS = {
   failed: "The run failed.",
   interrupted: "The run was stopped.",
@@ -594,6 +597,7 @@ const decodeRow = Effect.fnUntraced(
       ...(row.gate_script === null ? {} : { gateScript: row.gate_script }),
       ...(webhook === undefined ? {} : { webhook }),
       ...(checks === undefined ? {} : { checks }),
+      ...(row.skip_if_running === null ? {} : { skipIfRunning: row.skip_if_running === 1 }),
     });
   },
   (effect, row, _origin?) =>
@@ -753,7 +757,8 @@ export const layer = Layer.effect(
         bot_id,
         checks_json,
         gate_delay,
-        gate_remaining
+        gate_remaining,
+        skip_if_running
       FROM scheduled_tasks
       -- Not updated_at: toggles, runs and edits rewrite it, and clients render
       -- this order as-is, so rows would move under the pointer.
@@ -814,7 +819,8 @@ export const layer = Layer.effect(
         bot_id,
         checks_json,
         gate_delay,
-        gate_remaining
+        gate_remaining,
+        skip_if_running
       FROM scheduled_tasks
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
@@ -928,7 +934,8 @@ export const layer = Layer.effect(
           bot_id,
           checks_json,
           gate_delay,
-          gate_remaining
+          gate_remaining,
+          skip_if_running
         )
         SELECT
           ${task.id},
@@ -960,7 +967,8 @@ export const layer = Layer.effect(
           ${task.botId ?? null},
           ${legacy ? legacy.checksJson : task.checks === undefined ? null : encodeChecksJson(task.checks)},
           ${legacy?.gateDelay ?? 0},
-          ${legacy?.gateRemaining ?? 0}
+          ${legacy?.gateRemaining ?? 0},
+          ${task.skipIfRunning === undefined ? null : task.skipIfRunning ? 1 : 0}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -984,6 +992,7 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           gate_script = excluded.gate_script,
+          skip_if_running = COALESCE(excluded.skip_if_running, scheduled_tasks.skip_if_running),
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
@@ -1425,7 +1434,8 @@ export const layer = Layer.effect(
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
             AND (last_run_status = 'succeeded'
-              OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
+              OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR})
+              OR (last_run_status = 'skipped' AND last_run_error = ${OVERLAP_SKIP_REASON}))
           RETURNING task_id
         `;
         if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
@@ -1687,6 +1697,21 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        // last_run_at stays with the unfinished run: its outcome watch matches on it, and
+        // orphaning that watch would leave the task skipping forever.
+        if (
+          trigger === "scheduled" &&
+          active.skipIfRunning === true &&
+          row.bot_id === null &&
+          pendingMessageId !== null &&
+          (yield* FiberMap.has(outcomeWatches, active.id))
+        ) {
+          yield* rescheduleMissedRun(active, startedAt, "previous run still active", {
+            status: "skipped",
+            error: OVERLAP_SKIP_REASON,
+          });
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
@@ -1753,7 +1778,9 @@ export const layer = Layer.effect(
                 : occurrence.state === "awaiting"
                   ? "previous occurrence still awaiting background work"
                   : "previous occurrence still queued",
-              occurrence.state === "held" ? HELD_OCCURRENCE_ERROR : undefined,
+              occurrence.state === "held"
+                ? { status: "failed", error: HELD_OCCURRENCE_ERROR }
+                : undefined,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
@@ -2111,7 +2138,7 @@ export const layer = Layer.effect(
       task: ScheduledTask,
       now: DateTime.DateTime,
       reason = "missed",
-      runError?: string,
+      recorded?: { readonly status: "failed" | "skipped"; readonly error: string },
     ) {
       const next = nextRunAt(task, now, task.nextRunAt);
       yield* Effect.logInfo("Skipping schedule task run", {
@@ -2126,14 +2153,14 @@ export const layer = Layer.effect(
         SET next_run_at = ${next},
             updated_at = ${iso(now)}
             ${
-              runError === undefined
+              recorded === undefined
                 ? sql``
                 : sql`, last_run_status = CASE
                     WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
-                    THEN 'failed' ELSE last_run_status END,
+                    THEN ${recorded.status} ELSE last_run_status END,
                   last_run_error = CASE
                     WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
-                    THEN ${runError} ELSE last_run_error END`
+                    THEN ${recorded.error} ELSE last_run_error END`
             }
         WHERE task_id = ${task.id}
           AND next_run_at IS ${task.nextRunAt}
@@ -2188,12 +2215,11 @@ export const layer = Layer.effect(
                 ? currentFixedTimeSlot(task.schedule, now)
                 : dueAt;
               return slot === null
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
+                ? rescheduleMissedRun(task, now, "missed", {
+                    status: "failed",
+                    error:
+                      "Missed a scheduled run because the server was not running at that time.",
+                  })
                 : runTask(task, "scheduled", undefined, slot);
             }).pipe(
               Effect.catch((cause) =>
@@ -2592,6 +2618,7 @@ export const layer = Layer.effect(
       }
       const gateScript =
         input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+      const skipIfRunning = input.skipIfRunning ?? existingTask?.skipIfRunning;
       const { createdFrom } = existingTask ?? initial ?? input;
       const task: ScheduledTask & { readonly botId?: BotId } = {
         id,
@@ -2625,6 +2652,7 @@ export const layer = Layer.effect(
         runCount: existingTask?.runCount ?? 0,
         ...(gateScript == null ? {} : { gateScript }),
         ...(checks === undefined ? {} : { checks }),
+        ...(skipIfRunning === undefined ? {} : { skipIfRunning }),
       };
       yield* saveTask(
         task,
@@ -3825,6 +3853,7 @@ export const layer = Layer.effect(
         lastRunError: row?.last_run_error ?? input.legacy?.skippedReason ?? null,
         runCount: row?.run_count ?? 0,
         ...(input.checks === null ? {} : { checks: input.checks }),
+        ...(input.skipIfRunning === undefined ? {} : { skipIfRunning: input.skipIfRunning }),
         botId: input.botId,
       };
       yield* saveTask(

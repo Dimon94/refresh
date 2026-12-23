@@ -47,6 +47,7 @@ import { expect, it } from "@effect/vitest";
 
 import * as Contract from "./services.ts";
 import * as BotProbe from "../run/BotProbe.ts";
+import { BotWakeWindow } from "../run/wakeQueue.ts";
 import { printProbeReport } from "../../cli/bot.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
@@ -187,6 +188,7 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
         Layer.provide(Layer.mergeAll(threadLaunchMock, threadManagementMock, managedFoldersLayer)),
       ),
     ),
+    Layer.provide(Layer.succeed(BotWakeWindow, 0)),
   );
 }
 

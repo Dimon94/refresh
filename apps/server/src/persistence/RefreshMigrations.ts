@@ -10,6 +10,11 @@ const refreshMigrationEntries = [
     "ScheduledTaskBotSchedules",
     () => import("./RefreshMigrations/001_ScheduledTaskBotSchedules.ts"),
   ],
+  [
+    2,
+    "ScheduledTaskSkipIfRunning",
+    () => import("./RefreshMigrations/002_ScheduledTaskSkipIfRunning.ts"),
+  ],
 ] as const;
 
 export const refreshMigrationManifest = refreshMigrationEntries.map(

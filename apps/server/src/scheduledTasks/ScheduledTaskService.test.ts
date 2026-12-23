@@ -1,6 +1,6 @@
 import * as NodeUtil from "node:util";
 
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
@@ -10,6 +10,7 @@ import {
   RunId,
   ScheduledTaskError,
   ScheduledTaskId,
+  type ScheduledTask,
   type ScheduledTaskUpsertInput,
   SecretRef,
   ThreadId,
@@ -1040,6 +1041,64 @@ it.effect.each([
       );
       assert.equal(finalTask?.lastRunError, outcome.error);
       assert.equal(finalTask?.runCount, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("DD-991 skipIfRunning skips an overlapping slot but never a manual run", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:overlap");
+    const layer = makeScheduledTaskServiceLayer({ sql });
+    yield* Effect.gen(function* () {
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:overlap"),
+        title: "Overlap",
+        prompt: "Check the queue",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        skipIfRunning: true,
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const until = (accept: (current: ScheduledTask) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) => current !== undefined && accept(current)),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.forkChild({ startImmediately: true }),
+        );
+      const sentMessages = threadManagement
+        .getThreadRecords(threadId, ["messages"])
+        .pipe(
+          Effect.map(({ messages }) =>
+            messages.filter((message) => message.scheduledTaskId === task.id),
+          ),
+        );
+      const dispatched = yield* until((current) => current.lastRunStatus === "succeeded");
+      yield* TestClock.adjust("65 seconds");
+      const first = yield* Fiber.join(dispatched);
+      expect(yield* sentMessages).toHaveLength(1);
+
+      const skipped = yield* until((current) => current.lastRunStatus === "skipped");
+      yield* TestClock.adjust("65 seconds");
+      const after = yield* Fiber.join(skipped);
+      expect(after?.lastRunError).toBe("The previous run has not finished.");
+      expect(Date.parse(after!.nextRunAt!)).toBeGreaterThan(Date.parse(first!.nextRunAt!));
+      expect(yield* sentMessages).toHaveLength(1);
+
+      yield* service.runNow({ id: task.id });
+      expect(yield* sentMessages).toHaveLength(2);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

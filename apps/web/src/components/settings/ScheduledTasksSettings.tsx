@@ -252,6 +252,7 @@ const EMPTY_DRAFT: DraftState = {
   runtimeMode: "full-access",
   interactionMode: "default",
   gateScript: "",
+  skipIfRunning: false,
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
@@ -1689,6 +1690,8 @@ function ScheduledTaskEditorForm({
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts =
     environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
+  const offersSkipIfRunning =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskSkipIfRunning === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
@@ -1899,6 +1902,7 @@ function ScheduledTaskEditorForm({
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
+      ...(offersSkipIfRunning ? { skipIfRunning: draft.skipIfRunning } : {}),
       creationSource: "web",
     };
     // Lock before React renders, and keep successful creates locked until the form closes.
@@ -2605,6 +2609,27 @@ function ScheduledTaskEditorForm({
               <p className="text-xs text-muted-foreground">
                 <T>Runs before each scheduled run. The agent starts only if it exits 0.</T>
               </p>
+            </div>
+          ) : null}
+
+          {offersSkipIfRunning && draft.scheduleMode !== "webhook" ? (
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="scheduled-task-skip">
+                  <T>Skip if previous run is still active</T>
+                </Label>
+                <p id="scheduled-task-skip-description" className="text-sm text-muted-foreground">
+                  <T>A run that comes due before the last one finishes is skipped, not queued.</T>
+                </p>
+              </div>
+              <Switch
+                id="scheduled-task-skip"
+                aria-describedby="scheduled-task-skip-description"
+                checked={draft.skipIfRunning}
+                onCheckedChange={(skipIfRunning) =>
+                  setDraft((current) => ({ ...current, skipIfRunning }))
+                }
+              />
             </div>
           ) : null}
 

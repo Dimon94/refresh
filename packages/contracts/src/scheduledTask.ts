@@ -345,6 +345,8 @@ export const ScheduledTask = Schema.Struct({
   gateScript: Schema.optional(TrimmedNonEmptyString),
   /** Precheck probe and small-model gate evaluated before the run allocates a thread. */
   checks: Schema.optional(ScheduleChecks),
+  /** Skip a scheduled occurrence while the previous run is unfinished. Absent: Bot tasks skip, others do not. */
+  skipIfRunning: Schema.optional(Schema.Boolean),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
@@ -400,6 +402,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Omitted: keep the stored checks, or none for a new task. Null clears them. */
   checks: Schema.optional(Schema.NullOr(ScheduleChecks)),
+  /** Omitted: keep the stored value. */
+  skipIfRunning: Schema.optional(Schema.Boolean),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   /** Kept from the save that creates the task; later saves do not change it. */

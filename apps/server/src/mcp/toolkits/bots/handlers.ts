@@ -173,9 +173,32 @@ const trigger = Effect.fn("mcp.refreshBots.trigger")(function* (request: Refresh
           }),
         BotBusyError: (error) =>
           new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+        BotCircuitBreakerError: (error) =>
+          new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
       }),
       Effect.flatMap(result),
     );
+});
+
+const changeWakeLimit = Effect.fn("mcp.refreshBots.changeWakeLimit")(function* (
+  request: Extract<RefreshBotsRequest, { action: "setMaxRunsPerHour" | "resetWakeBreaker" }>,
+) {
+  const registry = yield* BotServices.BotRegistry;
+  const runs = yield* BotServices.BotRunService;
+  const change =
+    request.action === "setMaxRunsPerHour"
+      ? registry.update(request.botId, { maxRunsPerHour: request.maxRunsPerHour })
+      : runs.resetWakeBreaker(request.botId).pipe(Effect.andThen(registry.get(request.botId)));
+  return yield* change.pipe(
+    Effect.mapError(
+      (error) =>
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: error._tag === "BotNotFoundError" ? "The Bot was not found." : error.message,
+        }),
+    ),
+    Effect.flatMap(result),
+  );
 });
 
 const changeSchedule = Effect.fn("mcp.refreshBots.changeSchedule")(function* (
@@ -193,6 +216,9 @@ const changeSchedule = Effect.fn("mcp.refreshBots.changeSchedule")(function* (
             cron: request.cron,
             prompt: request.prompt,
             enabled: request.enabled,
+            ...(request.skipIfRunning === undefined
+              ? {}
+              : { skipIfRunning: request.skipIfRunning }),
           })
         : request.action === "clearScheduleGate"
           ? registry.clearScheduleGate(request.botId, request.scheduleId)
@@ -371,6 +397,9 @@ export const layer = McpToolAccess.toLayer(
         case "removeSchedule":
         case "clearScheduleGate":
           return changeSchedule(request).pipe(Effect.provide(services));
+        case "setMaxRunsPerHour":
+        case "resetWakeBreaker":
+          return changeWakeLimit(request).pipe(Effect.provide(services));
         case "createGroup":
           return Effect.flatMap(BotServices.BotGroups, (groups) =>
             groups.create({
