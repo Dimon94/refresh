@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import {
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -1239,3 +1240,67 @@ export const BotUserProfileSetInput = Schema.Struct({
   content: Schema.String,
 });
 export type BotUserProfileSetInput = typeof BotUserProfileSetInput.Type;
+
+export const BotMentionId = TrimmedNonEmptyString.pipe(Schema.brand("BotMentionId"));
+export type BotMentionId = typeof BotMentionId.Type;
+
+export const BotMentionErrorCode = Schema.Literals([
+  "usage_limit",
+  "bot_disabled",
+  "bot_deleted",
+  "interrupted",
+  "unknown",
+]);
+export type BotMentionErrorCode = typeof BotMentionErrorCode.Type;
+
+export const BotMention = Schema.Struct({
+  id: BotMentionId,
+  originThreadId: ThreadId,
+  afterMessageId: Schema.NullOr(MessageId),
+  botId: BotId,
+  botName: Schema.String,
+  botAvatar: BotAvatar,
+  instruction: Schema.String,
+  contextMessageCount: NonNegativeInt,
+  contextTruncated: Schema.Boolean,
+  status: Schema.Literals(["queued", "running", "completed", "failed"]),
+  attempt: PositiveInt,
+  dmThreadId: Schema.NullOr(ThreadId),
+  replyText: Schema.NullOr(Schema.String),
+  errorCode: Schema.NullOr(BotMentionErrorCode),
+  errorReason: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  completedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotMention = typeof BotMention.Type;
+
+export const SummonBotInput = Schema.Struct({
+  mentionId: BotMentionId,
+  originThreadId: ThreadId,
+  botId: BotId,
+  instruction: TrimmedNonEmptyString,
+});
+export type SummonBotInput = typeof SummonBotInput.Type;
+
+export const RetryBotMentionInput = Schema.Struct({
+  mentionId: BotMentionId,
+  attempt: PositiveInt,
+});
+export type RetryBotMentionInput = typeof RetryBotMentionInput.Type;
+
+export class BotMentionNotFoundError extends Schema.TaggedError<BotMentionNotFoundError>()(
+  "BotMentionNotFoundError",
+  { mentionId: BotMentionId },
+) {}
+
+export class BotMentionRejectedError extends Schema.TaggedError<BotMentionRejectedError>()(
+  "BotMentionRejectedError",
+  {
+    reason: Schema.Literals([
+      "empty_instruction",
+      "own_conversation",
+      "thread_not_found",
+      "not_retryable",
+    ]),
+  },
+) {}

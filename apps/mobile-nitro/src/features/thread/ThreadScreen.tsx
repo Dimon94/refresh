@@ -9,6 +9,7 @@ import {
   threadCanChangeProject,
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
+import { mergeBotMentionsIntoFeed } from "@t3tools/client-runtime/bot-mentions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
@@ -54,6 +55,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
+  type BotMention,
   isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
@@ -117,6 +119,7 @@ import {
 } from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { useThreadBotMentions } from "../../state/bots.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
@@ -192,6 +195,7 @@ import {
   TimelineEntry,
   type TimelineRow,
 } from "./Timeline.tsx";
+import { BotMentionRow } from "./BotMentionRow.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
   syncWorktreeSetupDetails,
@@ -245,6 +249,7 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
+  botMention: { readonly mention: BotMention };
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -285,6 +290,11 @@ const samePendingGuestRow = (
   right: { readonly data: Rows["pendingGuest"] },
 ) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
 
+const sameBotMentionRow = (
+  left: { readonly data: Rows["botMention"] },
+  right: { readonly data: Rows["botMention"] },
+) => left.data.mention === right.data.mention;
+
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
@@ -301,6 +311,9 @@ const renderers = {
     ),
   pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
+  ),
+  botMention: ({ item }: { readonly item: { readonly data: Rows["botMention"] } }) => (
+    <BotMentionRow mention={item.data.mention} />
   ),
 } satisfies ListRenderers<Rows>;
 
@@ -1583,11 +1596,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           history: sameHistoryRow,
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
+          botMention: sameBotMentionRow,
         },
       }),
   );
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const botMentions = useThreadBotMentions(threadRef);
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],
@@ -1752,8 +1767,16 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
 
     const listed: Array<ListItem<Rows>> = [];
-    for (let index = 0; index < presented.length; index += 1) {
-      listed.push(toRow(presented[index]!));
+    const presentedWithMentions =
+      botMentions.length === 0 ? presented : mergeBotMentionsIntoFeed(presented, botMentions);
+    let index = -1;
+    for (const entry of presentedWithMentions) {
+      if (entry.type === "bot-mention") {
+        listed.push({ type: "botMention", key: entry.id, data: { mention: entry.mention } });
+        continue;
+      }
+      listed.push(toRow(entry));
+      index += 1;
       if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
         listed.push({
           type: "worktreeSetup",
@@ -1901,6 +1924,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             !samePendingGuestRow(previous, item)
           );
         }
+        if (previous.type === "botMention" || item.type === "botMention") {
+          return (
+            previous.type !== "botMention" ||
+            item.type !== "botMention" ||
+            !sameBotMentionRow(previous, item)
+          );
+        }
         return !sameEntryRow(previous, item);
       })
     ) {
@@ -1925,6 +1955,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    botMentions,
     embedWidth,
     environmentId,
     expandedGroups,

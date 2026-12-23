@@ -9,7 +9,6 @@ import {
   type BotCircuitBreakerError,
   type BotNotFoundError,
   type BotValidationError,
-  MessageId,
   type Bot,
   type BotConversation,
   type BotConversationClearResult,
@@ -58,6 +57,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as Mentions from "../mentions/BotMentions.ts";
+import { forkParked } from "../../serverActivation.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotDatabase from "../BotDatabase.ts";
@@ -211,7 +212,7 @@ export class BotConversations extends Context.Service<
   {
     readonly open: (
       botId: BotId,
-      initialMessage?: { readonly messageId: MessageId; readonly text: string },
+      initialMessage?: Conversations.InitialMessage,
     ) => Effect.Effect<BotConversation, BotNotFoundError | BotDeletedError>;
     readonly resetConversation: (
       botId: BotId,
@@ -241,6 +242,11 @@ export class BotGroups extends Context.Service<
   BotGroups,
   Effect.Success<ReturnType<typeof Groups.make>>
 >()("t3/bots/contract/services/BotGroups") {}
+
+export class BotMentions extends Context.Service<
+  BotMentions,
+  Effect.Success<ReturnType<typeof Mentions.make>>
+>()("t3/bots/contract/services/BotMentions") {}
 
 export class BotMail extends Context.Service<BotMail, ReturnType<typeof Mail.make>>()(
   "t3/bots/contract/services/BotMail",
@@ -304,6 +310,15 @@ export const botGroupsLayer = Layer.effect(
     return yield* Groups.make(yield* BotRunService, yield* TopicBus);
   }),
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, topicBusLayer, ConversationPrompt.layer)));
+
+export const botMentionsLayer = Layer.effect(
+  BotMentions,
+  Effect.gen(function* () {
+    const mentions = yield* Mentions.make(yield* BotConversations);
+    yield* forkParked(mentions.reconcile());
+    return mentions;
+  }),
+).pipe(Layer.provide(Layer.merge(botConversationsLayer, BotDatabase.layer)));
 
 const botMailLayer = Layer.effect(
   BotMail,
@@ -405,6 +420,7 @@ export const layer = Layer.mergeAll(
   botRunLayer,
   botConversationsLayer,
   botGroupsLayer,
+  botMentionsLayer,
   botMailLayer,
   botThreadGuardLayer,
   builtInDeskLayer,

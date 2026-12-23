@@ -1,6 +1,7 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
+  Bot,
   EnvironmentId,
   ProjectId,
   ServerProvider,
@@ -21,6 +22,8 @@ const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
+const NO_BOTS: ReadonlyArray<Bot> = [];
+const BOT_MENTION_DESCRIPTION = msg("Bot");
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
@@ -67,6 +70,7 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { rankComposerBotMentions } from "@t3tools/client-runtime/bot-mentions";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
@@ -294,6 +298,8 @@ export function resolveComposerCommandSelection(input: {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
+  } else if (item.type === "bot") {
+    replacement = `@${item.name} `;
   } else if (item.type === "model") {
     replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
   }
@@ -309,6 +315,7 @@ export function useComposerCommandMenu({
   environments = EMPTY_ENVIRONMENTS,
   linkedEnvironments = NO_LINKED_ENVIRONMENTS,
   currentThreadId = null,
+  mentionBots = NO_BOTS,
   projectCwd,
   pullRequestProjectId = null,
   pullRequestRepository = null,
@@ -337,6 +344,8 @@ export function useComposerCommandMenu({
   /** The machines `environmentId` links to, by name, whose threads the picker also offers. */
   readonly linkedEnvironments?: ReadonlyMap<EnvironmentId, string>;
   readonly currentThreadId?: ThreadId | null;
+  /** Bots a leading `@` can address; offered only at the start of the message. */
+  readonly mentionBots?: ReadonlyArray<Bot>;
   readonly projectCwd: string | null;
   readonly pullRequestProjectId?: ProjectId | null;
   readonly pullRequestRepository?: string | null;
@@ -586,6 +595,16 @@ export function useComposerCommandMenu({
     }
 
     if (trigger.kind === "path") {
+      const botItems = isTriggerAtPromptStart(draftMessage, trigger)
+        ? rankComposerBotMentions(mentionBots, trigger.query).map((bot) => ({
+            id: `bot:${bot.id}`,
+            type: "bot" as const,
+            name: bot.name,
+            avatar: bot.avatar,
+            label: bot.name,
+            description: messages(BOT_MENTION_DESCRIPTION),
+          }))
+        : [];
       const threadItems = environmentId
         ? matchComposerThreadItems(
             {
@@ -611,6 +630,7 @@ export function useComposerCommandMenu({
           ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
           : [];
       return [
+        ...botItems,
         ...threadItems,
         ...environmentItems,
         ...modelItems,
@@ -696,6 +716,7 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
+          item.type === "bot" ||
           (item.type === "slash-command" &&
             item.command !== "model" &&
             item.command !== "secret")) &&

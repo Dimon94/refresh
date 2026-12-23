@@ -41,7 +41,9 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
   type ThreadPullRequestLink,
+  type BotAvatar as BotAvatarValue,
 } from "@t3tools/contracts";
+import { rankComposerBotMentions } from "@t3tools/client-runtime/bot-mentions";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
@@ -88,6 +90,7 @@ import {
   readComposerDraft,
   setFreshSessionPending,
 } from "../../state/composerDrafts.ts";
+import { useMentionableBots } from "../../state/bots.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -100,6 +103,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
 } from "../../state/threads.ts";
+import { BotAvatar } from "../../ui/BotAvatar.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -175,6 +179,13 @@ type CommandItem =
       readonly id: string;
       readonly type: "pull-request";
       readonly pullRequest: PullRequestContextMetadata;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "bot";
+      readonly avatar: BotAvatarValue;
       readonly label: string;
       readonly description: string;
     };
@@ -483,6 +494,8 @@ function replacementFor(item: CommandItem): string {
       return `${serializeComposerFileLink(item.path)} `;
     case "skill":
       return `$${item.skill.name} `;
+    case "bot":
+      return `@${item.label} `;
     case "provider-slash-command":
       return `/${item.command.name} `;
     case "model":
@@ -624,6 +637,7 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
     const status = pullRequestStatus(item.pullRequest);
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
   }
+  if (item.type === "bot") return <BotAvatar avatar={item.avatar} size={16} />;
   if (item.type === "thread") return <Icon name="text.bubble" size={14} color={theme.iconSubtle} />;
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
@@ -803,6 +817,12 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
+  const bots = useMentionableBots(
+    environmentId,
+    trigger.kind === "path" && props.atPromptStart && props.hasThread
+      ? props.threadRef.threadId
+      : null,
+  );
   const items: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({
@@ -838,6 +858,13 @@ function MenuPopover(props: {
               }${entry.title}`,
             }))
           : [
+              ...rankComposerBotMentions(bots, trigger.query).map((bot): CommandItem => ({
+                id: `bot:${bot.id}`,
+                type: "bot",
+                avatar: bot.avatar,
+                label: bot.name,
+                description: "",
+              })),
               ...matchComposerThreadItems(
                 {
                   shells,

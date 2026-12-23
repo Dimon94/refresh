@@ -41,6 +41,8 @@ export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botGroupsCancelQueue]: AuthOrchestrationOperateScope,
   [WS_METHODS.botGroupsClearContext]: AuthOrchestrationOperateScope,
   [WS_METHODS.botGroupsRevokeLegacyRelay]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botMentionsSummon]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botMentionsRetry]: AuthOrchestrationOperateScope,
   [WS_METHODS.botMemorySetLocked]: AuthOrchestrationOperateScope,
   [WS_METHODS.botUserProfileSet]: AuthSettingsWriteScope,
 } as const;

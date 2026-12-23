@@ -515,6 +515,33 @@ const make = Effect.gen(function* () {
         updated_at TEXT NOT NULL
       )
     `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_mentions (
+        id TEXT PRIMARY KEY NOT NULL,
+        origin_thread_id TEXT NOT NULL,
+        after_message_id TEXT,
+        bot_id TEXT NOT NULL REFERENCES bots(id),
+        bot_name TEXT NOT NULL,
+        bot_avatar_json TEXT NOT NULL,
+        instruction TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        context_message_count INTEGER NOT NULL,
+        context_truncated INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed')),
+        attempt INTEGER NOT NULL CHECK (attempt >= 1),
+        dm_thread_id TEXT,
+        dm_message_id TEXT NOT NULL UNIQUE,
+        dm_run_id TEXT,
+        reply_text TEXT,
+        error_code TEXT,
+        error_reason TEXT,
+        created_at TEXT NOT NULL,
+        completed_at TEXT
+      )
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_mentions_by_origin ON bot_mentions (origin_thread_id, created_at)
+    `;
     }),
   );
   return sql;

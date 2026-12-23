@@ -3,6 +3,7 @@ import {
   type ProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
 import type {
+  BotAvatar,
   EnvironmentId,
   EnvironmentMachineKind,
   PullRequestContextMetadata,
@@ -18,6 +19,7 @@ import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-n
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { BotAvatarDot } from "../../components/BotAvatarDot";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { usePreventHeaderMinimization } from "../../components/ui/useBarInset";
@@ -47,6 +49,14 @@ export type ComposerCommandItem =
       readonly id: string;
       readonly type: "thread";
       readonly thread: ScopedThreadRef;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "bot";
+      readonly name: string;
+      readonly avatar: BotAvatar;
       readonly label: string;
       readonly description: string;
     }
@@ -134,6 +144,7 @@ function itemIcon(item: ComposerCommandItem, m: M): AppSymbolName | null {
       return SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.skill)];
     case "path":
     case "model":
+    case "bot":
       return null;
     case "thread":
       return "text.bubble";
@@ -209,6 +220,8 @@ const CommandRow = memo(function CommandRow(props: {
           provider={props.item.option.providerDriver}
           size={16}
         />
+      ) : props.item.type === "bot" ? (
+        <BotAvatarDot avatar={props.item.avatar} name={props.item.name} size={16} />
       ) : iconName ? (
         <SymbolView
           name={iconName}

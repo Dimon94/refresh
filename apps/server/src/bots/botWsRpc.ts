@@ -18,6 +18,8 @@ import {
   botConversationsLayer,
   BotGroups,
   botGroupsLayer,
+  BotMentions,
+  botMentionsLayer,
   botManagementLayer,
   botMemoryLayer,
   BotMemoryService,
@@ -64,6 +66,7 @@ export const botWsLayer = Layer.mergeAll(
   botManagementLayer,
   botConversationsLayer,
   botGroupsLayer,
+  botMentionsLayer,
   botRunLayer,
   builtInDeskLayer,
   botThreadGuardLayer,
@@ -76,6 +79,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const templates = yield* TemplateLoader;
     const conversations = yield* BotConversations;
     const groups = yield* BotGroups;
+    const mentions = yield* BotMentions;
     const runs = yield* BotRunService;
     const desk = yield* BuiltInDesk;
     const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
@@ -153,6 +157,10 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botGroupsCancelQueue]: ({ groupId }) => groups.cancelQueue(groupId),
       [WS_METHODS.botGroupsClearContext]: ({ groupId }) => groups.clearContext(groupId),
       [WS_METHODS.botGroupsRevokeLegacyRelay]: ({ groupId }) => groups.revokeLegacyRelay(groupId),
+      [WS_METHODS.botMentionsSummon]: (input) => mentions.summon(input),
+      [WS_METHODS.botMentionsRetry]: (input) => mentions.retry(input),
+      [WS_METHODS.botMentionsListThread]: ({ threadId }) => mentions.listThread(threadId),
+      [WS_METHODS.botMentionsSubscribeThread]: ({ threadId }) => mentions.subscribeThread(threadId),
       [WS_METHODS.botMemoryList]: ({ botId }) => botMemory.list(botId),
       [WS_METHODS.botMemorySetLocked]: ({ botId, factId, locked }) =>
         botMemory.setLocked(botId, factId, locked),

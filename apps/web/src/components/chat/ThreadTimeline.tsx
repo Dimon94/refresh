@@ -1,5 +1,7 @@
+import { mergeBotMentionsIntoTimeline } from "@t3tools/client-runtime/bot-mentions";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
+import { useThreadBotMentions } from "../../bots/useBotMentions";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -59,7 +61,23 @@ export function ThreadTimeline({
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
+  const mentions = useThreadBotMentions(draftEntries === null ? threadDetailRef : null);
+  const entriesWithMentions =
+    mentions.length === 0
+      ? displayedEntries
+      : mergeBotMentionsIntoTimeline<TimelineEntry, (typeof mentions)[number], TimelineEntry>({
+          entries: displayedEntries,
+          mentions,
+          messageIdOf: (entry) => (entry.kind === "message" ? entry.message.id : null),
+          createdAtOf: (entry) => entry.createdAt,
+          place: (mention) => ({
+            id: `bot-mention:${mention.id}`,
+            kind: "bot-mention",
+            createdAt: mention.createdAt,
+            mention,
+          }),
+        });
   return (
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={entriesWithMentions} />
   );
 }

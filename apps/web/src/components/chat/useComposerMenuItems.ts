@@ -3,6 +3,7 @@ import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
+import { rankComposerBotMentions } from "@t3tools/client-runtime/bot-mentions";
 import {
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
@@ -11,6 +12,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
+  Bot,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -69,6 +71,7 @@ const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
+const BOT_MENTION_DESCRIPTION = msg("Bot");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
@@ -96,6 +99,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  mentionBots,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -122,6 +126,8 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  /** Bots a message can start with here; null where the `@` cannot address one. */
+  readonly mentionBots: ReadonlyArray<Bot> | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -230,6 +236,14 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...rankComposerBotMentions(mentionBots ?? [], composerTrigger.query).map((bot) => ({
+          id: `bot:${bot.id}`,
+          type: "bot" as const,
+          name: bot.name,
+          avatar: bot.avatar,
+          label: bot.name,
+          description: messages(BOT_MENTION_DESCRIPTION),
+        })),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
@@ -498,7 +512,9 @@ export function useComposerMenuItems({
         : gt`No pull requests found in this repository.`;
     }
     return composerTriggerKind === "path"
-      ? gt`No matching files or folders.`
+      ? mentionBots === null
+        ? gt`No matching files or folders.`
+        : gt`No matching bots, files or folders.`
       : gt`No matching command.`;
   })();
 

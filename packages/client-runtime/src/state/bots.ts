@@ -509,6 +509,7 @@ export function createBotEnvironmentAtoms<R, E>(
     setUserProfile,
     inbox: createInboxEnvironmentAtoms(runtime),
     groups: createBotGroupsEnvironmentAtoms(runtime),
+    mentions: createBotMentionsEnvironmentAtoms(runtime),
   };
 }
 
@@ -528,6 +529,25 @@ export function reduceBotGroupRoomStream<E, R>(
       (state): state is BotGroupSnapshot | null => state !== INITIAL_BOT_GROUP_ROOM_STATE,
     ),
   );
+}
+
+function createBotMentionsEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return {
+    mentionsForThread: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:bot-mentions:thread",
+      tag: WS_METHODS.botMentionsSubscribeThread,
+    }),
+    summon: createEnvironmentRpcCommand(runtime, {
+      label: "bot-mentions:summon",
+      tag: WS_METHODS.botMentionsSummon,
+    }),
+    retry: createEnvironmentRpcCommand(runtime, {
+      label: "bot-mentions:retry",
+      tag: WS_METHODS.botMentionsRetry,
+    }),
+  };
 }
 
 function createBotGroupsEnvironmentAtoms<R, E>(

@@ -5,6 +5,11 @@ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { parseLeadingBotSummon } from "@t3tools/client-runtime/bot-mentions";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { BotMentionId } from "@t3tools/contracts";
+import { botEnvironment, useMentionableBots } from "../../state/bots";
+import { uuidv4 } from "../../lib/uuid";
 import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
@@ -348,6 +353,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
+  const canMentionBots = props.isDraft !== true && queuedEdit === null;
+  const mentionBots = useMentionableBots(
+    props.environmentId,
+    canMentionBots ? props.selectedThread.id : null,
+  );
+  const botSummon = canMentionBots ? parseLeadingBotSummon(draftMessage, mentionBots) : null;
+  const summonBot = useAtomCommand(botEnvironment.mentions.summon, { reportFailure: false });
   const ownsActiveDraft = () =>
     props.isDraft || getQueuedRunEdit(composerOwnerKey)?.runId === queuedEdit?.edit.runId;
   const queuedEditAttachments =
@@ -423,16 +435,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.serverConfig?.usageLimitSources ?? [],
     );
   const handlesFork = queuedEdit === null && !props.redirectsApproval;
-  const draftRunsLocally = composerRunsDraftLocally({
-    text: draftMessage,
-    holdsOnlyText: draftAttachments.length === 0,
-    // A redirect's text answers its approval, so `/side` there is that text.
-    sideChat: !props.redirectsApproval,
-    usageLimits: usageLimitsOffered,
-    codexFeedback: selectedProviderStatus?.driver === "codex",
-    fork: handlesFork && draftContext === undefined,
-    freshSession: props.onFreshSession !== undefined && draftContext === undefined,
-  });
+  const draftRunsLocally =
+    botSummon !== null ||
+    composerRunsDraftLocally({
+      text: draftMessage,
+      holdsOnlyText: draftAttachments.length === 0,
+      // A redirect's text answers its approval, so `/side` there is that text.
+      sideChat: !props.redirectsApproval,
+      usageLimits: usageLimitsOffered,
+      codexFeedback: selectedProviderStatus?.driver === "codex",
+      fork: handlesFork && draftContext === undefined,
+      freshSession: props.onFreshSession !== undefined && draftContext === undefined,
+    });
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
@@ -515,6 +529,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       : NO_MACHINES,
     linkedEnvironments: useLinkedEnvironments(props.environmentId),
     currentThreadId: props.selectedThread.id,
+    mentionBots,
     projectCwd: props.projectCwd,
     pullRequestProjectId: props.serverConfig ? (project?.id ?? null) : null,
     pullRequestRepository: project?.repositoryIdentity?.displayName ?? null,
@@ -793,6 +808,46 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    // Ahead of approvals and turns: a message to a bot must not reach this thread's agent.
+    const summon = canMentionBots ? parseLeadingBotSummon(draftAtSend.text, mentionBots) : null;
+    if (summon) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      const name = summon.bot.name;
+      if (summon.instruction === "") {
+        Dialog.alert(gt`Add what you want ${{ name }} to do.`);
+        return;
+      }
+      if (draftAtSend.attachments.length > 0 || draftAtSend.context !== undefined) {
+        Dialog.alert(
+          gt`Only text can be sent to ${{ name }}`,
+          gt`Remove the attachments, then send again.`,
+        );
+        return;
+      }
+      inFlightThreadIdsRef.current.add(threadKey);
+      const summoned = await summonBot({
+        environmentId: props.environmentId,
+        input: {
+          mentionId: BotMentionId.make(uuidv4()),
+          originThreadId: props.selectedThread.id,
+          botId: summon.bot.id,
+          instruction: summon.instruction,
+        },
+      }).finally(() => {
+        inFlightThreadIdsRef.current.delete(threadKey);
+      });
+      if (summoned._tag !== "Success") {
+        Dialog.alert(
+          gt`Message not sent to ${{ name }}`,
+          thrownErrorMessage(squashAtomCommandFailure(summoned), messages) ?? undefined,
+        );
+        return;
+      }
+      if (getComposerDraftSnapshot(composerDraftKey).text === draftAtSend.text) {
+        onChangeDraftMessage("");
+      }
+      return;
+    }
     if (
       handlesFork &&
       draftAtSend.attachments.length === 0 &&
@@ -1114,6 +1169,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 {attachmentBlockReason}
               </Text>
             </View>
+          ) : null}
+          {botSummon !== null ? (
+            <Text
+              accessibilityRole="text"
+              accessibilityLiveRegion="polite"
+              className="px-4 py-1.5 text-xs text-foreground-muted"
+            >
+              {botSummon.instruction === ""
+                ? gt`Add what you want ${{ botName: botSummon.bot.name }} to do.`
+                : gt`Goes to ${{ botName: botSummon.bot.name }}. The agent in this thread won't run.`}
+            </Text>
           ) : null}
           <View
             onLayout={(event) => {
