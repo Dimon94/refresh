@@ -1,3 +1,4 @@
+import { botMentionRetryInput, isLongBotMentionReply } from "@t3tools/client-runtime/bot-mentions";
 import type { BotMention } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { part, plural, useGT, useMessages } from "gt-react";
@@ -13,12 +14,6 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { TimelineRowCtx } from "./timelineRowContext";
-
-const LONG_REPLY_CHARS = 1_200;
-const LONG_REPLY_LINES = 14;
-
-const isLongReply = (text: string) =>
-  text.length > LONG_REPLY_CHARS || text.split("\n").length > LONG_REPLY_LINES;
 
 export function BotMentionTimelineRow({ mention }: { mention: BotMention }) {
   return (
@@ -101,7 +96,7 @@ function CompletedReply({ mention }: { mention: BotMention }) {
   const [expanded, setExpanded] = useState(false);
   const [contextShown, setContextShown] = useState(false);
   const text = mention.replyText ?? "";
-  const long = isLongReply(text);
+  const long = isLongBotMentionReply(text);
   const count = mention.contextMessageCount;
   const name = mention.botName;
   const dmThreadId = mention.dmThreadId;
@@ -166,12 +161,11 @@ function FailedReply({ mention }: { mention: BotMention }) {
   const [retrying, setRetrying] = useState(false);
   const name = mention.botName;
   const code = mention.errorCode ?? "unknown";
+  const retryInput = botMentionRetryInput(mention);
   const retryMention = async () => {
+    if (retryInput === null) return;
     setRetrying(true);
-    await retry({
-      environmentId: ctx.activeThreadEnvironmentId,
-      input: { mentionId: mention.id, attempt: mention.attempt + 1 },
-    });
+    await retry({ environmentId: ctx.activeThreadEnvironmentId, input: retryInput });
     setRetrying(false);
   };
   return (
@@ -187,7 +181,7 @@ function FailedReply({ mention }: { mention: BotMention }) {
                 ? gt`${{ name }} was stopped before it finished. Try again.`
                 : gt`${{ name }} couldn't reply. Try again.`}
       </p>
-      {code === "bot_deleted" ? null : (
+      {retryInput === null ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {code === "bot_disabled" ? (
             <Button size="xs" variant="outline" render={<Link to="/settings/bots" />}>

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { BotMention } from "@t3tools/contracts";
+
 import {
+  botMentionRetryInput,
   mentionableBots,
   mergeBotMentionsIntoTimeline,
   parseLeadingBotSummon,
@@ -60,4 +63,12 @@ it("keeps a mention after its message and work already shown, but before later r
     place: ({ id }) => ({ id: `@${id}` }),
   });
   expect(merged.map(({ id }) => id)).toEqual(["@missing", "m1", "work", "@second", "m2", "@later"]);
+});
+
+it("retries a failed mention with the next attempt, unless its bot is gone", () => {
+  const failed = (errorCode: BotMention["errorCode"]) =>
+    ({ id: "mention", status: "failed", attempt: 2, errorCode }) as unknown as BotMention;
+  expect(botMentionRetryInput(failed("usage_limit"))).toEqual({ mentionId: "mention", attempt: 3 });
+  expect(botMentionRetryInput(failed("bot_deleted"))).toBeNull();
+  expect(botMentionRetryInput({ ...failed(null), status: "completed" })).toBeNull();
 });

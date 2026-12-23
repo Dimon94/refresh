@@ -1,3 +1,4 @@
+import type { BotMention, RetryBotMentionInput } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
 
 const BOT_MENTION_LIMIT = 8;
@@ -112,4 +113,51 @@ export function mergeBotMentionsIntoTimeline<
     if (index < entries.length) merged.push(entries[index]!);
   }
   return merged;
+}
+
+const LONG_REPLY_CHARS = 1_200;
+const LONG_REPLY_LINES = 14;
+
+/** A reply long enough that the card shows its start and a "show more" toggle. */
+export function isLongBotMentionReply(text: string): boolean {
+  return text.length > LONG_REPLY_CHARS || text.split("\n").length > LONG_REPLY_LINES;
+}
+
+/** The next attempt for a failed mention, or null when it can't be retried. */
+export function botMentionRetryInput(mention: BotMention): RetryBotMentionInput | null {
+  if (mention.status !== "failed" || mention.errorCode === "bot_deleted") return null;
+  return { mentionId: mention.id, attempt: mention.attempt + 1 };
+}
+
+/** A bot mention shown as its own row in a thread feed. */
+export interface BotMentionFeedEntry {
+  readonly type: "bot-mention";
+  readonly id: string;
+  readonly createdAt: string;
+  readonly mention: BotMention;
+}
+
+/** Places bot mentions among a thread feed's entries, after the message each was sent below. */
+export function mergeBotMentionsIntoFeed<
+  Entry extends {
+    readonly type: string;
+    readonly createdAt: string;
+    readonly message?: { readonly id: string };
+  },
+>(
+  entries: ReadonlyArray<Entry>,
+  mentions: ReadonlyArray<BotMention>,
+): Array<Entry | BotMentionFeedEntry> {
+  return mergeBotMentionsIntoTimeline({
+    entries,
+    mentions,
+    messageIdOf: (entry) => (entry.type === "message" ? (entry.message?.id ?? null) : null),
+    createdAtOf: (entry) => entry.createdAt,
+    place: (mention): BotMentionFeedEntry => ({
+      type: "bot-mention",
+      id: `bot-mention:${mention.id}`,
+      createdAt: mention.createdAt,
+      mention,
+    }),
+  });
 }
