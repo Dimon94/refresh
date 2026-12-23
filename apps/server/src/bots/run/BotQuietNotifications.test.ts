@@ -1,0 +1,344 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  botConversationThreadId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type BotNotificationSettings,
+  type OrchestrationV2Run,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as SecretRequests from "../../secrets/SecretRequests.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
+import { BotDatabase } from "../BotDatabase.ts";
+import {
+  BotRegistry,
+  BotRunService,
+  botManagementLayer,
+  botRunLayer,
+  topicBusLayer,
+} from "../contract/services.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+
+const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificationSettings) {
+  const fs = yield* FileSystem.FileSystem;
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "dd989-" });
+  const threads = new Map<
+    ThreadId,
+    {
+      projection: OrchestrationV2ThreadProjection;
+      events: Queue.Queue<OrchestrationV2StoredEvent>;
+      settled: boolean;
+    }
+  >();
+  const dmReports: Array<{ threadId: ThreadId; text: string }> = [];
+  const settledThreads: ThreadId[] = [];
+  let seq = 1;
+
+  const launch = Layer.succeed(ThreadLaunchService, {
+    launch: (input: Parameters<ThreadLaunchService["Service"]["launch"]>[0]) =>
+      Effect.gen(function* () {
+        const threadId = input.threadId ?? ThreadId.make(`thread-${seq++}`);
+        const run: OrchestrationV2Run = {
+          id: RunId.make(`run-${seq++}`),
+          threadId,
+          userMessageId: input.initialMessage?.messageId ?? MessageId.make(`msg-${seq++}`),
+          status: "running",
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
+          completedAt: null,
+          error: null,
+          output: undefined,
+          activeAttemptId: null,
+          modelSelection: input.modelSelection,
+          interactionMode: input.interactionMode,
+          runtimeMode: input.runtimeMode,
+        } as unknown as OrchestrationV2Run;
+        const projection = {
+          thread: { id: threadId, projectId: input.projectId, deletedAt: null },
+          runs: [run],
+          messages: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+        threads.set(threadId, { projection, events, settled: false });
+        return { threadId, projection, resumed: false };
+      }),
+  } as unknown as ThreadLaunchService["Service"]);
+
+  const settingsLayer = ServerSettings.layerTest(
+    botNotifications === undefined ? undefined : { botNotifications },
+  );
+
+  const management = ThreadManagement.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(Orchestrator.OrchestratorV2, {
+          dispatch: (command: { readonly type: string; readonly threadId: ThreadId }) =>
+            Effect.sync(() => {
+              if (command.type === "thread.settle") {
+                settledThreads.push(command.threadId);
+                const t = threads.get(command.threadId);
+                if (t) t.settled = true;
+              }
+              return { sequence: seq++, storedEvents: [] };
+            }),
+          getThreadEventSequence: () => Effect.succeed(0),
+          getThreadRecords: (id: ThreadId) => Effect.sync(() => threads.get(id)!.projection),
+          restartContinuationPending: () => Effect.succeed(false),
+          streamStoredEventsFrom: (input?: {
+            readonly eventType?: string;
+            readonly threadId?: ThreadId;
+          }) =>
+            input?.eventType === "run.updated" && input.threadId !== undefined
+              ? Stream.fromQueue(threads.get(input.threadId)!.events)
+              : Stream.never,
+          getThreadTitles: (ids: ReadonlyArray<ThreadId>) =>
+            Effect.sync(() => Object.fromEntries(ids.map((id) => [id, "Bot run thread"]))),
+          getThreadShell: (id: ThreadId) =>
+            Effect.sync(() => {
+              const t = threads.get(id);
+              return t === undefined
+                ? ({
+                    id,
+                    deletedAt: null,
+                    archivedAt: null,
+                    settledOverride: null,
+                  } as unknown as OrchestrationV2ThreadShell)
+                : ({
+                    id,
+                    deletedAt: null,
+                    archivedAt: null,
+                    settledOverride: t.settled ? "settled" : null,
+                  } as unknown as OrchestrationV2ThreadShell);
+            }),
+        } as unknown as Orchestrator.OrchestratorV2["Service"]),
+        Layer.succeed(
+          ProviderSessionManager.ProviderSessionManagerV2,
+          {} as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"],
+        ),
+        settingsLayer,
+        CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      ),
+    ),
+  );
+
+  const eventSink = Layer.succeed(EventSink.EventSinkV2, {
+    write: (input: { readonly events: ReadonlyArray<OrchestrationV2StoredEvent["event"]> }) =>
+      Effect.sync(() => {
+        for (const event of input.events) {
+          if (event.type === "message.updated") {
+            dmReports.push({ threadId: event.threadId, text: event.payload.text });
+          }
+        }
+        return { sequence: seq++, storedEvents: [] };
+      }),
+  } as unknown as EventSink.EventSinkV2["Service"]);
+
+  const ids = Layer.succeed(IdAllocator.IdAllocatorV2, {
+    allocate: {
+      event: () => Effect.succeed(EventId.make(`evt-${seq++}`)),
+    },
+  } as unknown as IdAllocator.IdAllocatorV2["Service"]);
+
+  const serverEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
+    getEnvironmentId: Effect.succeed("env-test" as never),
+  } as unknown as ServerEnvironment.ServerEnvironment["Service"]);
+
+  const folders = Layer.succeed(ManagedProjectFolders, {
+    ensureBotHomeProject: (botId: string) =>
+      Effect.succeed({
+        projectId: ProjectId.make(`bot:${botId}`),
+        homeDir: `${home}/${botId}`,
+      }),
+  } as unknown as ManagedProjectFolders["Service"]);
+
+  const providers = Layer.succeed(ProviderInstanceRegistry, {
+    getInstance: () =>
+      Effect.succeed({
+        driverKind: "codex",
+        snapshot: {
+          getSnapshot: Effect.succeed({
+            driver: "codex",
+            instanceId: ProviderInstanceId.make("codex-main"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            models: [{ slug: "gpt-5", name: "GPT-5", aliases: [] }],
+          }),
+        },
+      } as unknown as import("@t3tools/provider-core/server/driver").ProviderInstance),
+  } as unknown as ProviderInstanceRegistry["Service"]);
+
+  const serverConfigLayer = ServerConfig.layerTest(home, home);
+  const manualScheduler = Layer.succeed(Scheduler.Scheduler, {
+    register: () => Effect.void,
+  } as unknown as Scheduler.Scheduler["Service"]);
+
+  const scheduledTasks = ScheduledTaskService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        SqlitePersistence.layerMemory,
+        manualScheduler,
+        management,
+        launch,
+        folders,
+        ManagedPolicy.layerTest(),
+        settingsLayer,
+        Layer.succeed(PluginTextGeneration, {} as unknown as PluginTextGeneration["Service"]),
+        Layer.succeed(
+          SecretRequests.SecretRequests,
+          {} as unknown as SecretRequests.SecretRequests["Service"],
+        ),
+      ),
+    ),
+  );
+
+  const base = Layer.mergeAll(
+    serverConfigLayer,
+    settingsLayer,
+    folders,
+    providers,
+    launch,
+    management,
+    eventSink,
+    ids,
+    serverEnv,
+    scheduledTasks,
+    Layer.succeed(PluginTextGeneration, {} as unknown as PluginTextGeneration["Service"]),
+    Layer.succeed(
+      SecretRequests.SecretRequests,
+      {} as unknown as SecretRequests.SecretRequests["Service"],
+    ),
+  );
+
+  const fullLayer = Layer.mergeAll(botManagementLayer, botRunLayer, topicBusLayer).pipe(
+    Layer.provideMerge(base),
+  );
+  const ctx = yield* Layer.buildWithScope(fullLayer, yield* Scope.Scope);
+  const registry = Context.get(ctx, BotRegistry);
+  const runs = Context.get(ctx, BotRunService);
+  const db = Context.get(ctx, BotDatabase);
+
+  const bot = yield* registry.create(
+    {
+      name: "Monitor",
+      from: { kind: "manual", prompt: "Watch metrics" },
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex-main"),
+        model: "gpt-5",
+      },
+    },
+    { kind: "user" },
+  );
+  const dmThreadId = botConversationThreadId(bot.id, 1);
+  yield* db`UPDATE bots SET conversation_thread_id = ${dmThreadId} WHERE id = ${bot.id}`;
+
+  const completeRunThread = (threadId: ThreadId, status: "completed" | "failed") =>
+    Effect.gen(function* () {
+      const entry = threads.get(threadId)!;
+      const completedAt = yield* DateTime.now;
+      const run = entry.projection.runs[0]!;
+      const updated = { ...run, status, completedAt };
+      entry.projection = { ...entry.projection, runs: [updated as OrchestrationV2Run] };
+      yield* Queue.offer(entry.events, {
+        sequence: seq++,
+        event: {
+          type: "run.updated",
+          id: EventId.make(`evt-run-${seq++}`),
+          threadId,
+          runId: run.id,
+          occurredAt: completedAt,
+          payload: updated,
+        },
+      } as unknown as OrchestrationV2StoredEvent);
+    });
+
+  return { bot, runs, dmReports, settledThreads, completeRunThread };
+});
+
+it.effect("suppresses DM report and settles run thread when runFinish marks quiet: true", () =>
+  Effect.gen(function* () {
+    const { bot, runs, dmReports, settledThreads, completeRunThread } = yield* makeFixture();
+    const started = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+    yield* runs.finish(started.id, "Checked 6 sites, no new findings", { quiet: true });
+    yield* completeRunThread(started.threadId!, "completed");
+    yield* runs.awaitOutcome(started.id);
+    yield* TestClock.adjust("100 millis");
+
+    const finished = yield* runs.get(started.id);
+    expect(finished.outcome).toEqual({
+      status: "succeeded",
+      summary: "Checked 6 sites, no new findings",
+    });
+    expect(finished.quiet).toBe(true);
+    expect(finished.notificationDisposition).toBe("quiet");
+    expect(dmReports).toHaveLength(0);
+    expect(settledThreads).toContain(started.threadId);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("posts DM report with unread_only during quiet hours and notified on failure", () =>
+  Effect.gen(function* () {
+    const quietSettings: BotNotificationSettings = {
+      directReply: "notify",
+      backgroundRun: "notify",
+      quietHours: { enabled: true, start: "22:00", end: "09:00", timeZone: "UTC" },
+    };
+    const { bot, runs, dmReports, completeRunThread } = yield* makeFixture(quietSettings);
+    // 23:30 UTC falls inside 22:00-09:00 UTC quiet hours.
+    yield* TestClock.setTime(Date.UTC(2026, 11, 22, 23, 30));
+
+    const foundRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+    yield* runs.finish(foundRun.id, "New order detected", { quiet: false });
+    yield* completeRunThread(foundRun.threadId!, "completed");
+    yield* runs.awaitOutcome(foundRun.id);
+    yield* TestClock.adjust("100 millis");
+
+    const finishedFound = yield* runs.get(foundRun.id);
+    expect(finishedFound.quiet).toBe(false);
+    expect(finishedFound.notificationDisposition).toBe("unread_only");
+    expect(dmReports).toHaveLength(1);
+    expect(dmReports[0]!.text).toContain("New order detected");
+
+    // Failed run during DND still penetrates as notified.
+    const failedRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+    yield* completeRunThread(failedRun.threadId!, "failed");
+    yield* runs.awaitOutcome(failedRun.id);
+
+    const finishedFailed = yield* runs.get(failedRun.id);
+    expect(finishedFailed.outcome.status).toBe("errored");
+    expect(finishedFailed.notificationDisposition).toBe("notified");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

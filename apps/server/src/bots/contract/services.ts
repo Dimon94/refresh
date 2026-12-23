@@ -176,6 +176,7 @@ export class BotRunService extends Context.Service<
     readonly finish: (
       id: BotRunId,
       summary: string,
+      options?: { readonly quiet?: boolean },
     ) => Effect.Effect<void, BotRunNotFoundError | BotRunEndedError>;
     readonly get: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
     readonly listForBot: (botId: BotId, page: BotRunPage) => Effect.Effect<readonly BotRun[]>;

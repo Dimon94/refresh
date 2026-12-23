@@ -1,12 +1,16 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  isBotConversationThread,
+  isBotHomeProject,
   isListedThreadLineage,
   ThreadId,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type Project,
 } from "@t3tools/contracts";
+import type { BotNotificationSettings } from "@t3tools/contracts/settings";
+import { resolveBotNotificationPolicy } from "@t3tools/shared/botNotifications";
 import {
   RelayApi,
   RelayAgentActivityPublishRateLimitedError,
@@ -57,6 +61,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 
 export class AgentAwarenessRelay extends Context.Service<
@@ -342,6 +347,8 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
   readonly pendingSubagentRequest: SubagentWait | null;
+  readonly botNotifications?: BotNotificationSettings;
+  readonly now?: number;
 }): {
   readonly projectId: string | null;
   readonly state: RelayAgentActivityState | null;
@@ -385,15 +392,38 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
-      ? null
-      : sanitizeRelayAgentActivityState(state),
+    state:
+      snoozedCompletion(input.thread.value, state) ||
+      suppressedBotCompletion(input.thread.value, state, input.botNotifications, input.now)
+        ? null
+        : sanitizeRelayAgentActivityState(state),
     subagentWait,
     waitRequestId:
       subagentWait?.requestId ??
       (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
     reason: "snapshot",
   };
+}
+
+function suppressedBotCompletion(
+  thread: AgentAwarenessThread,
+  state: { readonly phase: string } | null,
+  botNotifications?: BotNotificationSettings,
+  now?: number,
+): boolean {
+  if (state?.phase !== "completed" || botNotifications === undefined) return false;
+  const isConversation = isBotConversationThread(thread.id);
+  if (!isConversation && !isBotHomeProject(thread.projectId)) return false;
+  const completedAt =
+    thread.latestRunCompletedAt != null ? DateTime.toEpochMillis(thread.latestRunCompletedAt) : now;
+  if (completedAt === undefined) return false;
+  return (
+    resolveBotNotificationPolicy({
+      tier: isConversation ? "direct_reply" : "background_run",
+      settings: botNotifications,
+      now: completedAt,
+    }) !== "notify"
+  );
 }
 
 // Checked at completion time, so a completion processed after the wake stays silent too.
@@ -463,6 +493,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
+  const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
@@ -733,11 +764,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
+    const botNotifications = Option.isSome(serverSettingsOption)
+      ? (yield* serverSettingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => null)))
+          ?.botNotifications
+      : undefined;
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
+      ...(botNotifications === undefined ? {} : { botNotifications }),
+      now: yield* Clock.currentTimeMillis,
     });
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,

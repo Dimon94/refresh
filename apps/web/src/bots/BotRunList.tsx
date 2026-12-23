@@ -4,11 +4,13 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Link } from "@tanstack/react-router";
 import { useLocale, useMessages } from "gt-react";
 import { HistoryIcon } from "lucide-react";
+import { useState } from "react";
 
 import { SettingsGroup } from "../components/settings/SettingsGroup";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
+import { Switch } from "../components/ui/switch";
 import {
   Table,
   TableBody,
@@ -38,6 +40,7 @@ export function BotRunList({
 }) {
   const m = useMessages();
   const locale = useLocale();
+  const [hideQuiet, setHideQuiet] = useState(false);
   const runs = useAtomValue(
     botEnvironment.runs({ environmentId, input: { botId: bot.id, page: { limit: 50 } } }),
   );
@@ -62,30 +65,51 @@ export function BotRunList({
     );
   }
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const quietCount = runs.value.filter(
+    (run) => run.quiet === true || run.notificationDisposition === "quiet",
+  ).length;
+  const visibleRuns = hideQuiet
+    ? runs.value.filter((run) => run.quiet !== true && run.notificationDisposition !== "quiet")
+    : runs.value;
   return (
-    <SettingsGroup divided={false} className="overflow-hidden">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            {[
-              botsMessages.runStartedAt,
-              botsMessages.runStatus,
-              botsMessages.runDuration,
-              botsMessages.runOutputs,
-              botsMessages.runThread,
-              botsMessages.runDetails,
-            ].map((heading) => (
-              <TableHead key={heading}>{m(heading)}</TableHead>
+    <div className="grid gap-2">
+      {quietCount > 0 ? (
+        <div className="flex items-center justify-end gap-2 px-1">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
+            <span>{m(botsMessages.hideQuietRuns)}</span>
+            <Switch
+              checked={hideQuiet}
+              onCheckedChange={setHideQuiet}
+              aria-label={m(botsMessages.hideQuietRuns)}
+            />
+          </label>
+        </div>
+      ) : null}
+      <SettingsGroup divided={false} className="overflow-hidden">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {[
+                botsMessages.runStartedAt,
+                botsMessages.runStatus,
+                botsMessages.runNotification,
+                botsMessages.runDuration,
+                botsMessages.runOutputs,
+                botsMessages.runThread,
+                botsMessages.runDetails,
+              ].map((heading) => (
+                <TableHead key={heading}>{m(heading)}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRuns.map((run) => (
+              <RunRow key={run.id} run={run} environmentId={environmentId} formatter={formatter} />
             ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {runs.value.map((run) => (
-            <RunRow key={run.id} run={run} environmentId={environmentId} formatter={formatter} />
-          ))}
-        </TableBody>
-      </Table>
-    </SettingsGroup>
+          </TableBody>
+        </Table>
+      </SettingsGroup>
+    </div>
   );
 }
 
@@ -114,6 +138,19 @@ function RunRow({
         <Badge variant={outcomeBadgeVariant(outcome.status)} size="sm">
           {m(runStatusMessages[outcome.status])}
         </Badge>
+      </TableCell>
+      <TableCell className="whitespace-nowrap">
+        {run.notificationDisposition === "quiet" || run.quiet === true ? (
+          <Badge variant="secondary" size="sm">
+            {m(botsMessages.runNotificationQuiet)}
+          </Badge>
+        ) : run.notificationDisposition === "notified" ? (
+          <span className="text-muted-foreground">{m(botsMessages.runNotificationNotified)}</span>
+        ) : run.notificationDisposition === "unread_only" ? (
+          <span className="text-muted-foreground">{m(botsMessages.runNotificationUnreadOnly)}</span>
+        ) : (
+          <span className="text-muted-foreground">-</span>
+        )}
       </TableCell>
       <TableCell className="whitespace-nowrap">
         <span className="tabular-nums">

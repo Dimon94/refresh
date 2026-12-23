@@ -135,7 +135,13 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
   const receipt =
     request.action === "runStart"
       ? runs.start(id)
-      : runs.finish(id, request.summary).pipe(Effect.as({}));
+      : runs
+          .finish(
+            id,
+            request.summary,
+            request.quiet === undefined ? undefined : { quiet: request.quiet },
+          )
+          .pipe(Effect.as({}));
   return yield* receipt.pipe(
     Effect.catchTags({
       BotRunNotFoundError: missingRun,

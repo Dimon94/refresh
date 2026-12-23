@@ -25,11 +25,14 @@ import {
   isBotProviderDriver,
   type BotId,
   type BotRun,
+  type BotRunNotificationDisposition,
   type BotRunOutcome,
   type BotRunPage,
   type ProjectId,
   type RunId,
 } from "@t3tools/contracts";
+import { DEFAULT_BOT_NOTIFICATION_SETTINGS } from "@t3tools/contracts/settings";
+import { resolveBotNotificationPolicy } from "@t3tools/shared/botNotifications";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -49,6 +52,7 @@ import * as ServerActivation from "../../serverActivation.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -129,6 +133,8 @@ interface RunRow {
   readonly status: BotRunOutcome["status"];
   readonly error_reason: string | null;
   readonly output_count: number;
+  readonly quiet?: number | null;
+  readonly notification_disposition?: BotRunNotificationDisposition | null;
 }
 
 function toRun(row: RunRow): BotRun {
@@ -155,6 +161,10 @@ function toRun(row: RunRow): BotRun {
     endedAt: row.ended_at,
     outcome,
     outputCount: row.output_count,
+    ...(row.quiet === 1 ? { quiet: true } : row.quiet === 0 ? { quiet: false } : {}),
+    ...(row.notification_disposition
+      ? { notificationDisposition: row.notification_disposition }
+      : {}),
   };
 }
 
@@ -236,6 +246,7 @@ export const make = Effect.gen(function* () {
   const eventSinkOption = yield* Effect.serviceOption(EventSink.EventSinkV2);
   const idsOption = yield* Effect.serviceOption(IdAllocator.IdAllocatorV2);
   const serverEnvOption = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const random = yield* SecureRandom.SecureRandom;
   const scope = yield* Scope.Scope;
   const folders = yield* ManagedProjectFolders;
@@ -353,11 +364,44 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (row.status !== "running" && row.thread_id !== null) stopTracking(row.thread_id);
         yield* PubSub.publish(changes, toRun(row));
-        if (row.status === "succeeded" && row.finish_summary !== null) {
+        if (row.status === "succeeded" && row.quiet === 1 && row.thread_id !== null) {
+          yield* threads
+            .dispatch({
+              type: "thread.settle",
+              commandId: CommandId.make(`bot-run-quiet-settle:${row.id}`),
+              threadId: row.thread_id,
+            })
+            .pipe(Effect.ignore, Effect.forkIn(scope));
+        } else if (row.status === "succeeded" && row.quiet !== 1 && row.finish_summary !== null) {
           yield* postRunReportToConversation(row, row.finish_summary).pipe(Effect.forkIn(scope));
         }
       }),
     );
+
+  const computeNotificationDisposition = Effect.fn("BotRunService.computeNotificationDisposition")(
+    function* (
+      status: Exclude<BotRunOutcome["status"], "running">,
+      quiet: number | null | undefined,
+      finishSummary: string | null,
+      now: number,
+    ): Effect.fn.Return<BotRunNotificationDisposition> {
+      if (status === "skipped_precheck" || status === "skipped_gate") return "none";
+      if (isFailureRunStatus(status)) return "notified";
+      if (quiet === 1) return "quiet";
+      if (!finishSummary?.trim()) return "none";
+      const settings = Option.isSome(serverSettingsOption)
+        ? (yield* serverSettingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => null)))
+            ?.botNotifications
+        : undefined;
+      const action = resolveBotNotificationPolicy({
+        tier: "background_run",
+        quiet: false,
+        settings: settings ?? DEFAULT_BOT_NOTIFICATION_SETTINGS,
+        now,
+      });
+      return action === "notify" ? "notified" : action === "unread_only" ? "unread_only" : "quiet";
+    },
+  );
 
   const end = Effect.fn("BotRunService.end")(
     function* (input: {
@@ -367,9 +411,23 @@ export const make = Effect.gen(function* () {
       readonly reason?: string;
       readonly clearThread?: boolean;
     }) {
+      const [existing] = yield* sql<{
+        readonly quiet: number | null;
+        readonly finish_summary: string | null;
+      }>`
+        SELECT quiet, finish_summary FROM bot_runs WHERE id = ${input.id} AND status = 'running'
+      `.pipe(Effect.orDie);
+      if (existing === undefined) return undefined;
+      const disposition = yield* computeNotificationDisposition(
+        input.status,
+        existing.quiet,
+        existing.finish_summary,
+        input.now,
+      );
       const [row] = yield* sql<RunRow>`
       UPDATE bot_runs SET status = ${input.status}, ended_at = ${isoTime(input.now)},
         error_reason = ${input.reason ?? null},
+        notification_disposition = ${disposition},
         thread_id = CASE WHEN ${input.clearThread ? 1 : 0} = 1 THEN NULL ELSE thread_id END
       WHERE id = ${input.id} AND status = 'running' RETURNING *
     `.pipe(Effect.orDie);
@@ -883,7 +941,12 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.catchTags({ SqlError: Effect.die }));
   });
 
-  const finish = Effect.fn("BotRunService.finish")(function* (id: BotRunId, summary: string) {
+  const finish = Effect.fn("BotRunService.finish")(function* (
+    id: BotRunId,
+    summary: string,
+    options?: { readonly quiet?: boolean },
+  ) {
+    const quietFlag = options?.quiet === true ? 1 : 0;
     const result = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -894,7 +957,7 @@ export const make = Effect.gen(function* () {
           if (judged.status !== "running") return false;
           if (row.finish_received_at !== null) return true;
           const [received] = yield* sql<RunRow>`
-        UPDATE bot_runs SET finish_received_at = ${isoTime(now)}, finish_summary = ${summary}
+        UPDATE bot_runs SET finish_received_at = ${isoTime(now)}, finish_summary = ${summary}, quiet = ${quietFlag}
         WHERE id = ${id} RETURNING *
       `;
           const updated = yield* judgeCompleted(received!, now);

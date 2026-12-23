@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_BOT_NOTIFICATION_SETTINGS,
+  type BotNotificationSettings,
+} from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -15,6 +21,7 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { showAlert } from "../../ui/uikit.ts";
 import {
@@ -344,11 +351,90 @@ export function NotificationsScreen() {
           />
         ) : null}
       </GroupedSection>
+      {catalog.entries.keys().next().value ? (
+        <BotNotificationsNitroSection
+          environmentId={catalog.entries.keys().next().value as EnvironmentId}
+        />
+      ) : null}
       {!isSignedIn && accountLoaded ? (
         <Note>
           {m(msg`Sign in to ${{ product: "T3 Connect" }} to receive notifications on this device.`)}
         </Note>
       ) : null}
     </SettingsPage>
+  );
+}
+
+function BotNotificationsNitroSection({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId;
+}) {
+  const m = useMessages();
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const botNotifications: BotNotificationSettings =
+    serverSettings?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
+
+  const updateBotNotifications = (
+    patch: Omit<Partial<BotNotificationSettings>, "quietHours"> & {
+      readonly quietHours?: Partial<BotNotificationSettings["quietHours"]>;
+    },
+  ) => {
+    void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+      environmentId,
+      input: {
+        botNotifications: {
+          ...botNotifications,
+          ...patch,
+          quietHours: {
+            ...botNotifications.quietHours,
+            ...patch.quietHours,
+          },
+        },
+      },
+    });
+  };
+
+  return (
+    <GroupedSection title={m(msg("Bot notifications"))}>
+      <ToggleRow
+        title={m(msg("Direct replies"))}
+        description={m(msg("When a Bot finishes replying to you in a conversation."))}
+        value={botNotifications.directReply === "notify"}
+        disabled={!canUpdate}
+        onChange={(enabled) =>
+          updateBotNotifications({ directReply: enabled ? "notify" : "unread_only" })
+        }
+      />
+      <ToggleRow
+        title={m(msg("Routine runs & Bot collaboration"))}
+        description={m(
+          msg(
+            "Notifies only when a background run has new findings. Quiet runs stay in run history without posting to DM.",
+          ),
+        )}
+        value={botNotifications.backgroundRun === "notify"}
+        disabled={!canUpdate}
+        onChange={(enabled) =>
+          updateBotNotifications({ backgroundRun: enabled ? "notify" : "unread_only" })
+        }
+      />
+      <ToggleRow
+        title={m(msg("Quiet hours"))}
+        description={
+          botNotifications.quietHours.enabled
+            ? `${botNotifications.quietHours.start} – ${botNotifications.quietHours.end}. ${m(msg("Failures and approvals still notify."))}`
+            : m(
+                msg(
+                  "During quiet hours, Bot replies and routine findings mark unread only without alerts or sounds. Applies across Web, Desktop, and Mobile.",
+                ),
+              )
+        }
+        value={botNotifications.quietHours.enabled}
+        disabled={!canUpdate}
+        onChange={(enabled) => updateBotNotifications({ quietHours: { enabled } })}
+      />
+    </GroupedSection>
   );
 }

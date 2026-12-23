@@ -331,6 +331,13 @@ export const BotRunEndedNotification = Schema.Struct({
   endedAt: IsoDateTime,
 });
 export type BotRunEndedNotification = typeof BotRunEndedNotification.Type;
+export const BotRunNotificationDisposition = Schema.Literals([
+  "quiet",
+  "notified",
+  "unread_only",
+  "none",
+]);
+export type BotRunNotificationDisposition = typeof BotRunNotificationDisposition.Type;
 export const BotRun = Schema.Struct({
   modelAttempts: Schema.optionalKey(Schema.Array(BotModelAttempt)),
   id: BotRunId,
@@ -346,6 +353,8 @@ export const BotRun = Schema.Struct({
   endedAt: Schema.NullOr(IsoDateTime),
   outcome: BotRunOutcome,
   outputCount: NonNegativeInt,
+  quiet: Schema.optionalKey(Schema.Boolean),
+  notificationDisposition: Schema.optionalKey(BotRunNotificationDisposition),
 });
 export type BotRun = typeof BotRun.Type;
 export const RunStartReceipt = Schema.Struct({
@@ -755,7 +764,12 @@ export const RefreshBotsRequest = Schema.Union([
     scheduleId: ScheduleId,
   }),
   Schema.Struct({ action: Schema.Literal("runStart"), ...OptionalRunId }),
-  Schema.Struct({ action: Schema.Literal("runFinish"), ...OptionalRunId, summary: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("runFinish"),
+    ...OptionalRunId,
+    summary: Schema.String,
+    quiet: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({
     action: Schema.Literal("promise"),
     text: TrimmedNonEmptyString,

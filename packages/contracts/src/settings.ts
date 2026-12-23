@@ -298,6 +298,42 @@ export const NotificationMode = Schema.Literals([
 ]);
 export type NotificationMode = typeof NotificationMode.Type;
 
+export const BotNotificationDelivery = Schema.Literals(["notify", "unread_only"]);
+export type BotNotificationDelivery = typeof BotNotificationDelivery.Type;
+
+const QuietHoursTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+
+export const BotQuietHours = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  start: QuietHoursTime.pipe(Schema.withDecodingDefault(Effect.succeed("22:00"))),
+  end: QuietHoursTime.pipe(Schema.withDecodingDefault(Effect.succeed("09:00"))),
+  timeZone: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type BotQuietHours = typeof BotQuietHours.Type;
+const DEFAULT_BOT_QUIET_HOURS: BotQuietHours = {
+  enabled: false,
+  start: "22:00",
+  end: "09:00",
+};
+
+export const BotNotificationSettings = Schema.Struct({
+  directReply: BotNotificationDelivery.pipe(
+    Schema.withDecodingDefault(Effect.succeed("notify" as const)),
+  ),
+  backgroundRun: BotNotificationDelivery.pipe(
+    Schema.withDecodingDefault(Effect.succeed("notify" as const)),
+  ),
+  quietHours: BotQuietHours.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_BOT_QUIET_HOURS)),
+  ),
+});
+export type BotNotificationSettings = typeof BotNotificationSettings.Type;
+export const DEFAULT_BOT_NOTIFICATION_SETTINGS: BotNotificationSettings = {
+  directReply: "notify",
+  backgroundRun: "notify",
+  quietHours: DEFAULT_BOT_QUIET_HOURS,
+};
+
 export const QuitConfirmationMode = Schema.Literals(["direct", "hold", "double-click"]);
 export type QuitConfirmationMode = typeof QuitConfirmationMode.Type;
 const DEFAULT_QUIT_CONFIRMATION_MODE: QuitConfirmationMode = "hold";
@@ -1650,6 +1686,9 @@ export const ServerSettings = Schema.Struct({
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
+  botNotifications: BotNotificationSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_BOT_NOTIFICATION_SETTINGS)),
+  ),
   /** Clients hide threads with these tags while `hideTaggedThreads` is on. Bad entries drop alone, so a hand edit cannot reset settings. */
   hiddenThreadTags: Schema.Array(Schema.Unknown).pipe(
     Schema.decodeTo(
@@ -2447,6 +2486,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
+  botNotifications: Schema.optionalKey(BotNotificationSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),

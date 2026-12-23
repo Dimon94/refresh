@@ -7,6 +7,10 @@ import {
   AuthRelayWriteScope,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import {
+  DEFAULT_BOT_NOTIFICATION_SETTINGS,
+  type BotNotificationSettings,
+} from "@t3tools/contracts/settings";
 import { readEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -656,7 +660,80 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             />
           ) : null}
         </SettingsSection>
+        {connections[0]?.environmentId ? (
+          <BotNotificationsMobileSection environmentId={connections[0].environmentId} />
+        ) : null}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function BotNotificationsMobileSection({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const botNotifications: BotNotificationSettings =
+    serverSettings?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
+
+  const updateBotNotifications = (
+    patch: Omit<Partial<BotNotificationSettings>, "quietHours"> & {
+      readonly quietHours?: Partial<BotNotificationSettings["quietHours"]>;
+    },
+  ) => {
+    void updateServerSettings({
+      environmentId,
+      input: {
+        botNotifications: {
+          ...botNotifications,
+          ...patch,
+          quietHours: {
+            ...botNotifications.quietHours,
+            ...patch.quietHours,
+          },
+        },
+      },
+    });
+  };
+
+  return (
+    <SettingsSection title={gt`Bot notifications`}>
+      <SettingsSwitchRow
+        icon="bell.badge"
+        label={gt`Direct replies`}
+        subtitle={gt`When a Bot finishes replying to you in a conversation.`}
+        disabled={!canUpdate}
+        value={botNotifications.directReply === "notify"}
+        onValueChange={(enabled) =>
+          updateBotNotifications({ directReply: enabled ? "notify" : "unread_only" })
+        }
+      />
+      <SettingsSwitchRow
+        icon="person.badge.clock"
+        label={gt`Routine runs & Bot collaboration`}
+        subtitle={gt`Notifies only when a background run has new findings. Quiet runs stay in run history without posting to DM.`}
+        disabled={!canUpdate}
+        value={botNotifications.backgroundRun === "notify"}
+        onValueChange={(enabled) =>
+          updateBotNotifications({ backgroundRun: enabled ? "notify" : "unread_only" })
+        }
+      />
+      <SettingsSwitchRow
+        icon="moon"
+        label={gt`Quiet hours`}
+        subtitle={
+          botNotifications.quietHours.enabled
+            ? `${botNotifications.quietHours.start} – ${botNotifications.quietHours.end}. ${gt`Failures and approvals still notify.`}`
+            : gt`During quiet hours, Bot replies and routine findings mark unread only without alerts or sounds. Applies across Web, Desktop, and Mobile.`
+        }
+        disabled={!canUpdate}
+        value={botNotifications.quietHours.enabled}
+        onValueChange={(enabled) => updateBotNotifications({ quietHours: { enabled } })}
+      />
+    </SettingsSection>
   );
 }

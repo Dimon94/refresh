@@ -66,7 +66,9 @@ const make = Effect.gen(function* () {
         error_reason TEXT,
         output_count INTEGER NOT NULL DEFAULT 0 CHECK (output_count >= 0),
         start_receipt_json TEXT,
-        finish_deadline_ms INTEGER
+        finish_deadline_ms INTEGER,
+        quiet INTEGER NOT NULL DEFAULT 0,
+        notification_disposition TEXT
       )
     `;
       if (legacy) {
@@ -248,6 +250,10 @@ const make = Effect.gen(function* () {
       const runColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_runs)`;
       if (!runColumns.some(({ name }) => name === "model_attempts_json"))
         yield* sql`ALTER TABLE bot_runs ADD COLUMN model_attempts_json TEXT`;
+      if (!runColumns.some(({ name }) => name === "quiet"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0`;
+      if (!runColumns.some(({ name }) => name === "notification_disposition"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN notification_disposition TEXT`;
       if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
         yield* sql`ALTER TABLE bots ADD COLUMN can_manage_bots INTEGER NOT NULL DEFAULT 0`;
       }

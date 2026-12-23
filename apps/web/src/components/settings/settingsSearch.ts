@@ -947,6 +947,36 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
   {
+    id: "bot-direct-reply-notifications",
+    title: msg("Direct replies"),
+    to: "/settings/general",
+    searchTerms: [msg("bot notifications direct reply unread")],
+  },
+  {
+    id: "bot-background-run-notifications",
+    title: msg("Routine runs & Bot collaboration"),
+    to: "/settings/general",
+    searchTerms: [msg("bot quiet background run notification")],
+  },
+  {
+    id: "bot-urgent-notifications",
+    title: msg("Failures & approvals"),
+    to: "/settings/general",
+    searchTerms: [msg("bot failure approval alert")],
+  },
+  {
+    id: "bot-quiet-hours",
+    title: msg("Quiet hours"),
+    to: "/settings/general",
+    searchTerms: [msg("do not disturb dnd quiet hours bot notifications")],
+  },
+  {
+    id: "bot-quiet-hours-schedule",
+    title: msg("Schedule"),
+    to: "/settings/general",
+    searchTerms: [msg("do not disturb quiet hours schedule time window")],
+  },
+  {
     id: "telemetry",
     title: msg("Telemetry"),
     to: "/settings/general",

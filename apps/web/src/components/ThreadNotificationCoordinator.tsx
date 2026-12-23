@@ -35,6 +35,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { resolveBotNotificationPolicy } from "@t3tools/shared/botNotifications";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -48,6 +49,7 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
+import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { environmentShell } from "../state/shell";
 import {
@@ -271,6 +273,17 @@ export function startThreadNotifications(
       return;
     const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
       getClientSettings();
+    if (kind === "completion" && isBotThread(thread)) {
+      const botNotifications = registry.get(
+        serverEnvironment.settingsValueAtom(environmentId),
+      )?.botNotifications;
+      const action = resolveBotNotificationPolicy({
+        tier: isBotConversationThread(thread.id) ? "direct_reply" : "background_run",
+        settings: botNotifications,
+        now: Date.now(),
+      });
+      if (action !== "notify") return;
+    }
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
     const mode =
       kind === "completion" &&

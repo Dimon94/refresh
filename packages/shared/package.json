@@ -41,6 +41,7 @@
     "./model": "./src/model.ts",
     "./advertisedEndpoint": "./src/advertisedEndpoint.ts",
     "./agentAwareness": "./src/agentAwareness.ts",
+    "./botNotifications": "./src/botNotifications.ts",
     "./git": "./src/git.ts",
     "./sourceControl": "./src/sourceControl.ts",
     "./logging": "./src/logging.ts",
