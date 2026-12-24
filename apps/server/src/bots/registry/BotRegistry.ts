@@ -2,7 +2,7 @@ import {
   AvatarColor,
   AvatarEyes,
   AvatarShape,
-  BOT_MAIL_MOUNT_ID,
+  DELEGATED_TASK_MOUNT_ID,
   Bot,
   BotId,
   BotModelPools,
@@ -42,7 +42,7 @@ import * as Stream from "effect/Stream";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { BotDatabase, BotMailWake, BotScheduleResults } from "../BotDatabase.ts";
+import { BotDatabase, DelegatedTaskWake, BotScheduleResults } from "../BotDatabase.ts";
 import { applyLegacyMailMounts, applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
 import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
@@ -138,11 +138,14 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.sliding<void>(1);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
-  const mailWake = yield* Effect.serviceOption(BotMailWake);
+  const mailWake = yield* Effect.serviceOption(DelegatedTaskWake);
   if (serverSettings._tag === "Some")
     yield* applyLegacyMailMounts(sql, serverSettings.value).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("BotMail legacy mount backfill failed; it retries next start", cause),
+        Effect.logWarning(
+          "Delegated task legacy mount backfill failed; it retries next start",
+          cause,
+        ),
       ),
     );
 
@@ -155,8 +158,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         ? yield* serverSettings.value.getSettings.pipe(
             Effect.map(
               (settings) =>
-                settings.projectSettingsOverrides[homeProjectId]?.plugins?.[BOT_MAIL_MOUNT_ID] ===
-                true,
+                settings.projectSettingsOverrides[homeProjectId]?.plugins?.[
+                  DELEGATED_TASK_MOUNT_ID
+                ] === true,
             ),
             Effect.orElseSucceed(() => false),
           )
@@ -662,7 +666,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
                 ...existing,
                 plugins: {
                   ...existing?.plugins,
-                  [BOT_MAIL_MOUNT_ID]: patch.mail.mounted,
+                  [DELEGATED_TASK_MOUNT_ID]: patch.mail.mounted,
                 },
               },
             },

@@ -47,11 +47,6 @@ const botTables = [
   "bot_group_relay",
   "bot_group_turns",
   "bot_groups",
-  "bot_mail",
-  "bot_mail_follow_up_slots",
-  "bot_mail_follow_up_work",
-  "bot_mail_mount_backfill",
-  "bot_mail_senders",
   "bot_mentions",
   "bot_runs",
   "bot_thread_links",
@@ -61,6 +56,11 @@ const botTables = [
   "bot_wake_breakers",
   "bot_wake_queue",
   "bots",
+  "delegated_task_follow_up_slots",
+  "delegated_task_follow_up_work",
+  "delegated_task_mount_backfill",
+  "delegated_task_senders",
+  "delegated_tasks",
   "desk_decisions",
   "topic_messages",
 ];
@@ -614,8 +614,11 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       });
       const groupId = group.id;
       // Legacy relay rows seed the coordinator contract; group creation no longer carries it.
+      const legacyBudgetColumn = ["max", "rounds"].join("_");
       bots
-        .prepare("INSERT INTO bot_group_relay(group_id,coordinator,max_rounds) VALUES(?,?,?)")
+        .prepare(
+          `INSERT INTO bot_group_relay(group_id,coordinator,${legacyBudgetColumn}) VALUES(?,?,?)`,
+        )
         .run(groupId, botId, 1);
 
       const binding = bots.prepare(

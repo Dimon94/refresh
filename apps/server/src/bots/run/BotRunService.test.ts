@@ -8,8 +8,10 @@ import {
   botConversationThreadId,
   botGroupThreadId,
   BotGroupId,
+  type BotId,
   type BotRun,
   type BotRunId,
+  type TaskReport,
 } from "@t3tools/contracts/bots";
 import {
   EventId,
@@ -37,6 +39,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -66,6 +69,11 @@ import { BotDatabase } from "../BotDatabase.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import { makeRelay } from "../groups/ControlledRelay.ts";
+import {
+  deliveryOk,
+  make as makeDelegatedTasks,
+  type DelegatedTaskReceipt,
+} from "../mail/BotMail.ts";
 import { isClaimToolApproved } from "./botRunEnv.ts";
 import { BotWakeWindow } from "./wakeQueue.ts";
 import {
@@ -1166,9 +1174,9 @@ it.effect("DD-991 unsubscribing or disabling drops topic wakes already queued be
 const mailTrigger = (mailId: string) =>
   ({ kind: "agent", threadId: ThreadId.make("sender"), mailId }) as const;
 
-it.effect("DD-991 merges topics and BotMail from one window into a single Run", () =>
+it.effect("DD-1013 delegated tasks get their own Run; topics still merge", () =>
   withFixture(
-    ({ launches, opened }) =>
+    ({ endThread, launches, opened }) =>
       Effect.gen(function* () {
         const registry = yield* BotRegistry;
         const runs = yield* BotRunService;
@@ -1183,6 +1191,16 @@ it.effect("DD-991 merges topics and BotMail from one window into a single Run", 
         );
         yield* registry.setEnabled(bot.id, true);
         yield* TestClock.adjust(0);
+        const running = Effect.gen(function* () {
+          const threadId = yield* Queue.take(opened);
+          return (yield* runs.listForBot(bot.id, page)).find((run) => run.threadId === threadId)!;
+        });
+        const complete = (run: BotRun) =>
+          Effect.gen(function* () {
+            yield* runs.finish(run.id, "done");
+            yield* endThread(run.threadId!, "completed");
+            yield* runs.awaitOutcome(run.id);
+          });
         for (const id of ["mail-1", "mail-2"])
           yield* runs.requestWake({
             botId: bot.id,
@@ -1192,23 +1210,123 @@ it.effect("DD-991 merges topics and BotMail from one window into a single Run", 
           });
         for (const name of ["a", "b", "c"])
           yield* bus.emit({ kind: "user" }, { topic: `vos.${name}`, payload: { from: name } });
-        // Topics join one second in; the first mail alone decides when the window ends.
-        yield* TestClock.adjust("4999 millis");
-        expect(launches).toHaveLength(0);
-        yield* TestClock.adjust("1 millis");
-        yield* Queue.take(opened);
+        yield* TestClock.adjust("10 seconds");
+        for (const id of ["mail-1", "mail-2"]) {
+          const run = yield* running;
+          expect(run).toMatchObject({
+            trigger: mailTrigger(id),
+            input: `body of ${id}`,
+          });
+          // A private Run is not a claim, so it gains no tool approvals.
+          expect(isClaimToolApproved(run.threadId!, "refresh_bots", { action: "runFinish" })).toBe(
+            false,
+          );
+          yield* complete(run);
+        }
+        yield* TestClock.adjust("5 seconds");
+        const topics = yield* running;
+        expect(topics.coalescedCount).toBe(3);
+        for (const name of ["a", "b", "c"])
+          expect(topics.input).toContain(`topic vos.${name}\n{"from":"${name}"}`);
+        yield* complete(topics);
         yield* TestClock.adjust("2 minutes");
-        expect(launches).toHaveLength(1);
-        const all = yield* runs.listForBot(bot.id, page);
-        expect(all).toMatchObject([{ coalescedCount: 5 }]);
-        for (const part of [
-          "BotMail mail-1\nbody of mail-1",
-          "BotMail mail-2\nbody of mail-2",
-          'topic vos.a\n{"from":"a"}',
-          'topic vos.b\n{"from":"b"}',
-          'topic vos.c\n{"from":"c"}',
-        ])
-          expect(all[0]!.input).toContain(part);
+        expect(launches).toHaveLength(3);
+      }),
+    true,
+    5_000,
+  ),
+);
+
+it.effect("DD-1013 tasks arriving with a topic keep their own lineage and Task Report", () =>
+  withFixture(
+    ({ endThread, opened }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const runs = yield* BotRunService;
+        const bus = yield* TopicBus;
+        const sql = yield* BotDatabase;
+        const reports: TaskReport[] = [];
+        const deliver = (receipt: DelegatedTaskReceipt) =>
+          Effect.sync(() => {
+            reports.push(receipt.report);
+            return deliveryOk;
+          });
+        const mail = makeDelegatedTasks({
+          sql,
+          runs,
+          bus,
+          wake: yield* PubSub.unbounded<BotId>(),
+          lastAssistantText: () => Effect.undefined,
+          delivery: { group: deliver, thread: deliver, run: deliver },
+        });
+        const create = Effect.fnUntraced(function* (name: string, topics: readonly string[] = []) {
+          const bot = yield* registry.create(
+            {
+              name,
+              from: { kind: "manual", prompt: "Check" },
+              topicSubscriptions: topics.map((topic) => ({ topic })),
+            },
+            { kind: "user" },
+          );
+          yield* registry.setEnabled(bot.id, true);
+          return bot;
+        });
+        const requester = yield* create("Requester");
+        const executor = yield* create("Executor", ["vos.signal"]);
+        const helper = yield* create("Helper");
+        const caller = yield* runs.trigger(requester.id, manual);
+        expect(yield* Queue.take(opened)).toBe(caller.threadId);
+        yield* TestClock.adjust(0);
+        const complete = (run: BotRun, summary: string) =>
+          Effect.gen(function* () {
+            yield* runs.finish(run.id, summary);
+            yield* endThread(run.threadId!, "completed");
+            yield* runs.awaitOutcome(run.id);
+            yield* mail.onRunEnded(run.id);
+          });
+        const running = (botId: BotId) =>
+          Effect.gen(function* () {
+            const threadId = yield* Queue.take(opened);
+            return (yield* runs.listForBot(botId, page)).find((run) => run.threadId === threadId)!;
+          });
+
+        yield* bus.emit({ kind: "user" }, { topic: "vos.signal", payload: { n: 1 } });
+        yield* TestClock.adjust("1 second");
+        const tasks = yield* Effect.forEach(["first", "second"], (text) =>
+          mail.send(caller.threadId!, { toBotId: executor.id, text }),
+        );
+        expect(yield* runs.listForBot(executor.id, page)).toHaveLength(0);
+        yield* TestClock.adjust("5 seconds");
+
+        const topicRun = yield* running(executor.id);
+        expect(topicRun).toMatchObject({ trigger: { kind: "topic" } });
+        yield* complete(topicRun, "topic handled");
+        expect(reports).toEqual([]);
+
+        for (const [index, task] of tasks.entries()) {
+          const run = yield* running(executor.id);
+          expect(run.id).toBe(task.runId);
+          expect(run.trigger).toMatchObject({ kind: "agent", mailId: task.taskId });
+          const nested = yield* mail.send(run.threadId!, { toBotId: helper.id, text: "nested" });
+          expect(
+            yield* sql`
+              SELECT root_task_id, parent_task_id FROM delegated_tasks WHERE id = ${nested.taskId}
+            `,
+          ).toEqual([{ root_task_id: task.taskId, parent_task_id: task.taskId }]);
+          yield* complete(yield* running(helper.id), `nested ${index}`);
+          yield* complete(run, `task ${index}`);
+          expect(reports.splice(0)).toMatchObject([
+            { taskId: nested.taskId, parentTaskId: task.taskId, summary: `nested ${index}` },
+            {
+              taskId: task.taskId,
+              rootTaskId: task.taskId,
+              parentTaskId: null,
+              executorRunId: run.id,
+              summary: `task ${index}`,
+            },
+          ]);
+        }
+        expect(yield* runs.listForBot(executor.id, page)).toHaveLength(3);
       }),
     true,
     5_000,
@@ -1340,7 +1458,7 @@ it.effect("DD-991 the hourly breaker survives a restart and only a reset clears 
           yield* TestClock.adjust("1 second");
           yield* Queue.take(opened);
           expect((yield* reg.get(bot.id)).wakeBreaker?.trippedAt).toBeFalsy();
-          expect(yield* latest(again)).toMatchObject({ coalescedCount: 2 });
+          expect(yield* latest(again)).toMatchObject({ trigger: mailTrigger("three") });
           expect(launches).toHaveLength(4);
           expect(yield* (yield* TopicBus).read("refresh.inbox", page)).toHaveLength(1);
         }).pipe(Effect.provide(restarted.context));
@@ -2846,13 +2964,13 @@ it.effect(
           const openedMs = Date.parse(DateTime.formatIso(yield* DateTime.now));
           const openedAt = iso(openedMs);
           // A live sender budget leaves the cadence unblocked; everything else is seeded per read.
-          yield* sql`INSERT INTO bot_mail_senders(bot_id,max_rounds) VALUES(${chief.id},5)`;
+          yield* sql`INSERT INTO delegated_task_senders(bot_id) VALUES(${chief.id})`;
 
           const tableCount = (table: string) =>
             sql<{ count: number }>`SELECT count(*) AS count FROM ${sql(table)}`.pipe(
               Effect.map((rows) => rows[0]!.count),
             );
-          const tables = ["bot_mail_follow_up_work", "bot_mail", "topic_messages"];
+          const tables = ["delegated_task_follow_up_work", "delegated_tasks", "topic_messages"];
           const snapshot = Effect.forEach(tables, tableCount);
           // Evidence reads are read-only: replaying any read leaves the durable tables untouched.
           const readUnchanged = Effect.fnUntraced(function* () {
@@ -2872,11 +2990,11 @@ it.effect(
           // (b) One accepted mail slot anchors the cadence at its run start plus 45 minutes.
           const startedMs = openedMs + 60_000;
           const startedAt = iso(startedMs);
-          yield* sql`INSERT INTO bot_mail_follow_up_work(sender_bot_id,subject_id,opened_at,target,created_at)
+          yield* sql`INSERT INTO delegated_task_follow_up_work(sender_bot_id,subject_id,opened_at,target,created_at)
             VALUES(${chief.id},'finding',${openedAt},${worker.id},${openedAt})`;
           yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,thread_id,started_at,status)
             VALUES('run-slot-0',${worker.id},'{}','thread-slot-0',${startedAt},'running')`;
-          yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
+          yield* sql`INSERT INTO delegated_tasks(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
             VALUES('mail-slot-0',${chief.id},${worker.id},1,${followThroughKey("finding", openedAt, 0)},'run-slot-0','null','Inspect','running',${startedAt})`;
           yield* TestClock.adjust("5 minutes");
           expect(yield* readUnchanged()).toEqual({
@@ -2886,7 +3004,7 @@ it.effect(
           });
 
           // (c) A delivered mail whose run succeeded is fulfillment evidence.
-          yield* sql`UPDATE bot_mail SET state = 'delivered', receipt_status = 'succeeded'
+          yield* sql`UPDATE delegated_tasks SET state = 'delivered', receipt_status = 'succeeded'
             WHERE id = 'mail-slot-0'`;
           yield* sql`UPDATE bot_runs SET status = 'succeeded' WHERE id = 'run-slot-0'`;
           expect(yield* readUnchanged()).toEqual({ status: "fulfilled" });
@@ -2898,7 +3016,7 @@ it.effect(
 
           // (e) A durable inbox escalation id is terminal evidence on its own, even after the
           // target lost continuation authority.
-          yield* sql`UPDATE bot_mail_follow_up_work SET inbox_id = 'inbox-1'
+          yield* sql`UPDATE delegated_task_follow_up_work SET inbox_id = 'inbox-1'
             WHERE sender_bot_id = ${chief.id} AND subject_id = 'finding' AND opened_at = ${openedAt}`;
           expect(yield* readUnchanged()).toEqual({
             status: "escalated",
@@ -3310,6 +3428,45 @@ it.effect(
         }),
       true,
     ),
+);
+
+it.effect("finish stores a Task Report JSON and leaves it NULL when absent", () =>
+  withFixture(() =>
+    Effect.gen(function* () {
+      const sql = yield* BotDatabase;
+      const runs = yield* BotRunService;
+      for (const [botId, runId] of [
+        ["report-bot", "run-report"],
+        ["plain-bot", "run-plain"],
+      ] as const) {
+        yield* sql`INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, credential_refs_json, allowed_topics_json, source_json, status, created_by_json)
+          VALUES (${botId}, ${botId}, '{}', 'project-report', '{}', '[]', '[]', '{"kind":"manual","prompt":"Report"}', 'enabled', '{"kind":"user"}')`;
+        yield* sql`INSERT INTO bot_runs (id, bot_id, trigger_json, started_at, status)
+          VALUES (${runId}, ${botId}, '{"kind":"manual","by":"user"}', '2026-12-24T00:00:00.000Z', 'running')`;
+      }
+      const report = {
+        status: "needs_input" as const,
+        artifacts: [{ url: "https://example.com/report", title: "Report" }],
+        questions: ["Which dataset should I use?"],
+      };
+      const finishWithReport = runs.finish as unknown as (
+        id: BotRunId,
+        summary: string,
+        options: { readonly report: typeof report },
+      ) => Effect.Effect<void>;
+      yield* finishWithReport("run-report" as BotRunId, "Need input", { report });
+      const [stored] = yield* sql<{ finish_report_json: string | null }>`
+        SELECT finish_report_json FROM bot_runs WHERE id = 'run-report'
+      `;
+      expect(JSON.parse(stored!.finish_report_json!)).toEqual(report);
+
+      yield* runs.finish("run-plain" as BotRunId, "Done");
+      const [plainStored] = yield* sql<{ finish_report_json: string | null }>`
+        SELECT finish_report_json FROM bot_runs WHERE id = 'run-plain'
+      `;
+      expect(plainStored!.finish_report_json).toBeNull();
+    }),
+  ),
 );
 
 it.effect("clearScheduleGate removes the wake gate while preserving precheck", () =>

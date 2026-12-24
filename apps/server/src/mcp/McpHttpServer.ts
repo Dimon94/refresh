@@ -32,10 +32,10 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
 import {
-  BOT_MAIL_MOUNT_ID,
-  BOT_MAIL_SEND_TOOL,
-  BOT_MAIL_STATUS_TOOL,
-  BotMailSendInput,
+  DELEGATED_TASK_MOUNT_ID,
+  DELEGATED_TASK_SEND_TOOL,
+  DELEGATED_TASK_STATUS_TOOL,
+  DelegatedTaskSendInput,
   BotValidationError,
 } from "@t3tools/contracts/bots";
 import { DeviceToolError } from "@t3tools/contracts/device";
@@ -103,8 +103,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as BotsHandlers from "./toolkits/bots/handlers.ts";
-import { BotGroups, BotMail, BotThreadGuard } from "../bots/contract/services.ts";
-import { BOT_MAIL_TOOLS } from "../bots/mail/BotMail.ts";
+import { BotGroups, BotThreadGuard, DelegatedTasks } from "../bots/contract/services.ts";
+import { DELEGATED_TASK_TOOLS } from "../bots/mail/BotMail.ts";
 import { botThreadCaller } from "./toolkits/thread/botGuard.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -552,9 +552,9 @@ const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const decodeBotMailSendInput = Schema.decodeEffect(BotMailSendInput);
+const decodeDelegatedTaskSendInput = Schema.decodeEffect(DelegatedTaskSendInput);
 
-const respondBotMail = <A, E, R>(
+const respondDelegatedTask = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<McpSchema.CallToolResult, never, R> =>
   effect.pipe(
@@ -1917,7 +1917,7 @@ const layerPluginTools = Layer.effectDiscard(
     const plugins = yield* PluginTools.PluginTools;
     const host = yield* PluginHost.PluginHost;
     const groups = yield* BotGroups;
-    const botMail = yield* Effect.serviceOption(BotMail);
+    const delegatedTasks = yield* Effect.serviceOption(DelegatedTasks);
     const settings = yield* ServerSettings.ServerSettingsService;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -1951,7 +1951,7 @@ const layerPluginTools = Layer.effectDiscard(
               const titles = new Map<string, string>(
                 (active?.plugins ?? []).map((plugin) => [plugin.pluginId, plugin.title]),
               );
-              titles.set(BOT_MAIL_MOUNT_ID, "BotMail");
+              titles.set(DELEGATED_TASK_MOUNT_ID, "Delegated Tasks");
               return [
                 ...pluginToolDescriptors(plugins)
                   .filter((tool) => mounted.has(tool.pluginId))
@@ -1959,8 +1959,8 @@ const layerPluginTools = Layer.effectDiscard(
                     ({ name, description, inputSchema }) =>
                       new McpSchema.Tool({ name, description, inputSchema }),
                   ),
-                ...(botMail._tag === "Some" && mounted.has(BOT_MAIL_MOUNT_ID)
-                  ? BOT_MAIL_TOOLS.map(
+                ...(delegatedTasks._tag === "Some" && mounted.has(DELEGATED_TASK_MOUNT_ID)
+                  ? DELEGATED_TASK_TOOLS.map(
                       ({ name, description, inputSchema }) =>
                         new McpSchema.Tool({ name, description, inputSchema }),
                     )
@@ -1977,20 +1977,20 @@ const layerPluginTools = Layer.effectDiscard(
         const thread = yield* pluginToolCaller;
         if (thread === undefined) return yield* new Cause.NoSuchElementError();
         const { mounted } = yield* resolveMounts();
-        if (name === BOT_MAIL_SEND_TOOL || name === BOT_MAIL_STATUS_TOOL) {
-          if (botMail._tag !== "Some" || !mounted.has(BOT_MAIL_MOUNT_ID)) {
+        if (name === DELEGATED_TASK_SEND_TOOL || name === DELEGATED_TASK_STATUS_TOOL) {
+          if (delegatedTasks._tag !== "Some" || !mounted.has(DELEGATED_TASK_MOUNT_ID)) {
             return yield* new Cause.NoSuchElementError();
           }
-          if (name === BOT_MAIL_SEND_TOOL) {
-            return yield* respondBotMail(
+          if (name === DELEGATED_TASK_SEND_TOOL) {
+            return yield* respondDelegatedTask(
               Effect.flatMap(
-                decodeBotMailSendInput(args as typeof BotMailSendInput.Encoded),
-                (input) => botMail.value.send(thread.threadId, input),
+                decodeDelegatedTaskSendInput(args as typeof DelegatedTaskSendInput.Encoded),
+                (input) => delegatedTasks.value.send(thread.threadId, input),
               ),
             );
           }
-          return yield* respondBotMail(
-            botMail.value.status(
+          return yield* respondDelegatedTask(
+            delegatedTasks.value.status(
               thread.threadId,
               typeof args?.mailId === "string" ? args.mailId : undefined,
             ),
@@ -2004,15 +2004,15 @@ const layerPluginTools = Layer.effectDiscard(
           .call(name, args, {
             threadId: thread.threadId,
             dispatchReceipts: () => run(groups.dispatchReceipts(thread.threadId)),
-            // A follow_up without groupId is host-owned BotMail work (DD-955); it needs the
+            // A follow_up without groupId is host-owned delegated task work (DD-955); it needs the
             // mount, and otherwise falls through to the relay, which denies it.
             executeCoordinatorAction: (request) =>
               run(
                 request.action === "follow_up" &&
                   !("groupId" in request) &&
-                  botMail._tag === "Some" &&
-                  mounted.has(BOT_MAIL_MOUNT_ID)
-                  ? botMail.value
+                  delegatedTasks._tag === "Some" &&
+                  mounted.has(DELEGATED_TASK_MOUNT_ID)
+                  ? delegatedTasks.value
                       .followUp(thread.threadId, request)
                       .pipe(
                         Effect.mapError(
@@ -2146,7 +2146,7 @@ const layerToolExposure = Layer.effect(
                     : {}),
                 })),
             }),
-            ...BOT_MAIL_TOOLS,
+            ...DELEGATED_TASK_TOOLS,
           ];
         })
       : Effect.succeed([
@@ -2157,7 +2157,7 @@ const layerToolExposure = Layer.effect(
             isEnabled: () => isToolRegistrationEnabled(annotations),
           })),
           ...Option.match(plugins, { onNone: () => [], onSome: pluginToolDescriptors }),
-          ...BOT_MAIL_TOOLS,
+          ...DELEGATED_TASK_TOOLS,
         ]);
     return McpToolExposure.make(listTools, () =>
       server.notifications["notifications/tools/list_changed"]({}),

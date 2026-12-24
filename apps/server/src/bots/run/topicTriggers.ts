@@ -38,7 +38,7 @@ const collect = (sql: BotDatabase["Service"], through: number) =>
         AND json_extract(m.payload_json,'$.botId')=r.source
         AND NOT EXISTS (SELECT 1 FROM bot_group_dispatch d
           WHERE d.run_id=json_extract(m.payload_json,'$.runId') AND d.coordinator=r.bot_id)
-        AND NOT EXISTS (SELECT 1 FROM bot_mail bm
+        AND NOT EXISTS (SELECT 1 FROM delegated_tasks bm
           WHERE bm.run_id=json_extract(m.payload_json,'$.runId') AND bm.from_bot_id=r.bot_id)
       ELSE 1 END
     ORDER BY m.seq`;

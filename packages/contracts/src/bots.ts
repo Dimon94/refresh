@@ -161,45 +161,67 @@ export const BotAutoApprovedTools = Schema.Array(
     Schema.makeFilter((name) => !deniedToolPart.test(name)),
   ),
 );
-export const BOT_MAIL_MOUNT_ID = "bot-mail";
-export const BOT_MAIL_DEFAULT_MAX_ROUNDS = 5;
-const BOT_MAIL_MAX_ROUNDS_LIMIT = 20;
-export const BOT_MAIL_SEND_TOOL = "plugin_bot_mail_send";
-export const BOT_MAIL_STATUS_TOOL = "plugin_bot_mail_status";
-const BotMailRounds = PositiveInt.check(Schema.isLessThanOrEqualTo(BOT_MAIL_MAX_ROUNDS_LIMIT));
-export const BotMailSender = Schema.Struct({
+export const DELEGATED_TASK_MOUNT_ID = "bot-mail";
+export const DELEGATED_TASK_SEND_TOOL = "plugin_delegated_task_send";
+export const DELEGATED_TASK_STATUS_TOOL = "plugin_delegated_task_status";
+export const TaskReportStatus = Schema.Literals(["completed", "failed", "needs_input"]);
+export type TaskReportStatus = typeof TaskReportStatus.Type;
+export const TaskReportArtifact = Schema.Struct({
+  url: TrimmedNonEmptyString,
+  title: Schema.optionalKey(Schema.String),
+});
+export type TaskReportArtifact = typeof TaskReportArtifact.Type;
+export const TaskReport = Schema.Struct({
+  taskId: TrimmedNonEmptyString,
+  rootTaskId: TrimmedNonEmptyString,
+  parentTaskId: Schema.NullOr(TrimmedNonEmptyString),
+  requesterBotId: BotId,
+  executorBotId: BotId,
+  executorThreadId: Schema.NullOr(ThreadId),
+  executorRunId: BotRunId,
+  status: TaskReportStatus,
+  summary: Schema.String,
+  artifacts: Schema.Array(TaskReportArtifact),
+  questions: Schema.Array(Schema.String),
+  metadata: Schema.optionalKey(Schema.String),
+  synthesized: Schema.Boolean,
+});
+export type TaskReport = typeof TaskReport.Type;
+export const DelegatedTaskSender = Schema.Struct({
   mounted: Schema.Boolean,
-  maxRounds: BotMailRounds,
-  usedRounds: NonNegativeInt,
   paused: Schema.Boolean,
   tripped: Schema.Boolean,
+  undeliveredReports: NonNegativeInt,
+  lastUndeliveredReason: Schema.optionalKey(Schema.String),
 });
-export type BotMailSender = typeof BotMailSender.Type;
-export const BotMailAction = Schema.Union([
+export type DelegatedTaskSender = typeof DelegatedTaskSender.Type;
+export const DelegatedTaskAction = Schema.Union([
   Schema.Struct({ action: Schema.Literals(["pause", "resume", "reset"]) }),
-  Schema.Struct({ action: Schema.Literal("setMaxRounds"), maxRounds: BotMailRounds }),
   Schema.Struct({ action: Schema.Literal("setMounted"), mounted: Schema.Boolean }),
 ]);
-export type BotMailAction = typeof BotMailAction.Type;
-export const BotMailSendInput = Schema.Struct({
+export type DelegatedTaskAction = typeof DelegatedTaskAction.Type;
+export const DelegatedTaskSendInput = Schema.Struct({
   toBotId: BotId,
   text: TrimmedNonEmptyString,
   dispatchKey: Schema.optionalKey(TrimmedNonEmptyString),
+  metadata: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8000))),
+  inReplyTo: Schema.optionalKey(TrimmedNonEmptyString),
 });
-export type BotMailSendInput = typeof BotMailSendInput.Type;
-export const BotMailReplyTo = Schema.Union([
+export type DelegatedTaskSendInput = typeof DelegatedTaskSendInput.Type;
+export const DelegatedTaskReplyTo = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("group"), groupId: TrimmedNonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("thread"), threadId: ThreadId }),
   Schema.Struct({ kind: Schema.Literal("run"), runId: BotRunId }),
 ]);
-export type BotMailReplyTo = typeof BotMailReplyTo.Type;
-export const BotMailSendResult = Schema.Struct({
-  mailId: TrimmedNonEmptyString,
+export type DelegatedTaskReplyTo = typeof DelegatedTaskReplyTo.Type;
+export const DelegatedTaskSendResult = Schema.Struct({
+  taskId: TrimmedNonEmptyString,
+  rootTaskId: TrimmedNonEmptyString,
   runId: BotRunId,
-  replyTo: BotMailReplyTo,
+  replyTo: DelegatedTaskReplyTo,
   deduped: Schema.Boolean,
 });
-export type BotMailSendResult = typeof BotMailSendResult.Type;
+export type DelegatedTaskSendResult = typeof DelegatedTaskSendResult.Type;
 export const BOT_DEFAULT_MAX_RUNS_PER_HOUR = 20;
 export const BOT_MAX_RUNS_PER_HOUR_LIMIT = 200;
 export const BotMaxRunsPerHour = PositiveInt.check(
@@ -216,7 +238,7 @@ export const Bot = Schema.Struct({
   autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
   modelPools: Schema.optionalKey(BotModelPools),
   topicSubscriptions: subscriptions,
-  mail: Schema.optionalKey(BotMailSender),
+  mail: Schema.optionalKey(DelegatedTaskSender),
   wakeBreaker: Schema.optionalKey(BotWakeBreaker),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   id: BotId,
@@ -257,7 +279,7 @@ export type BotScheduleEdit = typeof BotScheduleEdit.Type;
 export const BotPatch = Schema.Struct({
   ...BotSettings.fields,
   schedules: Schema.optionalKey(Schema.Array(BotScheduleEdit)),
-  mail: Schema.optionalKey(BotMailAction),
+  mail: Schema.optionalKey(DelegatedTaskAction),
   maxRunsPerHour: Schema.optionalKey(BotMaxRunsPerHour),
   runtimeMode: Schema.optionalKey(RuntimeMode),
 });
@@ -737,7 +759,7 @@ export const CoordinatorFollowUp = Schema.Struct({
   escalation: InboxPayload,
 });
 export type CoordinatorFollowUp = typeof CoordinatorFollowUp.Type;
-// DD-955: without groupId the host sends, paces and escalates the follow-up over BotMail.
+// DD-955: without groupId the host sends, paces and escalates the follow-up as a delegated task.
 export const CoordinatorMailFollowUp = Schema.Struct({
   action: Schema.Literal("follow_up"),
   botId: BotId,
@@ -795,6 +817,9 @@ export const RefreshBotsRequest = Schema.Union([
     ...OptionalRunId,
     summary: Schema.String,
     quiet: Schema.optionalKey(Schema.Boolean),
+    status: Schema.optionalKey(TaskReportStatus),
+    artifacts: Schema.optionalKey(Schema.Array(TaskReportArtifact)),
+    questions: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   Schema.Struct({
     action: Schema.Literal("promise"),
@@ -1027,8 +1052,6 @@ export const BotGroup = Schema.Struct({
   legacyRelay: Schema.optionalKey(
     Schema.Struct({
       coordinatorBotId: BotId,
-      usedRounds: NonNegativeInt,
-      maxRounds: NonNegativeInt,
     }),
   ),
   id: BotGroupId,

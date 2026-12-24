@@ -1,4 +1,5 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { TaskReport } from "@t3tools/contracts/bots";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -36,40 +37,82 @@ const classifyThreadDispatchError = (
     : "transient";
 };
 
+export const formatTaskReport = (report: TaskReport, executorName: string): string => {
+  const status =
+    report.status === "completed"
+      ? "Completed"
+      : report.status === "needs_input"
+        ? "Needs input"
+        : "Failed";
+  const sections = [`**Task Report** from ${executorName} · ${status}`, report.summary];
+  if (report.questions.length > 0) {
+    sections.push(
+      `**Questions**\n${report.questions.map((question) => `- ${question}`).join("\n")}`,
+    );
+  }
+  if (report.artifacts.length > 0) {
+    sections.push(
+      report.artifacts
+        .map((artifact) => {
+          const title =
+            artifact.title !== undefined && artifact.title.length > 0
+              ? artifact.title
+              : artifact.url;
+          return `- [${title}](${artifact.url})`;
+        })
+        .join("\n"),
+    );
+  }
+  if (report.status === "needs_input") {
+    sections.push(`Answer with a new delegated task and inReplyTo \`${report.taskId}\`.`);
+  }
+  return sections.join("\n\n");
+};
+
+const defaultExecutorName = (receipt: Mail.DelegatedTaskReceipt): Effect.Effect<string> =>
+  Effect.succeed(receipt.executorName ?? receipt.toBotId);
+
 export const makeThreadDelivery =
-  (dispatch: ThreadDispatch) =>
-  (receipt: Mail.BotMailReceipt): Effect.Effect<Mail.BotMailDeliveryOutcome> => {
+  (
+    dispatch: ThreadDispatch,
+    resolveExecutorName: (
+      receipt: Mail.DelegatedTaskReceipt,
+    ) => Effect.Effect<string> = defaultExecutorName,
+  ) =>
+  (receipt: Mail.DelegatedTaskReceipt): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> => {
     const replyTo = receipt.replyTo;
     if (replyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
-    return dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
-      threadId: replyTo.threadId,
-      messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
-      text:
-        `BotMail reply from your mail ${receipt.mailId} (${receipt.status}):\n` +
-        (receipt.summary ?? "The Run ended without a summary."),
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "system",
-      creationSource: "server",
-    }).pipe(
-      Effect.as(Mail.deliveryOk),
-      Effect.catchTags({
-        OrchestratorDispatchError: (error) =>
-          classifyThreadDispatchError(error) === "permanent"
-            ? Effect.succeed(Mail.deliveryPermanent("The target thread is unwritable."))
-            : Effect.succeed(Mail.deliveryTransient("Thread delivery failed; it will be retried.")),
-        // A rejected dispatch commits nothing: the target thread is deleted or
-        // unwritable for this exact command id, and retrying it cannot change that.
-        OrchestratorCommandRejectedError: () =>
-          Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
-        OrchestratorCommandPreviouslyRejectedError: () =>
-          Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
-      }),
-      Effect.catchCause((cause) =>
-        Effect.logError("BotMail thread delivery failed", cause).pipe(
-          Effect.as(Mail.deliveryTransient("Thread delivery failed unexpectedly.")),
+    return Effect.flatMap(resolveExecutorName(receipt), (executorName) =>
+      dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
+        threadId: replyTo.threadId,
+        messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
+        text: formatTaskReport(receipt.report, executorName),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "system",
+        creationSource: "server",
+      }).pipe(
+        Effect.as(Mail.deliveryOk),
+        Effect.catchTags({
+          OrchestratorDispatchError: (error) =>
+            classifyThreadDispatchError(error) === "permanent"
+              ? Effect.succeed(Mail.deliveryPermanent("The target thread is unwritable."))
+              : Effect.succeed(
+                  Mail.deliveryTransient("Thread delivery failed; it will be retried."),
+                ),
+          // A rejected dispatch commits nothing: the target thread is deleted or
+          // unwritable for this exact command id, and retrying it cannot change that.
+          OrchestratorCommandRejectedError: () =>
+            Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
+          OrchestratorCommandPreviouslyRejectedError: () =>
+            Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
+        }),
+        Effect.catchCause((cause) =>
+          Effect.logError("Delegated task thread delivery failed", cause).pipe(
+            Effect.as(Mail.deliveryTransient("Thread delivery failed unexpectedly.")),
+          ),
         ),
       ),
     );

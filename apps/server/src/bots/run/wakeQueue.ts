@@ -64,10 +64,14 @@ export interface WakeBreaker {
   readonly trippedReason: string | null;
 }
 
-/** Commitment and group wakes are authorized by their own claim, which other work must not share. */
-export const isExclusiveWake = (trigger: BotRunTrigger) =>
+/** Commitment and group wakes carry a claim that also widens the Run's tool approvals. */
+export const isClaimWake = (trigger: BotRunTrigger) =>
   trigger.kind === "agent" &&
   (trigger.commitmentId !== undefined || trigger.dispatchGroupId !== undefined);
+
+/** Claims and delegated tasks get their own Run, so neither authority nor task lineage is shared. */
+const isExclusiveWake = (trigger: BotRunTrigger) =>
+  isClaimWake(trigger) || (trigger.kind === "agent" && trigger.mailId !== undefined);
 
 /** Returns undefined when the Bot is gone or the claim was refused. */
 export const enqueue = Effect.fn("BotWakeQueue.enqueue")(
@@ -90,7 +94,8 @@ export const enqueue = Effect.fn("BotWakeQueue.enqueue")(
           GROUP BY batch_run_id
           HAVING COUNT(*) < ${MAX_BATCH_WAKES}
             AND SUM(json_extract(trigger_json, '$.commitmentId') IS NOT NULL
-              OR json_extract(trigger_json, '$.dispatchGroupId') IS NOT NULL) = 0
+              OR json_extract(trigger_json, '$.dispatchGroupId') IS NOT NULL
+              OR json_extract(trigger_json, '$.mailId') IS NOT NULL) = 0
           ORDER BY MIN(seq) LIMIT 1
         `;
     const runId = open?.batch_run_id ?? BotRunId.make(yield* random.uuidV4());
@@ -163,7 +168,7 @@ const sourceLabel = (trigger: BotRunTrigger) => {
     case "agent":
       return trigger.mailId === undefined
         ? `agent thread ${trigger.threadId}`
-        : `BotMail ${trigger.mailId}`;
+        : `Delegated task ${trigger.mailId}`;
     case "manual":
       return "manual";
   }

@@ -26,6 +26,7 @@ import {
   type BotRunId,
   type SendBotGroupMessageInput,
   type SendBotGroupMessageResult,
+  type TaskReport,
   type UpdateBotGroupInput,
 } from "@t3tools/contracts/bots";
 import {
@@ -53,6 +54,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { makeRelay, toRelayState, type RelayStateRow } from "./ControlledRelay.ts";
 import type { BotRunService, TopicBus } from "../contract/services.ts";
 import { BotDatabase } from "../BotDatabase.ts";
+import { formatTaskReport } from "../mail/threadDelivery.ts";
 
 const encodeHeld = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const TURN_TIMEOUT_MS = 30 * 60_000;
@@ -342,8 +344,6 @@ export const make = Effect.fn("BotGroups.make")(function* (
           g.created_at,
           g.updated_at,
           r.coordinator,
-          r.max_rounds,
-          r.used,
           r.revoked
         FROM bot_groups g
         LEFT JOIN bot_group_relay r ON r.group_id = g.id
@@ -379,8 +379,6 @@ export const make = Effect.fn("BotGroups.make")(function* (
         g.created_at,
         g.updated_at,
         r.coordinator,
-        r.max_rounds,
-        r.used,
         r.revoked
       FROM bot_groups g
       LEFT JOIN bot_group_relay r ON r.group_id = g.id
@@ -1238,8 +1236,8 @@ export const make = Effect.fn("BotGroups.make")(function* (
     return result;
   });
 
-  // A BotMail reply lands in the room as the sender's message and wakes the original
-  // sender exactly once: the mail-result message id is stable per mailId, so duplicate
+  // A delegated task reply lands in the room as the sender's message and wakes the original
+  // sender exactly once: the mail-result message id is stable per task id, so duplicate
   // delivery inserts nothing and enqueueing is idempotent with it.
   const deliverMailReceipt = Effect.fn("BotGroups.deliverMailReceipt")(function* (receipt: {
     readonly groupId: BotGroupId;
@@ -1249,7 +1247,20 @@ export const make = Effect.fn("BotGroups.make")(function* (
     readonly runId: BotRunId;
     readonly status: string;
     readonly summary: string;
+    readonly report?: TaskReport;
+    readonly executorName?: string;
   }) {
+    const [executor] = yield* sql<{ name: string | null }>`
+      SELECT name FROM bots WHERE id = ${receipt.toBotId}
+    `;
+    const executorName =
+      executor?.name !== undefined && executor.name !== null && executor.name.length > 0
+        ? executor.name
+        : receipt.toBotId;
+    const text =
+      receipt.report !== undefined
+        ? formatTaskReport(receipt.report, executorName)
+        : receipt.summary || "Delegated task reply (" + receipt.status + ")";
     const now = DateTime.formatIso(yield* DateTime.now);
     const messageId = `mail-result:${receipt.mailId}`;
     yield* sql
@@ -1276,8 +1287,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
             )
             VALUES (
               ${messageId}, ${receipt.groupId}, 'bot', ${receipt.toBotId}, NULL,
-              ${receipt.summary || "BotMail reply (" + receipt.status + ")"},
-              ${encodeMentions([receipt.fromBotId])}, NULL, ${now}
+              ${text}, ${encodeMentions([receipt.fromBotId])}, NULL, ${now}
             )
             RETURNING *
           `;

@@ -1,6 +1,6 @@
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { BOT_MAIL_MOUNT_ID } from "@t3tools/contracts/bots";
+import { DELEGATED_TASK_MOUNT_ID } from "@t3tools/contracts/bots";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
@@ -91,11 +91,12 @@ export function resolveMountedPlugins(
   const project = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
   const mounted = activePluginIds.filter(
     (id) =>
-      id !== BOT_MAIL_MOUNT_ID &&
+      id !== DELEGATED_TASK_MOUNT_ID &&
       (overrides?.plugins?.[id] ?? project?.plugins?.[id] ?? true) === true,
   );
-  const botMail = overrides?.plugins?.[BOT_MAIL_MOUNT_ID] ?? project?.plugins?.[BOT_MAIL_MOUNT_ID];
-  return botMail === true ? [...mounted, BOT_MAIL_MOUNT_ID] : mounted;
+  const delegatedTasks =
+    overrides?.plugins?.[DELEGATED_TASK_MOUNT_ID] ?? project?.plugins?.[DELEGATED_TASK_MOUNT_ID];
+  return delegatedTasks === true ? [...mounted, DELEGATED_TASK_MOUNT_ID] : mounted;
 }
 
 /**

@@ -1841,7 +1841,7 @@ it.effect(
 );
 
 it.effect("uses each Bot's configured runtimeMode when launching group member threads", () =>
-  withFixture(({ launches }) =>
+  withFixture(({ launches, opened }) =>
     Effect.gen(function* () {
       const registry = yield* Contract.BotRegistry;
       const groups = yield* Contract.BotGroups;
@@ -1853,7 +1853,7 @@ it.effect("uses each Bot's configured runtimeMode when launching group member th
       yield* registry.setEnabled(bot.id, true);
       const room = yield* groups.create({ name: "Ops Room", memberBotIds: [bot.id] });
       yield* groups.sendMessage({ groupId: room.id, text: "@AutoBot run check" });
-      yield* Effect.yieldNow;
+      yield* Queue.take(opened);
       expect(launches.at(-1)?.runtimeMode).toBe("full-access");
     }),
   ),
@@ -1882,11 +1882,9 @@ it.effect("creates and renames pure chatroom groups and projects legacy relay ro
       const projected = yield* groups.getRoom(room.id);
       expect(projected?.group.legacyRelay).toEqual({
         coordinatorBotId: chief.id,
-        usedRounds: 3,
-        maxRounds: 7,
       });
-      // Rows without a coordinator or a positive round budget never formed a legacy relay.
-      yield* sql`UPDATE bot_group_relay SET max_rounds=0 WHERE group_id=${room.id}`;
+      // Rows without a coordinator never formed a legacy relay.
+      yield* sql`UPDATE bot_group_relay SET coordinator=NULL WHERE group_id=${room.id}`;
       expect((yield* groups.getRoom(room.id))?.group.legacyRelay).toBeUndefined();
     }),
   ),
@@ -2093,7 +2091,7 @@ it.effect("relay dispatch denial and CEO evidence authority share the management
 );
 
 it.effect(
-  "delivers a BotMail receipt into the room exactly once and wakes the original sender",
+  "delivers a Delegated Task receipt into the room exactly once and wakes the original sender",
   () =>
     withFixture(({ opened, endThread, launches }) =>
       Effect.gen(function* () {
@@ -2145,7 +2143,7 @@ it.effect(
         const fallback = (yield* groups.getRoom(room.id))?.messages.find(
           (m) => m.id === "mail-result:mail-2",
         );
-        expect(fallback?.text).toBe("BotMail reply (succeeded)");
+        expect(fallback?.text).toBe("Delegated task reply (succeeded)");
         yield* endThread(yield* Queue.take(opened), "completed");
       }),
     ),
@@ -2153,7 +2151,7 @@ it.effect(
 
 const createMailTables = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
-  yield* sql`CREATE TABLE IF NOT EXISTS bot_mail (
+  yield* sql`CREATE TABLE IF NOT EXISTS delegated_tasks (
     id TEXT PRIMARY KEY NOT NULL,
     from_bot_id TEXT NOT NULL,
     to_bot_id TEXT NOT NULL,
@@ -2163,17 +2161,15 @@ const createMailTables = Effect.gen(function* () {
     state TEXT NOT NULL DEFAULT 'queued',
     created_at TEXT NOT NULL
   )`;
-  yield* sql`CREATE TABLE IF NOT EXISTS bot_mail_senders (
+  yield* sql`CREATE TABLE IF NOT EXISTS delegated_task_senders (
     bot_id TEXT PRIMARY KEY NOT NULL,
-    max_rounds INTEGER NOT NULL DEFAULT 5,
-    used_rounds INTEGER NOT NULL DEFAULT 0,
     paused INTEGER NOT NULL DEFAULT 0,
     tripped INTEGER NOT NULL DEFAULT 0
   )`;
 });
 
 it.effect(
-  "reads groupless CEO activity and bot-mail follow-up without legacy group membership",
+  "reads groupless CEO activity and delegated-task follow-up without legacy group membership",
   () =>
     withFixture(() =>
       Effect.gen(function* () {
@@ -2191,10 +2187,10 @@ it.effect(
         } as unknown as ProjectionStoreV2["Service"];
         const evidence = makeCeoEvidence(sql, projections, () => Effect.succeed(true));
 
-        // An enabled bot with bot-mail mounted and no groups is never-active, not absent.
+        // An enabled bot with delegated tasks mounted and no groups is never-active, not absent.
         expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: null });
         const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-        yield* sql`INSERT INTO bot_mail_senders(bot_id,max_rounds) VALUES(${chief.id},5)`;
+        yield* sql`INSERT INTO delegated_task_senders(bot_id,paused,tripped) VALUES(${chief.id},0,0)`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
           status: "not_adopted",
           nextEligibleAt: openedAt,
@@ -2204,7 +2200,7 @@ it.effect(
         const sentAt = DateTime.formatIso(yield* DateTime.now);
         yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
           VALUES('mail-run-1',${worker.id},${JSON.stringify({ kind: "manual", by: "user" })},${sentAt},'succeeded')`;
-        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,receipt_status,created_at)
+        yield* sql`INSERT INTO delegated_tasks(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,receipt_status,created_at)
           VALUES('mail-x',${chief.id},${worker.id},0,${followThroughKey("finding", openedAt, 0)},'mail-run-1','{"kind":"run","runId":"mail-run-1"}','Check','delivered','succeeded',${sentAt})`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "finding", openedAt)).toEqual({
           status: "fulfilled",
@@ -2218,7 +2214,7 @@ it.effect(
         // with the next nudge eligible 45 minutes after the accepted receipt.
         yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,started_at,status)
           VALUES('mail-run-2',${worker.id},${JSON.stringify({ kind: "manual", by: "user" })},${sentAt},'running')`;
-        yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
+        yield* sql`INSERT INTO delegated_tasks(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
           VALUES('mail-y',${chief.id},${worker.id},0,${followThroughKey("still-open", openedAt, 0)},'mail-run-2','{"kind":"run","runId":"mail-run-2"}','Check','pending',${sentAt})`;
         expect(yield* evidence.readCeoFollowUp(chief.id, "still-open", openedAt)).toEqual({
           status: "open",
@@ -2235,7 +2231,7 @@ it.effect(
         yield* sql`UPDATE bots SET source_json=json_set(source_json,'$.templateId','chief') WHERE id IN (${chief.id},${peer.id})`;
         expect(yield* evidence.readCeoActivity(chief.id)).toBeUndefined();
 
-        // With bot-mail unmounted and no legacy groups the same bot has no evidence
+        // With delegated tasks unmounted and no legacy groups the same bot has no evidence
         // authority at all: both reads fail closed to undefined.
         const unmounted = makeCeoEvidence(sql, projections, () => Effect.succeed(false));
         expect(yield* unmounted.readCeoActivity(chief.id)).toBeUndefined();

@@ -287,6 +287,10 @@ ael.Component("server") {
         ref.invariant("external_mcp_fetch_bounds"),
         ref.invariant("bot_mail_delivery_terminal_state"),
         ref.invariant("legacy_coordinator_revocation"),
+        ref.invariant("task_report_returns_to_requester"),
+        ref.invariant("delegated_task_lineage"),
+        ref.invariant("delegated_task_migration_lossless"),
+        ref.invariant("delegated_task_breaker_stop"),
     ]
 }
 

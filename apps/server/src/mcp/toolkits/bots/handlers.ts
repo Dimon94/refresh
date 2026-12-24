@@ -136,11 +136,18 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
     request.action === "runStart"
       ? runs.start(id)
       : runs
-          .finish(
-            id,
-            request.summary,
-            request.quiet === undefined ? undefined : { quiet: request.quiet },
-          )
+          .finish(id, request.summary, {
+            ...(request.quiet === undefined ? {} : { quiet: request.quiet }),
+            ...(request.status === undefined
+              ? {}
+              : {
+                  report: {
+                    status: request.status,
+                    artifacts: request.artifacts ?? [],
+                    questions: request.questions ?? [],
+                  },
+                }),
+          })
           .pipe(Effect.as({}));
   return yield* receipt.pipe(
     Effect.catchTags({
