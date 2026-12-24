@@ -52,7 +52,7 @@ import {
   type TopicNotAllowedError,
   type TopicPage,
 } from "@t3tools/contracts/bots";
-import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -353,12 +353,15 @@ const delegatedTasksLayer = Layer.effect(
         .getThreadProjection(run.thread_id)
         .pipe(Effect.orElseSucceed(() => null));
       if (projection === null) return undefined;
-      const assistantMessages = projection.messages.filter(
-        (message) => message.role === "assistant",
+      // Messages carry the orchestration run id; the Bot run is linked through its prompt message.
+      const promptId = MessageId.make(`bot-run:${runId}:prompt`);
+      const orchestrationRun = projection.runs.find(
+        ({ userMessageId }) => userMessageId === promptId,
       );
-      const message = [...assistantMessages]
-        .reverse()
-        .find((entry) => entry.runId !== null && String(entry.runId) === String(runId));
+      if (orchestrationRun === undefined) return undefined;
+      const message = projection.messages.findLast(
+        (entry) => entry.role === "assistant" && entry.runId === orchestrationRun.id,
+      );
       const text = message?.text?.trim();
       return text === undefined || text.length === 0 ? undefined : text;
     });

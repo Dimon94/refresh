@@ -35,7 +35,7 @@ import {
   followThroughMailInboxKey,
 } from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
-import type { WakeRequest, WakeTicket } from "../run/wakeQueue.ts";
+import { readBreaker, type WakeRequest, type WakeTicket } from "../run/wakeQueue.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
 
@@ -474,7 +474,7 @@ export const make = (deps: DelegatedTaskDeps) => {
       synthesized = true;
       if (assistantText !== undefined && assistantText.length > 0) {
         const runFailed =
-          ["failed", "errored", "timed_out", "silent_failure"].includes(runRow.status) ||
+          ["failed", "errored", "timed_out"].includes(runRow.status) ||
           runRow.error_reason !== null;
         status = runFailed ? "failed" : "completed";
         const quoted = assistantText
@@ -630,6 +630,12 @@ export const make = (deps: DelegatedTaskDeps) => {
         deduped: true,
       };
     }
+
+    const breaker = yield* readBreaker(sql, input.toBotId, yield* Clock.currentTimeMillis);
+    if (breaker.trippedAt !== null)
+      return yield* invalid(
+        "The target Bot hit its hourly run limit; reset it in its Bot settings first.",
+      );
 
     // The task and its wake commit together: a refused or failed wake spends
     // nothing, and the target Run cannot end before its receipt row exists.

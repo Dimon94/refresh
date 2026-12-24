@@ -1941,6 +1941,31 @@ it.effect("DD-1013 a synthesized report from a failed run is failed and quotes e
   ),
 );
 
+it.effect("DD-1013 a turn that ends without finish reports its last message as completed", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries, lastAssistantTexts } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const sent = yield* mail.send(caller, { toBotId: target, text: "check status" });
+      lastAssistantTexts.set(sent.runId, "All checks pass.");
+      yield* endRun(sql, sent.runId, "silent_failure");
+      yield* mail.onRunEnded(sent.runId);
+
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]!.report).toMatchObject({
+        status: "completed",
+        synthesized: true,
+        summary:
+          "Bot bot-target ended without writing a report. Its last message:\n\n> All checks pass.",
+      });
+    }),
+  ),
+);
+
 it.effect("DD-1013 a needs_input report carries the executor thread, run and questions", () =>
   withBotDb(
     Effect.gen(function* () {
@@ -2341,6 +2366,33 @@ it.effect("DD-1013 a delegation ping-pong trips the configured hourly breaker", 
         tripped: false,
         breaker: { maxRunsPerHour: 2, runsInWindow: 0, trippedAt: null },
       });
+    }),
+  ),
+);
+
+it.effect("DD-1013 sending to a Bot stopped by its hourly breaker fails visibly", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      yield* TestClock.adjust("1 second");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      yield* Wakes.setMaxRunsPerHour(sql, target, 1);
+      const first = yield* mail.send(caller, { toBotId: target, text: "first" });
+      yield* endRun(sql, first.runId, "succeeded", { summary: "done" });
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      expect(yield* Wakes.checkBreaker(sql, target, now)).toMatchObject({ tripped: true });
+
+      const error = yield* Effect.flip(mail.send(caller, { toBotId: target, text: "second" }));
+      expect(error).toMatchObject({
+        _tag: "BotValidationError",
+        message: "The target Bot hit its hourly run limit; reset it in its Bot settings first.",
+      });
+      const rows = yield* sql<{ id: string }>`SELECT id FROM delegated_tasks`.pipe(Effect.orDie);
+      expect(rows).toEqual([{ id: first.taskId }]);
     }),
   ),
 );

@@ -125,7 +125,7 @@ export function DelegatedTaskStrip({
         </p>
       ) : mail.mounted && mail.paused ? (
         <p className="text-xs text-muted-foreground">
-          {gt`Paused. Tasks already handed off still report back; no new ones go out until you resume.`}
+          {gt`Paused. No new tasks go out, and reports from tasks already handed off wait until you resume.`}
         </p>
       ) : null}
       {failed ? (

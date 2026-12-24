@@ -3262,7 +3262,7 @@
   "434e56cd74e98446": "Pausar",
   "d7e791da6f984cc2": "Desativado. Este bot não pode delegar tarefas a outros bots.",
   "5af002b19b7e3c13": "Uma tarefa que este bot delegou atingiu o tempo limite, então ele parou de delegar. Redefina-o para permitir que ele volte a delegar.",
-  "caa13c4fe0a3d578": "Pausada. As tarefas já delegadas continuam relatando; nenhuma nova será enviada até você retomar.",
+  "a617450c75586426": "Pausada. Nenhuma tarefa nova é enviada, e os relatórios das tarefas já delegadas aguardam até você retomar.",
   "0d74ebfa6d79c584": "Não foi possível salvar. Verifique a conexão e tente novamente.",
   "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " relatório de tarefa não conseguiu chegar à sua conversa."], "other": [["count"], " relatórios de tarefa não conseguiram chegar às suas conversas."] }]],
   "b35f3e01cce70c76": "Redefinir",

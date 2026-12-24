@@ -3097,7 +3097,7 @@
   "434e56cd74e98446": "Pausa",
   "d7e791da6f984cc2": "Av. Den här boten kan inte delegera uppgifter till andra botar.",
   "5af002b19b7e3c13": "En uppgift som den här boten delegerade tog timeout, så den slutade delegera. Återställ den så att den kan delegera igen.",
-  "caa13c4fe0a3d578": "Pausad. Uppgifter som redan har delegerats rapporterar fortfarande tillbaka; inga nya skickas förrän du återupptar.",
+  "a617450c75586426": "Pausad. Inga nya uppgifter skickas, och rapporter från uppgifter som redan har delegerats väntar tills du återupptar.",
   "0d74ebfa6d79c584": "Det gick inte att spara. Kontrollera anslutningen och försök igen.",
   "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " uppgiftsrapport kunde inte nå sin konversation."], "other": [["count"], " uppgiftsrapporter kunde inte nå sina konversationer."] }]],
   "b35f3e01cce70c76": "Återställ",

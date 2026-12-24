@@ -3452,7 +3452,7 @@
   "434e56cd74e98446": "Pausieren",
   "d7e791da6f984cc2": "Aus. Dieser Bot kann keine Aufgaben an andere Bots übergeben.",
   "5af002b19b7e3c13": "Eine Aufgabe, die dieser Bot übergeben hat, ist abgelaufen. Deshalb hat er das Delegieren gestoppt. Setze ihn zurück, damit er wieder delegieren kann.",
-  "caa13c4fe0a3d578": "Pausiert. Bereits übergebene Aufgaben melden sich weiterhin zurück; bis du fortfährst, gehen keine neuen Aufgaben hinaus.",
+  "a617450c75586426": "Pausiert. Es gehen keine neuen Aufgaben hinaus, und Berichte zu bereits übergebenen Aufgaben warten, bis du fortfährst.",
   "0d74ebfa6d79c584": "Speichern fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.",
   "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " Aufgabenbericht konnte sein Gespräch nicht erreichen."], "other": [["count"], " Aufgabenberichte konnten ihre Gespräche nicht erreichen."] }]],
   "b35f3e01cce70c76": "Zurücksetzen",
