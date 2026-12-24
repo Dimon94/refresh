@@ -437,7 +437,7 @@ it.effect(
     ),
 );
 
-it.effect("DD-991 mails merged into one Run each get their own receipt", () =>
+it.effect("DD-1013 tasks queued behind a busy Bot get their own Runs and receipts", () =>
   withBotDb(
     Effect.gen(function* () {
       const { sql, mail, deliveries } = yield* setup;
@@ -449,24 +449,24 @@ it.effect("DD-991 mails merged into one Run each get their own receipt", () =>
         yield* insertBot(sql, botId(name), { conversationThreadId: threadId(`${name}-chat`) });
         sent.push(yield* mail.send(threadId(`${name}-chat`), { toBotId: target, text: name }));
       }
-      const [first, second] = sent;
-      expect(second!.runId).toBe(first!.runId);
+      expect(new Set(sent.map((entry) => entry.runId)).size).toBe(2);
       yield* endRun(sql, "run-busy" as BotRunId, "succeeded");
-      const now = yield* isoNow;
-      yield* sql`
-        INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status)
-        VALUES (${first!.runId}, ${target}, '{"kind":"manual","by":"user"}', NULL, ${now}, 'running')
-      `.pipe(Effect.orDie);
-      yield* endRun(sql, first!.runId, "succeeded", { summary: "both handled" });
-      yield* mail.onRunEnded(first!.runId);
-      yield* mail.onRunEnded(first!.runId);
-      expect(deliveries.map((receipt) => receipt.mailId).sort()).toEqual(
-        sent.map((entry) => entry.taskId).sort(),
+      for (const { runId, taskId } of sent) {
+        const now = yield* isoNow;
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status)
+          VALUES (${runId}, ${target}, '{"kind":"manual","by":"user"}', NULL, ${now}, 'running')
+        `.pipe(Effect.orDie);
+        yield* endRun(sql, runId, "succeeded", { summary: `handled ${taskId}` });
+        yield* mail.onRunEnded(runId);
+        yield* mail.onRunEnded(runId);
+      }
+      expect(deliveries.map((receipt) => receipt.mailId)).toEqual(
+        sent.map((entry) => entry.taskId),
       );
-      expect(yield* sql`SELECT state, receipt_summary FROM delegated_tasks`).toEqual([
-        { state: "delivered", receipt_summary: "both handled" },
-        { state: "delivered", receipt_summary: "both handled" },
-      ]);
+      expect(yield* sql`SELECT state, receipt_summary FROM delegated_tasks ORDER BY rowid`).toEqual(
+        sent.map(({ taskId }) => ({ state: "delivered", receipt_summary: `handled ${taskId}` })),
+      );
     }),
   ),
 );

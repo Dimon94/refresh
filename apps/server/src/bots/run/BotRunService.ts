@@ -780,7 +780,7 @@ export const make = Effect.gen(function* () {
         registerBotRunThread(
           allocated,
           id,
-          Wakes.isExclusiveWake(by),
+          Wakes.isClaimWake(by),
           bot.auto_approved_tools_json,
           by.kind === "agent" ? by.commitmentId : undefined,
         ),

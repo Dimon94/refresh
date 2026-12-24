@@ -8,8 +8,10 @@ import {
   botConversationThreadId,
   botGroupThreadId,
   BotGroupId,
+  type BotId,
   type BotRun,
   type BotRunId,
+  type TaskReport,
 } from "@t3tools/contracts/bots";
 import {
   EventId,
@@ -37,6 +39,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -66,6 +69,11 @@ import { BotDatabase } from "../BotDatabase.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import { makeRelay } from "../groups/ControlledRelay.ts";
+import {
+  deliveryOk,
+  make as makeDelegatedTasks,
+  type DelegatedTaskReceipt,
+} from "../mail/BotMail.ts";
 import { isClaimToolApproved } from "./botRunEnv.ts";
 import { BotWakeWindow } from "./wakeQueue.ts";
 import {
@@ -1166,9 +1174,9 @@ it.effect("DD-991 unsubscribing or disabling drops topic wakes already queued be
 const mailTrigger = (mailId: string) =>
   ({ kind: "agent", threadId: ThreadId.make("sender"), mailId }) as const;
 
-it.effect("DD-991 merges topics and delegated tasks from one window into a single Run", () =>
+it.effect("DD-1013 delegated tasks get their own Run; topics still merge", () =>
   withFixture(
-    ({ launches, opened }) =>
+    ({ endThread, launches, opened }) =>
       Effect.gen(function* () {
         const registry = yield* BotRegistry;
         const runs = yield* BotRunService;
@@ -1183,6 +1191,16 @@ it.effect("DD-991 merges topics and delegated tasks from one window into a singl
         );
         yield* registry.setEnabled(bot.id, true);
         yield* TestClock.adjust(0);
+        const running = Effect.gen(function* () {
+          const threadId = yield* Queue.take(opened);
+          return (yield* runs.listForBot(bot.id, page)).find((run) => run.threadId === threadId)!;
+        });
+        const complete = (run: BotRun) =>
+          Effect.gen(function* () {
+            yield* runs.finish(run.id, "done");
+            yield* endThread(run.threadId!, "completed");
+            yield* runs.awaitOutcome(run.id);
+          });
         for (const id of ["mail-1", "mail-2"])
           yield* runs.requestWake({
             botId: bot.id,
@@ -1192,23 +1210,123 @@ it.effect("DD-991 merges topics and delegated tasks from one window into a singl
           });
         for (const name of ["a", "b", "c"])
           yield* bus.emit({ kind: "user" }, { topic: `vos.${name}`, payload: { from: name } });
-        // Topics join one second in; the first mail alone decides when the window ends.
-        yield* TestClock.adjust("4999 millis");
-        expect(launches).toHaveLength(0);
-        yield* TestClock.adjust("1 millis");
-        yield* Queue.take(opened);
+        yield* TestClock.adjust("10 seconds");
+        for (const id of ["mail-1", "mail-2"]) {
+          const run = yield* running;
+          expect(run).toMatchObject({
+            trigger: mailTrigger(id),
+            input: `body of ${id}`,
+          });
+          // A private Run is not a claim, so it gains no tool approvals.
+          expect(isClaimToolApproved(run.threadId!, "refresh_bots", { action: "runFinish" })).toBe(
+            false,
+          );
+          yield* complete(run);
+        }
+        yield* TestClock.adjust("5 seconds");
+        const topics = yield* running;
+        expect(topics.coalescedCount).toBe(3);
+        for (const name of ["a", "b", "c"])
+          expect(topics.input).toContain(`topic vos.${name}\n{"from":"${name}"}`);
+        yield* complete(topics);
         yield* TestClock.adjust("2 minutes");
-        expect(launches).toHaveLength(1);
-        const all = yield* runs.listForBot(bot.id, page);
-        expect(all).toMatchObject([{ coalescedCount: 5 }]);
-        for (const part of [
-          "Delegated task mail-1\nbody of mail-1",
-          "Delegated task mail-2\nbody of mail-2",
-          'topic vos.a\n{"from":"a"}',
-          'topic vos.b\n{"from":"b"}',
-          'topic vos.c\n{"from":"c"}',
-        ])
-          expect(all[0]!.input).toContain(part);
+        expect(launches).toHaveLength(3);
+      }),
+    true,
+    5_000,
+  ),
+);
+
+it.effect("DD-1013 tasks arriving with a topic keep their own lineage and Task Report", () =>
+  withFixture(
+    ({ endThread, opened }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const runs = yield* BotRunService;
+        const bus = yield* TopicBus;
+        const sql = yield* BotDatabase;
+        const reports: TaskReport[] = [];
+        const deliver = (receipt: DelegatedTaskReceipt) =>
+          Effect.sync(() => {
+            reports.push(receipt.report);
+            return deliveryOk;
+          });
+        const mail = makeDelegatedTasks({
+          sql,
+          runs,
+          bus,
+          wake: yield* PubSub.unbounded<BotId>(),
+          lastAssistantText: () => Effect.undefined,
+          delivery: { group: deliver, thread: deliver, run: deliver },
+        });
+        const create = Effect.fnUntraced(function* (name: string, topics: readonly string[] = []) {
+          const bot = yield* registry.create(
+            {
+              name,
+              from: { kind: "manual", prompt: "Check" },
+              topicSubscriptions: topics.map((topic) => ({ topic })),
+            },
+            { kind: "user" },
+          );
+          yield* registry.setEnabled(bot.id, true);
+          return bot;
+        });
+        const requester = yield* create("Requester");
+        const executor = yield* create("Executor", ["vos.signal"]);
+        const helper = yield* create("Helper");
+        const caller = yield* runs.trigger(requester.id, manual);
+        expect(yield* Queue.take(opened)).toBe(caller.threadId);
+        yield* TestClock.adjust(0);
+        const complete = (run: BotRun, summary: string) =>
+          Effect.gen(function* () {
+            yield* runs.finish(run.id, summary);
+            yield* endThread(run.threadId!, "completed");
+            yield* runs.awaitOutcome(run.id);
+            yield* mail.onRunEnded(run.id);
+          });
+        const running = (botId: BotId) =>
+          Effect.gen(function* () {
+            const threadId = yield* Queue.take(opened);
+            return (yield* runs.listForBot(botId, page)).find((run) => run.threadId === threadId)!;
+          });
+
+        yield* bus.emit({ kind: "user" }, { topic: "vos.signal", payload: { n: 1 } });
+        yield* TestClock.adjust("1 second");
+        const tasks = yield* Effect.forEach(["first", "second"], (text) =>
+          mail.send(caller.threadId!, { toBotId: executor.id, text }),
+        );
+        expect(yield* runs.listForBot(executor.id, page)).toHaveLength(0);
+        yield* TestClock.adjust("5 seconds");
+
+        const topicRun = yield* running(executor.id);
+        expect(topicRun).toMatchObject({ trigger: { kind: "topic" } });
+        yield* complete(topicRun, "topic handled");
+        expect(reports).toEqual([]);
+
+        for (const [index, task] of tasks.entries()) {
+          const run = yield* running(executor.id);
+          expect(run.id).toBe(task.runId);
+          expect(run.trigger).toMatchObject({ kind: "agent", mailId: task.taskId });
+          const nested = yield* mail.send(run.threadId!, { toBotId: helper.id, text: "nested" });
+          expect(
+            yield* sql`
+              SELECT root_task_id, parent_task_id FROM delegated_tasks WHERE id = ${nested.taskId}
+            `,
+          ).toEqual([{ root_task_id: task.taskId, parent_task_id: task.taskId }]);
+          yield* complete(yield* running(helper.id), `nested ${index}`);
+          yield* complete(run, `task ${index}`);
+          expect(reports.splice(0)).toMatchObject([
+            { taskId: nested.taskId, parentTaskId: task.taskId, summary: `nested ${index}` },
+            {
+              taskId: task.taskId,
+              rootTaskId: task.taskId,
+              parentTaskId: null,
+              executorRunId: run.id,
+              summary: `task ${index}`,
+            },
+          ]);
+        }
+        expect(yield* runs.listForBot(executor.id, page)).toHaveLength(3);
       }),
     true,
     5_000,
@@ -1340,7 +1458,7 @@ it.effect("DD-991 the hourly breaker survives a restart and only a reset clears 
           yield* TestClock.adjust("1 second");
           yield* Queue.take(opened);
           expect((yield* reg.get(bot.id)).wakeBreaker?.trippedAt).toBeFalsy();
-          expect(yield* latest(again)).toMatchObject({ coalescedCount: 2 });
+          expect(yield* latest(again)).toMatchObject({ trigger: mailTrigger("three") });
           expect(launches).toHaveLength(4);
           expect(yield* (yield* TopicBus).read("refresh.inbox", page)).toHaveLength(1);
         }).pipe(Effect.provide(restarted.context));
