@@ -38,7 +38,7 @@ const classifyThreadDispatchError = (
 
 export const makeThreadDelivery =
   (dispatch: ThreadDispatch) =>
-  (receipt: Mail.BotMailReceipt): Effect.Effect<Mail.BotMailDeliveryOutcome> => {
+  (receipt: Mail.DelegatedTaskReceipt): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> => {
     const replyTo = receipt.replyTo;
     if (replyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
     return dispatch({
@@ -47,7 +47,7 @@ export const makeThreadDelivery =
       threadId: replyTo.threadId,
       messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
       text:
-        `BotMail reply from your mail ${receipt.mailId} (${receipt.status}):\n` +
+        `Delegated task reply from your mail ${receipt.mailId} (${receipt.status}):\n` +
         (receipt.summary ?? "The Run ended without a summary."),
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
@@ -68,7 +68,7 @@ export const makeThreadDelivery =
           Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
       }),
       Effect.catchCause((cause) =>
-        Effect.logError("BotMail thread delivery failed", cause).pipe(
+        Effect.logError("Delegated task thread delivery failed", cause).pipe(
           Effect.as(Mail.deliveryTransient("Thread delivery failed unexpectedly.")),
         ),
       ),

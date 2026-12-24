@@ -785,7 +785,7 @@ function BotGroupWorkbenchView({
             {group.legacyRelay ? (
               <div className="flex items-start justify-between gap-2 border-b pb-3 pl-2">
                 <p className="text-xs text-muted-foreground">
-                  {gt`This group used to relay through ${{ name: botById.get(group.legacyRelay.coordinatorBotId)?.name ?? group.legacyRelay.coordinatorBotId }} (${{ used: group.legacyRelay.usedRounds }} / ${{ max: group.legacyRelay.maxRounds }} rounds). Set BotMail on the Bot itself to relay again.`}
+                  {gt`This group used to relay through ${{ name: botById.get(group.legacyRelay.coordinatorBotId)?.name ?? group.legacyRelay.coordinatorBotId }}. Turn on Delegated Tasks on the Bot itself to relay again.`}
                 </p>
                 <Button
                   size="xs"

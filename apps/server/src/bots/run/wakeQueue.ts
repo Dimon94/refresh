@@ -163,7 +163,7 @@ const sourceLabel = (trigger: BotRunTrigger) => {
     case "agent":
       return trigger.mailId === undefined
         ? `agent thread ${trigger.threadId}`
-        : `BotMail ${trigger.mailId}`;
+        : `Delegated task ${trigger.mailId}`;
     case "manual":
       return "manual";
   }

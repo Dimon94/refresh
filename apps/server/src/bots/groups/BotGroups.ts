@@ -340,8 +340,6 @@ export const make = Effect.fn("BotGroups.make")(function* (
           g.created_at,
           g.updated_at,
           r.coordinator,
-          r.max_rounds,
-          r.used,
           r.revoked
         FROM bot_groups g
         LEFT JOIN bot_group_relay r ON r.group_id = g.id
@@ -377,8 +375,6 @@ export const make = Effect.fn("BotGroups.make")(function* (
         g.created_at,
         g.updated_at,
         r.coordinator,
-        r.max_rounds,
-        r.used,
         r.revoked
       FROM bot_groups g
       LEFT JOIN bot_group_relay r ON r.group_id = g.id
@@ -1236,8 +1232,8 @@ export const make = Effect.fn("BotGroups.make")(function* (
     return result;
   });
 
-  // A BotMail reply lands in the room as the sender's message and wakes the original
-  // sender exactly once: the mail-result message id is stable per mailId, so duplicate
+  // A delegated task reply lands in the room as the sender's message and wakes the original
+  // sender exactly once: the mail-result message id is stable per task id, so duplicate
   // delivery inserts nothing and enqueueing is idempotent with it.
   const deliverMailReceipt = Effect.fn("BotGroups.deliverMailReceipt")(function* (receipt: {
     readonly groupId: BotGroupId;
@@ -1274,7 +1270,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
             )
             VALUES (
               ${messageId}, ${receipt.groupId}, 'bot', ${receipt.toBotId}, NULL,
-              ${receipt.summary || "BotMail reply (" + receipt.status + ")"},
+              ${receipt.summary || "Delegated task reply (" + receipt.status + ")"},
               ${encodeMentions([receipt.fromBotId])}, NULL, ${now}
             )
             RETURNING *

@@ -33,22 +33,14 @@ const decodeFollowUp = Schema.decodeUnknownOption(CoordinatorFollowUp);
 
 export interface RelayStateRow {
   readonly coordinator: BotId | null;
-  readonly max_rounds: number | null;
-  readonly used: number | null;
   readonly revoked: number | null;
 }
 
 export function toRelayState(row?: RelayStateRow) {
-  return row !== undefined &&
-    row.coordinator !== null &&
-    row.max_rounds !== null &&
-    row.max_rounds > 0 &&
-    row.revoked === 0
+  return row !== undefined && row.coordinator !== null && row.revoked === 0
     ? {
         legacyRelay: {
           coordinatorBotId: row.coordinator,
-          usedRounds: row.used ?? 0,
-          maxRounds: row.max_rounds,
         },
       }
     : {};
@@ -67,9 +59,7 @@ export const makeRelay = (
   // identity and stay readable through the evidence queries.
   const read = Effect.fn("BotGroups.readRelay")(function* (id: BotGroupId) {
     const [r] = yield* sql<RelayStateRow>`
- SELECT coordinator,max_rounds,used,revoked FROM bot_group_relay r WHERE group_id=${id}`.pipe(
-      Effect.orDie,
-    );
+ SELECT coordinator,revoked FROM bot_group_relay r WHERE group_id=${id}`.pipe(Effect.orDie);
     return toRelayState(r);
   });
   // DD-951: explicit revocation of the legacy relay. Atomic with generation invalidation,
