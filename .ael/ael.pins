@@ -50,7 +50,7 @@
     "invariant.bot_mail_delivery_terminal_state": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         }
       }
     },
@@ -60,7 +60,7 @@
           "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "00db6dc586ae8413b2b53ddf4ec2f5827a1651c7e53aa09d98e85593a15cefeb"
@@ -73,7 +73,7 @@
           "content_hash": "5fc961f585a6c2527595ef046214b8aebb26e4755afec5bb16c1fc4e81ec7f84"
         },
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "4bae289161624f47280d433a2a83aec5d049bc087338371aa03c9bbc52e1a387"
+          "content_hash": "6f6024ca398178ee22c753d312c4c47658659a59acf2bc9550dbb0194a61c6d1"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
@@ -86,14 +86,14 @@
     "invariant.bot_memory_reversal": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "4bae289161624f47280d433a2a83aec5d049bc087338371aa03c9bbc52e1a387"
+          "content_hash": "6f6024ca398178ee22c753d312c4c47658659a59acf2bc9550dbb0194a61c6d1"
         }
       }
     },
     "invariant.bot_room_voice": {
       "verifier_files": {
         "apps/server/src/bots/contract/services.test.ts": {
-          "content_hash": "4bae289161624f47280d433a2a83aec5d049bc087338371aa03c9bbc52e1a387"
+          "content_hash": "6f6024ca398178ee22c753d312c4c47658659a59acf2bc9550dbb0194a61c6d1"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
           "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
@@ -116,28 +116,28 @@
     "invariant.dd956_follow_up_completion_evidence": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         }
       }
     },
     "invariant.delegated_task_breaker_stop": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         }
       }
     },
     "invariant.delegated_task_lineage": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         }
       }
     },
     "invariant.delegated_task_migration_lossless": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         }
       }
     },
@@ -202,7 +202,7 @@
     "invariant.task_report_returns_to_requester": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         }
       }
     },
@@ -212,7 +212,7 @@
           "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "f83f8eda5cad05bbd33da1340de193f39cd9adb936b151af4c085b1fe62523ce"
+          "content_hash": "38186438af293c7d5762c3b4a79b2b87849da2e664274aef02af4a3c25a59700"
         }
       }
     }
