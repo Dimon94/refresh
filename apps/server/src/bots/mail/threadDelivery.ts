@@ -63,6 +63,9 @@ export const formatTaskReport = (report: TaskReport, executorName: string): stri
         .join("\n"),
     );
   }
+  if (report.status === "needs_input") {
+    sections.push(`Answer with a new delegated task and inReplyTo \`${report.taskId}\`.`);
+  }
   return sections.join("\n\n");
 };
 

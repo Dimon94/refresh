@@ -13237,7 +13237,7 @@
   "a800b9398e81b3b4": "Hintergrundläufe gestoppt",
   "72385bb6a805e921": ["Limit von ", ["limit"], " pro Stunde erreicht"],
   "b1e93b2fa027f165": "Sperre zurücksetzen",
-  "7ab0db51ec1ad78e": ["Gestoppt: ", ["time"], ". Themen, delegierte Aufgaben, Webhooks und Zeitpläne warten, bis du die Sperre zurücksetzt. Du kannst diesem Bot weiterhin schreiben."],
+  "ac519a3fdfdbe36a": ["Gestoppt: ", ["time"], ". Themen, Webhooks und Zeitpläne warten, bis du die Sperre zurücksetzt, und neue delegierte Aufgaben an diesen Bot werden abgelehnt. Du kannst diesem Bot weiterhin schreiben."],
   "92dfdfe66a661269": "Stündliche Sperre zurücksetzen?",
   "07204143156b484c": "Hintergrundläufe werden fortgesetzt und die stündliche Zählung beginnt wieder bei null. Falls dieser Bot in einer Schleife lief, prüfe zuerst seine letzten Läufe.",
   "a7b72d8c52579652": "Die Sperre konnte nicht zurückgesetzt werden.",

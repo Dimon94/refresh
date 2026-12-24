@@ -63,7 +63,7 @@ export function BotWakeBreakerStrip({
         </Button>
       </div>
       <p className="text-xs text-destructive-foreground">
-        {gt`Stopped ${{ time }}. Topics, delegated tasks, webhooks and schedules wait until you reset it. You can still message this Bot.`}
+        {gt`Stopped ${{ time }}. Topics, webhooks and schedules wait until you reset it, and new delegated tasks to this Bot are refused. You can still message this Bot.`}
       </p>
 
       <AlertDialog open={confirming} onOpenChange={setConfirming}>

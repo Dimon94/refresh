@@ -12968,7 +12968,7 @@
   "a800b9398e81b3b4": "Ejecuciones en segundo plano detenidas",
   "72385bb6a805e921": ["Límite de ", ["limit"], " por hora alcanzado"],
   "b1e93b2fa027f165": "Restablecer bloqueo",
-  "7ab0db51ec1ad78e": ["Detenido: ", ["time"], ". Los temas, las tareas delegadas, los webhooks y las programaciones esperan hasta que lo restablezcas. Aún puedes enviar mensajes a este bot."],
+  "ac519a3fdfdbe36a": ["Detenido: ", ["time"], ". Los temas, los webhooks y las programaciones esperan hasta que lo restablezcas, y se rechazan las nuevas tareas delegadas a este bot. Aún puedes enviar mensajes a este bot."],
   "92dfdfe66a661269": "¿Restablecer el bloqueo por hora?",
   "07204143156b484c": "Las ejecuciones en segundo plano se reanudan y el recuento por hora vuelve a cero. Si este bot estaba en bucle, revisa antes sus ejecuciones recientes.",
   "a7b72d8c52579652": "No se pudo restablecer el bloqueo.",

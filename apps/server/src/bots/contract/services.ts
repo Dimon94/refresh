@@ -53,6 +53,7 @@ import {
   type TopicPage,
 } from "@t3tools/contracts/bots";
 import { MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -329,6 +330,28 @@ export const botMentionsLayer = Layer.effect(
   }),
 ).pipe(Layer.provide(Layer.merge(botConversationsLayer, BotDatabase.layer)));
 
+export const lastAssistantTextFor = (
+  projection: {
+    readonly runs: ReadonlyArray<
+      Pick<OrchestrationV2ThreadProjection["runs"][number], "id" | "userMessageId">
+    >;
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ThreadProjection["messages"][number], "role" | "runId" | "text">
+    >;
+  },
+  runId: BotRunId,
+): string | undefined => {
+  // Messages carry the orchestration run id; the Bot run is linked through its prompt message.
+  const promptId = MessageId.make(`bot-run:${runId}:prompt`);
+  const orchestrationRun = projection.runs.find(({ userMessageId }) => userMessageId === promptId);
+  if (orchestrationRun === undefined) return undefined;
+  const message = projection.messages.findLast(
+    (entry) => entry.role === "assistant" && entry.runId === orchestrationRun.id,
+  );
+  const text = message?.text?.trim();
+  return text === undefined || text.length === 0 ? undefined : text;
+};
+
 const delegatedTasksLayer = Layer.effect(
   DelegatedTasks,
   Effect.gen(function* () {
@@ -353,17 +376,7 @@ const delegatedTasksLayer = Layer.effect(
         .getThreadProjection(run.thread_id)
         .pipe(Effect.orElseSucceed(() => null));
       if (projection === null) return undefined;
-      // Messages carry the orchestration run id; the Bot run is linked through its prompt message.
-      const promptId = MessageId.make(`bot-run:${runId}:prompt`);
-      const orchestrationRun = projection.runs.find(
-        ({ userMessageId }) => userMessageId === promptId,
-      );
-      if (orchestrationRun === undefined) return undefined;
-      const message = projection.messages.findLast(
-        (entry) => entry.role === "assistant" && entry.runId === orchestrationRun.id,
-      );
-      const text = message?.text?.trim();
-      return text === undefined || text.length === 0 ? undefined : text;
+      return lastAssistantTextFor(projection, runId);
     });
     const delivery: Mail.DelegatedTaskDeliveryAdapter = {
       group: (receipt) => {

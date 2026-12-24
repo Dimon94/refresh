@@ -205,6 +205,7 @@ export const DelegatedTaskSendInput = Schema.Struct({
   text: TrimmedNonEmptyString,
   dispatchKey: Schema.optionalKey(TrimmedNonEmptyString),
   metadata: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8000))),
+  inReplyTo: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type DelegatedTaskSendInput = typeof DelegatedTaskSendInput.Type;
 export const DelegatedTaskReplyTo = Schema.Union([

@@ -19,7 +19,14 @@ import {
   type CreateBotInput,
   type BotRun,
 } from "@t3tools/contracts/bots";
-import { CommandId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  IsoDateTime,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type Project } from "@t3tools/contracts/project";
 import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
@@ -1713,3 +1720,23 @@ it.effect(
       }),
     ),
 );
+
+it("DD-1013 lastAssistantText finds the bot run's last assistant message through its prompt message id", () => {
+  const botRun = RunId.make("orchestration-bot-run");
+  const otherRun = RunId.make("orchestration-other-run");
+  const projection = {
+    runs: [
+      { id: otherRun, userMessageId: MessageId.make("user-message") },
+      { id: botRun, userMessageId: MessageId.make(`bot-run:${runId}:prompt`) },
+    ],
+    messages: [
+      { role: "user", runId: botRun, text: "Check the service." },
+      { role: "assistant", runId: botRun, text: "Checking now." },
+      { role: "assistant", runId: botRun, text: "The service is healthy." },
+      { role: "assistant", runId: otherRun, text: "Unrelated reply." },
+    ],
+  } as const;
+
+  expect(Contract.lastAssistantTextFor(projection, runId)).toBe("The service is healthy.");
+  expect(Contract.lastAssistantTextFor(projection, BotRunId.make("unknown-run"))).toBeUndefined();
+});

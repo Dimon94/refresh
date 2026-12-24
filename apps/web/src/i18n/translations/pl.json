@@ -13727,7 +13727,7 @@
   "a800b9398e81b3b4": "Uruchomienia w tle zatrzymane",
   "72385bb6a805e921": ["Osiągnięto limit ", ["limit"], " na godzinę"],
   "b1e93b2fa027f165": "Resetuj blokadę",
-  "7ab0db51ec1ad78e": ["Zatrzymano: ", ["time"], ". Tematy, delegowane zadania, webhooki i harmonogramy czekają, aż zresetujesz blokadę. Nadal możesz pisać do tego bota."],
+  "ac519a3fdfdbe36a": ["Zatrzymano: ", ["time"], ". Tematy, webhooki i harmonogramy czekają, aż zresetujesz blokadę, a nowe zadania delegowane do tego bota są odrzucane. Nadal możesz pisać do tego bota."],
   "92dfdfe66a661269": "Zresetować blokadę godzinową?",
   "07204143156b484c": "Uruchomienia w tle zostaną wznowione, a licznik godzinowy zacznie od zera. Jeśli ten bot działał w pętli, najpierw sprawdź jego ostatnie uruchomienia.",
   "a7b72d8c52579652": "Nie udało się zresetować blokady.",

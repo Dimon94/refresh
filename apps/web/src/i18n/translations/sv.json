@@ -12694,7 +12694,7 @@
   "a800b9398e81b3b4": "Bakgrundskörningar stoppade",
   "72385bb6a805e921": ["Gränsen på ", ["limit"], " per timme har nåtts"],
   "b1e93b2fa027f165": "Återställ spärren",
-  "7ab0db51ec1ad78e": ["Stoppades ", ["time"], ". Ämnen, delegerade uppgifter, webhooks och scheman väntar tills du återställer spärren. Du kan fortfarande skriva till den här boten."],
+  "ac519a3fdfdbe36a": ["Stoppades ", ["time"], ". Ämnen, webhooks och scheman väntar tills du återställer spärren, och nya delegerade uppgifter till den här boten nekas. Du kan fortfarande skriva till den här boten."],
   "92dfdfe66a661269": "Återställa timspärren?",
   "07204143156b484c": "Bakgrundskörningar återupptas och timräkningen börjar om från noll. Om boten körde i en loop bör du först kontrollera dess senaste körningar.",
   "a7b72d8c52579652": "Det gick inte att återställa spärren.",

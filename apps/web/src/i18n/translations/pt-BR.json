@@ -12935,7 +12935,7 @@
   "a800b9398e81b3b4": "Execuções em segundo plano interrompidas",
   "72385bb6a805e921": ["Limite de ", ["limit"], " por hora atingido"],
   "b1e93b2fa027f165": "Redefinir bloqueio",
-  "7ab0db51ec1ad78e": ["Interrompido: ", ["time"], ". Tópicos, tarefas delegadas, webhooks e agendamentos esperam até você redefinir. Você ainda pode enviar mensagens a este bot."],
+  "ac519a3fdfdbe36a": ["Interrompido: ", ["time"], ". Tópicos, webhooks e agendamentos esperam até você redefinir, e novas tarefas delegadas a este bot são recusadas. Você ainda pode enviar mensagens a este bot."],
   "92dfdfe66a661269": "Redefinir o bloqueio por hora?",
   "07204143156b484c": "As execuções em segundo plano são retomadas e a contagem por hora recomeça do zero. Se este bot estava em loop, verifique antes as execuções recentes.",
   "a7b72d8c52579652": "Não foi possível redefinir o bloqueio.",

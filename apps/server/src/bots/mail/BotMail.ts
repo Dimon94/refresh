@@ -65,6 +65,9 @@ export const DELEGATED_TASK_TOOLS: ReadonlyArray<{
           maxLength: 8000,
           description: "Optional metadata stored with the delegated task.",
         },
+        inReplyTo: stringProp(
+          "Optional id of a delegated task whose report you are answering; the new task joins that task's root.",
+        ),
       },
     },
     pluginId: DELEGATED_TASK_MOUNT_ID,
@@ -448,6 +451,24 @@ export const make = (deps: DelegatedTaskDeps) => {
       : { parentTaskId: parent.id, rootTaskId: parent.root_task_id ?? parent.id };
   });
 
+  const resolveAnsweredLineage = Effect.fn("DelegatedTasks.resolveAnsweredLineage")(function* (
+    fromBotId: BotId,
+    inReplyTo: string,
+  ) {
+    const [answered] = yield* sql<
+      Pick<MailRow, "id" | "from_bot_id" | "root_task_id" | "parent_task_id">
+    >`
+      SELECT id, from_bot_id, root_task_id, parent_task_id FROM delegated_tasks
+      WHERE id = ${inReplyTo}
+    `.pipe(Effect.orDie);
+    if (answered === undefined || answered.from_bot_id !== fromBotId)
+      return yield* invalid("inReplyTo must name a delegated task this Bot sent.");
+    return {
+      parentTaskId: answered.parent_task_id,
+      rootTaskId: answered.root_task_id ?? answered.id,
+    };
+  });
+
   const buildTaskReport = Effect.fn("DelegatedTasks.buildTaskReport")(function* (
     mail: MailRow,
     runId: BotRunId,
@@ -458,16 +479,20 @@ export const make = (deps: DelegatedTaskDeps) => {
     let artifacts: ReadonlyArray<TaskReport["artifacts"][number]> = [];
     let questions: ReadonlyArray<string> = [];
     let synthesized = false;
+    const executorName = executorNameFor(runRow, mail.to_bot_id);
+    const finishSummary = runRow.finish_summary?.trim()
+      ? runRow.finish_summary
+      : `${executorName} finished without a summary.`;
     const decodedFinish =
       runRow.finish_report_json === null ? null : decodeFinishReport(runRow.finish_report_json);
     if (decodedFinish !== null && decodedFinish._tag === "Some") {
       status = decodedFinish.value.status;
-      summary = runRow.finish_summary ?? "";
+      summary = finishSummary;
       artifacts = decodedFinish.value.artifacts;
       questions = decodedFinish.value.questions;
     } else if (runRow.finish_summary !== null) {
       status = "completed";
-      summary = runRow.finish_summary;
+      summary = finishSummary;
     } else {
       const lastText = yield* lastAssistantText(runId).pipe(Effect.orElseSucceed(() => undefined));
       const assistantText = lastText?.trim();
@@ -481,13 +506,19 @@ export const make = (deps: DelegatedTaskDeps) => {
           .split("\n")
           .map((line) => (line.length > 0 ? `> ${line}` : ">"))
           .join("\n");
-        summary = `${executorNameFor(runRow, mail.to_bot_id)} ended without writing a report. Its last message:\n\n${quoted}`;
+        summary = `${executorName} ended without writing a report. Its last message:\n\n${quoted}`;
         if (runFailed && runRow.error_reason !== null) {
           summary += `\n\nRun stopped: ${runRow.error_reason}`;
         }
       } else {
         status = "failed";
-        summary = runRow.error_reason ?? "Timed out without a reply.";
+        const noReplyReason =
+          runRow.status === "timed_out"
+            ? "Timed out without a reply."
+            : runRow.status === "silent_failure"
+              ? `${executorName} ended its turn without a reply or report.`
+              : `${executorName} ended without a reply.`;
+        summary = runRow.error_reason ?? noReplyReason;
       }
     }
     const report: TaskReport = {
@@ -581,7 +612,10 @@ export const make = (deps: DelegatedTaskDeps) => {
       }
     }
 
-    const lineage = yield* resolveLineage(fromBotId, callerThreadId, mailId);
+    const lineage =
+      input.inReplyTo === undefined
+        ? yield* resolveLineage(fromBotId, callerThreadId, mailId)
+        : yield* resolveAnsweredLineage(fromBotId, input.inReplyTo);
 
     // Crash repair: a run already carrying this mail id in its trigger means an earlier
     // delivery crashed between triggering the run and writing the receipt. The receipt

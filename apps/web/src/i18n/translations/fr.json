@@ -13003,7 +13003,7 @@
   "a800b9398e81b3b4": "Exécutions en arrière-plan arrêtées",
   "72385bb6a805e921": ["Limite de ", ["limit"], " par heure atteinte"],
   "b1e93b2fa027f165": "Réinitialiser le blocage",
-  "7ab0db51ec1ad78e": ["Arrêt : ", ["time"], ". Les sujets, les tâches déléguées, les webhooks et les planifications attendent que vous le réinitialisiez. Vous pouvez toujours écrire à ce bot."],
+  "ac519a3fdfdbe36a": ["Arrêt : ", ["time"], ". Les sujets, les webhooks et les planifications attendent que vous le réinitialisiez, et les nouvelles tâches déléguées à ce bot sont refusées. Vous pouvez toujours écrire à ce bot."],
   "92dfdfe66a661269": "Réinitialiser le blocage horaire ?",
   "07204143156b484c": "Les exécutions en arrière-plan reprennent et le décompte horaire repart de zéro. Si ce bot tournait en boucle, vérifiez d’abord ses exécutions récentes.",
   "a7b72d8c52579652": "Impossible de réinitialiser le blocage.",

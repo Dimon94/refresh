@@ -2003,7 +2003,7 @@ it.effect("DD-1013 a needs_input report carries the executor thread, run and que
         synthesized: false,
       });
       expect(formatTaskReport(report, "Analyst")).toBe(
-        "**Task Report** from Analyst · Needs input\n\nNeed a decision.\n\n**Questions**\n- Which dataset should I use?\n\n- [Spec](https://example.com/spec)",
+        `**Task Report** from Analyst · Needs input\n\nNeed a decision.\n\n**Questions**\n- Which dataset should I use?\n\n- [Spec](https://example.com/spec)\n\nAnswer with a new delegated task and inReplyTo \`${sent.taskId}\`.`,
       );
     }),
   ),
@@ -2091,6 +2091,143 @@ it.effect("DD-1013 a nested task inherits root, names its parent and reports one
         executorBotId: c,
         status: "completed",
         summary: "inner done",
+      });
+    }),
+  ),
+);
+
+it.effect("DD-1013 an answer with inReplyTo joins the answered task's root", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const a = botId("a");
+      const b = botId("b");
+      const c = botId("c");
+      const aCaller = threadId("a-caller");
+      const bThread = threadId("b-run-thread");
+      const bLater = threadId("b-later-thread");
+      yield* insertBot(sql, a);
+      yield* insertBot(sql, b);
+      yield* insertBot(sql, c);
+      yield* insertRunningRun(sql, a, aCaller, "run-a-manual");
+
+      const outer = yield* mail.send(aCaller, { toBotId: b, text: "outer task" });
+      yield* sql`UPDATE bot_runs SET thread_id = ${bThread} WHERE id = ${outer.runId}`.pipe(
+        Effect.orDie,
+      );
+      const inner = yield* mail.send(bThread, { toBotId: c, text: "inner task" });
+      yield* sql`
+        UPDATE bot_runs SET finish_report_json = ${JSON.stringify({
+          status: "needs_input",
+          artifacts: [],
+          questions: ["Which dataset?"],
+        })} WHERE id = ${inner.runId}
+      `.pipe(Effect.orDie);
+      yield* endRun(sql, inner.runId, "succeeded", { summary: "Need a decision." });
+      yield* mail.onRunEnded(inner.runId);
+      expect(deliveries[0]!.report.status).toBe("needs_input");
+
+      // Answering from an unrelated run proves the lineage comes from the answered task.
+      yield* endRun(sql, outer.runId, "succeeded", { summary: "waiting" });
+      yield* insertRunningRun(sql, b, bLater, "run-b-later");
+      const answer = yield* mail.send(bLater, {
+        toBotId: c,
+        text: "Use the public dataset.",
+        inReplyTo: inner.taskId,
+      });
+      expect(answer.taskId).not.toBe(inner.taskId);
+      expect(answer.rootTaskId).toBe(outer.taskId);
+      const [row] = yield* sql<{
+        root_task_id: string | null;
+        parent_task_id: string | null;
+      }>`SELECT root_task_id, parent_task_id FROM delegated_tasks WHERE id = ${answer.taskId}`.pipe(
+        Effect.orDie,
+      );
+      expect(row).toEqual({ root_task_id: outer.taskId, parent_task_id: outer.taskId });
+    }),
+  ),
+);
+
+it.effect("DD-1013 inReplyTo to another Bot's task is refused", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const other = botId("other");
+      const otherCaller = threadId("other-caller");
+      yield* insertBot(sql, other, { conversationThreadId: otherCaller });
+      const foreign = yield* mail.send(otherCaller, { toBotId: target, text: "their task" });
+
+      for (const inReplyTo of [foreign.taskId, "missing-task"]) {
+        const refused = yield* Effect.flip(
+          mail.send(caller, { toBotId: target, text: "answer", inReplyTo }),
+        );
+        expect(refused).toMatchObject({
+          _tag: "BotValidationError",
+          message: "inReplyTo must name a delegated task this Bot sent.",
+        });
+      }
+      expect((yield* rowCounts(sql)).mail).toBe(1);
+    }),
+  ),
+);
+
+it.effect("DD-1013 an empty finish summary still yields a non-empty report", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const finishReport = {
+        status: "needs_input" as const,
+        artifacts: [{ url: "https://example.com/spec" }],
+        questions: ["Which dataset should I use?"],
+      };
+      const reported = yield* mail.send(caller, { toBotId: target, text: "with report" });
+      yield* sql`
+        UPDATE bot_runs SET finish_report_json = ${JSON.stringify(finishReport)}
+        WHERE id = ${reported.runId}
+      `.pipe(Effect.orDie);
+      yield* endRun(sql, reported.runId, "succeeded", { summary: "  " });
+      yield* mail.onRunEnded(reported.runId);
+      const plain = yield* mail.send(caller, { toBotId: target, text: "without report" });
+      yield* endRun(sql, plain.runId, "succeeded", { summary: "" });
+      yield* mail.onRunEnded(plain.runId);
+
+      const summary = "Bot bot-target finished without a summary.";
+      expect(deliveries.map((receipt) => receipt.report)).toMatchObject([
+        { ...finishReport, summary, synthesized: false },
+        { status: "completed", summary, artifacts: [], questions: [], synthesized: false },
+      ]);
+    }),
+  ),
+);
+
+it.effect("DD-1013 a silent failure with no message says it ended without a reply", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const sent = yield* mail.send(caller, { toBotId: target, text: "check status" });
+      yield* endRun(sql, sent.runId, "silent_failure");
+      yield* mail.onRunEnded(sent.runId);
+
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]!.report).toMatchObject({
+        status: "failed",
+        synthesized: true,
+        summary: "Bot bot-target ended its turn without a reply or report.",
       });
     }),
   ),

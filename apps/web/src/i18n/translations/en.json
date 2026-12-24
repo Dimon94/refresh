@@ -12417,7 +12417,7 @@
   "a800b9398e81b3b4": "Background runs stopped",
   "72385bb6a805e921": ["Limit of ", ["limit"], " per hour reached"],
   "b1e93b2fa027f165": "Reset breaker",
-  "7ab0db51ec1ad78e": ["Stopped ", ["time"], ". Topics, delegated tasks, webhooks and schedules wait until you reset it. You can still message this Bot."],
+  "ac519a3fdfdbe36a": ["Stopped ", ["time"], ". Topics, webhooks and schedules wait until you reset it, and new delegated tasks to this Bot are refused. You can still message this Bot."],
   "92dfdfe66a661269": "Reset the hourly breaker?",
   "07204143156b484c": "Background runs resume and the hourly count restarts from zero. If this Bot was looping, check its recent runs first.",
   "a7b72d8c52579652": "Could not reset the breaker.",
