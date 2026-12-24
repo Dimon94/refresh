@@ -74,6 +74,7 @@ ael.Decision("provider_adapter_isolation") {
         ref.component("provider_protocols"),
         ref.component("server"),
         ref.component("client_runtime"),
+        ref.component("provider_client_descriptors"),
     ]
     rejected_alternatives = {
         provider_branching_in_clients = "Hardcoding provider-specific behavior in clients or core orchestration duplicates protocol quirks across surfaces."
@@ -498,6 +499,61 @@ impl.Bind(ref.component("provider_protocols")) {
     ]
 }
 
+ael.Component("provider_client_descriptors") {
+    title = "Provider Client Descriptors"
+    statement = "Exposes each provider package's client-safe capability descriptor (label, icon, settings schema, environment fields) through its `client` and `settings` entrypoints, importable by clients without loading adapter runtimes."
+    runtime = "isomorphic_ts_package"
+    forbids = [
+        ael.Forbid(ref.component("provider_adapters")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Client-safe descriptors must not pull in server-side adapter runtimes."
+        },
+        ael.Forbid(ref.component("server")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Client-safe descriptors must not depend on server orchestration."
+        },
+        ael.Forbid(ref.component("client_runtime")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Descriptors are consumed by client-runtime and must not depend on it."
+        },
+        ael.Forbid(ref.component("web")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Descriptors must not depend on web UI."
+        },
+        ael.Forbid(ref.component("desktop")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Descriptors must not depend on desktop shell code."
+        },
+        ael.Forbid(ref.component("mobile")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Descriptors must not depend on mobile UI."
+        },
+        ael.Forbid(ref.component("mobile_nitro")) {
+            per = [ref.decision("provider_adapter_isolation")]
+            reason = "Descriptors must not depend on mobile-nitro UI."
+        },
+    ]
+}
+
+impl.Bind(ref.component("provider_client_descriptors")) {
+    owns = [
+        impl.glob("packages/provider-acp-registry/src/client.ts", "acp-registry client-safe client descriptor"),
+        impl.glob("packages/provider-acp-registry/src/settings.ts", "acp-registry client-safe settings descriptor"),
+        impl.glob("packages/provider-cursor/src/client.ts", "cursor client-safe client descriptor"),
+        impl.glob("packages/provider-cursor/src/settings.ts", "cursor client-safe settings descriptor"),
+        impl.glob("packages/provider-fx/src/client.ts", "fx client-safe client descriptor"),
+        impl.glob("packages/provider-fx/src/settings.ts", "fx client-safe settings descriptor"),
+        impl.glob("packages/provider-kiro/src/client.ts", "kiro client-safe client descriptor"),
+        impl.glob("packages/provider-kiro/src/settings.ts", "kiro client-safe settings descriptor"),
+        impl.glob("packages/provider-muse/src/client.ts", "muse client-safe client descriptor"),
+        impl.glob("packages/provider-muse/src/settings.ts", "muse client-safe settings descriptor"),
+        impl.glob("packages/provider-opencode/src/client.ts", "opencode client-safe client descriptor"),
+        impl.glob("packages/provider-opencode/src/settings.ts", "opencode client-safe settings descriptor"),
+        impl.glob("packages/provider-pi/src/client.ts", "pi client-safe client descriptor"),
+        impl.glob("packages/provider-pi/src/settings.ts", "pi client-safe settings descriptor"),
+    ]
+}
+
 ael.Component("provider_adapters") {
     title = "Provider Adapters"
     statement = "Wraps individual coding-agent CLIs and protocols (ACP, Cursor, fx, Kiro, Muse, OpenCode, Pi, testing) behind provider-core interfaces."
@@ -529,13 +585,26 @@ ael.Component("provider_adapters") {
 impl.Bind(ref.component("provider_adapters")) {
     owns = [
         impl.glob("packages/provider-acp/**", "ACP provider adapter"),
-        impl.glob("packages/provider-acp-registry/**", "ACP provider registry"),
-        impl.glob("packages/provider-cursor/**", "Cursor provider adapter"),
-        impl.glob("packages/provider-fx/**", "fx provider adapter"),
-        impl.glob("packages/provider-kiro/**", "Kiro provider adapter"),
-        impl.glob("packages/provider-muse/**", "Muse provider adapter"),
-        impl.glob("packages/provider-opencode/**", "OpenCode provider adapter"),
-        impl.glob("packages/provider-pi/**", "Pi provider adapter"),
+        impl.glob("packages/provider-acp-registry/src/server/**", "ACP provider registry runtime"),
+        impl.glob("packages/provider-acp-registry/src/server.ts", "ACP provider registry server entrypoint"),
+        impl.glob("packages/provider-acp-registry/src/testing.ts", "ACP provider registry test fixtures"),
+        impl.glob("packages/provider-cursor/src/server/**", "Cursor provider adapter runtime"),
+        impl.glob("packages/provider-cursor/src/server.ts", "Cursor provider adapter server entrypoint"),
+        impl.glob("packages/provider-cursor/src/testing.ts", "Cursor provider adapter test fixtures"),
+        impl.glob("packages/provider-fx/src/server/**", "fx provider adapter runtime"),
+        impl.glob("packages/provider-fx/src/server.ts", "fx provider adapter server entrypoint"),
+        impl.glob("packages/provider-fx/src/testing.ts", "fx provider adapter test fixtures"),
+        impl.glob("packages/provider-kiro/src/server/**", "Kiro provider adapter runtime"),
+        impl.glob("packages/provider-kiro/src/server.ts", "Kiro provider adapter server entrypoint"),
+        impl.glob("packages/provider-kiro/src/testing.ts", "Kiro provider adapter test fixtures"),
+        impl.glob("packages/provider-muse/src/server/**", "Muse provider adapter runtime"),
+        impl.glob("packages/provider-muse/src/server.ts", "Muse provider adapter server entrypoint"),
+        impl.glob("packages/provider-muse/src/testing.ts", "Muse provider adapter test fixtures"),
+        impl.glob("packages/provider-opencode/src/server/**", "OpenCode provider adapter runtime"),
+        impl.glob("packages/provider-opencode/src/server.ts", "OpenCode provider adapter server entrypoint"),
+        impl.glob("packages/provider-opencode/src/testing.ts", "OpenCode provider adapter test fixtures"),
+        impl.glob("packages/provider-pi/src/server/**", "Pi provider adapter runtime"),
+        impl.glob("packages/provider-pi/src/server.ts", "Pi provider adapter server entrypoint"),
         impl.glob("packages/provider-testing/**", "Testing/replay provider adapter"),
     ]
 }
