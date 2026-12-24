@@ -68,6 +68,17 @@ const alternates = Astro.site && localizedPath
       </>
     )}
     <title>{title}</title>
+    {!noindex && (
+      <>
+        <script is:inline async src="https://www.googletagmanager.com/gtag/js?id=G-5PKMM16477"></script>
+        <script is:inline>
+          window.dataLayer = window.dataLayer || [];
+          function gtag() { dataLayer.push(arguments); }
+          gtag("js", new Date());
+          gtag("config", "G-5PKMM16477");
+        </script>
+      </>
+    )}
     <script is:inline type="application/ld+json" set:html={jsonLdGraph(jsonLd)} />
   </head>
   <body>
