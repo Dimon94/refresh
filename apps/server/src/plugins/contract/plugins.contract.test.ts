@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   ActivePluginDescriptor,
-  isPluginNotImplementedError,
   PatchRegistryEntry,
   PLUGIN_API_ROUTE_PREFIX,
   pluginApiRoutePath,
@@ -20,7 +19,6 @@ import {
   UpstreamBaselineFile,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
-import { satisfiesRefreshEngineRange } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -47,7 +45,6 @@ import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 const C0_UPSTREAM_MODIFIED_PATHS = [
   "packages/contracts/src/index.ts",
   "apps/server/src/binCli.ts",
-  "packages/shared/src/semver.ts",
 ] as const;
 
 const decodeManifest = Schema.decodeSync(RefreshPluginManifest);
@@ -137,17 +134,6 @@ describe("C0 plugin host contracts", () => {
         plugins: [record],
       }).schemaVersion,
     ).toBe(1);
-  });
-
-  it("returns PluginNotImplementedError from the frozen shared semver stub", () => {
-    try {
-      satisfiesRefreshEngineRange("0.1.0", "^0.1.0");
-      expect.unreachable("Expected satisfiesRefreshEngineRange to throw PluginNotImplementedError");
-    } catch (error) {
-      expect(isPluginNotImplementedError(error) ? error.operation : undefined).toBe(
-        "satisfiesRefreshEngineRange",
-      );
-    }
   });
 
   it.layer(cliTestLayer)((it) => {
