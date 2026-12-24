@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { BotMention } from "@t3tools/contracts";
+import type { BotMention } from "@t3tools/contracts/bots";
 
 import {
   botMentionRetryInput,

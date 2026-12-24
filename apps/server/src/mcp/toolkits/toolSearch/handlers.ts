@@ -57,14 +57,12 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
           : [];
       // Plugin tools answer only to their mounts: an unmounted plugin is undiscoverable
       // here, invisible in tools/list, and uncallable in tools/call and tool_call alike.
-      return {
-        tools: yield* exposure.search(caller.thread.providerSessionId, query, {
-          mode: caller.toolExposure,
-          ...(scope !== undefined ? { scope } : {}),
-          mountedPluginIds: mounted,
-          externalTools,
-        }),
-      };
+      return yield* exposure.search(caller.thread.providerSessionId, query, {
+        mode: caller.toolExposure,
+        ...(scope !== undefined ? { scope } : {}),
+        mountedPluginIds: mounted,
+        externalTools,
+      });
     }),
   ),
 });

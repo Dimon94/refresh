@@ -7,28 +7,24 @@ import {
   resident,
   setMemoryLocked,
 } from "../memory/BotMemory.ts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
   BotDeletedError,
   BotId,
-  CommandId,
   botConversationThreadId,
   DecideInboxInput,
   InboxDecidedNotification,
   InboxItem,
-  IsoDateTime,
-  ProviderInstanceId,
-  type Project,
-  clientRpcRequiredScopes,
-  WS_METHODS,
   BotRunId,
-  ProjectId,
-  ThreadId,
   type CreateBotInput,
-  type OrchestrationV2ThreadShell,
   type BotRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { CommandId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type Project } from "@t3tools/contracts/project";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

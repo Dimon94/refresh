@@ -1,4 +1,4 @@
-import { BotValidationError, type BotId, type CoordinatorFollowUp } from "@t3tools/contracts";
+import { BotValidationError, type BotId, type CoordinatorFollowUp } from "@t3tools/contracts/bots";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 

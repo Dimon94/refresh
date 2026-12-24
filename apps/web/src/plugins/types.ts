@@ -1,6 +1,5 @@
 import type {
   HOME_WIDGETS_CONTRACT_VERSION,
-  HomePulseTone,
   PluginConfigSchema,
   PluginFailureStage,
   PluginHomeWidgetMetric,
@@ -8,7 +7,8 @@ import type {
   PluginMainNavigationTarget,
   PluginSlotKind,
   PluginStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import type { HomePulseTone } from "@t3tools/contracts/bots";
 import type { Component, ComponentType, FunctionComponent } from "react";
 
 export const ALLOWED_PLUGIN_SLOTS = [

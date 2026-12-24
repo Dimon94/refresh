@@ -11,11 +11,13 @@ import * as NodeUtil from "node:util";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-  type PluginRegistryDocument,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { type PluginRegistryDocument } from "@t3tools/contracts/plugins";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { expect } from "vite-plus/test";
 
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";

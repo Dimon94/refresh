@@ -189,5 +189,6 @@
   "70ad7f3b7b59d650": ["You're running Refresh ", ["version"], "."],
   "bec0b7681040eaa3": "A new version of Refresh is already downloading.",
   "510c379f70f4111f": ["Refresh ", ["version"], " is already downloading."],
-  "f3dda0fafb1f28ae": "Refresh will load this frontend at startup. Switch back anytime from View."
+  "f3dda0fafb1f28ae": "Refresh will load this frontend at startup. Switch back anytime from View.",
+  "7ac6c5e098aabe51": "wslpath timed out waiting for WSL to respond."
 }

@@ -4,7 +4,7 @@ import {
   PatchRegistryEntry,
   type UpstreamBaseline,
   UpstreamBaselineFile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -12,8 +12,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const decodeBaseline = Schema.decodeEffect(
   Schema.fromJsonString(

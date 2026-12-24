@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ThreadTimeline-tsx-d9672ce8",
+  "upstreamPath": "apps/web/src/components/chat/ThreadTimeline.tsx",
+  "summary": "Merge Bot mention entries into the web thread timeline.",
+  "reason": "Show Refresh Bot conversation mentions at their chronological positions in web chats.",
+  "exitCondition": "Remove if upstream web timelines merge Bot mention feed entries."
+}

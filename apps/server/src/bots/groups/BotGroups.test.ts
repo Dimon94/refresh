@@ -13,12 +13,6 @@ import {
   BotDispatchHistory,
   BotGroupId,
   BotId,
-  IsoDateTime,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
   botGroupThreadId,
   isBotGroupThread,
   parseBotGroupThreadId,
@@ -27,9 +21,11 @@ import {
   type BotGroupSnapshot,
   type BotRunId,
   type CreateBotInput,
-  type OrchestrationV2ThreadShell,
-  type Project,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { IsoDateTime, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { type Project } from "@t3tools/contracts/project";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";

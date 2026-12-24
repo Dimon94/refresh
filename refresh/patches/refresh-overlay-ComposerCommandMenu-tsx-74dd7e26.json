@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ComposerCommandMenu-tsx-74dd7e26",
+  "upstreamPath": "apps/web/src/components/chat/ComposerCommandMenu.tsx",
+  "summary": "Render Bot suggestion items with avatars in the web composer menu.",
+  "reason": "Surface Refresh Bot mentions in web composer autocomplete.",
+  "exitCondition": "Remove if upstream web composer menus support Bot suggestion items."
+}

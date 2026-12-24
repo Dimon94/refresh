@@ -4,8 +4,8 @@ import {
   type BotCommitmentOutcome,
   type BotId,
   type BotRunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

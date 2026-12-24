@@ -3,7 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { DEFAULT_TEXT_GENERATION_MODEL, REFRESH_BOTS_MCP_TOOL } from "@t3tools/contracts";
+import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
+import { REFRESH_BOTS_MCP_TOOL } from "@t3tools/contracts/bots";
 import { expect, it } from "vite-plus/test";
 
 import { mcpClient, withHost } from "../../plugins/host/host.testkit.ts";
@@ -12,22 +13,19 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { botGroupThreadId, type BotScheduleEdit } from "@t3tools/contracts/bots";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  botGroupThreadId,
-  AuthOrchestrationReadScope,
-  CommandId,
-  IsoDateTime,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import {
   ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  WS_METHODS,
-  WsRpcGroup,
-  type BotScheduleEdit,
   type OrchestrationV2ThreadDetailSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -38,7 +36,7 @@ import * as Socket from "effect/socket/Socket";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
-import { BotId } from "@t3tools/contracts";
+import { BotId } from "@t3tools/contracts/bots";
 
 const botTables = [
   "bot_commitment_coordinator_work",
@@ -54,6 +52,7 @@ const botTables = [
   "bot_mail_follow_up_work",
   "bot_mail_mount_backfill",
   "bot_mail_senders",
+  "bot_mentions",
   "bot_runs",
   "bot_thread_links",
   "bot_topic_pending",

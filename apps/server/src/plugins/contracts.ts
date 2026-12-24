@@ -2,23 +2,25 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type HomeInitResult,
   type HomeResolution,
-  type ModelSelection,
-  type PluginBotBus,
-  type BotDispatchScope,
-  type BotCoordinatorAction,
-  type PluginBots,
   type PluginConfigValues,
   type PluginInstallRecord,
   type PluginSource,
   type RefreshPluginManifest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type PluginBotBus,
+  type BotDispatchScope,
+  type BotCoordinatorAction,
+  type PluginBots,
+} from "@t3tools/contracts/bots";
 import * as Effect from "effect/Effect";
-import type { JsonSchema } from "effect/JsonSchema";
+import type * as JsonSchema from "effect/JsonSchema";
 import * as RefreshHome from "../refreshHome/home.mjs";
 import { installPlugin, listInstalledPlugins } from "./installer/installer.ts";
 import { removeInstalledPlugin } from "./installer/remove.ts";
 export { validateManifest } from "./host/manifest.ts";
-export type { PluginLifecycle } from "@t3tools/contracts";
+export type { PluginLifecycle } from "@t3tools/contracts/plugins";
 
 export interface PluginServerContext {
   readonly pluginId: string;
@@ -58,7 +60,7 @@ export type PluginTurnRequest = {
   key: string;
   prompt: string;
   model?: ModelSelection;
-  outputSchema?: JsonSchema;
+  outputSchema?: JsonSchema.JsonSchema;
 };
 
 export type PluginTurn = { threadId: string; turnId: string };
@@ -91,7 +93,7 @@ export interface PluginTextGeneration {
 export type PluginToolDefinition = {
   name: string;
   description: string;
-  inputSchema: JsonSchema;
+  inputSchema: JsonSchema.JsonSchema;
   timeoutMs?: number;
   handler: (
     args: unknown,

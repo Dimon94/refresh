@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ComposerCommandPopover-tsx-a882cdbd",
+  "upstreamPath": "apps/mobile/src/features/threads/ComposerCommandPopover.tsx",
+  "summary": "Render Bot suggestion rows and avatars in the mobile composer popover.",
+  "reason": "Expose Refresh Bot addressing from the React Native @-mention menu.",
+  "exitCondition": "Remove if upstream mobile composer suggestions support Bot items."
+}

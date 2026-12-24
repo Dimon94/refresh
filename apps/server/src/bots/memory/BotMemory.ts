@@ -1,11 +1,10 @@
 import * as DateTime from "effect/DateTime";
+import { NonNegativeInt, PositiveInt } from "@t3tools/contracts/baseSchemas";
 import {
-  NonNegativeInt,
-  PositiveInt,
   type BotMemoryFact,
   type BotMemorySnapshot,
   type BotRunTrigger,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,5 @@
-import { BotId, ThreadId, type CeoFollowUpEvidence } from "@t3tools/contracts";
+import { BotId, type CeoFollowUpEvidence } from "@t3tools/contracts/bots";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

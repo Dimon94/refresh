@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ServerEnvironment-ts-50cd9ccc",
+  "upstreamPath": "apps/server/src/environment/ServerEnvironment.ts",
+  "summary": "Advertise the scheduledTaskSkipIfRunning server capability.",
+  "reason": "Tell clients that scheduled tasks honor Refresh skipIfRunning across environments.",
+  "exitCondition": "Remove if upstream server environments advertise scheduledTaskSkipIfRunning."
+}

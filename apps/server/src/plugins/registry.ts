@@ -1,4 +1,4 @@
-import type { PluginInstallRecord } from "@t3tools/contracts";
+import type { PluginInstallRecord } from "@t3tools/contracts/plugins";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

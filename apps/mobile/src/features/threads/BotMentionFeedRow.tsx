@@ -1,10 +1,8 @@
 import { botMentionRetryInput, isLongBotMentionReply } from "@t3tools/client-runtime/bot-mentions";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  type BotMention,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type BotMention } from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { part, plural, useGT } from "gt-react-native";
 import { type ReactNode, useState } from "react";
 import { type ColorValue, type DimensionValue, View } from "react-native";

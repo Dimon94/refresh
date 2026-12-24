@@ -42,6 +42,12 @@ export interface ListedTool {
   readonly inputSchema?: unknown;
 }
 
+export interface ToolSearchResult {
+  readonly tools: ReadonlyArray<ListedTool>;
+  /** Present when more tools matched than the caps let through. */
+  readonly notice?: string;
+}
+
 export interface SearchableTool {
   readonly name: string;
   readonly description: string;
@@ -78,7 +84,7 @@ export class McpToolExposure extends Context.Service<
       providerSessionId: string,
       query: string,
       options?: SearchOptions,
-    ) => Effect.Effect<ReadonlyArray<ListedTool>>;
+    ) => Effect.Effect<ToolSearchResult>;
     readonly isListed: (
       providerSessionId: string,
       tool: string,
@@ -139,6 +145,18 @@ const tokenize = (query: string): Array<string> => {
     if (/^[a-z0-9_]+$/u.test(remainder) && remainder.length > 0) terms.push(remainder);
   }
   return terms;
+};
+
+const startsWithTerm = (tool: Pick<SearchableTool, "name">, terms: ReadonlyArray<string>) =>
+  terms.some((term) => tool.name.toLowerCase().startsWith(term));
+
+const searchResult = (tools: ReadonlyArray<ListedTool>, matched: number): ToolSearchResult => {
+  const omitted = matched - tools.length;
+  if (omitted === 0) return { tools };
+  return {
+    tools,
+    notice: `More tools matched than shown (${omitted} omitted). Search a more specific name.`,
+  };
 };
 
 const utf8Bytes = (value: unknown): number => {
@@ -215,10 +233,19 @@ export const externalCatalogEntry = (
   };
 };
 
+type SearchableToolsSource =
+  | ReadonlyArray<SearchableTool>
+  | Effect.Effect<ReadonlyArray<SearchableTool>>
+  | (() => ReadonlyArray<SearchableTool> | Effect.Effect<ReadonlyArray<SearchableTool>>);
+
 export const make = (
-  tools: Effect.Effect<ReadonlyArray<SearchableTool>>,
+  tools: SearchableToolsSource,
   announceListChanged: () => Effect.Effect<void>,
 ) => {
+  const readTools = Effect.suspend(() => {
+    const value = typeof tools === "function" ? tools() : tools;
+    return Effect.isEffect(value) ? value : Effect.succeed(value);
+  });
   const loaded = new Map<string, Set<string>>();
   const load = (providerSessionId: string, names: ReadonlyArray<string>) => {
     const listed = loaded.get(providerSessionId) ?? new Set<string>();
@@ -233,7 +260,7 @@ export const make = (
   return McpToolExposure.of({
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
       const visible = [
-        ...(yield* tools).filter(
+        ...(yield* readTools).filter(
           (tool) =>
             tool.name !== TOOL_SEARCH &&
             tool.name !== TOOL_CALL &&
@@ -253,13 +280,14 @@ export const make = (
             counts.set(tool.server, (counts.get(tool.server) ?? 0) + 1);
           }
         }
-        return [...counts.entries()]
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .slice(0, MAX_SCOPE_RESULTS)
-          .map(([server, count]) => ({
+        const servers = [...counts.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        return searchResult(
+          servers.slice(0, MAX_SCOPE_RESULTS).map(([server, count]) => ({
             name: `mcp:${server}`,
             description: `${count} tools. Browse with tool_search scope "mcp:${server}".`,
-          }));
+          })),
+          servers.length,
+        );
       }
       const scopeServer =
         trimmedScope !== undefined && trimmedScope.startsWith("mcp:")
@@ -267,10 +295,15 @@ export const make = (
           : undefined;
       const scopeId = options?.scope === undefined ? undefined : scopedPluginId(options.scope);
       let found: ReadonlyArray<SearchableTool>;
+      let matched: number;
       if (scopeServer !== undefined && scopeServer.length > 0) {
-        found = visible.filter((tool) => tool.server === scopeServer).slice(0, MAX_SCOPE_RESULTS);
+        const scoped = visible.filter((tool) => tool.server === scopeServer);
+        found = scoped.slice(0, MAX_SCOPE_RESULTS);
+        matched = scoped.length;
       } else if (scopeId !== undefined) {
-        found = visible.filter((tool) => tool.pluginId === scopeId).slice(0, MAX_SCOPE_RESULTS);
+        const scoped = visible.filter((tool) => tool.pluginId === scopeId);
+        found = scoped.slice(0, MAX_SCOPE_RESULTS);
+        matched = scoped.length;
       } else {
         const terms = tokenize(query);
         if (
@@ -279,15 +312,19 @@ export const make = (
         ) {
           terms.push("schedule_task");
         }
-        found = visible
-          .map((tool) => ({ tool, score: score(tool, terms) }))
+        const matches = visible
+          .map((tool) => ({
+            tool,
+            score: score(tool, terms),
+            prefixed: startsWithTerm(tool, terms),
+          }))
           .filter((match) => match.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, MAX_RESULTS)
-          .map((match) => match.tool);
+          .sort((a, b) => b.score - a.score || Number(b.prefixed) - Number(a.prefixed));
+        found = matches.slice(0, MAX_RESULTS).map((match) => match.tool);
+        matched = matches.length;
       }
       if (options?.mode === "deferred-proxy") {
-        return proxyResults(found);
+        return searchResult(proxyResults(found), matched);
       }
       if (found.length > 0) {
         load(
@@ -296,7 +333,10 @@ export const make = (
         );
         yield* announceListChanged();
       }
-      return found.map(({ name, description }) => ({ name, description }));
+      return searchResult(
+        found.map(({ name, description }) => ({ name, description })),
+        matched,
+      );
     }),
     isListed: (providerSessionId, tool, mode = "deferred", isBot = false) =>
       tool === EXTERNAL_CATALOG_TOOL ||

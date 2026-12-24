@@ -1,8 +1,5 @@
-import {
-  type PluginInstallRecord,
-  type PluginSource,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { type PluginInstallRecord, type PluginSource } from "@t3tools/contracts/plugins";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

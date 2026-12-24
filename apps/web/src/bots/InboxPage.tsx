@@ -1,19 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   InboxPayload,
   InboxRejectionCode,
   type DecideInboxInput,
-  type EnvironmentId,
   type HomePulseCardActions,
   type InboxItem,
   type InboxState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,

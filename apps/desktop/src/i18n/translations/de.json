@@ -189,5 +189,6 @@
   "70ad7f3b7b59d650": ["Du verwendest Refresh ", ["version"], "."],
   "bec0b7681040eaa3": "Eine neue Version von Refresh wird bereits heruntergeladen.",
   "510c379f70f4111f": ["Refresh ", ["version"], " wird bereits heruntergeladen."],
-  "f3dda0fafb1f28ae": "Refresh lädt dieses Frontend beim Start. Über „Ansicht“ kannst du jederzeit zurückwechseln."
+  "f3dda0fafb1f28ae": "Refresh lädt dieses Frontend beim Start. Über „Ansicht“ kannst du jederzeit zurückwechseln.",
+  "7ac6c5e098aabe51": "WSL hat nicht rechtzeitig auf die Anfrage von wslpath geantwortet."
 }

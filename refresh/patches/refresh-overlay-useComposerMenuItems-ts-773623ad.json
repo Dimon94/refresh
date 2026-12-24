@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-useComposerMenuItems-ts-773623ad",
+  "upstreamPath": "apps/web/src/components/chat/useComposerMenuItems.ts",
+  "summary": "Rank Bot suggestions in the web @-mention menu and update empty-state copy.",
+  "reason": "Allow Refresh Bots to appear alongside files, folders, threads, and environments in composer suggestions.",
+  "exitCondition": "Remove if upstream composer item hooks support Bot mentions."
+}

@@ -3,7 +3,7 @@ import type {
   DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import {
   REFRESH_DESKTOP_APP_ID,
   REFRESH_DESKTOP_DEV_APP_ID,

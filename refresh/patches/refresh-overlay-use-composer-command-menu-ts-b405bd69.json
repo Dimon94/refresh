@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-use-composer-command-menu-ts-b405bd69",
+  "upstreamPath": "apps/mobile/src/features/threads/use-composer-command-menu.ts",
+  "summary": "Offer and insert leading @Bot mentions in the mobile composer command menu.",
+  "reason": "Enable Refresh Bot conversation addressing on the React Native mobile client.",
+  "exitCondition": "Remove if upstream mobile composer menus support equivalent Bot mentions."
+}

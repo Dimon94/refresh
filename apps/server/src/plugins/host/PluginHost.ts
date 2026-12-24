@@ -17,7 +17,7 @@ import {
   type PluginSafeModeDisabledRecord,
   type RefreshPluginManifest,
   pluginClientRoutePath,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import {
   buildPluginIconPrompt,

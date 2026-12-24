@@ -3,7 +3,7 @@ import {
   type PluginConfigSchema,
   type PluginConfigValue,
   type PluginHostAction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import { T, useGT } from "gt-react";
 import { PinIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";

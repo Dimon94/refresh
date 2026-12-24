@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, BotId, BotSchedule, BotScheduleEdit, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotId, BotSchedule, BotScheduleEdit } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cron from "effect/Cron";
 import * as Result from "effect/Result";
 import { useLocale, useMessages } from "gt-react";

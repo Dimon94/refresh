@@ -1,7 +1,0 @@
-{
-  "id": "refresh-brand-apps-mobile-nitro-src-features-connection-connectdeviceapprovalcoordinator-tsx-3385c5bc",
-  "upstreamPath": "apps/mobile-nitro/src/features/connection/ConnectDeviceApprovalCoordinator.tsx",
-  "summary": "Use Refresh branding and distribution references for this surface.",
-  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
-  "exitCondition": "Remove when this path has no fork-specific branding or uses shared distribution branding."
-}

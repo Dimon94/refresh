@@ -21,13 +21,12 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import {
   BotGroupId,
   BotId,
-  EnvironmentId,
   type Bot,
   type BotGroup,
   type BotGroupMessage,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/bots";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,

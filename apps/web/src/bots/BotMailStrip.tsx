@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, BotMailAction, EnvironmentId } from "@t3tools/contracts";
-import { BOT_MAIL_DEFAULT_MAX_ROUNDS } from "@t3tools/contracts";
+import type { Bot, BotMailAction } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { BOT_MAIL_DEFAULT_MAX_ROUNDS } from "@t3tools/contracts/bots";
 import { useGT } from "gt-react";
 import { MailIcon, PauseIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useState } from "react";

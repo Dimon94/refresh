@@ -1,16 +1,12 @@
-import {
-  AuthOrchestrationReadScope,
-  BotManagementWsRpcs,
-  BotRunWsRpcs,
-  isBuiltInBotTemplateId,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { BotManagementWsRpcs, BotRunWsRpcs } from "@t3tools/contracts/refreshRpc";
+import { isBuiltInBotTemplateId } from "@t3tools/contracts/bots";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { RpcGroup } from "effect/rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
 
 import {

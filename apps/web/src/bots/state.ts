@@ -16,17 +16,16 @@ import {
   reduceOptimisticLedger,
 } from "./OptimisticDeskLedger";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { parseBotConversationThreadId, type BotGroupId, type BotId } from "@t3tools/contracts/bots";
 import {
-  parseBotConversationThreadId,
-  type BotGroupId,
-  type BotId,
   type EnvironmentId,
   type ThreadId,
   type RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { createBotEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
 import { connectionAtomRuntime } from "../connection/runtime";

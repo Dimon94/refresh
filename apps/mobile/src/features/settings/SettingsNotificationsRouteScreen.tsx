@@ -2,11 +2,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  AuthRelayConfigureScope,
-  AuthRelayWriteScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthRelayConfigureScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_BOT_NOTIFICATION_SETTINGS,
   type BotNotificationSettings,
@@ -22,7 +19,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -678,7 +675,7 @@ function BotNotificationsMobileSection({
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings);
   const botNotifications: BotNotificationSettings =
-    serverSettings?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
+    serverSettings?.refresh?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
 
   const updateBotNotifications = (
     patch: Omit<Partial<BotNotificationSettings>, "quietHours"> & {
@@ -688,12 +685,14 @@ function BotNotificationsMobileSection({
     void updateServerSettings({
       environmentId,
       input: {
-        botNotifications: {
-          ...botNotifications,
-          ...patch,
-          quietHours: {
-            ...botNotifications.quietHours,
-            ...patch.quietHours,
+        refresh: {
+          botNotifications: {
+            ...botNotifications,
+            ...patch,
+            quietHours: {
+              ...botNotifications.quietHours,
+              ...patch.quietHours,
+            },
           },
         },
       },

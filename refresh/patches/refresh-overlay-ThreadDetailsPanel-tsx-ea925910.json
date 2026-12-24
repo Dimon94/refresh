@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ThreadDetailsPanel-tsx-ea925910",
+  "upstreamPath": "apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+  "summary": "Mount the Bot background-runs panel in full web thread details.",
+  "reason": "Expose Refresh background Bot runs from the thread details panel.",
+  "exitCondition": "Remove if upstream thread details provide an equivalent background-runs view."
+}

@@ -1,7 +1,5 @@
 import {
   ActivePluginsResponse,
-  AuthOrchestrationReadScope,
-  AuthTerminalOperateScope,
   PLUGIN_API_ROUTE_PREFIX,
   PLUGIN_CATALOG_EVENTS_ROUTE,
   PLUGIN_HOST_INSTALL_ROUTE,
@@ -14,19 +12,18 @@ import {
   PluginRenderFailure,
   pluginConfigEndpointPath,
   pluginHostActionPath,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { AuthOrchestrationReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import {
-  HttpIncomingMessage,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Mime from "effect/http/Mime";
 
 import * as SessionStore from "../../auth/SessionStore.ts";

@@ -2,14 +2,16 @@ import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
   type CommandId,
-  type ProviderUserInputAnswers,
   type RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
   type RunId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2Command,
-} from "@t3tools/contracts";
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2Command,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -501,6 +503,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      const byOwnAgent = caller?.id === projection.thread.id;
       const bot = yield* botThreadCaller(caller?.id);
       if (bot !== null) {
         if (input.action !== "settle") {
@@ -513,16 +516,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .check(bot.botId, common.threadId, "end")
           .pipe(Effect.mapError(botThreadFailure));
         return yield* threads
-          .settleThread({
+          .closeThread({
             ...common,
+            action: "settle",
             commandId: settlementCommandId(bot.botId, common.commandId),
             byOwnAgent: false,
           })
           .pipe(Effect.mapError(dispatchFailure));
       }
-      if (input.action === "settle") {
+      if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
         return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+          .closeThread({ ...common, action: input.action, byOwnAgent })
           .pipe(Effect.mapError(dispatchFailure));
       }
       let command: OrchestrationV2Command;

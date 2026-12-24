@@ -1,4 +1,5 @@
-import { BotId, BotRunId, ProjectId, ThreadId, type MessageSource } from "@t3tools/contracts";
+import { BotId, BotRunId, type MessageSource } from "@t3tools/contracts/bots";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

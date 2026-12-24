@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
-import type { PluginRegistryDocument } from "@t3tools/contracts";
+import type { PluginRegistryDocument } from "@t3tools/contracts/plugins";
 import { expect } from "vite-plus/test";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import { pluginDataDir, pluginInstallDir, pluginPackageDir, pluginRegistryPath } from "../paths.ts";

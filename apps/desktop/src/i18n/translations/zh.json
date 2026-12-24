@@ -189,5 +189,6 @@
   "70ad7f3b7b59d650": ["你当前运行的是 Refresh ", ["version"], "。"],
   "bec0b7681040eaa3": "Refresh 的新版本已在下载中。",
   "510c379f70f4111f": ["Refresh ", ["version"], " 已在下载中。"],
-  "f3dda0fafb1f28ae": "Refresh 将在启动时加载此前端。你可以随时通过“视图”菜单切换回来。"
+  "f3dda0fafb1f28ae": "Refresh 将在启动时加载此前端。你可以随时通过“视图”菜单切换回来。",
+  "7ac6c5e098aabe51": "wslpath 等待 WSL 响应超时。"
 }

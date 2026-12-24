@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-packages-provider-testing-src-replayWorkspace-test-ts-fde86d37",
+  "upstreamPath": "packages/provider-testing/src/replayWorkspace.test.ts",
+  "summary": "Expect Refresh test branding in replay workspace fixtures.",
+  "reason": "The fork ships as Refresh and keeps its product identity distinct from upstream.",
+  "exitCondition": "Remove when upstream tests consume Refresh shared branding or no longer assert the replay workspace git identity."
+}

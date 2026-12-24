@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ChatComposer-tsx-a04b06bb",
+  "upstreamPath": "apps/web/src/components/chat/ChatComposer.tsx",
+  "summary": "Enable leading @Bot addressing, suggestions, and delivery hints in the web composer.",
+  "reason": "Let web users send a message directly to a Refresh Bot rather than the thread agent.",
+  "exitCondition": "Remove if upstream web composer supports equivalent Bot mention addressing."
+}

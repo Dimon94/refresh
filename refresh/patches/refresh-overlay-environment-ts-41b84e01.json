@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-environment-ts-41b84e01",
+  "upstreamPath": "packages/contracts/src/environment.ts",
+  "summary": "Add the scheduledTaskSkipIfRunning environment capability field.",
+  "reason": "Expose Refresh scheduled-task overlap skipping to capability-aware clients.",
+  "exitCondition": "Remove if upstream environment capabilities include scheduledTaskSkipIfRunning."
+}

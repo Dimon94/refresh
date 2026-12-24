@@ -1,4 +1,4 @@
-import type { BotId } from "@t3tools/contracts";
+import type { BotId } from "@t3tools/contracts/bots";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

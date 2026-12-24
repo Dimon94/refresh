@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, BotId, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotId } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react";
 import {
   ActivityIcon,

@@ -12,25 +12,27 @@ import {
   BotRunId,
   BotRunNotFoundError,
   BotRunTrigger,
-  ScheduledTaskId,
   BotScheduleResult,
-  CommandId,
   DEFAULT_BOT_RUNTIME_MODE,
-  IsoDateTime,
-  MessageId,
   RunStartReceipt,
-  RuntimeMode,
   TemplateVersion,
-  ThreadId,
   isBotProviderDriver,
   type BotId,
   type BotRun,
   type BotRunNotificationDisposition,
   type BotRunOutcome,
   type BotRunPage,
+} from "@t3tools/contracts/bots";
+import {
+  ScheduledTaskId,
+  CommandId,
+  IsoDateTime,
+  MessageId,
+  ThreadId,
   type ProjectId,
   type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_BOT_NOTIFICATION_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveBotNotificationPolicy } from "@t3tools/shared/botNotifications";
 import * as Clock from "effect/Clock";
@@ -399,7 +401,7 @@ export const make = Effect.gen(function* () {
       if (!finishSummary?.trim()) return "none";
       const settings = Option.isSome(serverSettingsOption)
         ? (yield* serverSettingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => null)))
-            ?.botNotifications
+            ?.refresh?.botNotifications
         : undefined;
       const action = resolveBotNotificationPolicy({
         tier: "background_run",

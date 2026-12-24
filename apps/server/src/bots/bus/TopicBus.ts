@@ -15,9 +15,9 @@ import {
   type BotRunEndedNotification,
   type EmitInput,
   type InboxDecidedNotification,
-  type ThreadId,
   type TopicPage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

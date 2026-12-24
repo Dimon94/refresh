@@ -1,4 +1,5 @@
-import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { BotId } from "@t3tools/contracts/bots";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { BotWorkbench } from "../bots/BotWorkbench";

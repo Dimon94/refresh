@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-pending-thread-feed-ts-58c9831f",
+  "upstreamPath": "apps/mobile/src/features/threads/pending-thread-feed.ts",
+  "summary": "Include Bot mention feed entries in the mobile thread feed row union.",
+  "reason": "Let the mobile feed carry Refresh Bot conversation mentions.",
+  "exitCondition": "Remove if upstream mobile thread feeds include Bot mention entries."
+}

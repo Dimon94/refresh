@@ -1,12 +1,9 @@
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  TextGenerationError,
-  ScheduleChecks,
-  type BotId,
-  type BotScheduleProbe,
-  type IsoDateTime,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ScheduleChecks } from "@t3tools/contracts/scheduledTask";
+import { type BotId, type BotScheduleProbe } from "@t3tools/contracts/bots";
+import { type IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

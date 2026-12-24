@@ -1,14 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  DEFAULT_TEXT_GENERATION_MODEL,
-  isBotProviderDriver,
-  ProviderInstanceId,
-  type Bot,
-  type BotModelPools,
-  type EnvironmentId,
-  type ModelSelection,
-  type ScheduleChecks,
-} from "@t3tools/contracts";
+import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
+import { isBotProviderDriver, type Bot, type BotModelPools } from "@t3tools/contracts/bots";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ScheduleChecks } from "@t3tools/contracts/scheduledTask";
 import {
   createModelSelection,
   modelSelectionsEqual,

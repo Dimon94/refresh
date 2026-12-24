@@ -6,10 +6,10 @@ import {
   isBotConversationThread,
   BotNotImplementedError,
   type BotValidationError,
-  OrchestratorMcpFailure,
   REFRESH_BOTS_MCP_TOOL,
   type RefreshBotsRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

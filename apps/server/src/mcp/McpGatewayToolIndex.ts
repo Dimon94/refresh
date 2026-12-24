@@ -1,8 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the exposed tool names are hashed synchronously, so Effect's effectful digest doesn't fit the pure name assignment
 import * as NodeCrypto from "node:crypto";
 
-import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
-import { McpClient, McpClientError, McpProtocol, McpSchema } from "effect/ai";
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as McpClient from "effect/ai/McpClient";
+import * as McpClientError from "effect/ai/McpClientError";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -10,7 +14,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";

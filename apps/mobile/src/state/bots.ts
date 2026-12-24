@@ -6,9 +6,8 @@ import {
   type Bot,
   type BotAvatar,
   type BotMention,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";

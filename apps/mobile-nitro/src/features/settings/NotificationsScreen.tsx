@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_BOT_NOTIFICATION_SETTINGS,
   type BotNotificationSettings,
@@ -374,7 +374,7 @@ function BotNotificationsNitroSection({
   const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const botNotifications: BotNotificationSettings =
-    serverSettings?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
+    serverSettings?.refresh?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
 
   const updateBotNotifications = (
     patch: Omit<Partial<BotNotificationSettings>, "quietHours"> & {
@@ -384,12 +384,14 @@ function BotNotificationsNitroSection({
     void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
       environmentId,
       input: {
-        botNotifications: {
-          ...botNotifications,
-          ...patch,
-          quietHours: {
-            ...botNotifications.quietHours,
-            ...patch.quietHours,
+        refresh: {
+          botNotifications: {
+            ...botNotifications,
+            ...patch,
+            quietHours: {
+              ...botNotifications.quietHours,
+              ...patch.quietHours,
+            },
           },
         },
       },

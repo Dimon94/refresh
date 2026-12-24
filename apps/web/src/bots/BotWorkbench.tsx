@@ -6,17 +6,11 @@ import {
   resolveBotActiveThreadId,
 } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  BotId,
-  EnvironmentId,
-  ThreadId,
-  isBotConversationThread,
-  type Bot,
-  type BotRun,
-} from "@t3tools/contracts";
+import { BotId, isBotConversationThread, type Bot, type BotRun } from "@t3tools/contracts/bots";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { ChevronDownIcon, PaletteIcon, PlusIcon, Settings2Icon } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";

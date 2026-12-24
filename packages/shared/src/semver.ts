@@ -1,4 +1,4 @@
-import { PluginNotImplementedError } from "@t3tools/contracts";
+import { PluginNotImplementedError } from "@t3tools/contracts/plugins";
 
 interface ParsedSemver {
   readonly major: number;

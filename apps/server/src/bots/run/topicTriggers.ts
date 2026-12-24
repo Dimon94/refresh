@@ -1,9 +1,9 @@
-import type { BotId, BotNotFoundError } from "@t3tools/contracts";
+import type { BotId, BotNotFoundError } from "@t3tools/contracts/bots";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Queue from "effect/Queue";
-import { isSqlError } from "effect/sql/SqlError";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import type { BotDatabase } from "../BotDatabase.ts";
 
@@ -105,7 +105,7 @@ export const runTopicTriggers = Effect.fn("BotRunService.runTopicTriggers")(func
           request(event).pipe(
             Effect.ignore,
             Effect.catchDefect((cause) =>
-              isSqlError(cause) ? Effect.fail(cause) : Effect.die(cause),
+              SqlError.isSqlError(cause) ? Effect.fail(cause) : Effect.die(cause),
             ),
           ),
         { discard: true },

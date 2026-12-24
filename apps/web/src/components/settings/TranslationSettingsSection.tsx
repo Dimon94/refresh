@@ -5,7 +5,7 @@ import {
   MESSAGE_TRANSLATION_MAX_CUSTOM_RULES,
   MessageTranslationStyle,
   type MessageTranslationSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/translation";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useRef } from "react";

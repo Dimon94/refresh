@@ -6,13 +6,10 @@ import {
   BotMentionNotFoundError,
   BotMentionRejectedError,
   BotNotFoundError,
-  CommandId,
-  MessageId,
   type RetryBotMentionInput,
-  RunId,
   type SummonBotInput,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { CommandId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

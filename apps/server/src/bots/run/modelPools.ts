@@ -1,12 +1,8 @@
 import * as DateTime from "effect/DateTime";
-import {
-  BotModelAttempt,
-  IsoDateTime,
-  TextGenerationError,
-  type BotModelPools,
-  type BotRunId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { BotModelAttempt, type BotModelPools, type BotRunId } from "@t3tools/contracts/bots";
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";

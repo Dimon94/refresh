@@ -1,13 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  parseBotConversationThreadId,
-  type BotId,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { parseBotConversationThreadId, type BotId } from "@t3tools/contracts/bots";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
 

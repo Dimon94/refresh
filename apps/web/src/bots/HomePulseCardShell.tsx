@@ -2,8 +2,8 @@ import type {
   HomePulseTone,
   HomePulseCardDescriptor,
   HomePulseCardActions,
-  PluginHomeWidgetMetric,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import type { PluginHomeWidgetMetric } from "@t3tools/contracts/plugins";
 import { useGT } from "gt-react";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";

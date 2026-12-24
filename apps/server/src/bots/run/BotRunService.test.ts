@@ -8,22 +8,26 @@ import {
   botConversationThreadId,
   botGroupThreadId,
   BotGroupId,
+  type BotRun,
+  type BotRunId,
+} from "@t3tools/contracts/bots";
+import {
   EventId,
   IsoDateTime,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
-  type BotRun,
-  type ScheduleChecks,
-  type BotRunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ScheduleChecks } from "@t3tools/contracts/scheduledTask";
+import {
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

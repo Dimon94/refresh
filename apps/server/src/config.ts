@@ -8,7 +8,8 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import type { HomeResolution, OtlpEndpointSource } from "@t3tools/contracts";
+import type { HomeResolution } from "@t3tools/contracts/plugins";
+import type { OtlpEndpointSource } from "@t3tools/contracts/server";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import { ensureInitializedHome } from "./refreshHome/home.mjs";

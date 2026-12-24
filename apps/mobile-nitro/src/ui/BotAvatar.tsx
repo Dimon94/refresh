@@ -1,4 +1,4 @@
-import type { AvatarEyes, AvatarShape, BotAvatar as Avatar } from "@t3tools/contracts";
+import type { AvatarEyes, AvatarShape, BotAvatar as Avatar } from "@t3tools/contracts/bots";
 import { Image } from "nitro-ui-renderer";
 
 import { botAvatarFill } from "../state/bots.ts";

@@ -1,9 +1,9 @@
 import {
   BOT_USER_PROFILE_MAX_CHARS,
   BotValidationError,
-  IsoDateTime,
   type BotUserProfile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

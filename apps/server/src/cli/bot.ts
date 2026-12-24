@@ -1,10 +1,16 @@
-import { BotProbeReport, REFRESH_BOTS_MCP_TOOL, type RefreshBotsRequest } from "@t3tools/contracts";
+import {
+  BotProbeReport,
+  REFRESH_BOTS_MCP_TOOL,
+  type RefreshBotsRequest,
+} from "@t3tools/contracts/bots";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import { baseDirFlag } from "./config.ts";
 import {
