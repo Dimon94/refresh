@@ -30,7 +30,7 @@
     "invariant.bot_commitment_legacy_cadence": {
       "verifier_files": {
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
+          "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
@@ -40,7 +40,7 @@
     "invariant.bot_followup_evidence_integrity": {
       "verifier_files": {
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
+          "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
@@ -57,7 +57,7 @@
     "invariant.bot_mail_follow_up_cadence": {
       "verifier_files": {
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
+          "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
           "content_hash": "286b09275d0435cd8dcbf25425644c439315c2c69493a12d8cf2f91f1480dc34"
@@ -76,7 +76,7 @@
           "content_hash": "6f6024ca398178ee22c753d312c4c47658659a59acf2bc9550dbb0194a61c6d1"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
+          "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
@@ -96,7 +96,7 @@
           "content_hash": "6f6024ca398178ee22c753d312c4c47658659a59acf2bc9550dbb0194a61c6d1"
         },
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
+          "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
@@ -175,7 +175,7 @@
     "invariant.legacy_coordinator_revocation": {
       "verifier_files": {
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
+          "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         }
       }
     },
@@ -209,7 +209,7 @@
     "decision.dd956_follow_up_gate_and_receipt": {
       "verifier_files": {
         "apps/server/src/bots/groups/BotGroups.test.ts": {
-          "content_hash": "6c1aa4258df66bc0970105aa5d0a96cc8ebd3b388483bac05c078e4cc279c906"
+          "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
           "content_hash": "286b09275d0435cd8dcbf25425644c439315c2c69493a12d8cf2f91f1480dc34"
