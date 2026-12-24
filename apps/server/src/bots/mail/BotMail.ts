@@ -3,6 +3,9 @@ import {
   DELEGATED_TASK_SEND_TOOL,
   DELEGATED_TASK_STATUS_TOOL,
   DelegatedTaskReplyTo,
+  TaskReport,
+  TaskReportArtifact,
+  TaskReportStatus,
   BotNotFoundError,
   BotValidationError,
   CoordinatorMailFollowUp,
@@ -92,6 +95,8 @@ export interface DelegatedTaskReceipt {
   readonly replyTo: DelegatedTaskReplyTo;
   readonly status: string;
   readonly summary: string | null;
+  readonly report: TaskReport;
+  readonly executorName?: string;
 }
 
 // Delivery outcomes distinguish permanent targets (deleted group, unwritable thread,
@@ -141,6 +146,10 @@ interface MailRow {
   readonly generation: number;
   readonly dispatch_key: string | null;
   readonly run_id: BotRunId;
+  readonly root_task_id: string | null;
+  readonly parent_task_id: string | null;
+  readonly metadata: string | null;
+  readonly report_json: string | null;
   readonly reply_to_json: string;
   readonly text: string;
   readonly state: "running" | "pending" | "delivered" | "failed" | "closed";
@@ -162,6 +171,10 @@ export interface DelegatedTaskRecord {
   readonly generation: number;
   readonly dispatchKey: string | null;
   readonly runId: BotRunId;
+  readonly rootTaskId: string;
+  readonly parentTaskId: string | null;
+  readonly metadata: string | null;
+  readonly report: TaskReport | null;
   readonly replyTo: DelegatedTaskReplyTo;
   readonly text: string;
   readonly state: "running" | "pending" | "delivered" | "failed" | "closed";
@@ -176,48 +189,67 @@ export interface DelegatedTaskRecord {
 const decodeReplyTo = Schema.decodeUnknownSync(Schema.fromJsonString(DelegatedTaskReplyTo));
 const encodeReplyTo = Schema.encodeSync(Schema.fromJsonString(DelegatedTaskReplyTo));
 const decodeEnded = Schema.decodeUnknownOption(BotRunEndedNotification);
-
-const toMailRecord = (row: MailRow): DelegatedTaskRecord => ({
-  id: row.id,
-  fromBotId: row.from_bot_id,
-  toBotId: row.to_bot_id,
-  generation: row.generation,
-  dispatchKey: row.dispatch_key,
-  runId: row.run_id,
-  replyTo: decodeReplyTo(row.reply_to_json),
-  text: row.text,
-  state: row.state,
-  receiptStatus: row.receipt_status,
-  receiptSummary: row.receipt_summary,
-  createdAt: row.created_at,
-  completedAt: row.completed_at,
-  failureReason: row.failure_reason,
-  attempts: row.attempts,
+const decodeTaskReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReport));
+const encodeTaskReport = Schema.encodeSync(Schema.fromJsonString(TaskReport));
+const TaskReportFinish = Schema.Struct({
+  status: TaskReportStatus,
+  artifacts: Schema.Array(TaskReportArtifact),
+  questions: Schema.Array(Schema.String),
 });
+const decodeFinishReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReportFinish));
+
+const toMailRecord = (row: MailRow): DelegatedTaskRecord => {
+  const decodedReport = row.report_json === null ? null : decodeTaskReport(row.report_json);
+  return {
+    id: row.id,
+    fromBotId: row.from_bot_id,
+    toBotId: row.to_bot_id,
+    generation: row.generation,
+    dispatchKey: row.dispatch_key,
+    runId: row.run_id,
+    rootTaskId: row.root_task_id ?? row.id,
+    parentTaskId: row.parent_task_id,
+    metadata: row.metadata,
+    report: decodedReport !== null && decodedReport._tag === "Some" ? decodedReport.value : null,
+    replyTo: decodeReplyTo(row.reply_to_json),
+    text: row.text,
+    state: row.state,
+    receiptStatus: row.receipt_status,
+    receiptSummary: row.receipt_summary,
+    createdAt: row.created_at,
+    completedAt: row.completed_at,
+    failureReason: row.failure_reason,
+    attempts: row.attempts,
+  };
+};
 
 export const readMailSender = Effect.fn("DelegatedTasks.readMailSender")(function* (
   sql: SqlClient,
   botId: BotId,
   mounted: boolean,
 ) {
-  const [row] =
-    yield* sql<SenderRow>`SELECT * FROM delegated_task_senders WHERE bot_id = ${botId}`.pipe(
-      Effect.orDie,
-    );
-  return row === undefined
-    ? {
-        mounted,
-        paused: false,
-        tripped: false,
-        undeliveredReports: 0,
-      }
-    : {
-        mounted,
-        paused: row.paused !== 0,
-        tripped: row.tripped !== 0,
-        undeliveredReports: 0,
-      };
-});
+  const [row] = yield* sql<SenderRow>`SELECT * FROM delegated_task_senders WHERE bot_id = ${botId}`;
+  const generation = row?.generation ?? 0;
+  const [undelivered] = yield* sql<{ count: number }>`
+    SELECT COUNT(*) AS count FROM delegated_tasks
+    WHERE from_bot_id = ${botId} AND state = 'failed' AND generation = ${generation}
+  `;
+  const [latestFailure] = yield* sql<{ failure_reason: string | null }>`
+    SELECT failure_reason FROM delegated_tasks
+    WHERE from_bot_id = ${botId} AND state = 'failed' AND generation = ${generation}
+      AND failure_reason IS NOT NULL
+    ORDER BY completed_at DESC, rowid DESC LIMIT 1
+  `;
+  const base = {
+    mounted,
+    paused: row !== undefined && row.paused !== 0,
+    tripped: row !== undefined && row.tripped !== 0,
+    undeliveredReports: undelivered?.count ?? 0,
+  };
+  return latestFailure?.failure_reason != null
+    ? { ...base, lastUndeliveredReason: latestFailure.failure_reason }
+    : base;
+}, Effect.orDie);
 
 export const applyMailSenderAction = Effect.fn("DelegatedTasks.applyMailSenderAction")(function* (
   sql: SqlClient,
@@ -291,6 +323,18 @@ export interface DelegatedTaskDeps {
   readonly bus: Pick<TopicBus["Service"], "subscribe" | "emit">;
   readonly wake: PubSub.PubSub<BotId>;
   readonly delivery: DelegatedTaskDeliveryAdapter;
+  readonly lastAssistantText: (runId: BotRunId) => Effect.Effect<string | undefined>;
+}
+
+interface RunReceiptRow {
+  readonly id: BotRunId;
+  readonly bot_id: BotId;
+  readonly thread_id: ThreadId | null;
+  readonly status: string;
+  readonly error_reason: string | null;
+  readonly finish_summary: string | null;
+  readonly finish_report_json: string | null;
+  readonly executor_name: string | null;
 }
 
 const invalid = (message: string) => new BotValidationError({ message });
@@ -307,7 +351,7 @@ const DELIVERY_LEASE_MS = 120_000;
 const RECONCILE_INTERVAL_SECONDS = 10;
 
 export const make = (deps: DelegatedTaskDeps) => {
-  const { sql, runs, bus, wake, delivery } = deps;
+  const { sql, runs, bus, wake, delivery, lastAssistantText } = deps;
   const followUpLock = Semaphore.makeUnsafe(1);
   const instanceId = SecureRandom.uuidV4Unsafe();
 
@@ -363,6 +407,147 @@ export const make = (deps: DelegatedTaskDeps) => {
     );
   });
 
+  const resolveExecutorName = Effect.fn("DelegatedTasks.resolveExecutorName")(function* (
+    botId: BotId,
+  ) {
+    const [row] = yield* sql<{ name: string | null }>`
+      SELECT name FROM bots WHERE id = ${botId}
+    `.pipe(Effect.orDie);
+    return row?.name !== undefined && row.name !== null && row.name.length > 0 ? row.name : botId;
+  });
+
+  const readRunReceipt = Effect.fn("DelegatedTasks.readRunReceipt")(function* (runId: BotRunId) {
+    const [row] = yield* sql<RunReceiptRow>`
+      SELECT r.id, r.bot_id, r.thread_id, r.status, r.error_reason, r.finish_summary,
+        r.finish_report_json, b.name AS executor_name
+      FROM bot_runs r LEFT JOIN bots b ON b.id = r.bot_id WHERE r.id = ${runId}
+    `.pipe(Effect.orDie);
+    return row;
+  });
+
+  const executorNameFor = (runRow: RunReceiptRow | undefined, fallbackBotId: BotId) => {
+    const name = runRow?.executor_name;
+    return name !== undefined && name !== null && name.length > 0
+      ? name
+      : (runRow?.bot_id ?? fallbackBotId);
+  };
+
+  const resolveLineage = Effect.fn("DelegatedTasks.resolveLineage")(function* (
+    fromBotId: BotId,
+    callerThreadId: ThreadId,
+    mailId: string,
+  ) {
+    const [parent] = yield* sql<{ id: string; root_task_id: string | null }>`
+      SELECT t.id, t.root_task_id FROM bot_runs r
+      JOIN delegated_tasks t ON t.id = json_extract(r.trigger_json, '$.mailId')
+      WHERE r.thread_id = ${callerThreadId} AND r.bot_id = ${fromBotId}
+        AND r.status = 'running' AND t.to_bot_id = ${fromBotId}
+      ORDER BY r.started_at DESC, r.id DESC LIMIT 1
+    `.pipe(Effect.orDie);
+    return parent === undefined
+      ? { parentTaskId: null, rootTaskId: mailId }
+      : { parentTaskId: parent.id, rootTaskId: parent.root_task_id ?? parent.id };
+  });
+
+  const buildTaskReport = Effect.fn("DelegatedTasks.buildTaskReport")(function* (
+    mail: MailRow,
+    runId: BotRunId,
+    runRow: RunReceiptRow,
+  ) {
+    let status: TaskReport["status"];
+    let summary: string;
+    let artifacts: ReadonlyArray<TaskReport["artifacts"][number]> = [];
+    let questions: ReadonlyArray<string> = [];
+    let synthesized = false;
+    const decodedFinish =
+      runRow.finish_report_json === null ? null : decodeFinishReport(runRow.finish_report_json);
+    if (decodedFinish !== null && decodedFinish._tag === "Some") {
+      status = decodedFinish.value.status;
+      summary = runRow.finish_summary ?? "";
+      artifacts = decodedFinish.value.artifacts;
+      questions = decodedFinish.value.questions;
+    } else if (runRow.finish_summary !== null) {
+      status = "completed";
+      summary = runRow.finish_summary;
+    } else {
+      const lastText = yield* lastAssistantText(runId).pipe(Effect.orElseSucceed(() => undefined));
+      const assistantText = lastText?.trim();
+      synthesized = true;
+      if (assistantText !== undefined && assistantText.length > 0) {
+        status = "completed";
+        summary = `${executorNameFor(runRow, mail.to_bot_id)} ended without writing a report. Its last message:\n\n> ${assistantText}`;
+      } else {
+        status = "failed";
+        summary = runRow.error_reason ?? "Timed out without a reply.";
+      }
+    }
+    const report: TaskReport = {
+      taskId: mail.id,
+      rootTaskId: mail.root_task_id ?? mail.id,
+      parentTaskId: mail.parent_task_id,
+      requesterBotId: mail.from_bot_id,
+      executorBotId: mail.to_bot_id,
+      executorThreadId: runRow.thread_id,
+      executorRunId: runId,
+      status,
+      summary,
+      artifacts,
+      questions,
+      ...(mail.metadata !== null ? { metadata: mail.metadata } : {}),
+      synthesized,
+    };
+    return report;
+  });
+
+  const reportForDelivery = Effect.fn("DelegatedTasks.reportForDelivery")(function* (
+    mail: MailRow,
+  ) {
+    if (mail.report_json !== null) {
+      const decoded = decodeTaskReport(mail.report_json);
+      if (decoded._tag === "Some") {
+        return {
+          report: decoded.value,
+          executorName: yield* resolveExecutorName(mail.to_bot_id),
+        };
+      }
+    }
+    const runRow = yield* readRunReceipt(mail.run_id);
+    const executorName =
+      runRow !== undefined && runRow.executor_name !== null && runRow.executor_name.length > 0
+        ? runRow.executor_name
+        : yield* resolveExecutorName(mail.to_bot_id);
+    if (runRow !== undefined) {
+      return {
+        report: yield* buildTaskReport(mail, mail.run_id, runRow),
+        executorName,
+      };
+    }
+    const receiptStatus = mail.receipt_status;
+    const failed =
+      receiptStatus === "failed" ||
+      receiptStatus === "errored" ||
+      receiptStatus === "timed_out" ||
+      receiptStatus === "silent_failure";
+    const report: TaskReport = {
+      taskId: mail.id,
+      rootTaskId: mail.root_task_id ?? mail.id,
+      parentTaskId: mail.parent_task_id,
+      requesterBotId: mail.from_bot_id,
+      executorBotId: mail.to_bot_id,
+      executorThreadId: null,
+      executorRunId: mail.run_id,
+      status: failed ? "failed" : "completed",
+      summary:
+        mail.receipt_summary ??
+        (failed ? "The Run ended without a reply." : "The Run ended without a summary."),
+      artifacts: [],
+      questions: [],
+      ...(mail.metadata !== null ? { metadata: mail.metadata } : {}),
+      synthesized: false,
+    };
+    return { report, executorName };
+  });
+
   const deliver = Effect.fn("DelegatedTasks.deliver")(function* (
     fromBotId: BotId,
     replyTo: DelegatedTaskReplyTo,
@@ -379,13 +564,15 @@ export const make = (deps: DelegatedTaskDeps) => {
       if (existing !== undefined) {
         return {
           taskId: existing.id,
-          rootTaskId: existing.id,
+          rootTaskId: existing.root_task_id ?? existing.id,
           runId: existing.run_id,
           replyTo: decodeReplyTo(existing.reply_to_json),
           deduped: true,
         };
       }
     }
+
+    const lineage = yield* resolveLineage(fromBotId, callerThreadId, mailId);
 
     // Crash repair: a run already carrying this mail id in its trigger means an earlier
     // delivery crashed between triggering the run and writing the receipt. The receipt
@@ -409,12 +596,14 @@ export const make = (deps: DelegatedTaskDeps) => {
       yield* sql`
         INSERT INTO delegated_tasks (
           id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+          root_task_id, parent_task_id, metadata,
           reply_to_json, text, state, receipt_status, receipt_summary,
           created_at, completed_at, next_attempt_at
         ) VALUES (
           ${mailId}, ${fromBotId}, ${input.toBotId}, ${senderRow?.generation ?? 0},
-          ${input.dispatchKey ?? null}, ${orphan.id}, ${encodeReplyTo(replyTo)},
-          ${input.text}, ${state}, ${terminal ? orphan.status : null},
+          ${input.dispatchKey ?? null}, ${orphan.id},
+          ${lineage.rootTaskId}, ${lineage.parentTaskId}, ${input.metadata ?? null},
+          ${encodeReplyTo(replyTo)}, ${input.text}, ${state}, ${terminal ? orphan.status : null},
           ${terminal ? (orphan.finish_summary ?? orphan.error_reason) : null}, ${now},
           ${terminal ? now : null}, ${terminal ? now : null}
         )
@@ -424,7 +613,13 @@ export const make = (deps: DelegatedTaskDeps) => {
           Effect.logError("Delegated task post-persist delivery failed", cause),
         ),
       );
-      return { taskId: mailId, rootTaskId: mailId, runId: orphan.id, replyTo, deduped: true };
+      return {
+        taskId: mailId,
+        rootTaskId: lineage.rootTaskId,
+        runId: orphan.id,
+        replyTo,
+        deduped: true,
+      };
     }
 
     // The task and its wake commit together: a refused or failed wake spends
@@ -441,11 +636,13 @@ export const make = (deps: DelegatedTaskDeps) => {
       yield* sql`
         INSERT INTO delegated_tasks (
           id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+          root_task_id, parent_task_id, metadata,
           reply_to_json, text, state, created_at
         ) VALUES (
           ${mailId}, ${fromBotId}, ${input.toBotId}, ${reservation.generation},
-          ${input.dispatchKey ?? null}, ${runId}, ${encodeReplyTo(replyTo)},
-          ${input.text}, 'running', ${now}
+          ${input.dispatchKey ?? null}, ${runId},
+          ${lineage.rootTaskId}, ${lineage.parentTaskId}, ${input.metadata ?? null},
+          ${encodeReplyTo(replyTo)}, ${input.text}, 'running', ${now}
         )
       `;
       return true;
@@ -467,7 +664,7 @@ export const make = (deps: DelegatedTaskDeps) => {
     }
     return {
       taskId: mailId,
-      rootTaskId: mailId,
+      rootTaskId: lineage.rootTaskId,
       runId: ticket.runId,
       replyTo,
       deduped: ticket.deduped,
@@ -750,11 +947,7 @@ export const make = (deps: DelegatedTaskDeps) => {
             SELECT * FROM delegated_tasks WHERE run_id = ${runId} AND state = 'running' ORDER BY rowid
           `;
           if (mails.length === 0) return;
-          const [runRow] = yield* sql<{
-            status: string;
-            error_reason: string | null;
-            finish_summary: string | null;
-          }>`SELECT status, error_reason, finish_summary FROM bot_runs WHERE id = ${runId}`;
+          const runRow = yield* readRunReceipt(runId);
           if (runRow === undefined || runRow.status === "running") return;
           const receiptStatus = runRow.status;
           const receiptSummary = runRow.finish_summary ?? runRow.error_reason;
@@ -771,13 +964,16 @@ export const make = (deps: DelegatedTaskDeps) => {
                 WHERE id = ${mail.id} AND state = 'running'`;
               continue;
             }
+            const report = yield* buildTaskReport(mail, runId, runRow);
+            const reportJson = encodeTaskReport(report);
             if (runRow.status === "timed_out") {
               yield* sql`UPDATE delegated_task_senders SET tripped = 1 WHERE bot_id = ${mail.from_bot_id}`;
             }
             // Delivery is due immediately; a paused sender's claim query excludes it, so the
             // mail simply waits for resume here rather than carrying its own pending branch.
             yield* sql`UPDATE delegated_tasks SET state = 'pending', receipt_status = ${receiptStatus},
-              receipt_summary = ${receiptSummary}, completed_at = ${now}, next_attempt_at = ${now}
+              receipt_summary = ${receiptSummary}, report_json = ${reportJson},
+              completed_at = ${now}, next_attempt_at = ${now}
               WHERE id = ${mail.id} AND state = 'running'`;
           }
         }),
@@ -826,6 +1022,7 @@ export const make = (deps: DelegatedTaskDeps) => {
     const [claimed] = yield* claimAttempts(mailId, prior.attempts, expiry);
     if (claimed === undefined) return;
     const attempt = claimed.attempts;
+    const { report, executorName } = yield* reportForDelivery(claimed);
     const outcome = yield* delivery[decodeReplyTo(claimed.reply_to_json).kind]({
       mailId: claimed.id,
       fromBotId: claimed.from_bot_id,
@@ -834,6 +1031,8 @@ export const make = (deps: DelegatedTaskDeps) => {
       replyTo: decodeReplyTo(claimed.reply_to_json),
       status: claimed.receipt_status ?? "unknown",
       summary: claimed.receipt_summary,
+      report,
+      executorName,
     } satisfies DelegatedTaskReceipt).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Delegated task delivery attempt failed", cause).pipe(

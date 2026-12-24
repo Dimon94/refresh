@@ -3,8 +3,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DELEGATED_TASK_MOUNT_ID,
+  DELEGATED_TASK_SEND_TOOL,
+  DELEGATED_TASK_STATUS_TOOL,
   BotId,
   BotNotFoundError,
+  BotPatch,
+  TaskReport,
   BotRunId,
   BotRunTrigger,
   CommandId,
@@ -36,6 +40,7 @@ import * as BotDatabase from "../BotDatabase.ts";
 import { followThroughKey, followThroughMailInboxKey } from "../commitments/followThrough.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
+  DELEGATED_TASK_TOOLS,
   applyLegacyMailMounts,
   deliveryBusy,
   deliveryOk,
@@ -48,9 +53,11 @@ import {
   type DelegatedTaskRuns,
 } from "./BotMail.ts";
 import * as Wakes from "../run/wakeQueue.ts";
-import { makeThreadDelivery } from "./threadDelivery.ts";
+import { formatTaskReport, makeThreadDelivery } from "./threadDelivery.ts";
 
 const encodeTrigger = Schema.encodeSync(Schema.fromJsonString(BotRunTrigger));
+const decodeTaskReport = Schema.decodeEffect(Schema.fromJsonString(TaskReport));
+const decodeBotPatch = Schema.decodeEffect(BotPatch);
 
 const isoNow = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -146,9 +153,13 @@ const setup = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
   const wake = yield* BotDatabase.DelegatedTaskWake;
   const deliveries: DelegatedTaskReceipt[] = [];
+  const lastAssistantTexts = new Map<BotRunId, string>();
   // Tests can flip this to make the run delivery adapter report a transient
   // miss (busy sender) or a permanent failure.
-  const deliveryResult: { run: DelegatedTaskDeliveryOutcome } = { run: deliveryOk };
+  const deliveryResult: {
+    run: DelegatedTaskDeliveryOutcome;
+    thread: DelegatedTaskDeliveryOutcome;
+  } = { run: deliveryOk, thread: deliveryOk };
   const emitCalls: Array<{ source: MessageSource; input: EmitInput }> = [];
   const emitIds = new Map<string, number>();
   const emit = ((source: MessageSource, input: EmitInput) =>
@@ -178,6 +189,7 @@ const setup = Effect.gen(function* () {
     runs: { requestWake: fakeRequestWake(sql, yield* SecureRandom.SecureRandom) },
     bus: { subscribe: () => Stream.never, emit },
     wake,
+    lastAssistantText: (runId) => Effect.succeed(lastAssistantTexts.get(runId)),
     delivery: {
       group: (receipt) =>
         Effect.sync(() => {
@@ -187,7 +199,7 @@ const setup = Effect.gen(function* () {
       thread: (receipt) =>
         Effect.sync(() => {
           deliveries.push(receipt);
-          return deliveryOk;
+          return deliveryResult.thread;
         }),
       run: (receipt) =>
         Effect.sync(() => {
@@ -196,7 +208,7 @@ const setup = Effect.gen(function* () {
         }),
     },
   });
-  return { sql, mail, deliveries, deliveryResult, emitCalls };
+  return { sql, mail, deliveries, deliveryResult, emitCalls, lastAssistantTexts };
 });
 
 const insertRunningRun = (sql: SqlClient, bot: BotId, thread: ThreadId, runId: string) =>
@@ -855,6 +867,20 @@ const threadReceipt = (mailId: string): DelegatedTaskReceipt => ({
   replyTo: { kind: "thread", threadId: threadId("target-chat") },
   status: "succeeded",
   summary: "done",
+  report: {
+    taskId: mailId,
+    rootTaskId: mailId,
+    parentTaskId: null,
+    requesterBotId: botId("sender"),
+    executorBotId: botId("target"),
+    executorThreadId: null,
+    executorRunId: BotRunId.make(`run-${mailId}`),
+    status: "completed",
+    summary: "done",
+    artifacts: [],
+    questions: [],
+    synthesized: false,
+  },
 });
 
 const dispatchError = (cause: unknown) =>
@@ -1043,6 +1069,7 @@ it.effect("DD-951: a run whose end event was missed is delivered exactly once", 
           emit: () => Effect.die("no escalation expected"),
         },
         wake,
+        lastAssistantText: () => Effect.undefined,
         delivery: {
           group: (receipt) =>
             Effect.sync(() => {
@@ -1797,4 +1824,576 @@ it.effect("startup migration auto-mounts delegated tasks once for legacy managin
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "DD-1013 delivers a finished task's report to the busy requester thread after its active turn",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries } = yield* setup;
+        const sender = botId("sender");
+        const target = botId("target");
+        const caller = threadId("busy-requester");
+        yield* insertBot(sql, sender, { conversationThreadId: caller });
+        yield* insertBot(sql, target);
+        yield* sql`UPDATE bots SET name = 'Researcher' WHERE id = ${target}`.pipe(Effect.orDie);
+        const sent = yield* mail.send(caller, { toBotId: target, text: "investigate" });
+        yield* endRun(sql, sent.runId, "succeeded", { summary: "Found the answer." });
+        yield* mail.onRunEnded(sent.runId);
+
+        expect(deliveries).toHaveLength(1);
+        const receipt = deliveries[0]!;
+        expect(receipt.report).toMatchObject({
+          taskId: sent.taskId,
+          rootTaskId: sent.taskId,
+          parentTaskId: null,
+          requesterBotId: sender,
+          executorBotId: target,
+          executorThreadId: null,
+          executorRunId: sent.runId,
+          status: "completed",
+          summary: "Found the answer.",
+          artifacts: [],
+          questions: [],
+          synthesized: false,
+        });
+        expect("metadata" in receipt.report).toBe(false);
+        expect(receipt.executorName).toBe("Researcher");
+
+        const dispatched: Array<Record<string, unknown>> = [];
+        const deliver = makeThreadDelivery(((command: Record<string, unknown>) => {
+          dispatched.push(command);
+          return Effect.void;
+        }) as never);
+        const outcome = yield* deliver(receipt);
+        expect(outcome).toEqual(deliveryOk);
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]).toMatchObject({
+          type: "message.dispatch",
+          commandId: `bot-mail-receipt:${sent.taskId}`,
+          messageId: `bot-mail:${sent.taskId}`,
+          threadId: caller,
+          text: "**Task Report** from Researcher · Completed\n\nFound the answer.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "system",
+          creationSource: "server",
+        });
+      }),
+    ),
+);
+
+it.effect(
+  "DD-1013 synthesizes a report from the last assistant message when the executor skips finish",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries, lastAssistantTexts } = yield* setup;
+        const sender = botId("sender");
+        const target = botId("target");
+        const caller = threadId("caller");
+        yield* insertBot(sql, sender, { conversationThreadId: caller });
+        yield* insertBot(sql, target);
+        const sent = yield* mail.send(caller, { toBotId: target, text: "check status" });
+        lastAssistantTexts.set(sent.runId, "The service is healthy and all checks pass.");
+        yield* endRun(sql, sent.runId, "succeeded");
+        yield* mail.onRunEnded(sent.runId);
+
+        expect(deliveries).toHaveLength(1);
+        expect(deliveries[0]!.report).toMatchObject({
+          taskId: sent.taskId,
+          status: "completed",
+          synthesized: true,
+          artifacts: [],
+          questions: [],
+          summary:
+            "Bot bot-target ended without writing a report. Its last message:\n\n> The service is healthy and all checks pass.",
+        });
+        const [row] = yield* sql<{ report_json: string | null }>`
+          SELECT report_json FROM delegated_tasks WHERE id = ${sent.taskId}
+        `.pipe(Effect.orDie);
+        expect(yield* decodeTaskReport(row!.report_json!).pipe(Effect.orDie)).toEqual(
+          deliveries[0]!.report,
+        );
+      }),
+    ),
+);
+
+it.effect("DD-1013 a needs_input report carries the executor thread, run and questions", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      const executorThread = threadId("executor-thread");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const sent = yield* mail.send(caller, { toBotId: target, text: "choose a dataset" });
+      const finishReport = {
+        status: "needs_input" as const,
+        artifacts: [{ url: "https://example.com/spec", title: "Spec" }],
+        questions: ["Which dataset should I use?"],
+      };
+      yield* sql`
+          UPDATE bot_runs SET thread_id = ${executorThread},
+            finish_report_json = ${JSON.stringify(finishReport)}
+          WHERE id = ${sent.runId}
+        `.pipe(Effect.orDie);
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "Need a decision." });
+      yield* mail.onRunEnded(sent.runId);
+
+      expect(deliveries).toHaveLength(1);
+      const report: TaskReport = deliveries[0]!.report;
+      expect(report).toMatchObject({
+        taskId: sent.taskId,
+        executorThreadId: executorThread,
+        executorRunId: sent.runId,
+        status: "needs_input",
+        summary: "Need a decision.",
+        questions: ["Which dataset should I use?"],
+        artifacts: [{ url: "https://example.com/spec", title: "Spec" }],
+        synthesized: false,
+      });
+      expect(formatTaskReport(report, "Analyst")).toBe(
+        "**Task Report** from Analyst · Needs input\n\nNeed a decision.\n\n**Questions**\n- Which dataset should I use?\n\n- [Spec](https://example.com/spec)",
+      );
+    }),
+  ),
+);
+
+it.effect("DD-1013 redelivery after a crash posts the report once", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries, deliveryResult } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      deliveryResult.thread = deliveryTransient("post-crash uncertainty");
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "durable result" });
+      yield* mail.onRunEnded(sent.runId);
+      expect(deliveries).toHaveLength(1);
+
+      const posted = new Map<string, Record<string, unknown>>();
+      const deliver = makeThreadDelivery(((command: Record<string, unknown>) => {
+        const key = String(command.commandId);
+        if (!posted.has(key)) posted.set(key, command);
+        return Effect.void;
+      }) as never);
+      expect(yield* deliver(deliveries[0]!)).toEqual(deliveryOk);
+      expect(posted.size).toBe(1);
+
+      deliveryResult.thread = deliveryOk;
+      yield* TestClock.adjust("10 seconds");
+      yield* mail.reconcile(sender);
+      expect(deliveries).toHaveLength(2);
+      expect(deliveries[1]!.report).toEqual(deliveries[0]!.report);
+      expect(yield* deliver(deliveries[1]!)).toEqual(deliveryOk);
+      expect(posted.size).toBe(1);
+      expect(posted.get(`bot-mail-receipt:${sent.taskId}`)).toMatchObject({
+        text: "**Task Report** from Bot bot-target · Completed\n\ndurable result",
+        dispatchMode: { type: "queue_after_active" },
+      });
+    }),
+  ),
+);
+
+it.effect("DD-1013 a nested task inherits root, names its parent and reports one layer up", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const a = botId("a");
+      const b = botId("b");
+      const c = botId("c");
+      const aCaller = threadId("a-caller");
+      const bThread = threadId("b-run-thread");
+      yield* insertBot(sql, a);
+      yield* insertBot(sql, b);
+      yield* insertBot(sql, c);
+      yield* insertRunningRun(sql, a, aCaller, "run-a-manual");
+
+      const outer = yield* mail.send(aCaller, { toBotId: b, text: "outer task" });
+      expect(outer.rootTaskId).toBe(outer.taskId);
+      yield* sql`UPDATE bot_runs SET thread_id = ${bThread} WHERE id = ${outer.runId}`.pipe(
+        Effect.orDie,
+      );
+
+      const inner = yield* mail.send(bThread, { toBotId: c, text: "inner task" });
+      expect(inner.rootTaskId).toBe(outer.taskId);
+      expect(inner.replyTo).toEqual({ kind: "run", runId: outer.runId });
+      const [row] = yield* sql<{
+        root_task_id: string | null;
+        parent_task_id: string | null;
+      }>`SELECT root_task_id, parent_task_id FROM delegated_tasks WHERE id = ${inner.taskId}`.pipe(
+        Effect.orDie,
+      );
+      expect(row).toEqual({ root_task_id: outer.taskId, parent_task_id: outer.taskId });
+
+      yield* endRun(sql, inner.runId, "succeeded", { summary: "inner done" });
+      yield* mail.onRunEnded(inner.runId);
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]!.replyTo).toEqual({ kind: "run", runId: outer.runId });
+      expect(deliveries[0]!.report).toMatchObject({
+        taskId: inner.taskId,
+        rootTaskId: outer.taskId,
+        parentTaskId: outer.taskId,
+        requesterBotId: b,
+        executorBotId: c,
+        status: "completed",
+        summary: "inner done",
+      });
+    }),
+  ),
+);
+
+it.effect("DD-1013 metadata round-trips unchanged into the task report", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      const metadata = '  {"alpha":[1,2],"nested":{"note":"保留 & <tag>"}} \n';
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work", metadata });
+      const [stored] = yield* sql<{ metadata: string | null }>`
+        SELECT metadata FROM delegated_tasks WHERE id = ${sent.taskId}
+      `.pipe(Effect.orDie);
+      expect(stored?.metadata).toBe(metadata);
+
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+      yield* mail.onRunEnded(sent.runId);
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]!.report.metadata).toBe(metadata);
+      const [reportRow] = yield* sql<{ report_json: string | null }>`
+        SELECT report_json FROM delegated_tasks WHERE id = ${sent.taskId}
+      `.pipe(Effect.orDie);
+      const decoded = yield* decodeTaskReport(reportRow!.report_json!).pipe(Effect.orDie);
+      expect(decoded.metadata).toBe(metadata);
+    }),
+  ),
+);
+
+it.effect(
+  "DD-1013 mounted bots list delegated_task tools and the plugin bridge keeps mail.mounted",
+  () =>
+    Effect.gen(function* () {
+      expect(DELEGATED_TASK_TOOLS.map((tool) => tool.name)).toEqual([
+        DELEGATED_TASK_SEND_TOOL,
+        DELEGATED_TASK_STATUS_TOOL,
+      ]);
+      expect(DELEGATED_TASK_TOOLS.every((tool) => tool.pluginId === DELEGATED_TASK_MOUNT_ID)).toBe(
+        true,
+      );
+      const patch = yield* decodeBotPatch({
+        mail: { action: "setMounted", mounted: true },
+      }).pipe(Effect.orDie);
+      expect(patch).toEqual({ mail: { action: "setMounted", mounted: true } });
+    }),
+);
+
+const seedLegacyMail = (file: string) => {
+  const db = new NodeSqlite.DatabaseSync(file);
+  try {
+    db.exec(`
+      CREATE TABLE bots (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL);
+      CREATE TABLE bot_mail_senders (
+        bot_id TEXT PRIMARY KEY NOT NULL,
+        paused INTEGER NOT NULL DEFAULT 0,
+        tripped INTEGER NOT NULL DEFAULT 0,
+        generation INTEGER NOT NULL DEFAULT 0,
+        max_rounds INTEGER NOT NULL DEFAULT 0,
+        used_rounds INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE bot_mail (
+        id TEXT PRIMARY KEY NOT NULL,
+        from_bot_id TEXT NOT NULL,
+        to_bot_id TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        dispatch_key TEXT,
+        run_id TEXT NOT NULL UNIQUE,
+        reply_to_json TEXT NOT NULL,
+        text TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'closed')),
+        receipt_status TEXT,
+        receipt_summary TEXT,
+        created_at TEXT NOT NULL,
+        completed_at TEXT
+      );
+      INSERT INTO bots VALUES ('bot-sender', 'Sender'), ('bot-target', 'Target');
+      INSERT INTO bot_mail_senders VALUES ('bot-sender', 1, 1, 3, 5, 2);
+      INSERT INTO bot_mail VALUES
+        ('legacy-pending', 'bot-sender', 'bot-target', 3, 'legacy-key', 'run-legacy-pending',
+          '{"kind":"thread","threadId":"thread-legacy"}', 'legacy work', 'pending',
+          'succeeded', 'legacy summary', '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z'),
+        ('legacy-running', 'bot-sender', 'bot-target', 3, NULL, 'run-legacy-running',
+          '{"kind":"thread","threadId":"thread-legacy"}', 'legacy running', 'running',
+          NULL, NULL, '2026-01-01T00:02:00.000Z', NULL);
+    `);
+  } finally {
+    db.close();
+  }
+};
+
+it.effect("DD-1013 migrates in-flight BotMail rows to delegated tasks without loss", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "botmail-inflight-" });
+    seedLegacyMail(`${home}/bots.sqlite`);
+    const withDb = <A, E, R>(test: Effect.Effect<A, E, R>) =>
+      test.pipe(
+        Effect.provide(BotDatabase.layer.pipe(Layer.provide(ServerConfig.layerTest(home, home)))),
+      );
+
+    const migrated = yield* Effect.gen(function* () {
+      const sql = yield* BotDatabase.BotDatabase;
+      const rows = yield* sql<Record<string, unknown>>`
+        SELECT id, from_bot_id, to_bot_id, generation, dispatch_key, run_id,
+          root_task_id, parent_task_id, metadata, report_json, reply_to_json, text,
+          state, receipt_status, receipt_summary, created_at, completed_at, attempts
+        FROM delegated_tasks ORDER BY id
+      `.pipe(Effect.orDie);
+      const legacyTables = yield* sql<{ name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table'
+          AND name IN ('bot_mail', 'bot_mail_senders')
+      `.pipe(Effect.orDie);
+      const senderColumns = yield* sql<{ name: string }>`PRAGMA table_info(delegated_task_senders)`;
+      const { mail, deliveries } = yield* setup;
+      const sender = botId("sender");
+      const before = yield* readMailSender(sql, sender, true);
+      yield* sql`UPDATE delegated_task_senders SET paused = 0 WHERE bot_id = ${sender}`.pipe(
+        Effect.orDie,
+      );
+      yield* mail.reconcile(sender);
+      return { rows, legacyTables, senderColumns, before, deliveries };
+    }).pipe(withDb);
+
+    expect(migrated.legacyTables).toEqual([]);
+    expect(migrated.senderColumns.map(({ name }) => name)).toEqual([
+      "bot_id",
+      "paused",
+      "tripped",
+      "generation",
+    ]);
+    expect(migrated.before).toEqual({
+      mounted: true,
+      paused: true,
+      tripped: true,
+      undeliveredReports: 0,
+    });
+    expect(migrated.rows).toEqual([
+      {
+        id: "legacy-pending",
+        from_bot_id: "bot-sender",
+        to_bot_id: "bot-target",
+        generation: 3,
+        dispatch_key: "legacy-key",
+        run_id: "run-legacy-pending",
+        root_task_id: "legacy-pending",
+        parent_task_id: null,
+        metadata: null,
+        report_json: null,
+        reply_to_json: '{"kind":"thread","threadId":"thread-legacy"}',
+        text: "legacy work",
+        state: "pending",
+        receipt_status: "succeeded",
+        receipt_summary: "legacy summary",
+        created_at: "2026-01-01T00:00:00.000Z",
+        completed_at: "2026-01-01T00:01:00.000Z",
+        attempts: 0,
+      },
+      {
+        id: "legacy-running",
+        from_bot_id: "bot-sender",
+        to_bot_id: "bot-target",
+        generation: 3,
+        dispatch_key: null,
+        run_id: "run-legacy-running",
+        root_task_id: "legacy-running",
+        parent_task_id: null,
+        metadata: null,
+        report_json: null,
+        reply_to_json: '{"kind":"thread","threadId":"thread-legacy"}',
+        text: "legacy running",
+        state: "running",
+        receipt_status: null,
+        receipt_summary: null,
+        created_at: "2026-01-01T00:02:00.000Z",
+        completed_at: null,
+        attempts: 0,
+      },
+    ]);
+    expect(migrated.deliveries).toHaveLength(1);
+    expect(migrated.deliveries[0]).toMatchObject({
+      mailId: "legacy-pending",
+      status: "succeeded",
+      summary: "legacy summary",
+      report: {
+        taskId: "legacy-pending",
+        rootTaskId: "legacy-pending",
+        parentTaskId: null,
+        requesterBotId: "bot-sender",
+        executorBotId: "bot-target",
+        executorRunId: "run-legacy-pending",
+        status: "completed",
+        summary: "legacy summary",
+        synthesized: false,
+      },
+    });
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("DD-1013 a delegation ping-pong trips the configured hourly breaker", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const a = botId("alpha");
+      const b = botId("beta");
+      const aManualThread = threadId("alpha-manual");
+      yield* TestClock.adjust("1 second");
+      yield* insertBot(sql, a);
+      yield* insertBot(sql, b);
+      yield* Wakes.setMaxRunsPerHour(sql, a, 2);
+      yield* Wakes.setMaxRunsPerHour(sql, b, 2);
+      yield* insertRunningRun(sql, a, aManualThread, "run-alpha-manual");
+
+      const first = yield* mail.send(aManualThread, { toBotId: b, text: "ping 1" });
+      const bThread1 = threadId("beta-turn-1");
+      yield* sql`UPDATE bot_runs SET thread_id = ${bThread1} WHERE id = ${first.runId}`.pipe(
+        Effect.orDie,
+      );
+      yield* endRun(sql, BotRunId.make("run-alpha-manual"), "succeeded");
+
+      const second = yield* mail.send(bThread1, { toBotId: a, text: "pong 1" });
+      const aThread2 = threadId("alpha-turn-2");
+      yield* sql`UPDATE bot_runs SET thread_id = ${aThread2} WHERE id = ${second.runId}`.pipe(
+        Effect.orDie,
+      );
+      yield* endRun(sql, first.runId, "succeeded");
+      const afterOne = yield* Wakes.readBreaker(
+        sql,
+        b,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+      expect(afterOne).toMatchObject({ maxRunsPerHour: 2, runsInWindow: 1, trippedAt: null });
+
+      const third = yield* mail.send(aThread2, { toBotId: b, text: "ping 2" });
+      const bThread2 = threadId("beta-turn-2");
+      yield* sql`UPDATE bot_runs SET thread_id = ${bThread2} WHERE id = ${third.runId}`.pipe(
+        Effect.orDie,
+      );
+      yield* endRun(sql, second.runId, "succeeded");
+
+      const fourth = yield* mail.send(bThread2, { toBotId: a, text: "pong 2" });
+      const aThread4 = threadId("alpha-turn-4");
+      yield* sql`UPDATE bot_runs SET thread_id = ${aThread4} WHERE id = ${fourth.runId}`.pipe(
+        Effect.orDie,
+      );
+      yield* endRun(sql, third.runId, "succeeded");
+
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const beforeTrip = yield* Wakes.readBreaker(sql, b, now);
+      expect(beforeTrip).toMatchObject({ maxRunsPerHour: 2, runsInWindow: 2, trippedAt: null });
+      const trip = yield* Wakes.checkBreaker(sql, b, now);
+      expect(trip).toMatchObject({
+        open: true,
+        tripped: true,
+        breaker: {
+          maxRunsPerHour: 2,
+          runsInWindow: 2,
+          trippedReason: "2 background runs in one hour reached the limit of 2.",
+        },
+      });
+      const otherTrip = yield* Wakes.checkBreaker(sql, a, now);
+      expect(otherTrip).toMatchObject({ open: true, tripped: true });
+      expect((yield* Wakes.readBreaker(sql, b, now)).trippedAt).toBe(now);
+
+      yield* Wakes.resetBreaker(sql, b, now + 1_000);
+      const afterReset = yield* Wakes.checkBreaker(sql, b, now + 1_000);
+      expect(afterReset).toMatchObject({
+        open: false,
+        tripped: false,
+        breaker: { maxRunsPerHour: 2, runsInWindow: 0, trippedAt: null },
+      });
+    }),
+  ),
+);
+
+it.effect(
+  "DD-1013 synthesizes failed reports from run errors and timeouts when no assistant text exists",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries } = yield* setup;
+        const sender = botId("sender");
+        const target = botId("target");
+        const caller = threadId("caller");
+        yield* insertBot(sql, sender, { conversationThreadId: caller });
+        yield* insertBot(sql, target);
+
+        const errored = yield* mail.send(caller, { toBotId: target, text: "fail" });
+        yield* endRun(sql, errored.runId, "errored", { reason: "Provider crashed." });
+        yield* mail.onRunEnded(errored.runId);
+        expect(deliveries[0]!.report).toMatchObject({
+          status: "failed",
+          synthesized: true,
+          summary: "Provider crashed.",
+          artifacts: [],
+          questions: [],
+        });
+
+        const timedOut = yield* mail.send(caller, { toBotId: target, text: "wait" });
+        yield* endRun(sql, timedOut.runId, "timed_out");
+        yield* mail.onRunEnded(timedOut.runId);
+        expect(deliveries[1]!.report).toMatchObject({
+          status: "failed",
+          synthesized: true,
+          summary: "Timed out without a reply.",
+          artifacts: [],
+          questions: [],
+        });
+        const status = yield* mail.status(caller);
+        expect(status.sender.tripped).toBe(true);
+      }),
+    ),
+);
+
+it.effect("DD-1013 failed deliveries count as undelivered until reset", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveryResult } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      const reason = "The target Bot no longer exists.";
+      yield* insertBot(sql, sender);
+      yield* insertBot(sql, target);
+      yield* insertRunningRun(sql, sender, caller, "run-caller");
+      const sent = yield* mail.send(caller, { toBotId: target, text: "work" });
+      deliveryResult.run = { ok: false, permanent: true, reason };
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "done" });
+      yield* mail.onRunEnded(sent.runId);
+
+      const failed = yield* mail.status(caller, sent.taskId);
+      expect(failed.mail).toMatchObject({ id: sent.taskId, state: "failed" });
+      expect(failed.sender).toMatchObject({
+        undeliveredReports: 1,
+        lastUndeliveredReason: reason,
+      });
+
+      yield* mail.applyAction(sender, { action: "reset" });
+      const reset = yield* mail.status(caller);
+      expect(reset.sender).toMatchObject({
+        paused: false,
+        tripped: false,
+        undeliveredReports: 0,
+      });
+      expect("lastUndeliveredReason" in reset.sender).toBe(false);
+    }),
+  ),
 );
