@@ -1,4 +1,4 @@
-import { pluginClientRoutePath } from "@t3tools/contracts";
+import { pluginClientRoutePath } from "@t3tools/contracts/plugins";
 import { parsePluginIcon, rankPluginIconsLocal } from "@t3tools/shared/pluginIcon";
 import type { KubaiTrigger } from "kubai-icons";
 import {

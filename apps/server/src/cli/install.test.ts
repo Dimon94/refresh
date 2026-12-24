@@ -158,7 +158,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.equal(yield* fs.readFileString(link), "#!/bin/sh\necho raced\n");
       yield* fs.remove(link);
 
-      // Windows writes a t3.cmd: only over its own, and only for paths cmd can run.
+      // Windows writes a refresh.cmd: only over its own, and only for paths cmd can run.
       const shim = path.join(root, "bin", "refresh.cmd");
       const windows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         provide(effect.pipe(Effect.provideService(HostProcess.Platform, "win32")));
@@ -204,7 +204,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* fs.symlink(path.join(root, "bin"), binJunction);
       const otherWinBin = path.join(root, "other-win-bin");
       yield* fs.makeDirectory(otherWinBin);
-      yield* fs.writeFileString(path.join(otherWinBin, "t3.exe"), "");
+      yield* fs.writeFileString(path.join(otherWinBin, "refresh.exe"), "");
       const windowsOnPath = (PATH: string) =>
         provide(installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")), { PATH });
       const viaJunction = yield* windowsOnPath(`${binJunction};${otherWinBin}`);
@@ -216,7 +216,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
             realPath: (target) =>
-              target === path.join(binJunction, "t3.cmd")
+              target === path.join(binJunction, "refresh.cmd")
                 ? fs.realPath(target).pipe(Effect.map((real) => real.toUpperCase()))
                 : fs.realPath(target),
           }),
@@ -227,15 +227,21 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.isUndefined(viaJunctionCased.shadowedBy);
       const shadowedWin = yield* windowsOnPath(`${otherWinBin};${binJunction}`);
       assert.isFalse(shadowedWin.onPath);
-      assert.equal(shadowedWin.shadowedBy, path.join(otherWinBin, "t3.exe"));
-      // A higher-precedence t3.exe in binDir (direct or junctioned) still shadows t3.cmd.
+      assert.equal(
+        shadowedWin.shadowedBy?.toLowerCase(),
+        path.join(otherWinBin, "refresh.exe").toLowerCase(),
+      );
+      // A higher-precedence refresh.exe in binDir (direct or junctioned) still shadows refresh.cmd.
       const directBinDir = path.join(root, "bin");
-      const sameDirExe = path.join(directBinDir, "t3.exe");
+      const sameDirExe = path.join(directBinDir, "refresh.exe");
       yield* fs.writeFileString(sameDirExe, "");
       for (const candidateDir of [binJunction, directBinDir]) {
         const shadowedSameDir = yield* windowsOnPath(`${candidateDir};${otherWinBin}`);
         assert.isFalse(shadowedSameDir.onPath);
-        assert.equal(shadowedSameDir.shadowedBy, path.join(candidateDir, "t3.exe"));
+        assert.equal(
+          shadowedSameDir.shadowedBy?.toLowerCase(),
+          path.join(candidateDir, "refresh.exe").toLowerCase(),
+        );
         const cmdFirst = yield* provide(
           installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")),
           { PATH: `${candidateDir};${otherWinBin}`, PATHEXT: ".CMD;.EXE" },
@@ -269,7 +275,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         const alias = path.join(root, "alias");
         const binDir = path.dirname(link);
         const pruned = path.join(alias, "runtime/versions/0.0.1/t3");
-        const desktop = path.join(alias, "bin/t3");
+        const desktop = path.join(alias, "bin/refresh");
         const outside = path.join(root, "outside");
         yield* fs.symlink(path.join(root, ".t3"), alias);
         yield* fs.makeDirectory(binDir, { recursive: true });
@@ -325,16 +331,16 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
           yield* fs.remove(link, { force: true });
           yield* fs.symlink(bad, link);
           const error = yield* provide(installCli()).pipe(Effect.flip);
-          assert.include(error.message, "Another t3 is already at", bad);
+          assert.include(error.message, "Another Refresh CLI is already at", bad);
         }
 
         // A desktop launcher that is itself a link to a foreign binary is not ours.
         yield* fs.makeDirectory(path.join(root, ".t3/bin"));
-        yield* fs.symlink(path.join(outside, "t3"), path.join(root, ".t3/bin/t3"));
+        yield* fs.symlink(path.join(outside, "t3"), path.join(root, ".t3/bin/refresh"));
         yield* fs.remove(link);
         yield* fs.symlink(desktop, link);
         const hijacked = yield* provide(installCli()).pipe(Effect.flip);
-        assert.include(hijacked.message, "Another t3 is already at");
+        assert.include(hijacked.message, "Another Refresh CLI is already at");
       }),
   );
 

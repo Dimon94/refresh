@@ -15,19 +15,23 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+} from "@t3tools/contracts/auth";
+import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t3tools/contracts/environment";
+import {
   PLUGIN_CATALOG_EVENTS_ROUTE,
   PLUGIN_HOST_INSTALL_ROUTE,
   pluginHostActionPath,
-  ProviderInstanceId,
   type ActivePluginsResponse,
   type PluginConfigValues,
   type PluginInstallRecord,
   type PluginRegistryDocument,
   type RefreshPluginManifest,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerSettings } from "@t3tools/contracts/settings";
 import { responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -35,7 +39,10 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { chromium } from "playwright-core";
 import * as Option from "effect/Option";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { expect } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";

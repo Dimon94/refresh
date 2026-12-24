@@ -1,24 +1,26 @@
 import appCss from "../index.css?inline";
 import { RegistryContext } from "@effect/atom-react";
+import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts/plugins";
 import {
-  HOME_WIDGETS_CONTRACT_VERSION,
   BotGroupId,
   BotId,
   BotRunId,
   ScheduleId,
-  IsoDateTime,
   botConversationThreadId,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
   type Bot,
   type BotGroup,
   type InboxItem,
   type BotRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import {
+  IsoDateTime,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { BotPresenceThreadShell } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -27,7 +29,9 @@ import {
   type ThreadPendingUserInput,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Cause from "effect/Cause";
 import { useRef } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -1131,7 +1135,7 @@ it("SidebarBotsDock renders active multi-bot groups with 3-row fold and zero ove
   expect(groupsList!.scrollWidth).toBeLessThanOrEqual(groupsList!.clientWidth);
 });
 
-it("DD-921 keeps skip reasons in the sixth column without a conversation link", async () => {
+it("DD-921 keeps skip reasons in the last column without a conversation link", async () => {
   const botId = BotId.make("scheduled");
   const runs: BotRun[] = (["skipped_precheck", "skipped_gate"] as const).map((status, index) => ({
     id: BotRunId.make(status),
@@ -1158,7 +1162,7 @@ it("DD-921 keeps skip reasons in the sixth column without a conversation link", 
   await expect.element(screen.getByText("Skipped by gate")).toBeVisible();
   for (const run of runs) {
     const row = document.querySelector(`[data-bot-run="${run.id}"]`)!;
-    expect(row.querySelectorAll("td")).toHaveLength(6);
+    expect(row.querySelectorAll("td")).toHaveLength(7);
     expect(row.querySelector("td:last-child")?.textContent).toBe(
       "reason" in run.outcome ? run.outcome.reason : null,
     );

@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { MESSAGE_TRANSLATION_MAX_TEXT, resolveMessageTranslationLang } from "@t3tools/contracts";
+import {
+  MESSAGE_TRANSLATION_MAX_TEXT,
+  resolveMessageTranslationLang,
+} from "@t3tools/contracts/translation";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import * as Cause from "effect/Cause";
 import { T, useGT, Var } from "gt-react";

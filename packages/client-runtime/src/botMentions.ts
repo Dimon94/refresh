@@ -1,4 +1,4 @@
-import type { BotMention, RetryBotMentionInput } from "@t3tools/contracts";
+import type { BotMention, RetryBotMentionInput } from "@t3tools/contracts/bots";
 import { foldSearchText } from "@t3tools/shared/path";
 
 const BOT_MENTION_LIMIT = 8;

@@ -4,19 +4,16 @@ import {
   BotGroupMessageId,
   BotGroupTurnId,
   BotId,
-  IsoDateTime,
   botConversationThreadId,
   botGroupThreadId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
   type Bot,
   type BotGroup,
   type BotGroupMessage,
   type BotGroupRoomStreamEvent,
   type BotGroupSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { IsoDateTime, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "@effect/vitest";

@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-MessagesTimeline-tsx-9e447419",
+  "upstreamPath": "apps/web/src/components/chat/MessagesTimeline.tsx",
+  "summary": "Render Bot mention timeline rows in web conversations.",
+  "reason": "Display Refresh Bot mentions inline in the web thread timeline.",
+  "exitCondition": "Remove if upstream web timelines natively render Bot mentions."
+}

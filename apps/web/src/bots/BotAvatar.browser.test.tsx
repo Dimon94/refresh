@@ -1,4 +1,4 @@
-import type { BotAvatar as BotAvatarContract } from "@t3tools/contracts";
+import type { BotAvatar as BotAvatarContract } from "@t3tools/contracts/bots";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

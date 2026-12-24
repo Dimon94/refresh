@@ -5,11 +5,9 @@ import * as NodePath from "node:path";
 import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
-  pluginConfigEndpointPath,
-  pluginHostActionPath,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { pluginConfigEndpointPath, pluginHostActionPath } from "@t3tools/contracts/plugins";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";

@@ -1,11 +1,8 @@
 import { EnvironmentRegistry, EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import { executeConnectedEnvironmentRawHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  PLUGIN_CATALOG_EVENTS_ROUTE,
-  pluginApiRoutePath,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { PLUGIN_CATALOG_EVENTS_ROUTE, pluginApiRoutePath } from "@t3tools/contracts/plugins";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   REFRESH_DESKTOP_PLUGIN_MODULE_HEADER,
   REFRESH_DESKTOP_PLUGIN_MODULE_PATH,
@@ -16,7 +13,8 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";

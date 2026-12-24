@@ -1,4 +1,4 @@
-import type { HomeInitResult, HomeResolution } from "@t3tools/contracts";
+import type { HomeInitResult, HomeResolution } from "@t3tools/contracts/plugins";
 import type * as NodePath from "node:path";
 
 export function resolveRefreshHome(

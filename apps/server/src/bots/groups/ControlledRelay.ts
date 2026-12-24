@@ -10,8 +10,8 @@ import {
   type BotDispatchHistory,
   type BotDispatchScope,
   type BotId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";

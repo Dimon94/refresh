@@ -7,7 +7,7 @@ import {
   type ActivitySummary,
   type DeskFilter,
   type DeskPage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

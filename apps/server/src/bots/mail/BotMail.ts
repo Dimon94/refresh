@@ -14,9 +14,8 @@ import {
   type DelegatedTaskSendInput,
   BotRunEndedNotification,
   type BotRunId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,7 +23,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type { SqlClient } from "effect/sql/SqlClient";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -224,7 +223,7 @@ const toMailRecord = (row: MailRow): DelegatedTaskRecord => {
 };
 
 export const readMailSender = Effect.fn("DelegatedTasks.readMailSender")(function* (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   botId: BotId,
   mounted: boolean,
 ) {
@@ -252,7 +251,7 @@ export const readMailSender = Effect.fn("DelegatedTasks.readMailSender")(functio
 }, Effect.orDie);
 
 export const applyMailSenderAction = Effect.fn("DelegatedTasks.applyMailSenderAction")(function* (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   botId: BotId,
   action: Exclude<DelegatedTaskAction, { action: "setMounted" }>,
 ) {
@@ -281,7 +280,7 @@ export const applyMailSenderAction = Effect.fn("DelegatedTasks.applyMailSenderAc
 // Legacy managing bots get bot-mail mounted once: the backfill rows flip applied on the
 // same run, so a later user unmount is never overridden.
 export const applyLegacyMailMounts = Effect.fn("DelegatedTasks.applyLegacyMailMounts")(function* (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   settings: ServerSettingsService["Service"],
 ) {
   const rows = yield* sql<{ bot_id: BotId; home_project_id: string }>`
@@ -318,7 +317,7 @@ export interface DelegatedTaskRuns {
 }
 
 export interface DelegatedTaskDeps {
-  readonly sql: SqlClient;
+  readonly sql: SqlClient.SqlClient;
   readonly runs: DelegatedTaskRuns;
   readonly bus: Pick<TopicBus["Service"], "subscribe" | "emit">;
   readonly wake: PubSub.PubSub<BotId>;

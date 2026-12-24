@@ -1,4 +1,5 @@
-import type { BotRunId, ThreadId } from "@t3tools/contracts";
+import type { BotRunId } from "@t3tools/contracts/bots";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Layer from "effect/Layer";
 
 import { ToolApprovalPolicy } from "../../orchestration-v2/ToolApprovalPolicy.ts";

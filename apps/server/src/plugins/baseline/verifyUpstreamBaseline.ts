@@ -1,4 +1,4 @@
-import type { UpstreamBaseline } from "@t3tools/contracts";
+import type { UpstreamBaseline } from "@t3tools/contracts/plugins";
 
 export interface UpstreamBaselineSummary {
   readonly totalModified: number;

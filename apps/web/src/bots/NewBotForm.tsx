@@ -5,11 +5,11 @@ import {
   type Bot,
   type BotAvatar as BotAvatarContract,
   type BotModelPools,
-  type EnvironmentId,
-  type ProviderInstanceId,
   type TemplateManifest,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react";
 import { useState } from "react";
 

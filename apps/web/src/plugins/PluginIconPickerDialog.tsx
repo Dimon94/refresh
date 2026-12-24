@@ -1,4 +1,4 @@
-import type { PluginIconSuggestion } from "@t3tools/contracts";
+import type { PluginIconSuggestion } from "@t3tools/contracts/plugins";
 import {
   DEFAULT_KUBAI_ICON_STYLE,
   formatPluginIcon,

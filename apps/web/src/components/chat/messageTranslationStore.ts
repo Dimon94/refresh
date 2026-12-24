@@ -1,4 +1,4 @@
-import type { MessageTranslationSettings } from "@t3tools/contracts";
+import type { MessageTranslationSettings } from "@t3tools/contracts/translation";
 
 const MAX_CACHED_TRANSLATIONS = 100;
 

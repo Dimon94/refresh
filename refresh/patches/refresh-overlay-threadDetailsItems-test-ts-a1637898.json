@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-threadDetailsItems-test-ts-a1637898",
+  "upstreamPath": "apps/web/src/components/chat/threadDetailsItems.test.ts",
+  "summary": "Expect the Bot background-runs thread details item.",
+  "reason": "Protect Refresh Bot runs visibility in web thread details configuration.",
+  "exitCondition": "Remove if upstream tests include an equivalent Bot background-runs details item."
+}

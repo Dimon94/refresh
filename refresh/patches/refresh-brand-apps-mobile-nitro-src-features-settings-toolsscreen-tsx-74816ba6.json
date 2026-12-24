@@ -1,7 +1,0 @@
-{
-  "id": "refresh-brand-apps-mobile-nitro-src-features-settings-toolsscreen-tsx-74816ba6",
-  "upstreamPath": "apps/mobile-nitro/src/features/settings/ToolsScreen.tsx",
-  "summary": "Use Refresh branding and distribution references for this surface.",
-  "reason": "Refresh is a separately branded fork and users must see its own name.",
-  "exitCondition": "Remove if upstream makes the product name configurable or Refresh drops its own branding."
-}

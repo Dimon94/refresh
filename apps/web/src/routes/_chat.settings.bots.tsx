@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute } from "@tanstack/react-router";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthFilesystemReadScope,
   BOT_USER_PROFILE_MAX_CHARS,
   isBuiltInBotTemplateId,
   type Bot,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react";
 import {
   BotIcon,

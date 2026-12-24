@@ -4,7 +4,7 @@ import type {
   AvatarEyes,
   AvatarShape,
   BotAvatar as Avatar,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 import { useEffect, useId, useRef, type PointerEvent } from "react";
 
 import { cn } from "../lib/utils";

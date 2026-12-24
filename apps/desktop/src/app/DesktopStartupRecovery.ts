@@ -1,5 +1,5 @@
 import { REFRESH_RELEASES_PAGE_URL } from "@t3tools/shared/refreshBrand";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

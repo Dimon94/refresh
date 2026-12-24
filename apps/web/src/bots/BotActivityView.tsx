@@ -5,11 +5,11 @@ import {
   type Bot,
   type BotId,
   type DeskFilter,
-  type EnvironmentId,
   type MessageSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useLocale, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useId, useState } from "react";

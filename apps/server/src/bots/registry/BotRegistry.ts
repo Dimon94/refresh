@@ -13,22 +13,22 @@ import {
   TopicSubscriptions,
   isBotProviderDriver,
   DEFAULT_BOT_RUNTIME_MODE,
-  DEFAULT_TEXT_GENERATION_MODEL,
-  ProviderInstanceId,
-  RuntimeMode,
   ScheduleId,
-  ScheduleChecks,
   type BotRunId,
-  type ProjectId,
   type BotAvatar,
   type BotPatch,
-  type ModelSelection,
   type BotSchedule,
   type BotScheduleEdit,
   type CreateBotInput,
   type LoadedTemplate,
   type TemplateError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ScheduleChecks } from "@t3tools/contracts/scheduledTask";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { resolveSelectableModel, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";

@@ -1,4 +1,5 @@
-import { BotGroupId, EnvironmentId } from "@t3tools/contracts";
+import { BotGroupId } from "@t3tools/contracts/bots";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { BotGroupWorkbench } from "../bots/BotGroupWorkbench";

@@ -189,5 +189,6 @@
   "70ad7f3b7b59d650": ["Korzystasz z Refresh ", ["version"], "."],
   "bec0b7681040eaa3": "Nowa wersja Refresh już się pobiera.",
   "510c379f70f4111f": ["Refresh ", ["version"], " już się pobiera."],
-  "f3dda0fafb1f28ae": "Refresh wczyta ten interfejs przy uruchomieniu. W każdej chwili możesz wrócić do wbudowanego interfejsu w menu Widok."
+  "f3dda0fafb1f28ae": "Refresh wczyta ten interfejs przy uruchomieniu. W każdej chwili możesz wrócić do wbudowanego interfejsu w menu Widok.",
+  "7ac6c5e098aabe51": "Upłynął limit czasu oczekiwania programu wslpath na odpowiedź WSL."
 }

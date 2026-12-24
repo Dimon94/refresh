@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { DELEGATED_TASK_MOUNT_ID } from "@t3tools/contracts";
+import { DELEGATED_TASK_MOUNT_ID } from "@t3tools/contracts/bots";
 import * as Effect from "effect/Effect";
 
 import { DELEGATED_TASK_TOOLS } from "../bots/mail/BotMail.ts";
@@ -16,8 +16,14 @@ const tool = (
   ...extra,
 });
 
-const exposure = (tools: ReadonlyArray<McpToolExposure.SearchableTool>) =>
-  McpToolExposure.make(Effect.succeed(tools), () => Effect.void);
+const exposure = (tools: ReadonlyArray<McpToolExposure.SearchableTool>) => {
+  const service = McpToolExposure.make(Effect.succeed(tools), () => Effect.void);
+  return {
+    ...service,
+    search: (providerSessionId: string, query: string, options?: McpToolExposure.SearchOptions) =>
+      service.search(providerSessionId, query, options).pipe(Effect.map((result) => result.tools)),
+  };
+};
 
 it.effect("finds tools through contiguous Chinese keywords", () =>
   Effect.gen(function* () {

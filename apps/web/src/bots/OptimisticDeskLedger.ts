@@ -1,4 +1,4 @@
-import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export type OptimisticItemKey =
   | `request:${EnvironmentId}:${ThreadId}:${RuntimeRequestId}`

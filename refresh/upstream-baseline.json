@@ -1,7 +1,7 @@
 {
   "upstreamRepo": "pingdotgg/t3code",
-  "upstreamCommit": "c1336dd8f1c1a2b134e04414b5962d40e54353ef",
-  "syncedAt": "2026-12-22T23:02:00Z",
+  "upstreamCommit": "efc867469aa92f6642519b8989e9ef5a8612633f",
+  "syncedAt": "2026-12-24T05:51:09Z",
   "patchesDir": "refresh/patches",
-  "maxBehaviorPatches": 299
+  "maxBehaviorPatches": 321
 }

@@ -1,4 +1,4 @@
-import type { TemplateManifest } from "@t3tools/contracts";
+import type { TemplateManifest } from "@t3tools/contracts/bots";
 
 const allowedTopics = ["refresh.activity", "refresh.inbox"];
 const credentialRefs: readonly string[] = [];

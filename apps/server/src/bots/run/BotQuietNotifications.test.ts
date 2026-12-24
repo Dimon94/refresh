@@ -1,20 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { botConversationThreadId } from "@t3tools/contracts/bots";
+import { EventId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type BotNotificationSettings } from "@t3tools/contracts/settings";
 import {
-  botConversationThreadId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type BotNotificationSettings,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -101,7 +97,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   } as unknown as ThreadLaunchService["Service"]);
 
   const settingsLayer = ServerSettings.layerTest(
-    botNotifications === undefined ? undefined : { botNotifications },
+    botNotifications === undefined ? undefined : { refresh: { botNotifications } },
   );
 
   const management = ThreadManagement.layer.pipe(

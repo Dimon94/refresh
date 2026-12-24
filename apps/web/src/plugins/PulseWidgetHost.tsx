@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { HOME_WIDGETS_CONTRACT_VERSION, HomePulseTone } from "@t3tools/contracts";
+import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts/plugins";
+import { HomePulseTone } from "@t3tools/contracts/bots";
 import * as Schema from "effect/Schema";
 import { T, useGT, useLocale } from "gt-react";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";

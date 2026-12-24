@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-scheduledTaskDraft-ts-259f90c0",
+  "upstreamPath": "apps/mobile-nitro/src/features/settings/scheduledTaskDraft.ts",
+  "summary": "Carry scheduled task skipIfRunning through the Nitro schedule draft model.",
+  "reason": "Keep the Refresh skip-if-running option editable and dirty-tracked in Nitro schedule settings.",
+  "exitCondition": "Remove if upstream Nitro scheduled-task drafts support skipIfRunning."
+}

@@ -8,12 +8,10 @@ import {
   BotThreadLink,
   BotThreadNotLinkedError,
   BotThreadRunningError,
-  CommandId,
-  IsoDateTime,
   type BotThreadAction,
   type BotThreadAttributionInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { CommandId, IsoDateTime, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -21,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
-import { parseBotGroupThreadId } from "@t3tools/contracts";
+import { parseBotGroupThreadId } from "@t3tools/contracts/bots";
 import * as BotDatabase from "../BotDatabase.ts";
 
 type BotIdentity = BotThreadAttribution & Pick<Bot, "status">;

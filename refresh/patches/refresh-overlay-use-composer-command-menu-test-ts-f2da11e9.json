@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-use-composer-command-menu-test-ts-f2da11e9",
+  "upstreamPath": "apps/mobile/src/features/threads/use-composer-command-menu.test.ts",
+  "summary": "Test mobile Bot mention completion at the start of a message.",
+  "reason": "Protect Refresh Bot @-mention insertion behavior on mobile.",
+  "exitCondition": "Remove if upstream has equivalent tests for mobile Bot mention completion."
+}

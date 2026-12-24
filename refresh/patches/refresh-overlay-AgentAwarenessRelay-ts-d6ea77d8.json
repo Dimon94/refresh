@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-AgentAwarenessRelay-ts-d6ea77d8",
+  "upstreamPath": "apps/server/src/relay/AgentAwarenessRelay.ts",
+  "summary": "Suppress Bot completion notifications according to notification policy and quiet Bot runs.",
+  "reason": "Prevent Refresh Bot conversations and background runs from publishing unwanted agent-awareness notifications.",
+  "exitCondition": "Remove if upstream agent awareness implements equivalent Bot notification suppression."
+}

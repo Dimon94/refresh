@@ -1,5 +1,5 @@
 import { ArchiveIcon } from "lucide-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomCommand } from "../state/use-atom-command";
 import { toastManager } from "../components/ui/toast";
 import {
@@ -19,7 +19,8 @@ import {
   type BotPresenceThreadShell,
   type BotTodoKind,
 } from "@t3tools/client-runtime/state/bots";
-import type { Bot, BotGroup, BotId, BotRun, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { Bot, BotGroup, BotId, BotRun } from "@t3tools/contracts/bots";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useMessages, Var } from "gt-react";
 import {

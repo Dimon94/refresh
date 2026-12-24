@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, DelegatedTaskAction, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, DelegatedTaskAction } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { part, plural, useGT } from "gt-react";
 import { ArrowRightLeftIcon, PauseIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useState } from "react";

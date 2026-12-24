@@ -1,9 +1,9 @@
 import {
   type MessageTranslationStyle,
-  TextGenerationError,
   type TranslateMessageInput,
   type TranslateMessageResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/translation";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

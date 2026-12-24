@@ -1,7 +1,7 @@
 import { createContext, use, useState } from "react";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { expect, it, vi } from "vite-plus/test";
-import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts";
+import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts/plugins";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { HomePulseContainer } from "../bots/HomePulseCardShell";

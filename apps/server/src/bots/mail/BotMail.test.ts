@@ -11,13 +11,11 @@ import {
   TaskReport,
   BotRunId,
   BotRunTrigger,
-  CommandId,
-  ThreadId,
   type EmitInput,
   type MessageSource,
-  type ProjectId,
   type TopicEmitResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,7 +24,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
-import type { SqlClient } from "effect/sql/SqlClient";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqlite from "node:sqlite";
 
 import * as ServerConfig from "../../config.ts";
@@ -65,7 +63,7 @@ const botId = (name: string) => BotId.make(`bot-${name}`);
 const threadId = (name: string) => ThreadId.make(`thread-${name}`);
 
 const insertBot = (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   id: BotId,
   options: { readonly status?: string; readonly conversationThreadId?: ThreadId | null } = {},
 ) =>
@@ -78,7 +76,7 @@ const insertBot = (
   `.pipe(Effect.orDie);
 
 const insertGroupThread = (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   input: {
     readonly groupId: string;
     readonly botId: BotId;
@@ -106,7 +104,7 @@ const insertGroupThread = (
 
 /** The real wake queue without a window; a free target starts its Run at once. */
 const fakeRequestWake = (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   random: SecureRandom.SecureRandom["Service"],
 ): DelegatedTaskRuns["requestWake"] =>
   Effect.fnUntraced(function* (request) {
@@ -135,7 +133,7 @@ const fakeRequestWake = (
   });
 
 const endRun = (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   runId: BotRunId,
   status: "succeeded" | "errored" | "timed_out" | "silent_failure",
   details: { readonly summary?: string; readonly reason?: string } = {},
@@ -211,7 +209,7 @@ const setup = Effect.gen(function* () {
   return { sql, mail, deliveries, deliveryResult, emitCalls, lastAssistantTexts };
 });
 
-const insertRunningRun = (sql: SqlClient, bot: BotId, thread: ThreadId, runId: string) =>
+const insertRunningRun = (sql: SqlClient.SqlClient, bot: BotId, thread: ThreadId, runId: string) =>
   Effect.gen(function* () {
     const now = yield* isoNow;
     yield* sql`
@@ -238,7 +236,7 @@ const followUpInput = (target: BotId, subjectId: string) => ({
 
 const deniedResult = { _tag: "BotValidationError", message: "Coordinator access denied." };
 
-const rowCounts = (sql: SqlClient) =>
+const rowCounts = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const [mailRow] = yield* sql<{ count: number }>`
       SELECT COUNT(*) AS count FROM delegated_tasks

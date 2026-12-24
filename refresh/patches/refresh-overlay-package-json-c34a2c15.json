@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-package-json-c34a2c15",
+  "upstreamPath": "packages/contracts/package.json",
+  "summary": "Export the Refresh-owned bots, plugins, refreshRpc, and translation contract subpaths.",
+  "reason": "Keep Refresh contract modules importable through package exports after the upstream root barrel was removed.",
+  "exitCondition": "Remove if upstream exposes equivalent subpath exports for the Refresh contract modules."
+}

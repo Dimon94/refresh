@@ -1,7 +1,0 @@
-{
-  "id": "refresh-brand-apps-mobile-src-features-settings-settingstoolsroutescreen-tsx-43a77c8c",
-  "upstreamPath": "apps/mobile/src/features/settings/SettingsToolsRouteScreen.tsx",
-  "summary": "Use Refresh branding and distribution references for this surface.",
-  "reason": "Refresh is a separately branded fork and users must see its own name.",
-  "exitCondition": "Remove if upstream makes the product name configurable or Refresh drops its own branding."
-}

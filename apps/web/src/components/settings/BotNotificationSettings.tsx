@@ -52,7 +52,7 @@ function DeliverySelect({
 export function BotNotificationSettings() {
   const gt = useGT();
   const setting = useSearchableSetting();
-  const botNotifications = useScopedSettings((settings) => settings.botNotifications);
+  const botNotifications = useScopedSettings((settings) => settings.refresh.botNotifications);
   const updateSettings = useUpdateScopedSettings();
 
   const updateBotNotifications = (
@@ -61,12 +61,14 @@ export function BotNotificationSettings() {
     },
   ) => {
     updateSettings({
-      botNotifications: {
-        ...botNotifications,
-        ...patch,
-        quietHours: {
-          ...botNotifications.quietHours,
-          ...patch.quietHours,
+      refresh: {
+        botNotifications: {
+          ...botNotifications,
+          ...patch,
+          quietHours: {
+            ...botNotifications.quietHours,
+            ...patch.quietHours,
+          },
         },
       },
     });

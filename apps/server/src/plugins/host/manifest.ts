@@ -1,4 +1,4 @@
-import { RefreshPluginManifest } from "@t3tools/contracts";
+import { RefreshPluginManifest } from "@t3tools/contracts/plugins";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

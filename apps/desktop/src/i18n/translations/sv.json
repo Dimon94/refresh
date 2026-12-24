@@ -189,5 +189,6 @@
   "70ad7f3b7b59d650": ["Du kör Refresh ", ["version"], "."],
   "bec0b7681040eaa3": "En ny version av Refresh laddas redan ner.",
   "510c379f70f4111f": ["Refresh ", ["version"], " laddas redan ner."],
-  "f3dda0fafb1f28ae": "Refresh läser in gränssnittet vid start. Du kan byta tillbaka när som helst via Visa."
+  "f3dda0fafb1f28ae": "Refresh läser in gränssnittet vid start. Du kan byta tillbaka när som helst via Visa.",
+  "7ac6c5e098aabe51": "Tidsgränsen för wslpath överskreds i väntan på svar från WSL."
 }

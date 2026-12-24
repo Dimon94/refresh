@@ -189,5 +189,6 @@
   "70ad7f3b7b59d650": ["Você está usando o Refresh ", ["version"], "."],
   "bec0b7681040eaa3": "Uma nova versão do Refresh já está sendo baixada.",
   "510c379f70f4111f": ["O Refresh ", ["version"], " já está sendo baixado."],
-  "f3dda0fafb1f28ae": "O Refresh carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir."
+  "f3dda0fafb1f28ae": "O Refresh carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir.",
+  "7ac6c5e098aabe51": "O tempo de espera do wslpath pela resposta do WSL se esgotou."
 }

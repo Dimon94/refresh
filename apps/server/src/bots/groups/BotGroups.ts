@@ -18,24 +18,26 @@ import {
   BotId,
   BotNotFoundError,
   BotValidationError,
-  CommandId,
   DEFAULT_BOT_RUNTIME_MODE,
-  IsoDateTime,
-  MessageId,
-  RuntimeMode,
-  ThreadId,
   botGroupThreadId,
   type BotGroupMember,
   type BotGroupSender,
   type CreateBotGroupInput,
   type BotRunId,
-  type ModelSelection,
-  type RunId,
   type SendBotGroupMessageInput,
   type SendBotGroupMessageResult,
   type TaskReport,
   type UpdateBotGroupInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import {
+  CommandId,
+  IsoDateTime,
+  MessageId,
+  ThreadId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

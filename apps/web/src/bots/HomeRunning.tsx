@@ -1,8 +1,9 @@
 import { useAtomValue, useAtomRefresh } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId, HomePulseCardActions } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HomePulseCardActions } from "@t3tools/contracts/bots";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useLocale } from "gt-react";
 
 import { activeDeskThreads, botEnvironment, primaryBotsAtom } from "./state";

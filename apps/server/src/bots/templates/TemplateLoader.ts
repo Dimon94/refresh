@@ -3,7 +3,7 @@ import {
   TemplateError,
   TemplateManifest,
   type TemplateVersion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";

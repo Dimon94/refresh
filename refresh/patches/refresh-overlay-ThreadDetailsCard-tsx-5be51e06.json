@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ThreadDetailsCard-tsx-5be51e06",
+  "upstreamPath": "apps/web/src/components/chat/ThreadDetailsCard.tsx",
+  "summary": "Treat the Bot background-runs panel as a scrollable detail list.",
+  "reason": "Prevent Refresh Bot run history from inflating thread details density.",
+  "exitCondition": "Remove if upstream thread details include an equivalent Bot runs panel."
+}

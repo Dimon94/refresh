@@ -3,7 +3,7 @@ import {
   BotRunId,
   BotRunTrigger,
   type BotId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

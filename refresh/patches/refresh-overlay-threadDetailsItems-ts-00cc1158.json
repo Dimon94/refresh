@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-threadDetailsItems-ts-00cc1158",
+  "upstreamPath": "apps/web/src/components/chat/threadDetailsItems.ts",
+  "summary": "Register the Background runs item in web thread details.",
+  "reason": "Let users show or hide Refresh Bot background runs in thread details.",
+  "exitCondition": "Remove if upstream thread details register an equivalent Bot background-runs item."
+}

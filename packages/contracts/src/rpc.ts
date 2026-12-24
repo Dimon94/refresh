@@ -1,5 +1,4 @@
 import { BOT_WS_METHODS, BotManagementWsRpcs, BotRunWsRpcs } from "./refreshRpc.ts";
-export { BotManagementWsRpcs, BotRunWsRpcs } from "./refreshRpc.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,

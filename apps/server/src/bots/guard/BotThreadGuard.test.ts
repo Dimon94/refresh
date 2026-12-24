@@ -1,4 +1,5 @@
-import { BotGroupId, BotId, IsoDateTime, ThreadId, botGroupThreadId } from "@t3tools/contracts";
+import { BotGroupId, BotId, botGroupThreadId } from "@t3tools/contracts/bots";
+import { IsoDateTime, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

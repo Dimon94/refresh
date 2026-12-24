@@ -2,18 +2,18 @@ import {
   applyBotGroupRoomStreamEvent,
   isBotConversationThread,
   isBotGroupThread,
-  WS_METHODS,
-  type ActivityPhase,
   type Bot,
   type BotGroupRoomStreamEvent,
   type BotGroupSnapshot,
   type BotId,
   type BotRun,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type ActivityPhase } from "@t3tools/contracts/orchestrationV2";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { EnvironmentThreadShell } from "./models.ts";

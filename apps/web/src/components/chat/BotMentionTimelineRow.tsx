@@ -1,5 +1,5 @@
 import { botMentionRetryInput, isLongBotMentionReply } from "@t3tools/client-runtime/bot-mentions";
-import type { BotMention } from "@t3tools/contracts";
+import type { BotMention } from "@t3tools/contracts/bots";
 import { Link } from "@tanstack/react-router";
 import { part, plural, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";

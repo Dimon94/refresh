@@ -1,4 +1,4 @@
-import type { BotAvatar } from "@t3tools/contracts";
+import type { BotAvatar } from "@t3tools/contracts/bots";
 import { View } from "react-native";
 
 import { botAvatarFill } from "../state/bots";

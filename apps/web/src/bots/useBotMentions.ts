@@ -1,12 +1,7 @@
 import { mentionableBots } from "@t3tools/client-runtime/bot-mentions";
-import {
-  parseBotConversationThreadId,
-  type Bot,
-  type BotMention,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { parseBotConversationThreadId, type Bot, type BotMention } from "@t3tools/contracts/bots";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useEnvironmentQueryData } from "../state/query";
 import { botEnvironment } from "./state";

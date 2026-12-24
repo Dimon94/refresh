@@ -1,14 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isBotHomeProject,
-  IsoDateTime,
-  type Bot,
-  type BotId,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { isBotHomeProject, type Bot, type BotId } from "@t3tools/contracts/bots";
+import { IsoDateTime, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 

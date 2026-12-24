@@ -6,10 +6,10 @@ import {
   isBotCredentialReferenceName,
   type Bot,
   type BotModelPools,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Equal from "effect/Equal";
 import { useMessages } from "gt-react";
 import { useState } from "react";

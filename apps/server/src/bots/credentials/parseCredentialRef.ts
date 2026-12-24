@@ -2,7 +2,7 @@ import {
   CredentialRef,
   CredentialRefInvalid,
   isBotCredentialReferenceName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 
 export function parseCredentialRef(value: string): CredentialRef | CredentialRefInvalid {
   return isBotCredentialReferenceName(value)

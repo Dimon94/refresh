@@ -1,4 +1,4 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 import { REFRESH_DESKTOP_DEV_SCHEME, REFRESH_DESKTOP_SCHEME } from "@t3tools/shared/refreshBrand";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;

@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-Composer-tsx-146e09df",
+  "upstreamPath": "apps/mobile-nitro/src/features/thread/Composer.tsx",
+  "summary": "Send leading @bot messages from the Nitro thread composer as Bot mentions.",
+  "reason": "Let Nitro users address a Bot without sending the message to the thread agent, and preserve Bot mention contracts.",
+  "exitCondition": "Remove if upstream Nitro composer supports equivalent inline Bot summoning."
+}

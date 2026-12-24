@@ -14,16 +14,16 @@ import {
   type PluginInstallRequest,
   type PluginMainNavigationTarget,
   type PluginRenderFailure,
-  type EnvironmentId,
   pluginApiRoutePath,
   pluginConfigEndpointPath,
   pluginHostActionPath,
   PluginStatus,
   type PluginSlotKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { HttpClientRequest } from "effect/http";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { useRouter } from "@tanstack/react-router";
 import { getMessages, msg } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";

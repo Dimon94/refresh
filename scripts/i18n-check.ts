@@ -7,7 +7,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { InboxRejectionCode } from "@t3tools/contracts";
+import { InboxRejectionCode } from "@t3tools/contracts/bots";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import ts from "typescript-legacy";
@@ -170,7 +170,7 @@ function findUnusedBotsMessages(): ReadonlyArray<string> {
       if (!bindings) continue;
       const spec = stmt.moduleSpecifier.text;
       if (
-        spec === "@t3tools/contracts" &&
+        spec === "@t3tools/contracts/bots" &&
         ts.isNamedImports(bindings) &&
         bindings.elements.some((el) => (el.propertyName ?? el.name).text === "InboxRejectionCode")
       ) {

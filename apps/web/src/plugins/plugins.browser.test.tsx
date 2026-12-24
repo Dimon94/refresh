@@ -7,13 +7,12 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   HOME_WIDGETS_CONTRACT_VERSION,
-  ThreadId,
   type PluginIconSuggestResponse,
   type PluginStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugins";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { KubaiPluginIconStyle } from "@t3tools/shared/pluginIcon";
 import * as kubaiIcons from "kubai-icons";

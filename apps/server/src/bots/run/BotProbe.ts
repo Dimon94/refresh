@@ -1,8 +1,6 @@
-import {
-  DEFAULT_TEXT_GENERATION_MODEL,
-  ProviderInstanceId,
-  type BotProbeReport,
-} from "@t3tools/contracts";
+import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type BotProbeReport } from "@t3tools/contracts/bots";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

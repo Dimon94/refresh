@@ -1,4 +1,5 @@
-import type { HomePulseCardDescriptor, PluginHomeWidgetMetric } from "@t3tools/contracts";
+import type { HomePulseCardDescriptor } from "@t3tools/contracts/bots";
+import type { PluginHomeWidgetMetric } from "@t3tools/contracts/plugins";
 
 export type WidgetCellState<TData = unknown> = {
   readonly generation: number;

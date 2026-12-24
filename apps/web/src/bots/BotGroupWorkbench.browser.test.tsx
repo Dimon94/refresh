@@ -4,19 +4,18 @@ import {
   BotGroupMessageId,
   BotGroupTurnId,
   BotId,
-  EnvironmentId,
-  IsoDateTime,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
   botGroupThreadId,
   type Bot,
   type BotGroup,
   type BotGroupSnapshot,
   type BotRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";

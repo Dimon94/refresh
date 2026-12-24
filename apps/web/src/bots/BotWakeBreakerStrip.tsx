@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import type { Bot } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useLocale } from "gt-react";
 import { RotateCcwIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";

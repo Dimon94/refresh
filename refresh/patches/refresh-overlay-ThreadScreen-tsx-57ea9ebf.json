@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ThreadScreen-tsx-57ea9ebf",
+  "upstreamPath": "apps/mobile-nitro/src/features/thread/ThreadScreen.tsx",
+  "summary": "Render Bot mention entries in the Nitro thread timeline.",
+  "reason": "Keep Refresh Bot conversation mentions visible alongside upstream timeline rows.",
+  "exitCondition": "Remove if upstream Nitro thread timelines render Bot mention feed entries."
+}

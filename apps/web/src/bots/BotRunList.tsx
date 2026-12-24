@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, BotRun, BotRunOutcome, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotRun, BotRunOutcome } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Link } from "@tanstack/react-router";
 import { useLocale, useMessages } from "gt-react";

@@ -1,0 +1,7 @@
+{
+  "id": "refresh-overlay-ScheduledTaskService-test-ts-05ded54f",
+  "upstreamPath": "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts",
+  "summary": "Test skipIfRunning overlap skips while manual runs still execute.",
+  "reason": "Protect the Refresh skipIfRunning schedule behavior against regressions.",
+  "exitCondition": "Remove if upstream tests cover skipIfRunning overlap skips and manual-run bypass."
+}
