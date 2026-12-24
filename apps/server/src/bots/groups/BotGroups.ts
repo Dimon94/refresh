@@ -33,6 +33,7 @@ import {
   type RunId,
   type SendBotGroupMessageInput,
   type SendBotGroupMessageResult,
+  type TaskReport,
   type UpdateBotGroupInput,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -51,6 +52,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { makeRelay, toRelayState, type RelayStateRow } from "./ControlledRelay.ts";
 import type { BotRunService, TopicBus } from "../contract/services.ts";
 import { BotDatabase } from "../BotDatabase.ts";
+import { formatTaskReport } from "../mail/threadDelivery.ts";
 
 const encodeHeld = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const TURN_TIMEOUT_MS = 30 * 60_000;
@@ -1243,7 +1245,20 @@ export const make = Effect.fn("BotGroups.make")(function* (
     readonly runId: BotRunId;
     readonly status: string;
     readonly summary: string;
+    readonly report?: TaskReport;
+    readonly executorName?: string;
   }) {
+    const [executor] = yield* sql<{ name: string | null }>`
+      SELECT name FROM bots WHERE id = ${receipt.toBotId}
+    `;
+    const executorName =
+      executor?.name !== undefined && executor.name !== null && executor.name.length > 0
+        ? executor.name
+        : receipt.toBotId;
+    const text =
+      receipt.report !== undefined
+        ? formatTaskReport(receipt.report, executorName)
+        : receipt.summary || "Delegated task reply (" + receipt.status + ")";
     const now = DateTime.formatIso(yield* DateTime.now);
     const messageId = `mail-result:${receipt.mailId}`;
     yield* sql
@@ -1270,8 +1285,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
             )
             VALUES (
               ${messageId}, ${receipt.groupId}, 'bot', ${receipt.toBotId}, NULL,
-              ${receipt.summary || "Delegated task reply (" + receipt.status + ")"},
-              ${encodeMentions([receipt.fromBotId])}, NULL, ${now}
+              ${text}, ${encodeMentions([receipt.fromBotId])}, NULL, ${now}
             )
             RETURNING *
           `;

@@ -47,6 +47,8 @@ import {
   type TemplateManifest,
   type ThreadId,
   type TopicEmitResult,
+  type TaskReportArtifact,
+  type TaskReportStatus,
   type TopicMessage,
   type TopicNotAllowedError,
   type TopicPage,
@@ -183,7 +185,14 @@ export class BotRunService extends Context.Service<
     readonly finish: (
       id: BotRunId,
       summary: string,
-      options?: { readonly quiet?: boolean },
+      options?: {
+        readonly quiet?: boolean;
+        readonly report?: {
+          readonly status: TaskReportStatus;
+          readonly artifacts: ReadonlyArray<TaskReportArtifact>;
+          readonly questions: ReadonlyArray<string>;
+        };
+      },
     ) => Effect.Effect<void, BotRunNotFoundError | BotRunEndedError>;
     readonly get: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
     readonly listForBot: (botId: BotId, page: BotRunPage) => Effect.Effect<readonly BotRun[]>;
@@ -329,38 +338,71 @@ const delegatedTasksLayer = Layer.effect(
     const bus = yield* TopicBus;
     const groups = yield* BotGroups;
     const threads = yield* ThreadManagementService;
+    const resolveExecutorName = Effect.fn("Bots.resolveExecutorName")(function* (botId: BotId) {
+      const [bot] = yield* sql<{ name: string | null }>`
+        SELECT name FROM bots WHERE id = ${botId}
+      `.pipe(Effect.orDie);
+      return bot?.name !== undefined && bot.name !== null && bot.name.length > 0 ? bot.name : botId;
+    });
+    const lastAssistantText = Effect.fn("Bots.lastAssistantText")(function* (runId: BotRunId) {
+      const [run] = yield* sql<{ thread_id: ThreadId | null }>`
+        SELECT thread_id FROM bot_runs WHERE id = ${runId}
+      `.pipe(Effect.orDie);
+      if (run?.thread_id === undefined || run.thread_id === null) return undefined;
+      const projection = yield* threads
+        .getThreadProjection(run.thread_id)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (projection === null) return undefined;
+      const assistantMessages = projection.messages.filter(
+        (message) => message.role === "assistant",
+      );
+      const message = [...assistantMessages]
+        .reverse()
+        .find((entry) => entry.runId !== null && String(entry.runId) === String(runId));
+      const text = message?.text?.trim();
+      return text === undefined || text.length === 0 ? undefined : text;
+    });
     const delivery: Mail.DelegatedTaskDeliveryAdapter = {
       group: (receipt) => {
         const replyTo = receipt.replyTo;
         if (replyTo.kind !== "group") return Effect.succeed(Mail.deliveryOk);
-        return groups
-          .deliverMailReceipt({
-            groupId: BotGroupId.make(replyTo.groupId),
-            fromBotId: receipt.fromBotId,
-            toBotId: receipt.toBotId,
-            mailId: receipt.mailId,
-            runId: receipt.runId,
-            status: receipt.status,
-            summary: receipt.summary ?? "",
-          })
-          .pipe(
-            Effect.as(Mail.deliveryOk),
-            Effect.catchTags({
-              // Deleted or archived groups can never receive the receipt again.
-              BotGroupNotFoundError: () =>
-                Effect.succeed(Mail.deliveryPermanent("The target group no longer exists.")),
-              BotGroupArchivedError: () =>
-                Effect.succeed(Mail.deliveryPermanent("The target group is archived.")),
-              BotValidationError: (error) => Effect.succeed(Mail.deliveryPermanent(error.message)),
-            }),
-            Effect.catchCause((cause) =>
-              Effect.logError("Delegated task group delivery failed", cause).pipe(
-                Effect.as(Mail.deliveryTransient("Group delivery failed unexpectedly.")),
+        return Effect.gen(function* () {
+          const executorName = yield* resolveExecutorName(receipt.toBotId);
+          return yield* groups
+            .deliverMailReceipt({
+              groupId: BotGroupId.make(replyTo.groupId),
+              fromBotId: receipt.fromBotId,
+              toBotId: receipt.toBotId,
+              mailId: receipt.mailId,
+              runId: receipt.runId,
+              status: receipt.status,
+              summary: receipt.summary ?? "",
+              report: receipt.report,
+              executorName,
+            })
+            .pipe(
+              Effect.as(Mail.deliveryOk),
+              Effect.catchTags({
+                // Deleted or archived groups can never receive the receipt again.
+                BotGroupNotFoundError: () =>
+                  Effect.succeed(Mail.deliveryPermanent("The target group no longer exists.")),
+                BotGroupArchivedError: () =>
+                  Effect.succeed(Mail.deliveryPermanent("The target group is archived.")),
+                BotValidationError: (error) =>
+                  Effect.succeed(Mail.deliveryPermanent(error.message)),
+              }),
+              Effect.catchCause((cause) =>
+                Effect.logError("Delegated task group delivery failed", cause).pipe(
+                  Effect.as(Mail.deliveryTransient("Group delivery failed unexpectedly.")),
+                ),
               ),
-            ),
-          );
+            );
+        });
       },
-      thread: MailThreadDelivery.makeThreadDelivery((command) => threads.dispatch(command)),
+      thread: MailThreadDelivery.makeThreadDelivery(
+        (command) => threads.dispatch(command),
+        (receipt) => resolveExecutorName(receipt.toBotId),
+      ),
       run: (receipt) => {
         const replyTo = receipt.replyTo;
         if (replyTo.kind !== "run") return Effect.succeed(Mail.deliveryOk);
@@ -372,9 +414,8 @@ const delegatedTasksLayer = Layer.effect(
             row?.thread_id !== undefined && row?.thread_id !== null
               ? { kind: "agent", threadId: row.thread_id }
               : { kind: "manual", by: "user" };
-          const text =
-            `Your delegated task ${receipt.mailId} finished (${receipt.status}).\n` +
-            (receipt.summary ?? "The Run ended without a summary.");
+          const executorName = yield* resolveExecutorName(receipt.toBotId);
+          const text = MailThreadDelivery.formatTaskReport(receipt.report, executorName);
           const request = {
             botId: receipt.fromBotId,
             trigger,
@@ -398,7 +439,7 @@ const delegatedTasksLayer = Layer.effect(
         });
       },
     };
-    const delegatedTasks = Mail.make({ sql, runs, bus, wake, delivery });
+    const delegatedTasks = Mail.make({ sql, runs, bus, wake, delivery, lastAssistantText });
     const ready = yield* Deferred.make<void>();
     yield* Effect.forkIn(
       Effect.interruptible(
