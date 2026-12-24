@@ -204,13 +204,10 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
             ? undefined
             : path.resolve(cwd, entry);
       if (dir !== undefined && (isBinDir || detectCliRunner(`${dir}/`) === null)) {
-        let matched = false;
-        for (const alias of cliLauncherNames(platform)) {
-          const candidate = yield* resolveCommandPath(path.join(dir, alias), {
-            env: environment,
-          });
-          if (candidate === null) continue;
-          matched = true;
+        const candidate = yield* resolveCommandPath(path.join(dir, REFRESH_CLI_NAME), {
+          env: environment,
+        });
+        if (candidate !== null) {
           const resolved = yield* fs
             .realPath(candidate)
             .pipe(Effect.orElseSucceed(() => candidate));
@@ -220,8 +217,6 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
           ) {
             return candidate;
           }
-        }
-        if (matched) {
           if (absolute || isBinDir) return null;
           cwd = undefined; // Ours already won in cwd; later relative entries lose.
           continue;

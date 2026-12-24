@@ -1,0 +1,7 @@
+{
+  "id": "macos-realpath-triage-test",
+  "upstreamPath": "apps/server/src/cli/triage.test.ts",
+  "summary": "Resolve the macOS temp directory to its real path before comparing paths.",
+  "reason": "On macOS /var is a symlink to /private/var, so the test's expected path never matches the realpath the code reports.",
+  "exitCondition": "Remove when upstream realpaths the test temp directory or the test passes on macOS without this change."
+}
