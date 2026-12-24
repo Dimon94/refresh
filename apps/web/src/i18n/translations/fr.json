@@ -3340,7 +3340,7 @@
   "5af002b19b7e3c13": "Une tâche déléguée par ce bot a expiré, il a donc cessé de déléguer. Réinitialisez-le pour qu’il puisse déléguer à nouveau.",
   "caa13c4fe0a3d578": "En pause. Les tâches déjà déléguées continuent de faire leur rapport ; aucune nouvelle n’est envoyée tant que vous ne reprenez pas.",
   "0d74ebfa6d79c584": "Impossible d’enregistrer. Vérifiez la connexion et réessayez.",
-  "f2f11017afc35209": [["count", "plural", { "one": [["count"], " rapport de tâche n’a pas pu atteindre sa conversation"], "other": [["count"], " rapports de tâche n’ont pas pu atteindre leurs conversations"] }]],
+  "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " rapport de tâche n’a pas pu atteindre sa conversation."], "other": [["count"], " rapports de tâche n’ont pas pu atteindre leurs conversations."] }]],
   "b35f3e01cce70c76": "Réinitialiser",
   "60bbf444f2350154": "Échec de l’annulation du clonage",
   "ca12aec1c4a4dc0d": [["name"], " cloné"],

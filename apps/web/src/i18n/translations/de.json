@@ -3454,7 +3454,7 @@
   "5af002b19b7e3c13": "Eine Aufgabe, die dieser Bot übergeben hat, ist abgelaufen. Deshalb hat er das Delegieren gestoppt. Setze ihn zurück, damit er wieder delegieren kann.",
   "caa13c4fe0a3d578": "Pausiert. Bereits übergebene Aufgaben melden sich weiterhin zurück; bis du fortfährst, gehen keine neuen Aufgaben hinaus.",
   "0d74ebfa6d79c584": "Speichern fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.",
-  "f2f11017afc35209": [["count", "plural", { "one": [["count"], " Aufgabenbericht konnte sein Gespräch nicht erreichen"], "other": [["count"], " Aufgabenberichte konnten ihre Gespräche nicht erreichen"] }]],
+  "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " Aufgabenbericht konnte sein Gespräch nicht erreichen."], "other": [["count"], " Aufgabenberichte konnten ihre Gespräche nicht erreichen."] }]],
   "b35f3e01cce70c76": "Zurücksetzen",
   "60bbf444f2350154": "Klonen konnte nicht abgebrochen werden",
   "ca12aec1c4a4dc0d": [["name"], " geklont"],

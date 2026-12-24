@@ -3314,7 +3314,7 @@
   "5af002b19b7e3c13": "Una tarea que este bot delegó superó el tiempo de espera, así que dejó de delegar. Restablécelo para que vuelva a delegar.",
   "caa13c4fe0a3d578": "En pausa. Las tareas ya delegadas siguen respondiendo; no se enviarán nuevas hasta que lo reanudes.",
   "0d74ebfa6d79c584": "No se pudo guardar. Comprueba la conexión e inténtalo de nuevo.",
-  "f2f11017afc35209": [["count", "plural", { "one": [["count"], " informe de tarea no pudo llegar a su conversación"], "other": [["count"], " informes de tarea no pudieron llegar a sus conversaciones"] }]],
+  "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " informe de tarea no pudo llegar a su conversación."], "other": [["count"], " informes de tarea no pudieron llegar a sus conversaciones."] }]],
   "b35f3e01cce70c76": "Restablecer",
   "60bbf444f2350154": "No se pudo cancelar la clonación",
   "ca12aec1c4a4dc0d": ["Se clonó ", ["name"]],

@@ -474,8 +474,18 @@ export const make = (deps: DelegatedTaskDeps) => {
       const assistantText = lastText?.trim();
       synthesized = true;
       if (assistantText !== undefined && assistantText.length > 0) {
-        status = "completed";
-        summary = `${executorNameFor(runRow, mail.to_bot_id)} ended without writing a report. Its last message:\n\n> ${assistantText}`;
+        const runFailed =
+          ["failed", "errored", "timed_out", "silent_failure"].includes(runRow.status) ||
+          runRow.error_reason !== null;
+        status = runFailed ? "failed" : "completed";
+        const quoted = assistantText
+          .split("\n")
+          .map((line) => (line.length > 0 ? `> ${line}` : ">"))
+          .join("\n");
+        summary = `${executorNameFor(runRow, mail.to_bot_id)} ended without writing a report. Its last message:\n\n${quoted}`;
+        if (runFailed && runRow.error_reason !== null) {
+          summary += `\n\nRun stopped: ${runRow.error_reason}`;
+        }
       } else {
         status = "failed";
         summary = runRow.error_reason ?? "Timed out without a reply.";

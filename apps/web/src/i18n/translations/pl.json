@@ -3770,11 +3770,11 @@
   "5af002b19b7e3c13": "Zadanie delegowane przez tego bota przekroczyło limit czasu, więc przestał delegować. Zresetuj go, aby mógł znowu delegować.",
   "caa13c4fe0a3d578": "Wstrzymane. Już delegowane zadania nadal przesyłają raporty; nowe nie zostaną wysłane, dopóki nie wznowisz.",
   "0d74ebfa6d79c584": "Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.",
-  "f2f11017afc35209": [
+  "63cdc7d0a21d5774": [
     [
       "count",
       "plural",
-      { "one": [["count"], " raport zadania nie mógł dotrzeć do swojej rozmowy"], "few": [["count"], " raporty zadań nie mogły dotrzeć do swoich rozmów"], "many": [["count"], " raportów zadań nie mogło dotrzeć do swoich rozmów"], "other": [["count"], " raportu zadań nie mogło dotrzeć do swoich rozmów"] }
+      { "one": [["count"], " raport zadania nie mógł dotrzeć do swojej rozmowy."], "few": [["count"], " raporty zadań nie mogły dotrzeć do swoich rozmów."], "many": [["count"], " raportów zadań nie mogło dotrzeć do swoich rozmów."], "other": [["count"], " raportu zadań nie mogło dotrzeć do swoich rozmów."] }
     ]
   ],
   "b35f3e01cce70c76": "Resetuj",

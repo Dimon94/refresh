@@ -1920,6 +1920,29 @@ it.effect(
     ),
 );
 
+it.effect("DD-1013 a synthesized report from a failed run is failed and quotes every line", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries, lastAssistantTexts } = yield* setup;
+      const sender = botId("sender");
+      const target = botId("target");
+      const caller = threadId("caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const sent = yield* mail.send(caller, { toBotId: target, text: "check status" });
+      lastAssistantTexts.set(sent.runId, "line one\nline two");
+      yield* endRun(sql, sent.runId, "errored", { reason: "Provider crashed." });
+      yield* mail.onRunEnded(sent.runId);
+
+      expect(deliveries).toHaveLength(1);
+      const report = deliveries[0]!.report;
+      expect(report.status).toBe("failed");
+      expect(report.synthesized).toBe(true);
+      expect(report.summary).toContain("> line one\n> line two");
+    }),
+  ),
+);
+
 it.effect("DD-1013 a needs_input report carries the executor thread, run and questions", () =>
   withBotDb(
     Effect.gen(function* () {

@@ -137,8 +137,8 @@ export function DelegatedTaskStrip({
           {gt`${plural(
             { count: mail.undeliveredReports },
             {
-              one: part`${{ count: mail.undeliveredReports }} Task Report couldn't reach its conversation`,
-              other: part`${{ count: mail.undeliveredReports }} Task Reports couldn't reach their conversations`,
+              one: part`${{ count: mail.undeliveredReports }} Task Report couldn't reach its conversation.`,
+              other: part`${{ count: mail.undeliveredReports }} Task Reports couldn't reach their conversations.`,
             },
           )}`}
           {mail.lastUndeliveredReason ? ` ${mail.lastUndeliveredReason}` : null}
