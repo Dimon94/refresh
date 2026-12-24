@@ -295,6 +295,7 @@ ael.Component("server") {
         ref.invariant("work_session_no_bot_context"),
         ref.invariant("work_session_reports_to_requester"),
         ref.invariant("work_session_identity_and_lineage"),
+        ref.invariant("bot_task_report_unchanged"),
     ]
 }
 

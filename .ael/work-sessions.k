@@ -34,7 +34,7 @@ ael.Decision("work_session_no_bot_memory_or_host_limits") {
 
 ael.Decision("work_session_report_is_shared_task_report_variant") {
     title = "Work Session reports share the Task Report union without faking a Bot executor"
-    statement = "The shared Task Report type becomes a tagged union. The existing Bot Task Report keeps its fields and wire shape unchanged. The new Work Session Task Report has executorKind work_session plus executorProjectId and executorScheduledTaskId instead of executorBotId and executorRunId, while sharing taskId, rootTaskId, parentTaskId, requesterBotId, executorThreadId, status, summary, artifacts, questions, metadata and synthesized. Work Sessions have no finish tool; the host always synthesizes their report as completed or failed with a non-empty summary and empty questions and artifacts. needs_input and Inbox decision flows remain Bot-only."
+    statement = "The shared Task Report type becomes a tagged union. The existing Bot Task Report keeps every existing field and its wire and wake semantics unchanged: executorThreadId, executorRunId and questions still identify and wake the original executor for M2 Inbox decisions, and an optional executorKind may be absent for existing persisted Bot reports. The new Work Session Task Report has executorKind work_session plus executorProjectId and executorScheduledTaskId instead of executorBotId and executorRunId, while sharing taskId, rootTaskId, parentTaskId, requesterBotId, executorThreadId, status, summary, artifacts, questions, metadata and synthesized. Work Sessions have no finish tool; the host always synthesizes their report as completed or failed with a non-empty summary and empty questions and artifacts. If an execution session encounters a decision that requires a human, it ends as failed with the stop reason, and the Requester decides whether to re-dispatch or report it to the human. needs_input and Inbox decision flows remain Bot-only."
     rationale = "M4 task-chain queries and Requester conversations need one truthful report vocabulary across executor kinds. A nullable Bot field or a synthetic Bot id would make invalid states representable and mislead later chain queries."
     governs = [ref.component("server"), ref.component("contracts")]
     rejected_alternatives = {
@@ -47,13 +47,24 @@ ael.Decision("work_session_report_is_shared_task_report_variant") {
 
 ael.Decision("work_session_lineage_idempotence_and_scope") {
     title = "Lineage, idempotency and the explicit M1/M2/M4 boundaries"
-    statement = "Each accepted Work Session records its own taskId, rootTaskId, parentTaskId, requesterBotId, initiating thread, persisted reply target, work project, scheduledTaskId, optional dispatchKey and opaque metadata in its own work_sessions storage, never in delegated_tasks rows. If the invoking Bot Run is executing a Delegated Task, the Work Session inherits that task's root and names it as parent; otherwise it is its own root with no parent. An explicit dispatchKey is deduplicated per requester Bot: a repeat returns the original session identity and creates no second ScheduledTask, thread or report. DD-1015 leaves M1 behavior and its closeout leftovers untouched: finish calling with an omitted status dropping artifacts/questions, stale receipt wording in the delegated-task send tool, CLI finish options, the 5-second timing wording in user documentation, undelivered-warning UI or clearing, empty error_reason summary edges, coalesced-wake lineage attribution and tripped-Bot follow-up/budget edge cases stay follow-ups outside this MMF. DD-1015 also excludes Inbox decision cards and needs_input decisions owned by M2, and task-chain query or scheduled-reporting tools owned by M4; M4 consumes the recorded lineage and Task Report union."
+    statement = "Each accepted Work Session records its own taskId, rootTaskId, parentTaskId, requesterBotId, initiating thread, persisted reply target, work project, scheduledTaskId, optional dispatchKey and opaque metadata in its own work_sessions storage, never in delegated_tasks rows. If the invoking Bot Run is executing a Delegated Task, the Work Session inherits that task's root and names it as parent; otherwise it is its own root with no parent. An explicit dispatchKey is deduplicated per requester Bot: a repeat returns the original session identity and creates no second ScheduledTask, thread or report. DD-1015 leaves M1 behavior and its closeout leftovers untouched: finish calling with an omitted status dropping artifacts/questions, stale receipt wording in the delegated-task send tool, CLI finish options, the 5-second timing wording in user documentation, undelivered-warning UI or clearing, empty error_reason summary edges, coalesced-wake lineage attribution and tripped-Bot follow-up/budget edge cases stay follow-ups outside this MMF. Work Session needs_input is deferred to a future MMF; an execution session that needs a human decision ends failed with the stop reason and the Requester decides whether to re-dispatch or escalate. DD-1015 also excludes Inbox decision cards and needs_input decisions owned by M2, and task-chain query or scheduled-reporting tools owned by M4; M4 consumes the recorded lineage and Task Report union."
     rationale = "A Work Session is a project execution, not a BotMail delegation, so its rows and retries must not disturb M1/M2 delegated tasks while still exposing truthful lineage. Naming excluded follow-ups keeps this MMF minimal and avoids silent scope capture from parallel work."
     governs = [ref.component("server"), ref.component("contracts")]
     rejected_alternatives = {
         reuse_delegated_tasks_rows = "Storing a Work Session as a delegated task row would require a fake executor Bot and would disturb M1/M2/M4 queries over delegated_tasks."
         fix_m1_leftovers_here = "Bundling unrelated M1 follow-ups would widen the shared-file surface and collide with parallel M2/M4 work."
         inbox_for_work_sessions = "Work Sessions have no Bot finish protocol, so creating needs_input decisions would invent a decision source M2 does not own."
+    }
+}
+
+ael.Decision("work_session_tools_reuse_delegated_task_mount") {
+    title = "Work Session tools reuse the delegated-task mount and its switch"
+    statement = "Work Session start and status capabilities are registered under the existing delegated-task plugin mount and its existing project/thread enable switch and permissions; no second plugin mount or Work Session-specific enable toggle is introduced. Any mounted Bot uses the same delegation tool surface regardless of its business role."
+    rationale = "ADR 0011 gives every Bot the same delegation tools; one mount means one permission and one switch. A separate mount would duplicate exposure and could diverge between Bots."
+    governs = [ref.component("server"), ref.component("contracts")]
+    rejected_alternatives = {
+        separate_work_session_mount = "A second mount adds another enable switch and permission surface for the same delegation capability."
+        per_role_delegation_tools = "Exposing Work Session tools only to named roles would bake business hierarchy into host wiring."
     }
 }
 
@@ -92,6 +103,13 @@ ael.Invariant("work_session_identity_and_lineage") {
     statement = "R13 an explicit dispatchKey is unique per requester Bot: a repeated dispatch with the same key returns the original task and ScheduledTask identity with deduped true and creates no second ScheduledTask, work thread or report; another Bot may use the same key independently and an omitted key always creates a new Work Session. R14 every Work Session records its own taskId, rootTaskId, requesterBotId and persisted reply target; when invoked from a Bot Run that is executing a Delegated Task it inherits that task's rootTaskId and sets parentTaskId to that task, otherwise rootTaskId is its own taskId and parentTaskId is null. R15 the lineage and report records are readable for M4 chain queries, and dispatch dedupe survives a process restart after the first accepted dispatch."
 }
 
+ael.Invariant("bot_task_report_unchanged") {
+    title = "Existing Bot Task Report fields and wake semantics remain unchanged"
+    category = "consistency"
+    scope = [ref.component("server"), ref.component("contracts")]
+    statement = "R16 the Bot Task Report variant keeps every existing field, wire representation and meaning unchanged: taskId, rootTaskId, parentTaskId, requesterBotId, executorBotId, executorThreadId, executorRunId, status including needs_input, summary, artifacts, questions, metadata and synthesized. Existing persisted Bot reports without executorKind still decode as Bot reports, and executorThreadId, executorRunId and questions retain their existing delivery and wake behavior for the original executor and M2 Inbox decisions; formatting and delivery of Bot reports remain unchanged."
+}
+
 impl.Bind(ref.invariant("work_session_uses_scheduled_once")) {
     unverified = [impl.Gap { reason = "Work Session dispatch and ScheduledTask reuse tests are added by this MMF after mmf_signoff." }]
 }
@@ -106,6 +124,10 @@ impl.Bind(ref.invariant("work_session_reports_to_requester")) {
 
 impl.Bind(ref.invariant("work_session_identity_and_lineage")) {
     unverified = [impl.Gap { reason = "Work Session dedupe and task-chain lineage tests are added by this MMF after mmf_signoff." }]
+}
+
+impl.Bind(ref.invariant("bot_task_report_unchanged")) {
+    unverified = [impl.Gap { reason = "Bot Task Report compatibility and wake tests are added by this MMF after mmf_signoff." }]
 }
 
 # BDD scenarios (executable anchors are added when the Work Session tests exist):
