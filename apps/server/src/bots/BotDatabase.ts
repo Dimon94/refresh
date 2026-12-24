@@ -18,8 +18,8 @@ export class BotScheduleResults extends Context.Service<BotScheduleResults, PubS
   "t3/bots/BotDatabase/BotScheduleResults",
 ) {}
 
-export class BotMailWake extends Context.Service<BotMailWake, PubSub.PubSub<BotId>>()(
-  "t3/bots/BotDatabase/BotMailWake",
+export class DelegatedTaskWake extends Context.Service<DelegatedTaskWake, PubSub.PubSub<BotId>>()(
+  "t3/bots/BotDatabase/DelegatedTaskWake",
 ) {}
 
 const make = Effect.gen(function* () {
@@ -623,7 +623,7 @@ const layerFromHome = (baseDir: string) =>
           Layer.provide(NodeSqliteClient.layer({ filename: path.join(baseDir, "bots.sqlite") })),
         ),
         Layer.effect(BotScheduleResults, PubSub.sliding<void>(1)),
-        Layer.effect(BotMailWake, PubSub.sliding<BotId>(16)),
+        Layer.effect(DelegatedTaskWake, PubSub.sliding<BotId>(16)),
       );
     }),
   );

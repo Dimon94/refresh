@@ -42,7 +42,7 @@ import * as Stream from "effect/Stream";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { BotDatabase, BotMailWake, BotScheduleResults } from "../BotDatabase.ts";
+import { BotDatabase, DelegatedTaskWake, BotScheduleResults } from "../BotDatabase.ts";
 import { applyLegacyMailMounts, applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
 import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
@@ -138,7 +138,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.sliding<void>(1);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
-  const mailWake = yield* Effect.serviceOption(BotMailWake);
+  const mailWake = yield* Effect.serviceOption(DelegatedTaskWake);
   if (serverSettings._tag === "Some")
     yield* applyLegacyMailMounts(sql, serverSettings.value).pipe(
       Effect.catchCause((cause) =>

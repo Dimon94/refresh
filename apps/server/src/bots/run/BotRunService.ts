@@ -30,6 +30,8 @@ import {
   type BotRunPage,
   type ProjectId,
   type RunId,
+  type TaskReportArtifact,
+  type TaskReportStatus,
 } from "@t3tools/contracts";
 import { DEFAULT_BOT_NOTIFICATION_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveBotNotificationPolicy } from "@t3tools/shared/botNotifications";
@@ -118,9 +120,9 @@ const decodeBot = Schema.decodeUnknownSync(
 );
 
 type FinishReport = {
-  status: "completed" | "failed" | "needs_input";
-  artifacts: ReadonlyArray<{ url: string; title?: string }>;
-  questions: ReadonlyArray<string>;
+  readonly status: TaskReportStatus;
+  readonly artifacts: ReadonlyArray<TaskReportArtifact>;
+  readonly questions: ReadonlyArray<string>;
 };
 
 const encodeFinishReport = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

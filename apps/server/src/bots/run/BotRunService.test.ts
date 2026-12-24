@@ -1162,7 +1162,7 @@ it.effect("DD-991 unsubscribing or disabling drops topic wakes already queued be
 const mailTrigger = (mailId: string) =>
   ({ kind: "agent", threadId: ThreadId.make("sender"), mailId }) as const;
 
-it.effect("DD-991 merges topics and BotMail from one window into a single Run", () =>
+it.effect("DD-991 merges topics and delegated tasks from one window into a single Run", () =>
   withFixture(
     ({ launches, opened }) =>
       Effect.gen(function* () {
@@ -1198,8 +1198,8 @@ it.effect("DD-991 merges topics and BotMail from one window into a single Run", 
         const all = yield* runs.listForBot(bot.id, page);
         expect(all).toMatchObject([{ coalescedCount: 5 }]);
         for (const part of [
-          "BotMail mail-1\nbody of mail-1",
-          "BotMail mail-2\nbody of mail-2",
+          "Delegated task mail-1\nbody of mail-1",
+          "Delegated task mail-2\nbody of mail-2",
           'topic vos.a\n{"from":"a"}',
           'topic vos.b\n{"from":"b"}',
           'topic vos.c\n{"from":"c"}',

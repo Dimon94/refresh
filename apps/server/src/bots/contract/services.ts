@@ -324,7 +324,7 @@ const delegatedTasksLayer = Layer.effect(
   DelegatedTasks,
   Effect.gen(function* () {
     const sql = yield* BotDatabase.BotDatabase;
-    const wake = yield* BotDatabase.BotMailWake;
+    const wake = yield* BotDatabase.DelegatedTaskWake;
     const runs = yield* BotRunService;
     const bus = yield* TopicBus;
     const groups = yield* BotGroups;

@@ -144,7 +144,7 @@ const endRun = (
 
 const setup = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
-  const wake = yield* BotDatabase.BotMailWake;
+  const wake = yield* BotDatabase.DelegatedTaskWake;
   const deliveries: DelegatedTaskReceipt[] = [];
   // Tests can flip this to make the run delivery adapter report a transient
   // miss (busy sender) or a permanent failure.
@@ -1020,7 +1020,7 @@ it.effect("DD-951: a run whose end event was missed is delivered exactly once", 
   withBotDb(
     Effect.gen(function* () {
       const sql = yield* BotDatabase.BotDatabase;
-      const wake = yield* BotDatabase.BotMailWake;
+      const wake = yield* BotDatabase.DelegatedTaskWake;
       const deliveries: DelegatedTaskReceipt[] = [];
       const requestWake = fakeRequestWake(sql, yield* SecureRandom.SecureRandom);
       // The target run finishes without its end event reaching the delegated task service. The receipt row
