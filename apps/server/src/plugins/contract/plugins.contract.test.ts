@@ -45,7 +45,6 @@ import {
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 
 const C0_UPSTREAM_MODIFIED_PATHS = [
-  "packages/contracts/src/index.ts",
   "apps/server/src/binCli.ts",
   "packages/shared/src/semver.ts",
 ] as const;
