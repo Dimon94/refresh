@@ -1,5 +1,5 @@
 import {
-  BOT_MAIL_MOUNT_ID,
+  DELEGATED_TASK_MOUNT_ID,
   type ProjectId,
   type ServerSettings,
   type ThreadToolOverrides,
@@ -80,11 +80,12 @@ export function resolveMountedPlugins(
   const project = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
   const mounted = activePluginIds.filter(
     (id) =>
-      id !== BOT_MAIL_MOUNT_ID &&
+      id !== DELEGATED_TASK_MOUNT_ID &&
       (overrides?.plugins?.[id] ?? project?.plugins?.[id] ?? true) === true,
   );
-  const botMail = overrides?.plugins?.[BOT_MAIL_MOUNT_ID] ?? project?.plugins?.[BOT_MAIL_MOUNT_ID];
-  return botMail === true ? [...mounted, BOT_MAIL_MOUNT_ID] : mounted;
+  const delegatedTasks =
+    overrides?.plugins?.[DELEGATED_TASK_MOUNT_ID] ?? project?.plugins?.[DELEGATED_TASK_MOUNT_ID];
+  return delegatedTasks === true ? [...mounted, DELEGATED_TASK_MOUNT_ID] : mounted;
 }
 
 /**

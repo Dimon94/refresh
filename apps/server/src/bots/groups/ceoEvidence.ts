@@ -25,10 +25,8 @@ interface RelayRow {
   readonly max_rounds: number;
 }
 
-interface BotMailSenderRow {
+interface DelegatedTaskSenderRow {
   readonly bot_id: string;
-  readonly max_rounds: number;
-  readonly used_rounds: number;
   readonly paused: number;
   readonly tripped: number;
 }
@@ -77,14 +75,14 @@ export const makeCeoEvidence = (
     Effect.orElseSucceed(() => false),
   );
 
-  const senderBlocked = (row: BotMailSenderRow | undefined) =>
-    row === undefined || !!row.paused || !!row.tripped || row.used_rounds >= row.max_rounds;
+  const senderBlocked = (row: DelegatedTaskSenderRow | undefined) =>
+    row === undefined || !!row.paused || !!row.tripped;
 
-  // BotMail receipts carry the same cadence as legacy group dispatches: the mail row is
+  // Delegated task receipts carry the same cadence as legacy group dispatches: the mail row is
   // joined to its delivery run under both run and bot identity, so a receipt whose run is
   // missing or owned by another bot exposes a null start time and fails slot verification.
   const mailEvidence = Effect.fnUntraced(function* (botId: BotId, keys: ReadonlyArray<string>) {
-    if (!(yield* hasTable("bot_mail"))) return { applicable: false as const };
+    if (!(yield* hasTable("delegated_tasks"))) return { applicable: false as const };
     const [bot] = yield* sql<{ status: string }>`
       SELECT status FROM bots WHERE id = ${botId}
     `.pipe(Effect.orDie);
@@ -93,10 +91,10 @@ export const makeCeoEvidence = (
     // through this channel regardless of what sender or receipt rows exist.
     const mounted = yield* isMailMounted(botId);
     if (!mounted) return { applicable: false as const };
-    const sender = (yield* hasTable("bot_mail_senders"))
-      ? (yield* sql<BotMailSenderRow>`
-        SELECT bot_id, max_rounds, used_rounds, paused, tripped
-        FROM bot_mail_senders WHERE bot_id = ${botId}
+    const sender = (yield* hasTable("delegated_task_senders"))
+      ? (yield* sql<DelegatedTaskSenderRow>`
+        SELECT bot_id, paused, tripped
+        FROM delegated_task_senders WHERE bot_id = ${botId}
       `.pipe(Effect.orDie))[0]
       : undefined;
     const blocked = senderBlocked(sender);
@@ -104,7 +102,7 @@ export const makeCeoEvidence = (
       SELECT bm.to_bot_id, bm.dispatch_key, bm.state, bm.receipt_status, r.started_at,
         r.status AS run_status, bm.failure_reason,
         CASE WHEN bm.run_id IS NULL OR r.id IS NULL THEN 1 ELSE 0 END AS run_missing
-      FROM bot_mail bm
+      FROM delegated_tasks bm
       LEFT JOIN bot_runs r ON r.id = bm.run_id AND r.bot_id = bm.to_bot_id
       WHERE bm.from_bot_id = ${botId} AND bm.dispatch_key IN ${sql.in(keys)}
     `.pipe(Effect.orDie);
@@ -117,13 +115,13 @@ export const makeCeoEvidence = (
   // follow-up before any cadence arithmetic runs. The join stays LEFT so a deleted target
   // reads as a null status, which is cancellation evidence like any other non-enabled state.
   const mailWork = Effect.fnUntraced(function* (botId: BotId, subjectId: string, openedAt: string) {
-    if (!(yield* hasTable("bot_mail_follow_up_work"))) return undefined;
+    if (!(yield* hasTable("delegated_task_follow_up_work"))) return undefined;
     const [work] = yield* sql<{
       target: string;
       inbox_id: string | null;
       target_status: string | null;
     }>`
-      SELECT w.target, w.inbox_id, t.status AS target_status FROM bot_mail_follow_up_work w
+      SELECT w.target, w.inbox_id, t.status AS target_status FROM delegated_task_follow_up_work w
       LEFT JOIN bots t ON t.id = w.target
       WHERE w.sender_bot_id = ${botId} AND w.subject_id = ${subjectId} AND w.opened_at = ${openedAt}
     `.pipe(Effect.orDie);
@@ -241,7 +239,7 @@ export const makeCeoEvidence = (
     const footprint = groups.length === 0 ? yield* legacyFootprint(subjectId, keys) : undefined;
 
     if (groups.length === 0 && (footprint === undefined || footprint.length === 0)) {
-      // A groupless bot has no legacy dispatch channel at all: bot-mail receipts are the
+      // A groupless bot has no legacy dispatch channel at all: delegated task receipts are the
       // only cadence evidence, and an enabled bot with none has simply not adopted the work.
       // The mail evidence was computed and its caller check passed before the footprint
       // scan, so it is non-null and applicable on this path.
@@ -442,7 +440,7 @@ export const makeCeoEvidence = (
           !!trace.relay.tripped ||
           trace.relay.used >= trace.relay.max_rounds,
       );
-      // Groups without a legacy trace fall through to bot-mail receipts under the same
+      // Groups without a legacy trace fall through to delegated task receipts under the same
       // cadence rules; with no mail rows the work is unadopted either way.
       const mail = yield* mailEvidence(botId, keys);
       if (mail.applicable) {
@@ -572,9 +570,9 @@ export const makeCeoEvidence = (
         WHERE json_extract(source_json, '$.kind') = 'bot_run'
           AND json_extract(source_json, '$.botId') = ${botId}
       `.pipe(Effect.orDie);
-    const mailRows = (yield* hasTable("bot_mail"))
+    const mailRows = (yield* hasTable("delegated_tasks"))
       ? yield* sql<{ latest: string | null }>`
-        SELECT MAX(created_at) AS latest FROM bot_mail
+        SELECT MAX(created_at) AS latest FROM delegated_tasks
         WHERE from_bot_id = ${botId}
       `.pipe(Effect.orDie)
       : [];

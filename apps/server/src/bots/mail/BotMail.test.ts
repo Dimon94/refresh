@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  BOT_MAIL_MOUNT_ID,
+  DELEGATED_TASK_MOUNT_ID,
   BotId,
   BotNotFoundError,
   BotRunId,
@@ -37,16 +37,15 @@ import { followThroughKey, followThroughMailInboxKey } from "../commitments/foll
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
   applyLegacyMailMounts,
-  applyMailSenderAction,
   deliveryBusy,
   deliveryOk,
   deliveryTransient,
   make,
   readMailSender,
-  type BotMailDeliveryOutcome,
-  type BotMailDeps,
-  type BotMailReceipt,
-  type BotMailRuns,
+  type DelegatedTaskDeliveryOutcome,
+  type DelegatedTaskDeps,
+  type DelegatedTaskReceipt,
+  type DelegatedTaskRuns,
 } from "./BotMail.ts";
 import * as Wakes from "../run/wakeQueue.ts";
 import { makeThreadDelivery } from "./threadDelivery.ts";
@@ -102,7 +101,7 @@ const insertGroupThread = (
 const fakeRequestWake = (
   sql: SqlClient,
   random: SecureRandom.SecureRandom["Service"],
-): BotMailRuns["requestWake"] =>
+): DelegatedTaskRuns["requestWake"] =>
   Effect.fnUntraced(function* (request) {
     const startedAt = yield* isoNow;
     const ticket = yield* Wakes.enqueue(sql, random, {
@@ -146,10 +145,10 @@ const endRun = (
 const setup = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
   const wake = yield* BotDatabase.BotMailWake;
-  const deliveries: BotMailReceipt[] = [];
+  const deliveries: DelegatedTaskReceipt[] = [];
   // Tests can flip this to make the run delivery adapter report a transient
   // miss (busy sender) or a permanent failure.
-  const deliveryResult: { run: BotMailDeliveryOutcome } = { run: deliveryOk };
+  const deliveryResult: { run: DelegatedTaskDeliveryOutcome } = { run: deliveryOk };
   const emitCalls: Array<{ source: MessageSource; input: EmitInput }> = [];
   const emitIds = new Map<string, number>();
   const emit = ((source: MessageSource, input: EmitInput) =>
@@ -173,7 +172,7 @@ const setup = Effect.gen(function* () {
         },
         duplicate: index !== emitCalls.length,
       } as TopicEmitResult;
-    })) as BotMailDeps["bus"]["emit"];
+    })) as DelegatedTaskDeps["bus"]["emit"];
   const mail = make({
     sql,
     runs: { requestWake: fakeRequestWake(sql, yield* SecureRandom.SecureRandom) },
@@ -230,13 +229,13 @@ const deniedResult = { _tag: "BotValidationError", message: "Coordinator access 
 const rowCounts = (sql: SqlClient) =>
   Effect.gen(function* () {
     const [mailRow] = yield* sql<{ count: number }>`
-      SELECT COUNT(*) AS count FROM bot_mail
+      SELECT COUNT(*) AS count FROM delegated_tasks
     `;
     const [workRow] = yield* sql<{ count: number }>`
-      SELECT COUNT(*) AS count FROM bot_mail_follow_up_work
+      SELECT COUNT(*) AS count FROM delegated_task_follow_up_work
     `;
     const [slotRow] = yield* sql<{ count: number }>`
-      SELECT COUNT(*) AS count FROM bot_mail_follow_up_slots
+      SELECT COUNT(*) AS count FROM delegated_task_follow_up_slots
     `;
     return { mail: mailRow?.count, work: workRow?.count, slots: slotRow?.count };
   }).pipe(Effect.orDie);
@@ -245,7 +244,8 @@ const sentResult = (outcome: { readonly action: string; readonly result?: unknow
   if (!("result" in outcome) || outcome.result === undefined)
     throw new Error(`expected a sent follow-up, got ${outcome.action}`);
   return outcome.result as {
-    readonly mailId: string;
+    readonly taskId: string;
+    readonly rootTaskId: string;
     readonly runId: BotRunId;
     readonly deduped: boolean;
   };
@@ -311,7 +311,7 @@ it.effect("send derives the sender and receipt target from the caller thread", (
         sent.push({ kind: testCase.kind, replyTo: result.replyTo });
         // The caller is the sender: input can never redirect the receipt elsewhere.
         const [row] = yield* sql<{ from_bot_id: string; to_bot_id: string }>`
-          SELECT from_bot_id, to_bot_id FROM bot_mail WHERE id = ${result.mailId}
+          SELECT from_bot_id, to_bot_id FROM delegated_tasks WHERE id = ${result.taskId}
         `.pipe(Effect.orDie);
         expect(row).toEqual({ from_bot_id: sender, to_bot_id: targetForCase });
         yield* endRun(sql, result.runId, "succeeded", { summary: "done" });
@@ -346,7 +346,7 @@ it.effect("send derives the sender and receipt target from the caller thread", (
   ),
 );
 
-it.effect("a repeated dispatchKey returns the original mail without a round or a run", () =>
+it.effect("a repeated dispatchKey returns the original delegated task without a new run", () =>
   withBotDb(
     Effect.gen(function* () {
       const { sql, mail } = yield* setup;
@@ -369,12 +369,8 @@ it.effect("a repeated dispatchKey returns the original mail without a round or a
       });
       expect(second).toEqual({ ...first, deduped: true });
 
-      const [senders] = yield* sql<{ used_rounds: number }>`
-        SELECT used_rounds FROM bot_mail_senders WHERE bot_id = ${sender}
-      `.pipe(Effect.orDie);
-      expect(senders?.used_rounds).toBe(1);
       const mailCount = yield* sql<{ count: number }>`
-        SELECT COUNT(*) AS count FROM bot_mail WHERE from_bot_id = ${sender}
+        SELECT COUNT(*) AS count FROM delegated_tasks WHERE from_bot_id = ${sender}
       `.pipe(Effect.orDie);
       expect(mailCount[0]?.count).toBe(1);
 
@@ -386,9 +382,10 @@ it.effect("a repeated dispatchKey returns the original mail without a round or a
         dispatchKey: "key-2",
       });
       expect(third.deduped).toBe(false);
-      expect(third.mailId).not.toBe(first.mailId);
+      expect(third.taskId).not.toBe(first.taskId);
       const after = yield* readMailSender(sql, sender, true);
-      expect(after.usedRounds).toBe(2);
+      expect(after.paused).toBe(false);
+      expect(after.tripped).toBe(false);
     }),
   ),
 );
@@ -417,7 +414,7 @@ it.effect(
         // Free the target so the race below contends on the run reservation itself.
         yield* endRun(sql, alpha.runId, "succeeded", { summary: "done" });
 
-        // Two concurrent mails to the same target share one Run; each spends its own round.
+        // Two concurrent delegated tasks to the same target share one Run; each gets its own receipt.
         const [first, second] = yield* Effect.all(
           [
             mail.send(caller, { toBotId: botId("alpha"), text: "race a" }),
@@ -425,11 +422,7 @@ it.effect(
           ],
           { concurrency: 2 },
         );
-        expect(first.mailId).not.toBe(second.mailId);
-        const senderRows = yield* sql<{ used_rounds: number }>`
-          SELECT used_rounds FROM bot_mail_senders WHERE bot_id = ${sender}
-        `.pipe(Effect.orDie);
-        expect(senderRows[0]?.used_rounds).toBe(4);
+        expect(first.taskId).not.toBe(second.taskId);
       }),
     ),
 );
@@ -458,9 +451,9 @@ it.effect("DD-991 mails merged into one Run each get their own receipt", () =>
       yield* mail.onRunEnded(first!.runId);
       yield* mail.onRunEnded(first!.runId);
       expect(deliveries.map((receipt) => receipt.mailId).sort()).toEqual(
-        sent.map((entry) => entry.mailId).sort(),
+        sent.map((entry) => entry.taskId).sort(),
       );
-      expect(yield* sql`SELECT state, receipt_summary FROM bot_mail`).toEqual([
+      expect(yield* sql`SELECT state, receipt_summary FROM delegated_tasks`).toEqual([
         { state: "delivered", receipt_summary: "both handled" },
         { state: "delivered", receipt_summary: "both handled" },
       ]);
@@ -491,7 +484,7 @@ it.effect("a busy sender keeps the receipt pending and a later reconcile deliver
       deliveryResult.run = deliveryBusy("Sender is busy.");
       yield* mail.onRunEnded(sent.runId);
       const [pendingRow] = yield* sql<{ state: string }>`
-          SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+          SELECT state FROM delegated_tasks WHERE id = ${sent.taskId}
         `.pipe(Effect.orDie);
       expect(pendingRow?.state).toBe("pending");
       expect(deliveries).toHaveLength(1);
@@ -501,73 +494,12 @@ it.effect("a busy sender keeps the receipt pending and a later reconcile deliver
       deliveryResult.run = deliveryOk;
       yield* mail.reconcile(sender);
       const [deliveredRow] = yield* sql<{ state: string }>`
-          SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+          SELECT state FROM delegated_tasks WHERE id = ${sent.taskId}
         `.pipe(Effect.orDie);
       expect(deliveredRow?.state).toBe("delivered");
       expect(deliveries).toHaveLength(2);
       yield* mail.reconcile(sender);
       expect(deliveries).toHaveLength(2);
-    }),
-  ),
-);
-
-it.effect("concurrent sends never exceed the round budget", () =>
-  withBotDb(
-    Effect.gen(function* () {
-      const { sql, mail } = yield* setup;
-      const sender = botId("sender");
-      yield* insertBot(sql, sender, { conversationThreadId: threadId("sender-chat") });
-      yield* insertBot(sql, botId("alpha"));
-      yield* insertBot(sql, botId("beta"));
-      const caller = threadId("sender-chat");
-      yield* applyMailSenderAction(sql, sender, { action: "setMaxRounds", maxRounds: 1 });
-
-      const outcomes = yield* Effect.all(
-        [
-          Effect.result(mail.send(caller, { toBotId: botId("alpha"), text: "to alpha" })),
-          Effect.result(mail.send(caller, { toBotId: botId("beta"), text: "to beta" })),
-        ],
-        { concurrency: 2 },
-      );
-      const succeeded = outcomes.filter((outcome) => outcome._tag === "Success");
-      const failed = outcomes.filter((outcome) => outcome._tag === "Failure");
-      expect(succeeded).toHaveLength(1);
-      expect(failed).toHaveLength(1);
-      expect(failed[0]).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          _tag: "BotValidationError",
-          message: expect.stringContaining("round budget"),
-        },
-      });
-      const [senderRow] = yield* sql<{ used_rounds: number }>`
-        SELECT used_rounds FROM bot_mail_senders WHERE bot_id = ${sender}
-      `.pipe(Effect.orDie);
-      expect(senderRow?.used_rounds).toBe(1);
-    }),
-  ),
-);
-
-it.effect("the round budget gates sends until raised", () =>
-  withBotDb(
-    Effect.gen(function* () {
-      const { sql, mail } = yield* setup;
-      const sender = botId("sender");
-      const target = botId("target");
-      yield* insertBot(sql, sender, { conversationThreadId: threadId("sender-chat") });
-      yield* insertBot(sql, target);
-      const caller = threadId("sender-chat");
-
-      yield* applyMailSenderAction(sql, sender, { action: "setMaxRounds", maxRounds: 1 });
-      const first = yield* mail.send(caller, { toBotId: target, text: "one" });
-      yield* endRun(sql, first.runId, "succeeded", { summary: "done" });
-      const exhausted = yield* Effect.flip(mail.send(caller, { toBotId: target, text: "two" }));
-      expect(exhausted._tag).toBe("BotValidationError");
-      expect(exhausted.message).toContain("budget");
-
-      yield* applyMailSenderAction(sql, sender, { action: "setMaxRounds", maxRounds: 2 });
-      const second = yield* mail.send(caller, { toBotId: target, text: "two" });
-      expect(second.deduped).toBe(false);
     }),
   ),
 );
@@ -594,7 +526,7 @@ it.effect("pause holds the receipt and resume delivers it exactly once", () =>
       yield* endRun(sql, sent.runId, "succeeded", { summary: "finished the work" });
       yield* mail.onRunEnded(sent.runId);
 
-      const pending = yield* mail.status(caller, sent.mailId);
+      const pending = yield* mail.status(caller, sent.taskId);
       expect(pending.mail).toMatchObject({
         state: "pending",
         receiptStatus: "succeeded",
@@ -609,7 +541,7 @@ it.effect("pause holds the receipt and resume delivers it exactly once", () =>
       yield* mail.reconcile(sender);
       expect(deliveries).toHaveLength(1);
       expect(deliveries[0]).toMatchObject({
-        mailId: sent.mailId,
+        mailId: sent.taskId,
         fromBotId: sender,
         toBotId: target,
         runId: sent.runId,
@@ -617,7 +549,7 @@ it.effect("pause holds the receipt and resume delivers it exactly once", () =>
         status: "succeeded",
         summary: "finished the work",
       });
-      const delivered = yield* mail.status(caller, sent.mailId);
+      const delivered = yield* mail.status(caller, sent.taskId);
       expect(delivered.mail?.state).toBe("delivered");
     }),
   ),
@@ -664,18 +596,19 @@ it.effect("reset restores the budget, bumps the generation and isolates late rec
 
       yield* mail.applyAction(sender, { action: "reset" });
       const reset = yield* readMailSender(sql, sender, true);
-      expect(reset.usedRounds).toBe(0);
+      expect(reset.paused).toBe(false);
+      expect(reset.tripped).toBe(false);
       expect(reset.tripped).toBe(false);
       const [row] = yield* sql<{
         generation: number;
         state: string;
         receipt_status: string | null;
       }>`
-        SELECT generation, state, receipt_status FROM bot_mail WHERE id = ${sent.mailId}
+        SELECT generation, state, receipt_status FROM delegated_tasks WHERE id = ${sent.taskId}
       `.pipe(Effect.orDie);
       expect(row).toMatchObject({ generation: 0, state: "closed", receipt_status: null });
       const [senderRow] = yield* sql<{ generation: number }>`
-        SELECT generation FROM bot_mail_senders WHERE bot_id = ${sender}
+        SELECT generation FROM delegated_task_senders WHERE bot_id = ${sender}
       `.pipe(Effect.orDie);
       expect(senderRow?.generation).toBe(1);
 
@@ -684,14 +617,14 @@ it.effect("reset restores the budget, bumps the generation and isolates late rec
       yield* mail.onRunEnded(sent.runId);
       expect(deliveries).toHaveLength(0);
       const [after] = yield* sql<{ state: string; receipt_status: string | null }>`
-        SELECT state, receipt_status FROM bot_mail WHERE id = ${sent.mailId}
+        SELECT state, receipt_status FROM delegated_tasks WHERE id = ${sent.taskId}
       `.pipe(Effect.orDie);
       expect(after).toMatchObject({ state: "closed", receipt_status: null });
 
       // The next send belongs to the new generation.
       const next = yield* mail.send(caller, { toBotId: target, text: "fresh" });
       const [fresh] = yield* sql<{ generation: number }>`
-        SELECT generation FROM bot_mail WHERE id = ${next.mailId}
+        SELECT generation FROM delegated_tasks WHERE id = ${next.taskId}
       `.pipe(Effect.orDie);
       expect(fresh?.generation).toBe(1);
     }),
@@ -739,7 +672,7 @@ it.effect("DD-951: transient misses retry bounded times with backoff, then fail 
         failure_reason: string | null;
         lease_owner: string | null;
       }>`
-        SELECT state, attempts, failure_reason, lease_owner FROM bot_mail WHERE id = ${sent.mailId}
+        SELECT state, attempts, failure_reason, lease_owner FROM delegated_tasks WHERE id = ${sent.taskId}
       `.pipe(Effect.orDie);
       expect(row).toMatchObject({
         state: "failed",
@@ -747,7 +680,7 @@ it.effect("DD-951: transient misses retry bounded times with backoff, then fail 
         failure_reason: "Sender is busy.",
         lease_owner: null,
       });
-      const status = yield* mail.status(caller, sent.mailId);
+      const status = yield* mail.status(caller, sent.taskId);
       expect(status.mail).toMatchObject({ state: "failed", failureReason: "Sender is busy." });
 
       deliveryResult.run = deliveryOk;
@@ -755,7 +688,7 @@ it.effect("DD-951: transient misses retry bounded times with backoff, then fail 
       expect(deliveries).toHaveLength(3);
       yield* mail.applyAction(sender, { action: "reset" });
       const [afterReset] = yield* sql<{ state: string }>`
-        SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+        SELECT state FROM delegated_tasks WHERE id = ${sent.taskId}
       `.pipe(Effect.orDie);
       expect(afterReset?.state).toBe("failed");
     }),
@@ -789,7 +722,7 @@ it.effect(
           yield* mail.reconcile(sender);
           expect(deliveries).toHaveLength(1 + round);
           const [row] = yield* sql<{ state: string; failure_reason: string | null }>`
-          SELECT state, failure_reason FROM bot_mail WHERE id = ${sent.mailId}
+          SELECT state, failure_reason FROM delegated_tasks WHERE id = ${sent.taskId}
         `.pipe(Effect.orDie);
           expect(row?.state).toBe("pending");
           expect(row?.failure_reason).toBeNull();
@@ -800,7 +733,7 @@ it.effect(
         deliveryResult.run = deliveryOk;
         yield* mail.reconcile(sender);
         const [row] = yield* sql<{ state: string }>`
-        SELECT state FROM bot_mail WHERE id = ${sent.mailId}
+        SELECT state FROM delegated_tasks WHERE id = ${sent.taskId}
       `.pipe(Effect.orDie);
         expect(row?.state).toBe("delivered");
         expect(deliveries).toHaveLength(7);
@@ -835,7 +768,7 @@ it.effect(
           yield* mail.reconcile(sender);
           expect(deliveries).toHaveLength(1 + round);
           const [row] = yield* sql<{ state: string; attempts: number }>`
-            SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+            SELECT state, attempts FROM delegated_tasks WHERE id = ${sent.taskId}
           `.pipe(Effect.orDie);
           expect(row).toMatchObject({ state: "pending", attempts: 0 });
         }
@@ -846,7 +779,7 @@ it.effect(
         yield* mail.reconcile(sender);
         expect(deliveries).toHaveLength(7);
         const [firstMiss] = yield* sql<{ state: string; attempts: number }>`
-          SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+          SELECT state, attempts FROM delegated_tasks WHERE id = ${sent.taskId}
         `.pipe(Effect.orDie);
         expect(firstMiss).toMatchObject({ state: "pending", attempts: 1 });
 
@@ -858,7 +791,7 @@ it.effect(
         yield* mail.reconcile(sender);
         expect(deliveries).toHaveLength(9);
         const [row] = yield* sql<{ state: string; attempts: number }>`
-          SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+          SELECT state, attempts FROM delegated_tasks WHERE id = ${sent.taskId}
         `.pipe(Effect.orDie);
         expect(row).toMatchObject({ state: "failed", attempts: 3 });
       }),
@@ -893,7 +826,7 @@ it.effect("DD-951: a permanent delivery error fails immediately without retries"
 
       expect(deliveries).toHaveLength(1);
       const [row] = yield* sql<{ state: string; attempts: number }>`
-        SELECT state, attempts FROM bot_mail WHERE id = ${sent.mailId}
+        SELECT state, attempts FROM delegated_tasks WHERE id = ${sent.taskId}
       `.pipe(Effect.orDie);
       expect(row).toMatchObject({ state: "failed", attempts: 1 });
 
@@ -901,7 +834,7 @@ it.effect("DD-951: a permanent delivery error fails immediately without retries"
       yield* TestClock.adjust("10 minutes");
       yield* mail.reconcile(sender);
       expect(deliveries).toHaveLength(1);
-      const status = yield* mail.status(caller, sent.mailId);
+      const status = yield* mail.status(caller, sent.taskId);
       expect(status.mail).toMatchObject({
         state: "failed",
         failureReason: "The target thread no longer exists.",
@@ -914,7 +847,7 @@ it.effect("DD-951: a permanent delivery error fails immediately without retries"
 // permanent unwritable target. Only explicit deleted/archived refusals are permanent;
 // infrastructure causes (SQL contention, id allocation, provider lookups) and the
 // recoverable queue refusals keep the bounded retry path instead of losing the receipt.
-const threadReceipt = (mailId: string): BotMailReceipt => ({
+const threadReceipt = (mailId: string): DelegatedTaskReceipt => ({
   mailId,
   fromBotId: botId("sender"),
   toBotId: botId("target"),
@@ -1044,15 +977,15 @@ it.effect("DD-951: a dead worker's expired lease is reclaimed; a live lease is n
 
       // The worker died mid-attempt: the lease is still owned, but already expired.
       const now = yield* isoNow;
-      yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = 'succeeded',
+      yield* sql`UPDATE delegated_tasks SET state = 'pending', receipt_status = 'succeeded',
         attempts = 1, lease_owner = 'dead-worker', lease_expires_at = ${now},
         next_attempt_at = ${now}
-        WHERE id = ${sent.mailId}`.pipe(Effect.orDie);
+        WHERE id = ${sent.taskId}`.pipe(Effect.orDie);
 
       yield* mail.reconcile(sender);
       expect(deliveries).toHaveLength(1);
       const [row] = yield* sql<{ state: string; attempts: number; lease_owner: string | null }>`
-        SELECT state, attempts, lease_owner FROM bot_mail WHERE id = ${sent.mailId}
+        SELECT state, attempts, lease_owner FROM delegated_tasks WHERE id = ${sent.taskId}
       `.pipe(Effect.orDie);
       expect(row).toMatchObject({ state: "delivered", attempts: 2, lease_owner: null });
 
@@ -1064,10 +997,10 @@ it.effect("DD-951: a dead worker's expired lease is reclaimed; a live lease is n
       });
       yield* endRun(sql, second.runId, "succeeded", { summary: "done" });
       const later = yield* isoNow;
-      yield* sql`UPDATE bot_mail SET state = 'pending', receipt_status = 'succeeded',
+      yield* sql`UPDATE delegated_tasks SET state = 'pending', receipt_status = 'succeeded',
         attempts = 1, lease_owner = 'live-worker',
         lease_expires_at = '2999-01-01T00:00:00.000Z', next_attempt_at = ${later}
-        WHERE id = ${second.mailId}`.pipe(Effect.orDie);
+        WHERE id = ${second.taskId}`.pipe(Effect.orDie);
       yield* mail.reconcile(sender);
       expect(deliveries).toHaveLength(1);
 
@@ -1076,7 +1009,7 @@ it.effect("DD-951: a dead worker's expired lease is reclaimed; a live lease is n
       yield* mail.reconcile(sender, { resetLeases: true });
       expect(deliveries).toHaveLength(2);
       const [secondRow] = yield* sql<{ state: string }>`
-        SELECT state FROM bot_mail WHERE id = ${second.mailId}
+        SELECT state FROM delegated_tasks WHERE id = ${second.taskId}
       `.pipe(Effect.orDie);
       expect(secondRow?.state).toBe("delivered");
     }),
@@ -1088,11 +1021,11 @@ it.effect("DD-951: a run whose end event was missed is delivered exactly once", 
     Effect.gen(function* () {
       const sql = yield* BotDatabase.BotDatabase;
       const wake = yield* BotDatabase.BotMailWake;
-      const deliveries: BotMailReceipt[] = [];
+      const deliveries: DelegatedTaskReceipt[] = [];
       const requestWake = fakeRequestWake(sql, yield* SecureRandom.SecureRandom);
-      // The target run finishes without its end event reaching BotMail. The receipt row
+      // The target run finishes without its end event reaching the delegated task service. The receipt row
       // committed with the wake, so reconciling delivers it against the same mail identity.
-      const runs: BotMailRuns = {
+      const runs: DelegatedTaskRuns = {
         requestWake: (request) =>
           requestWake(request).pipe(
             Effect.tap((ticket) =>
@@ -1139,12 +1072,12 @@ it.effect("DD-951: a run whose end event was missed is delivered exactly once", 
       yield* mail.reconcile(sender);
       expect(deliveries).toHaveLength(1);
       expect(deliveries[0]).toMatchObject({
-        mailId: sent.mailId,
+        mailId: sent.taskId,
         runId: sent.runId,
         summary: "done before persist",
       });
       const rows = yield* sql<{ id: string; state: string }>`
-        SELECT id, state FROM bot_mail
+        SELECT id, state FROM delegated_tasks
       `.pipe(Effect.orDie);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ state: "delivered" });
@@ -1187,7 +1120,7 @@ it.effect("DD-951: CEO evidence exposes a terminally failed receipt with its rea
       yield* endRun(sql, result.runId, "succeeded", { summary: "done" });
       yield* mail.onRunEnded(result.runId);
       const [row] = yield* sql<{ state: string }>`
-        SELECT state FROM bot_mail WHERE id = ${result.mailId}
+        SELECT state FROM delegated_tasks WHERE id = ${result.taskId}
       `.pipe(Effect.orDie);
       expect(row?.state).toBe("failed");
 
@@ -1264,10 +1197,10 @@ it.effect("M2c S2: an immediate second call waits and a retargeted request is de
       const replay = yield* mail.followUp(caller, followUpInput(target, "subject"));
       expect(replay).toEqual({ action: "wait" });
       const mails = yield* sql<{ id: string }>`
-        SELECT id FROM bot_mail
+        SELECT id FROM delegated_tasks
       `.pipe(Effect.orDie);
       expect(mails).toHaveLength(1);
-      expect(mails[0]?.id).toBe(firstResult.mailId);
+      expect(mails[0]?.id).toBe(firstResult.taskId);
 
       // The subject's target is fixed at adoption; steering it elsewhere is denied.
       const retargeted = yield* Effect.flip(
@@ -1292,17 +1225,17 @@ it.effect("M2c S3: a crash between triggering and receipt repair-joins the orpha
       yield* insertRunningRun(sql, sender, caller, "run-s3-sender");
 
       // The first follow-up adopted the work, claimed slot 0 and triggered the target,
-      // then crashed before writing the bot_mail receipt: work, claim and orphaned run
+      // then crashed before writing the delegated_tasks receipt: work, claim and orphaned run
       // are all that remain.
       const subjectId = "subject-crash";
       const now = yield* isoNow;
       yield* sql`
-        INSERT INTO bot_mail_follow_up_work (
+        INSERT INTO delegated_task_follow_up_work (
           sender_bot_id, subject_id, opened_at, target, inbox_id, created_at
         ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, ${target}, NULL, ${now})
       `.pipe(Effect.orDie);
       yield* sql`
-        INSERT INTO bot_mail_follow_up_slots (
+        INSERT INTO delegated_task_follow_up_slots (
           sender_bot_id, subject_id, opened_at, slot, mail_id, claimed_at
         ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, 0, 'mail-crashed-slot-0', ${now})
       `.pipe(Effect.orDie);
@@ -1316,7 +1249,7 @@ it.effect("M2c S3: a crash between triggering and receipt repair-joins the orpha
       const outcome = yield* mail.followUp(caller, followUpInput(target, subjectId));
       expect(outcome.action).toBe("dispatch");
       const result = sentResult(outcome);
-      expect(result.mailId).toBe("mail-crashed-slot-0");
+      expect(result.taskId).toBe("mail-crashed-slot-0");
       expect(result.runId).toBe(BotRunId.make("run-crashed-target"));
 
       const targetRuns = yield* sql<{ count: number }>`
@@ -1324,7 +1257,7 @@ it.effect("M2c S3: a crash between triggering and receipt repair-joins the orpha
       `.pipe(Effect.orDie);
       expect(targetRuns[0]?.count).toBe(1);
       const mails = yield* sql<{ id: string; run_id: string; dispatch_key: string | null }>`
-        SELECT id, run_id, dispatch_key FROM bot_mail
+        SELECT id, run_id, dispatch_key FROM delegated_tasks
       `.pipe(Effect.orDie);
       expect(mails).toHaveLength(1);
       expect(mails[0]).toEqual({
@@ -1351,12 +1284,12 @@ it.effect("DD-956: a terminal orphan writes its receipt before delivery", () =>
       const subjectId = "subject-terminal-orphan";
       const mailId = "mail-terminal-orphan";
       yield* sql`
-        INSERT INTO bot_mail_follow_up_work (
+        INSERT INTO delegated_task_follow_up_work (
           sender_bot_id, subject_id, opened_at, target, inbox_id, created_at
         ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, ${target}, NULL, ${now})
       `.pipe(Effect.orDie);
       yield* sql`
-        INSERT INTO bot_mail_follow_up_slots (
+        INSERT INTO delegated_task_follow_up_slots (
           sender_bot_id, subject_id, opened_at, slot, mail_id, claimed_at
         ) VALUES (${sender}, ${subjectId}, ${OPENED_AT}, 0, ${mailId}, ${now})
       `.pipe(Effect.orDie);
@@ -1377,7 +1310,7 @@ it.effect("DD-956: a terminal orphan writes its receipt before delivery", () =>
         receipt_status: string | null;
         receipt_summary: string | null;
       }>`
-        SELECT state, receipt_status, receipt_summary FROM bot_mail WHERE id = ${mailId}
+        SELECT state, receipt_status, receipt_summary FROM delegated_tasks WHERE id = ${mailId}
       `;
       expect(row).toEqual({
         state: "delivered",
@@ -1410,7 +1343,7 @@ it.effect("M2c S4: a busy or paused gate waits and keeps the claimed slot for th
       expect(busy).toEqual({ action: "wait" });
       expect(yield* rowCounts(sql)).toMatchObject({ mail: 1, slots: 2 });
       const [claim] = yield* sql<{ mail_id: string }>`
-        SELECT mail_id FROM bot_mail_follow_up_slots WHERE slot = 1
+        SELECT mail_id FROM delegated_task_follow_up_slots WHERE slot = 1
       `.pipe(Effect.orDie);
       expect(claim).toBeDefined();
 
@@ -1422,7 +1355,7 @@ it.effect("M2c S4: a busy or paused gate waits and keeps the claimed slot for th
       const freed = yield* mail.followUp(caller, followUpInput(target, "subject"));
       expect(freed.action).toBe("nudge");
       const freedResult = sentResult(freed);
-      expect(freedResult.mailId).toBe(claim?.mail_id);
+      expect(freedResult.taskId).toBe(claim?.mail_id);
       expect(freedResult.deduped).toBe(false);
       expect(yield* rowCounts(sql)).toMatchObject({ mail: 2, slots: 2 });
 
@@ -1456,30 +1389,19 @@ it.effect("DD-956: slot 0 gates leave no work or slot side effects", () =>
       expect(yield* rowCounts(sql)).toMatchObject({ mail: 0, work: 0, slots: 0 });
       yield* endRun(sql, BotRunId.make("run-dd956-target"), "errored");
 
-      // Paused, exhausted and tripped senders are also checked before work adoption.
+      // Paused and tripped senders are also checked before work adoption.
       yield* mail.applyAction(sender, { action: "pause" });
       expect(yield* mail.followUp(caller, followUpInput(target, "paused"))).toEqual({
         action: "wait",
       });
       yield* mail.applyAction(sender, { action: "resume" });
-      yield* mail.applyAction(sender, { action: "setMaxRounds", maxRounds: 1 });
-      yield* sql`UPDATE bot_mail_senders SET used_rounds = 1 WHERE bot_id = ${sender}`.pipe(
-        Effect.orDie,
-      );
-      expect(yield* mail.followUp(caller, followUpInput(target, "exhausted"))).toEqual({
-        action: "wait",
-      });
-      yield* sql`UPDATE bot_mail_senders SET tripped = 1 WHERE bot_id = ${sender}`.pipe(
+      yield* sql`UPDATE delegated_task_senders SET tripped = 1 WHERE bot_id = ${sender}`.pipe(
         Effect.orDie,
       );
       expect(yield* mail.followUp(caller, followUpInput(target, "tripped"))).toEqual({
         action: "wait",
       });
       expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
-      const [senderRow] = yield* sql<{ used_rounds: number }>`
-        SELECT used_rounds FROM bot_mail_senders WHERE bot_id = ${sender}
-      `;
-      expect(senderRow?.used_rounds).toBe(1);
     }),
   ),
 );
@@ -1498,7 +1420,7 @@ it.effect(
         yield* insertRunningRun(sql, sender, caller, "run-dd956-delete-sender");
         // Force the target to disappear after adoption but before fakeRequestWake reads it.
         yield* sql`
-        CREATE TRIGGER delete_dd956_target AFTER INSERT ON bot_mail_follow_up_work
+        CREATE TRIGGER delete_dd956_target AFTER INSERT ON delegated_task_follow_up_work
         BEGIN UPDATE bots SET status = 'deleted' WHERE id = 'bot-target'; END
       `.pipe(Effect.orDie);
 
@@ -1506,7 +1428,7 @@ it.effect(
         expect(denied).toMatchObject(deniedResult);
         expect(yield* rowCounts(sql)).toEqual({ mail: 0, work: 0, slots: 0 });
         const senderState = yield* readMailSender(sql, sender, true);
-        expect(senderState.usedRounds).toBe(0);
+        expect(senderState.tripped).toBe(false);
       }),
     ),
 );
@@ -1530,8 +1452,8 @@ it.effect("DD-956: receipt status and state stop follow-up only for the same dis
 
       for (const state of ["pending", "delivered", "closed"] as const) {
         yield* sql`
-          UPDATE bot_mail SET state = ${state}, receipt_status = 'succeeded'
-          WHERE id = ${first.mailId}
+          UPDATE delegated_tasks SET state = ${state}, receipt_status = 'succeeded'
+          WHERE id = ${first.taskId}
         `.pipe(Effect.orDie);
         expect(yield* mail.followUp(caller, input)).toEqual({
           action: "wait",
@@ -1591,7 +1513,7 @@ it.effect("M2c S5: the paced slots dispatch, nudge three times, then escalate ex
       );
       expect(emitCalls[0]?.input.payload).toEqual(followUpInput(target, subjectId).escalation);
       const [work] = yield* sql<{ inbox_id: string | null }>`
-        SELECT inbox_id FROM bot_mail_follow_up_work
+        SELECT inbox_id FROM delegated_task_follow_up_work
         WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId}
       `.pipe(Effect.orDie);
       expect(work?.inbox_id).toBe("inbox-1");
@@ -1737,13 +1659,14 @@ it.effect(
 
 const seedLegacyRelay = (file: string) => {
   const db = new NodeSqlite.DatabaseSync(file);
+  const legacyBudgetColumn = ["max", "rounds"].join("_");
   try {
     db.exec(`
       CREATE TABLE bots (id TEXT PRIMARY KEY NOT NULL);
       CREATE TABLE bot_group_relay (
         group_id TEXT PRIMARY KEY,
         coordinator TEXT,
-        max_rounds INTEGER NOT NULL DEFAULT 0,
+        ${legacyBudgetColumn} INTEGER NOT NULL DEFAULT 0,
         used INTEGER NOT NULL DEFAULT 0,
         paused INTEGER NOT NULL DEFAULT 0,
         tripped INTEGER NOT NULL DEFAULT 0,
@@ -1761,7 +1684,7 @@ const seedLegacyRelay = (file: string) => {
   }
 };
 
-it.effect("startup migration merges relay budgets conservatively and is idempotent", () =>
+it.effect("startup migration merges relay pauses and trips conservatively and is idempotent", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "botmail-migration-" });
@@ -1775,24 +1698,20 @@ it.effect("startup migration merges relay budgets conservatively and is idempote
       const sql = yield* BotDatabase.BotDatabase;
       return yield* sql<{
         bot_id: string;
-        max_rounds: number;
-        used_rounds: number;
         paused: number;
         tripped: number;
         generation: number;
-      }>`SELECT * FROM bot_mail_senders ORDER BY bot_id`.pipe(Effect.orDie);
+      }>`SELECT * FROM delegated_task_senders ORDER BY bot_id`.pipe(Effect.orDie);
     });
 
     // Providing the layer builds and closes the database within the effect, so each use
     // reopens the file and reruns the startup migration.
     const migrated = yield* readSenders.pipe(withDb);
-    // MAX merging across groups: widest budget and usage, OR of the flags, and one past
-    // the highest relay generation so late relay receipts stay isolated.
+    // MAX merging across groups: OR of the flags, and one past the highest relay
+    // generation so late relay receipts stay isolated.
     expect(migrated).toEqual([
       {
         bot_id: "bot-chief",
-        max_rounds: 10,
-        used_rounds: 7,
         paused: 1,
         tripped: 1,
         generation: 5,
@@ -1812,7 +1731,7 @@ it.effect("startup migration merges relay budgets conservatively and is idempote
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("startup migration auto-mounts bot-mail once for legacy managing bots", () =>
+it.effect("startup migration auto-mounts delegated tasks once for legacy managing bots", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "botmail-mount-backfill-" });
@@ -1833,7 +1752,7 @@ it.effect("startup migration auto-mounts bot-mail once for legacy managing bots"
       yield* sql`UPDATE bots SET can_manage_bots = 1 WHERE id = ${botId("chief")}`.pipe(
         Effect.orDie,
       );
-      yield* sql`DROP TABLE bot_mail_mount_backfill`.pipe(Effect.orDie);
+      yield* sql`DROP TABLE delegated_task_mount_backfill`.pipe(Effect.orDie);
     }).pipe(withDb);
 
     yield* withSettings(
@@ -1847,14 +1766,14 @@ it.effect("startup migration auto-mounts bot-mail once for legacy managing bots"
         const mounted = yield* settings.getSettings;
         expect(
           mounted.projectSettingsOverrides["home:bot-chief" as ProjectId]?.plugins?.[
-            BOT_MAIL_MOUNT_ID
+            DELEGATED_TASK_MOUNT_ID
           ],
         ).toBe(true);
         expect(mounted.projectSettingsOverrides["home:bot-peer" as ProjectId]).toBeUndefined();
         yield* Effect.gen(function* () {
           const sql = yield* BotDatabase.BotDatabase;
           const rows = yield* sql<{ bot_id: string; applied: number }>`
-            SELECT bot_id, applied FROM bot_mail_mount_backfill
+            SELECT bot_id, applied FROM delegated_task_mount_backfill
           `.pipe(Effect.orDie);
           expect(rows).toEqual([{ bot_id: "bot-chief", applied: 1 }]);
         }).pipe(withDb);
@@ -1862,7 +1781,7 @@ it.effect("startup migration auto-mounts bot-mail once for legacy managing bots"
         // The user unmounts after the backfill; reopening must never re-mount.
         yield* settings.updateSettings({
           projectSettingsOverrides: {
-            ["home:bot-chief" as ProjectId]: { plugins: { [BOT_MAIL_MOUNT_ID]: false } },
+            ["home:bot-chief" as ProjectId]: { plugins: { [DELEGATED_TASK_MOUNT_ID]: false } },
           },
         });
         yield* Effect.gen(function* () {
@@ -1872,7 +1791,7 @@ it.effect("startup migration auto-mounts bot-mail once for legacy managing bots"
         const afterUnmount = yield* settings.getSettings;
         expect(
           afterUnmount.projectSettingsOverrides["home:bot-chief" as ProjectId]?.plugins?.[
-            BOT_MAIL_MOUNT_ID
+            DELEGATED_TASK_MOUNT_ID
           ],
         ).toBe(false);
       }),

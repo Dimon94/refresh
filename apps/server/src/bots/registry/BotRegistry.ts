@@ -2,7 +2,7 @@ import {
   AvatarColor,
   AvatarEyes,
   AvatarShape,
-  BOT_MAIL_MOUNT_ID,
+  DELEGATED_TASK_MOUNT_ID,
   Bot,
   BotId,
   BotModelPools,
@@ -142,7 +142,10 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   if (serverSettings._tag === "Some")
     yield* applyLegacyMailMounts(sql, serverSettings.value).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("BotMail legacy mount backfill failed; it retries next start", cause),
+        Effect.logWarning(
+          "Delegated task legacy mount backfill failed; it retries next start",
+          cause,
+        ),
       ),
     );
 
@@ -155,8 +158,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         ? yield* serverSettings.value.getSettings.pipe(
             Effect.map(
               (settings) =>
-                settings.projectSettingsOverrides[homeProjectId]?.plugins?.[BOT_MAIL_MOUNT_ID] ===
-                true,
+                settings.projectSettingsOverrides[homeProjectId]?.plugins?.[
+                  DELEGATED_TASK_MOUNT_ID
+                ] === true,
             ),
             Effect.orElseSucceed(() => false),
           )
@@ -662,7 +666,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
                 ...existing,
                 plugins: {
                   ...existing?.plugins,
-                  [BOT_MAIL_MOUNT_ID]: patch.mail.mounted,
+                  [DELEGATED_TASK_MOUNT_ID]: patch.mail.mounted,
                 },
               },
             },

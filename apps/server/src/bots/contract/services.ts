@@ -248,8 +248,8 @@ export class BotMentions extends Context.Service<
   Effect.Success<ReturnType<typeof Mentions.make>>
 >()("t3/bots/contract/services/BotMentions") {}
 
-export class BotMail extends Context.Service<BotMail, ReturnType<typeof Mail.make>>()(
-  "t3/bots/contract/services/BotMail",
+export class DelegatedTasks extends Context.Service<DelegatedTasks, ReturnType<typeof Mail.make>>()(
+  "t3/bots/contract/services/DelegatedTasks",
 ) {}
 
 // DD-785 — the tag lives in BotThreadGuard.ts so orchestration services can import it
@@ -320,8 +320,8 @@ export const botMentionsLayer = Layer.effect(
   }),
 ).pipe(Layer.provide(Layer.merge(botConversationsLayer, BotDatabase.layer)));
 
-const botMailLayer = Layer.effect(
-  BotMail,
+const delegatedTasksLayer = Layer.effect(
+  DelegatedTasks,
   Effect.gen(function* () {
     const sql = yield* BotDatabase.BotDatabase;
     const wake = yield* BotDatabase.BotMailWake;
@@ -329,7 +329,7 @@ const botMailLayer = Layer.effect(
     const bus = yield* TopicBus;
     const groups = yield* BotGroups;
     const threads = yield* ThreadManagementService;
-    const delivery: Mail.BotMailDeliveryAdapter = {
+    const delivery: Mail.DelegatedTaskDeliveryAdapter = {
       group: (receipt) => {
         const replyTo = receipt.replyTo;
         if (replyTo.kind !== "group") return Effect.succeed(Mail.deliveryOk);
@@ -354,7 +354,7 @@ const botMailLayer = Layer.effect(
               BotValidationError: (error) => Effect.succeed(Mail.deliveryPermanent(error.message)),
             }),
             Effect.catchCause((cause) =>
-              Effect.logError("BotMail group delivery failed", cause).pipe(
+              Effect.logError("Delegated task group delivery failed", cause).pipe(
                 Effect.as(Mail.deliveryTransient("Group delivery failed unexpectedly.")),
               ),
             ),
@@ -373,7 +373,7 @@ const botMailLayer = Layer.effect(
               ? { kind: "agent", threadId: row.thread_id }
               : { kind: "manual", by: "user" };
           const text =
-            `Your BotMail ${receipt.mailId} finished (${receipt.status}).\n` +
+            `Your delegated task ${receipt.mailId} finished (${receipt.status}).\n` +
             (receipt.summary ?? "The Run ended without a summary.");
           const request = {
             botId: receipt.fromBotId,
@@ -390,7 +390,7 @@ const botMailLayer = Layer.effect(
                 Effect.succeed(Mail.deliveryPermanent("The sender Bot no longer exists.")),
             }),
             Effect.catchCause((cause) =>
-              Effect.logError("BotMail run delivery failed", cause).pipe(
+              Effect.logError("Delegated task run delivery failed", cause).pipe(
                 Effect.as(Mail.deliveryTransient("Run delivery failed unexpectedly.")),
               ),
             ),
@@ -398,17 +398,19 @@ const botMailLayer = Layer.effect(
         });
       },
     };
-    const mail = Mail.make({ sql, runs, bus, wake, delivery });
+    const delegatedTasks = Mail.make({ sql, runs, bus, wake, delivery });
     const ready = yield* Deferred.make<void>();
     yield* Effect.forkIn(
-      Effect.interruptible(mail.listen(Deferred.succeed(ready, undefined).pipe(Effect.asVoid))),
+      Effect.interruptible(
+        delegatedTasks.listen(Deferred.succeed(ready, undefined).pipe(Effect.asVoid)),
+      ),
       yield* Effect.scope,
     );
     yield* Deferred.await(ready);
     // Startup scanning: this process is the only live lease owner on the database, so any
     // lease it finds belongs to a crashed worker and the receipt is reclaimed immediately.
-    yield* mail.reconcile(undefined, { resetLeases: true });
-    return mail;
+    yield* delegatedTasks.reconcile(undefined, { resetLeases: true });
+    return delegatedTasks;
   }),
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, botGroupsLayer, topicBusLayer)));
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
@@ -421,7 +423,7 @@ export const layer = Layer.mergeAll(
   botConversationsLayer,
   botGroupsLayer,
   botMentionsLayer,
-  botMailLayer,
+  delegatedTasksLayer,
   botThreadGuardLayer,
   builtInDeskLayer,
   botMemoryLayer,
