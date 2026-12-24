@@ -70,7 +70,7 @@ export const isClaimWake = (trigger: BotRunTrigger) =>
   (trigger.commitmentId !== undefined || trigger.dispatchGroupId !== undefined);
 
 /** Claims and delegated tasks get their own Run, so neither authority nor task lineage is shared. */
-export const isExclusiveWake = (trigger: BotRunTrigger) =>
+const isExclusiveWake = (trigger: BotRunTrigger) =>
   isClaimWake(trigger) || (trigger.kind === "agent" && trigger.mailId !== undefined);
 
 /** Returns undefined when the Bot is gone or the claim was refused. */
