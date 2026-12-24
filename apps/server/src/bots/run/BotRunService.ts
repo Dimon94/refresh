@@ -117,6 +117,14 @@ const decodeBot = Schema.decodeUnknownSync(
   }),
 );
 
+type FinishReport = {
+  status: "completed" | "failed" | "needs_input";
+  artifacts: ReadonlyArray<{ url: string; title?: string }>;
+  questions: ReadonlyArray<string>;
+};
+
+const encodeFinishReport = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 interface RunRow {
   readonly model_attempts_json: string | null;
   readonly id: BotRunId;
@@ -130,6 +138,7 @@ interface RunRow {
   readonly start_received_at: string | null;
   readonly finish_received_at: string | null;
   readonly finish_summary: string | null;
+  readonly finish_report_json: string | null;
   readonly finish_deadline_ms: number | null;
   readonly ended_at: string | null;
   readonly status: BotRunOutcome["status"];
@@ -1080,9 +1089,10 @@ export const make = Effect.gen(function* () {
   const finish = Effect.fn("BotRunService.finish")(function* (
     id: BotRunId,
     summary: string,
-    options?: { readonly quiet?: boolean },
+    options?: { readonly quiet?: boolean; readonly report?: FinishReport },
   ) {
     const quietFlag = options?.quiet === true ? 1 : 0;
+    const reportJson = options?.report === undefined ? null : encodeFinishReport(options.report);
     const result = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -1093,7 +1103,8 @@ export const make = Effect.gen(function* () {
           if (judged.status !== "running") return false;
           if (row.finish_received_at !== null) return true;
           const [received] = yield* sql<RunRow>`
-        UPDATE bot_runs SET finish_received_at = ${isoTime(now)}, finish_summary = ${summary}, quiet = ${quietFlag}
+        UPDATE bot_runs SET finish_received_at = ${isoTime(now)}, finish_summary = ${summary},
+          finish_report_json = ${reportJson}, quiet = ${quietFlag}
         WHERE id = ${id} RETURNING *
       `;
           if (quietFlag === 1 && received?.thread_id != null) {

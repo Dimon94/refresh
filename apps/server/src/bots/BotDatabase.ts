@@ -61,6 +61,7 @@ const make = Effect.gen(function* () {
         start_received_at TEXT,
         finish_received_at TEXT,
         finish_summary TEXT,
+        finish_report_json TEXT,
         ended_at TEXT,
         status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'silent_failure', 'errored', 'timed_out', 'skipped_precheck', 'skipped_gate')),
         error_reason TEXT,
@@ -257,6 +258,8 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE bot_runs ADD COLUMN notification_disposition TEXT`;
       if (!runColumns.some(({ name }) => name === "coalesced_count"))
         yield* sql`ALTER TABLE bot_runs ADD COLUMN coalesced_count INTEGER NOT NULL DEFAULT 1`;
+      if (!runColumns.some(({ name }) => name === "finish_report_json"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN finish_report_json TEXT`;
       if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
         yield* sql`ALTER TABLE bots ADD COLUMN can_manage_bots INTEGER NOT NULL DEFAULT 0`;
       }
@@ -281,37 +284,82 @@ const make = Effect.gen(function* () {
        PRIMARY KEY(group_id,dispatch_id)
       )`;
       yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS bot_group_single_dispatch ON bot_group_dispatch(group_id) WHERE state IN ('running','pending','queued')`;
+      for (const [legacyTable, table] of [
+        ["bot_mail", "delegated_tasks"],
+        ["bot_mail_senders", "delegated_task_senders"],
+        ["bot_mail_follow_up_work", "delegated_task_follow_up_work"],
+        ["bot_mail_follow_up_slots", "delegated_task_follow_up_slots"],
+        ["bot_mail_mount_backfill", "delegated_task_mount_backfill"],
+      ] as const) {
+        const existing = yield* sql<{ name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${legacyTable}, ${table})
+        `;
+        const names = new Set(existing.map(({ name }) => name));
+        if (names.has(legacyTable) && !names.has(table)) {
+          yield* sql`ALTER TABLE ${sql(legacyTable)} RENAME TO ${sql(table)}`;
+        }
+      }
       yield* sql`
-        CREATE TABLE IF NOT EXISTS bot_mail_senders (
+        CREATE TABLE IF NOT EXISTS delegated_task_senders (
           bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id),
-          max_rounds INTEGER NOT NULL DEFAULT 5 CHECK (max_rounds BETWEEN 1 AND 20),
-          used_rounds INTEGER NOT NULL DEFAULT 0 CHECK (used_rounds >= 0),
           paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
           tripped INTEGER NOT NULL DEFAULT 0 CHECK (tripped IN (0, 1)),
           generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0)
         )
       `;
-      // One-time migration from legacy group relay budgets: max_rounds keeps the largest legacy
-      // budget so a former CEO's allowance never shrinks, while used rounds, pause and trip take
-      // the most restrictive value. Generation starts past every relay generation so a late relay
+      const senderColumns = yield* sql<{ name: string }>`PRAGMA table_info(delegated_task_senders)`;
+      if (
+        senderColumns.some(({ name }) => name === "max_rounds") ||
+        senderColumns.some(({ name }) => name === "used_rounds")
+      ) {
+        const dropped = yield* Effect.gen(function* () {
+          if (senderColumns.some(({ name }) => name === "max_rounds"))
+            yield* sql`ALTER TABLE delegated_task_senders DROP COLUMN max_rounds`;
+          if (senderColumns.some(({ name }) => name === "used_rounds"))
+            yield* sql`ALTER TABLE delegated_task_senders DROP COLUMN used_rounds`;
+          return true;
+        }).pipe(Effect.orElseSucceed(() => false));
+        if (!dropped) {
+          yield* sql`ALTER TABLE delegated_task_senders RENAME TO delegated_task_senders_legacy`;
+          yield* sql`
+            CREATE TABLE delegated_task_senders (
+              bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id),
+              paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+              tripped INTEGER NOT NULL DEFAULT 0 CHECK (tripped IN (0, 1)),
+              generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0)
+            )
+          `;
+          yield* sql`
+            INSERT INTO delegated_task_senders (bot_id, paused, tripped, generation)
+            SELECT bot_id, paused, tripped, generation FROM delegated_task_senders_legacy
+          `;
+          yield* sql`DROP TABLE delegated_task_senders_legacy`;
+        }
+      }
+      // One-time migration from legacy group relay state: pause and trip take the most
+      // restrictive value. Generation starts past every relay generation so a late relay
       // receipt can never match the migrated sender.
       yield* sql`
-        INSERT OR IGNORE INTO bot_mail_senders (bot_id, max_rounds, used_rounds, paused, tripped, generation)
-        SELECT coordinator, MAX(max_rounds), MAX(used), MAX(paused), MAX(tripped), MAX(generation) + 1
+        INSERT OR IGNORE INTO delegated_task_senders (bot_id, paused, tripped, generation)
+        SELECT coordinator, MAX(paused), MAX(tripped), MAX(generation) + 1
         FROM bot_group_relay
         WHERE coordinator IS NOT NULL AND max_rounds > 0 AND coordinator IN (SELECT id FROM bots)
         GROUP BY coordinator
       `;
-      // Legacy managing bots get bot-mail mounted once; the marker table makes the
+      // Legacy managing bots get delegated tasks mounted once; the marker table makes the
       // backfill one-shot so a later user unmount sticks.
       const [mountBackfill] =
-        yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_mail_mount_backfill'`;
-      yield* sql`CREATE TABLE IF NOT EXISTS bot_mail_mount_backfill (bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id), applied INTEGER NOT NULL DEFAULT 0 CHECK (applied IN (0, 1)))`;
+        yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='delegated_task_mount_backfill'`;
+      yield* sql`CREATE TABLE IF NOT EXISTS delegated_task_mount_backfill (bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id), applied INTEGER NOT NULL DEFAULT 0 CHECK (applied IN (0, 1)))`;
       if (!mountBackfill)
-        yield* sql`INSERT OR IGNORE INTO bot_mail_mount_backfill (bot_id) SELECT id FROM bots WHERE can_manage_bots = 1`;
+        yield* sql`INSERT OR IGNORE INTO delegated_task_mount_backfill (bot_id) SELECT id FROM bots WHERE can_manage_bots = 1`;
       yield* sql`
-        CREATE TABLE IF NOT EXISTS bot_mail (
+        CREATE TABLE IF NOT EXISTS delegated_tasks (
           id TEXT PRIMARY KEY NOT NULL,
+          root_task_id TEXT,
+          parent_task_id TEXT,
+          metadata TEXT,
+          report_json TEXT,
           from_bot_id TEXT NOT NULL REFERENCES bots(id),
           to_bot_id TEXT NOT NULL REFERENCES bots(id),
           generation INTEGER NOT NULL,
@@ -336,7 +384,7 @@ const make = Effect.gen(function* () {
       // keep their recorded outcome: a 'delivered' outcome can no longer be distinguished
       // from an attempt, and retries start at zero attempts.
       const [mailSchema] = yield* sql<{ sql: string }>`
-        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bot_mail'
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'delegated_tasks'
       `;
       if (
         mailSchema !== undefined &&
@@ -345,10 +393,14 @@ const make = Effect.gen(function* () {
           // DD-991: mails coalesced into one wake share its run id.
           /run_id\s+TEXT\s+UNIQUE/.test(mailSchema.sql))
       ) {
-        yield* sql`ALTER TABLE bot_mail RENAME TO bot_mail_legacy`;
+        yield* sql`ALTER TABLE delegated_tasks RENAME TO delegated_tasks_legacy`;
         yield* sql`
-          CREATE TABLE bot_mail (
+          CREATE TABLE delegated_tasks (
             id TEXT PRIMARY KEY NOT NULL,
+            root_task_id TEXT,
+            parent_task_id TEXT,
+            metadata TEXT,
+            report_json TEXT,
             from_bot_id TEXT NOT NULL REFERENCES bots(id),
             to_bot_id TEXT NOT NULL REFERENCES bots(id),
             generation INTEGER NOT NULL,
@@ -370,19 +422,32 @@ const make = Effect.gen(function* () {
         `;
         const legacyMailColumns = yield* sql<{
           name: string;
-        }>`PRAGMA table_info(bot_mail_legacy)`;
+        }>`PRAGMA table_info(delegated_tasks_legacy)`;
         const mailNames = sql.csv(legacyMailColumns.map(({ name }) => sql`${sql(name)}`));
-        yield* sql`INSERT INTO bot_mail (${mailNames}) SELECT ${mailNames} FROM bot_mail_legacy`;
-        yield* sql`DROP TABLE bot_mail_legacy`;
+        yield* sql`INSERT INTO delegated_tasks (${mailNames}) SELECT ${mailNames} FROM delegated_tasks_legacy`;
+        yield* sql`DROP TABLE delegated_tasks_legacy`;
       }
+      const delegatedTaskColumns = yield* sql<{ name: string }>`PRAGMA table_info(delegated_tasks)`;
+      if (!delegatedTaskColumns.some(({ name }) => name === "root_task_id"))
+        yield* sql`ALTER TABLE delegated_tasks ADD COLUMN root_task_id TEXT`;
+      if (!delegatedTaskColumns.some(({ name }) => name === "parent_task_id"))
+        yield* sql`ALTER TABLE delegated_tasks ADD COLUMN parent_task_id TEXT`;
+      if (!delegatedTaskColumns.some(({ name }) => name === "metadata"))
+        yield* sql`ALTER TABLE delegated_tasks ADD COLUMN metadata TEXT`;
+      if (!delegatedTaskColumns.some(({ name }) => name === "report_json"))
+        yield* sql`ALTER TABLE delegated_tasks ADD COLUMN report_json TEXT`;
+      yield* sql`UPDATE delegated_tasks SET root_task_id = id WHERE root_task_id IS NULL`;
       yield* sql`
-        CREATE UNIQUE INDEX IF NOT EXISTS bot_mail_dedupe
-          ON bot_mail (from_bot_id, to_bot_id, dispatch_key) WHERE dispatch_key IS NOT NULL
+        CREATE UNIQUE INDEX IF NOT EXISTS delegated_tasks_dedupe
+          ON delegated_tasks (from_bot_id, to_bot_id, dispatch_key) WHERE dispatch_key IS NOT NULL
       `;
       yield* sql`
-        CREATE INDEX IF NOT EXISTS bot_mail_by_from ON bot_mail (from_bot_id, created_at DESC)
+        CREATE INDEX IF NOT EXISTS delegated_tasks_by_from ON delegated_tasks (from_bot_id, created_at DESC)
       `;
-      yield* sql`CREATE INDEX IF NOT EXISTS bot_mail_by_run ON bot_mail (run_id)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS delegated_tasks_by_run ON delegated_tasks (run_id)`;
+      yield* sql`DROP INDEX IF EXISTS bot_mail_dedupe`;
+      yield* sql`DROP INDEX IF EXISTS bot_mail_by_from`;
+      yield* sql`DROP INDEX IF EXISTS bot_mail_by_run`;
       // DD-991: queued rows sharing a batch_run_id become one Bot Run. Dispatched rows stay
       // for a while so a replayed delivery resolves to the Run that already carried it.
       yield* sql`
@@ -425,10 +490,10 @@ const make = Effect.gen(function* () {
         )
       `;
       // DD-955: groupless follow-up work is keyed by its sender, not a group. Each slot row is
-      // claimed before BotMail places it, and its mail id is fixed at claim time so a restart
-      // can find a run that was triggered before its bot_mail receipt was written.
+      // claimed before the delegated task places it, and its task id is fixed at claim time so a
+      // restart can find a run that was triggered before its delegated_tasks receipt was written.
       yield* sql`
-        CREATE TABLE IF NOT EXISTS bot_mail_follow_up_work (
+        CREATE TABLE IF NOT EXISTS delegated_task_follow_up_work (
           sender_bot_id TEXT NOT NULL REFERENCES bots(id),
           subject_id TEXT NOT NULL,
           opened_at TEXT NOT NULL,
@@ -439,7 +504,7 @@ const make = Effect.gen(function* () {
         )
       `;
       yield* sql`
-        CREATE TABLE IF NOT EXISTS bot_mail_follow_up_slots (
+        CREATE TABLE IF NOT EXISTS delegated_task_follow_up_slots (
           sender_bot_id TEXT NOT NULL,
           subject_id TEXT NOT NULL,
           opened_at TEXT NOT NULL,
@@ -448,7 +513,7 @@ const make = Effect.gen(function* () {
           claimed_at TEXT NOT NULL,
           PRIMARY KEY (sender_bot_id, subject_id, opened_at, slot),
           FOREIGN KEY (sender_bot_id, subject_id, opened_at)
-            REFERENCES bot_mail_follow_up_work (sender_bot_id, subject_id, opened_at)
+            REFERENCES delegated_task_follow_up_work (sender_bot_id, subject_id, opened_at)
         )
       `;
       const groupColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_groups)`;

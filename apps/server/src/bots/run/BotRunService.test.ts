@@ -2842,13 +2842,13 @@ it.effect(
           const openedMs = Date.parse(DateTime.formatIso(yield* DateTime.now));
           const openedAt = iso(openedMs);
           // A live sender budget leaves the cadence unblocked; everything else is seeded per read.
-          yield* sql`INSERT INTO bot_mail_senders(bot_id,max_rounds) VALUES(${chief.id},5)`;
+          yield* sql`INSERT INTO delegated_task_senders(bot_id) VALUES(${chief.id})`;
 
           const tableCount = (table: string) =>
             sql<{ count: number }>`SELECT count(*) AS count FROM ${sql(table)}`.pipe(
               Effect.map((rows) => rows[0]!.count),
             );
-          const tables = ["bot_mail_follow_up_work", "bot_mail", "topic_messages"];
+          const tables = ["delegated_task_follow_up_work", "delegated_tasks", "topic_messages"];
           const snapshot = Effect.forEach(tables, tableCount);
           // Evidence reads are read-only: replaying any read leaves the durable tables untouched.
           const readUnchanged = Effect.fnUntraced(function* () {
@@ -2868,11 +2868,11 @@ it.effect(
           // (b) One accepted mail slot anchors the cadence at its run start plus 45 minutes.
           const startedMs = openedMs + 60_000;
           const startedAt = iso(startedMs);
-          yield* sql`INSERT INTO bot_mail_follow_up_work(sender_bot_id,subject_id,opened_at,target,created_at)
+          yield* sql`INSERT INTO delegated_task_follow_up_work(sender_bot_id,subject_id,opened_at,target,created_at)
             VALUES(${chief.id},'finding',${openedAt},${worker.id},${openedAt})`;
           yield* sql`INSERT INTO bot_runs(id,bot_id,trigger_json,thread_id,started_at,status)
             VALUES('run-slot-0',${worker.id},'{}','thread-slot-0',${startedAt},'running')`;
-          yield* sql`INSERT INTO bot_mail(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
+          yield* sql`INSERT INTO delegated_tasks(id,from_bot_id,to_bot_id,generation,dispatch_key,run_id,reply_to_json,text,state,created_at)
             VALUES('mail-slot-0',${chief.id},${worker.id},1,${followThroughKey("finding", openedAt, 0)},'run-slot-0','null','Inspect','running',${startedAt})`;
           yield* TestClock.adjust("5 minutes");
           expect(yield* readUnchanged()).toEqual({
@@ -2882,7 +2882,7 @@ it.effect(
           });
 
           // (c) A delivered mail whose run succeeded is fulfillment evidence.
-          yield* sql`UPDATE bot_mail SET state = 'delivered', receipt_status = 'succeeded'
+          yield* sql`UPDATE delegated_tasks SET state = 'delivered', receipt_status = 'succeeded'
             WHERE id = 'mail-slot-0'`;
           yield* sql`UPDATE bot_runs SET status = 'succeeded' WHERE id = 'run-slot-0'`;
           expect(yield* readUnchanged()).toEqual({ status: "fulfilled" });
@@ -2894,7 +2894,7 @@ it.effect(
 
           // (e) A durable inbox escalation id is terminal evidence on its own, even after the
           // target lost continuation authority.
-          yield* sql`UPDATE bot_mail_follow_up_work SET inbox_id = 'inbox-1'
+          yield* sql`UPDATE delegated_task_follow_up_work SET inbox_id = 'inbox-1'
             WHERE sender_bot_id = ${chief.id} AND subject_id = 'finding' AND opened_at = ${openedAt}`;
           expect(yield* readUnchanged()).toEqual({
             status: "escalated",
@@ -3306,6 +3306,45 @@ it.effect(
         }),
       true,
     ),
+);
+
+it.effect("finish stores a Task Report JSON and leaves it NULL when absent", () =>
+  withFixture(() =>
+    Effect.gen(function* () {
+      const sql = yield* BotDatabase;
+      const runs = yield* BotRunService;
+      for (const [botId, runId] of [
+        ["report-bot", "run-report"],
+        ["plain-bot", "run-plain"],
+      ] as const) {
+        yield* sql`INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, credential_refs_json, allowed_topics_json, source_json, status, created_by_json)
+          VALUES (${botId}, ${botId}, '{}', 'project-report', '{}', '[]', '[]', '{"kind":"manual","prompt":"Report"}', 'enabled', '{"kind":"user"}')`;
+        yield* sql`INSERT INTO bot_runs (id, bot_id, trigger_json, started_at, status)
+          VALUES (${runId}, ${botId}, '{"kind":"manual","by":"user"}', '2026-12-24T00:00:00.000Z', 'running')`;
+      }
+      const report = {
+        status: "needs_input" as const,
+        artifacts: [{ url: "https://example.com/report", title: "Report" }],
+        questions: ["Which dataset should I use?"],
+      };
+      const finishWithReport = runs.finish as unknown as (
+        id: BotRunId,
+        summary: string,
+        options: { readonly report: typeof report },
+      ) => Effect.Effect<void>;
+      yield* finishWithReport("run-report" as BotRunId, "Need input", { report });
+      const [stored] = yield* sql<{ finish_report_json: string | null }>`
+        SELECT finish_report_json FROM bot_runs WHERE id = 'run-report'
+      `;
+      expect(JSON.parse(stored!.finish_report_json!)).toEqual(report);
+
+      yield* runs.finish("run-plain" as BotRunId, "Done");
+      const [plainStored] = yield* sql<{ finish_report_json: string | null }>`
+        SELECT finish_report_json FROM bot_runs WHERE id = 'run-plain'
+      `;
+      expect(plainStored!.finish_report_json).toBeNull();
+    }),
+  ),
 );
 
 it.effect("clearScheduleGate removes the wake gate while preserving precheck", () =>

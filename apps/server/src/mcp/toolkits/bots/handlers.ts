@@ -124,6 +124,11 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
   if (request.action !== "runStart" && request.action !== "runFinish") {
     return yield* unavailable(request);
   }
+  const finishRequest = request as Extract<RefreshBotsRequest, { action: "runFinish" }> & {
+    readonly status?: "completed" | "failed" | "needs_input";
+    readonly artifacts?: ReadonlyArray<{ readonly url: string; readonly title?: string }>;
+    readonly questions?: ReadonlyArray<string>;
+  };
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   const source = yield* TopicBusLive.resolveEmitSource({
     ...(request.runId === undefined ? {} : { runId: request.runId }),
@@ -136,11 +141,18 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
     request.action === "runStart"
       ? runs.start(id)
       : runs
-          .finish(
-            id,
-            request.summary,
-            request.quiet === undefined ? undefined : { quiet: request.quiet },
-          )
+          .finish(id, request.summary, {
+            ...(finishRequest.quiet === undefined ? {} : { quiet: finishRequest.quiet }),
+            ...(finishRequest.status === undefined
+              ? {}
+              : {
+                  report: {
+                    status: finishRequest.status,
+                    artifacts: finishRequest.artifacts ?? [],
+                    questions: finishRequest.questions ?? [],
+                  },
+                }),
+          })
           .pipe(Effect.as({}));
   return yield* receipt.pipe(
     Effect.catchTags({
