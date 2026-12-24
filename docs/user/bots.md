@@ -6,7 +6,9 @@
 
 Template 自带的 Schedule 默认关闭。确认 cron 和提示后，在管理对话框的 Schedule 页打开该条 Schedule。同一页可以添加、编辑和删除 Schedule，一个 Bot 可以有多条；cron 按服务器时区计算。命令行用 `refresh bot schedule add <botId> --cron "0 9 * * *" --prompt "…"` 添加（加 `--disabled` 则先不启用），用 `refresh bot schedule remove <botId> <scheduleId>` 删除。Bot 和 Schedule 都启用时才会显示下次到点并按时运行。停用 Bot 会暂停它的 Schedule，重新启用 Bot 后按各条 Schedule 保存的开关状态恢复。
 
-主题、BotMail、Webhook 和 Schedule 在 5 秒内到达的唤醒会合并成一次运行；你正在与 Bot 对话时，它们会等到这一轮结束。Schedule 默认在上一次运行未结束时跳过本次，可在编辑时关闭「上次运行未结束则跳过」。
+主题、Delegated Tasks、Webhook 和 Schedule 在 5 秒内到达的唤醒会合并成一次运行；你正在与 Bot 对话时，它们会等到这一轮结束。Schedule 默认在上一次运行未结束时跳过本次，可在编辑时关闭「上次运行未结束则跳过」。
+
+Bot 可以在管理对话框的 Delegated Tasks 面板把任务交给其他 Bot，并随时暂停或继续。每个交出的任务都会向发起它的对话回报 Task Report，状态为 Completed、Needs input 或 Failed；如果执行的 Bot 结束时没有写报告，Refresh 会代写并附上它最后的消息或运行停止原因。Delegated Tasks 不再有轮数限制、轮数计数器或上限选择器，轮数耗尽也不再会自动停止。每小时的后台运行熔断是唯一的自动停止：达到上限后，包括 Delegated Tasks 在内的后台唤醒都会停下，直到你手动重置熔断。
 
 每个 Bot 每小时最多运行 20 次后台任务，可在管理对话框的设置页改为 1 到 200。达到上限后，后台运行会停止并在 Inbox 提醒，重启服务也不会自动恢复。查看最近的运行后，在 Bot 对话顶部或管理对话框点击「重置熔断」即可继续。你发给 Bot 的消息不受影响。
 

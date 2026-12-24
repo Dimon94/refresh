@@ -49,7 +49,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { BotActivityView } from "./BotActivityView";
 import { BotAvatar } from "./BotAvatar";
 import { BotHome } from "./BotHome";
-import { BotMailStrip } from "./BotMailStrip";
+import { DelegatedTaskStrip } from "./DelegatedTaskStrip";
 import { BotWakeBreakerStrip } from "./BotWakeBreakerStrip";
 import { BotModelSummary } from "./BotModelField";
 import { BotRunList } from "./BotRunList";
@@ -361,7 +361,7 @@ function BotDetails({
         </div>
       </header>
 
-      <BotMailStrip environmentId={environmentId} bot={bot} />
+      <DelegatedTaskStrip environmentId={environmentId} bot={bot} />
       <BotWakeBreakerStrip environmentId={environmentId} bot={bot} />
 
       <div data-bot-management-tabs>
