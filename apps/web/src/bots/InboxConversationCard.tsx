@@ -23,7 +23,7 @@ import {
 import { use, useId, useRef, useState } from "react";
 
 import { RelativeTime } from "../components/RelativeTime";
-import { Alert, AlertDescription } from "../components/ui/alert";
+import { Alert, AlertAction, AlertDescription } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
@@ -322,8 +322,8 @@ export function InboxConversationCard({
             {failedDecision !== null ? (
               <Alert variant="error" size="compact">
                 <CircleAlertIcon className="size-4" aria-hidden />
-                <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
-                  <AlertDescription>{m(botsMessages.inboxSubmitFailed)}</AlertDescription>
+                <AlertDescription>{m(botsMessages.inboxSubmitFailed)}</AlertDescription>
+                <AlertAction>
                   <Button
                     type="button"
                     variant="outline"
@@ -334,7 +334,7 @@ export function InboxConversationCard({
                     <RotateCcwIcon aria-hidden />
                     {m(botsMessages.avatarRetry)}
                   </Button>
-                </div>
+                </AlertAction>
               </Alert>
             ) : null}
 

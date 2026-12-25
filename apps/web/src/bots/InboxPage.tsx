@@ -37,7 +37,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import ChatView from "../components/ChatView";
 import { RelativeTime } from "../components/RelativeTime";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { Alert, AlertDescription } from "../components/ui/alert";
+import { Alert, AlertAction, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Label } from "../components/ui/label";
@@ -418,8 +418,8 @@ function InboxList({
       {AsyncResult.isFailure(data) && (
         <div className="p-3">
           <Alert variant="error" size="compact">
-            <div className="flex items-center justify-between gap-2">
-              <AlertDescription>{m(botsMessages.inboxLoadFailed)}</AlertDescription>
+            <AlertDescription>{m(botsMessages.inboxLoadFailed)}</AlertDescription>
+            <AlertAction>
               <Button
                 type="button"
                 size="xs"
@@ -429,7 +429,7 @@ function InboxList({
                 <RotateCcwIcon aria-hidden />
                 {m(botsMessages.avatarRetry)}
               </Button>
-            </div>
+            </AlertAction>
           </Alert>
         </div>
       )}

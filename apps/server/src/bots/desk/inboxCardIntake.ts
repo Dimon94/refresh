@@ -5,6 +5,13 @@ import type { TopicBus } from "../contract/services.ts";
 import type { DelegatedTaskReceipt } from "../mail/BotMail.ts";
 
 const MAX_TITLE_LENGTH = 160;
+const MAX_DETAIL_LENGTH = 8_000;
+const MAX_BASIS_LENGTH = 8_000;
+const MAX_QUESTION_LENGTH = 1_000;
+const MAX_QUESTIONS = 20;
+
+const truncateText = (value: string, maxLength: number): string =>
+  value.length <= maxLength ? value : `${value.slice(0, maxLength - 1)}…`;
 
 const compactLine = (value: string, maxLength = MAX_TITLE_LENGTH): string => {
   const firstLine = value
@@ -15,7 +22,7 @@ const compactLine = (value: string, maxLength = MAX_TITLE_LENGTH): string => {
   return firstLine.length <= maxLength ? firstLine : `${firstLine.slice(0, maxLength - 1)}…`;
 };
 
-export const buildNeedsInputInboxPayload = (
+const buildNeedsInputInboxPayload = (
   receipt: DelegatedTaskReceipt,
   executorName: string,
 ): InboxPayload | null => {
@@ -23,14 +30,17 @@ export const buildNeedsInputInboxPayload = (
     return null;
   }
   const { report } = receipt;
-  const firstQuestion = report.questions.map((q) => q.trim()).find((q) => q.length > 0);
+  const boundedQuestions = report.questions
+    .slice(0, MAX_QUESTIONS)
+    .map((q) => truncateText(q, MAX_QUESTION_LENGTH));
+  const firstQuestion = boundedQuestions.map((q) => q.trim()).find((q) => q.length > 0);
   const title =
     (firstQuestion ? compactLine(firstQuestion) : compactLine(report.summary)) ||
     `${executorName} needs your decision`;
-  const detail = report.summary.trim() || firstQuestion || title;
+  const detail = truncateText(report.summary.trim() || firstQuestion || title, MAX_DETAIL_LENGTH);
   const basisParts: Array<string> = [];
-  if (report.questions.length > 0) {
-    basisParts.push(report.questions.map((q) => `- ${q}`).join("\n"));
+  if (boundedQuestions.length > 0) {
+    basisParts.push(boundedQuestions.map((q) => `- ${q}`).join("\n"));
   }
   if (report.artifacts.length > 0) {
     basisParts.push(
@@ -39,7 +49,10 @@ export const buildNeedsInputInboxPayload = (
         .join("\n"),
     );
   }
-  const basis = basisParts.length > 0 ? basisParts.join("\n\n") : detail;
+  const basis = truncateText(
+    basisParts.length > 0 ? basisParts.join("\n\n") : detail,
+    MAX_BASIS_LENGTH,
+  );
   const proposedAction =
     firstQuestion !== undefined
       ? `Adopt to let ${executorName} continue with this plan, or reject with your guidance.`
@@ -60,7 +73,7 @@ export const buildNeedsInputInboxPayload = (
       executorName,
       executorThreadId: report.executorThreadId,
       executorRunId: report.executorRunId,
-      questions: report.questions,
+      questions: boundedQuestions,
     },
   };
 };
