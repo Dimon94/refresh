@@ -34,6 +34,10 @@ const TaskChainQueryTool = Tool.make(TASK_CHAIN_QUERY_TOOL, {
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [McpInvocationContext.McpInvocationContext],
-});
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
 
 export const BotsToolkit = Toolkit.make(RefreshBotsTool, TaskChainQueryTool);

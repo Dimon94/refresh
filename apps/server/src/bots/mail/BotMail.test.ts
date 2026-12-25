@@ -3025,6 +3025,31 @@ it.effect("DD-1016 unpriced and unavailable cost is never displayed as zero", ()
     expect(nonZeroOtherUsageSnap.status).toBe("unavailable");
     expect(nonZeroOtherUsageSnap.amountUsd).toBeNull();
     expect(nonZeroOtherUsageSnap.tokens).toBeNull();
+
+    // One token total cannot be split across models, so a mixed turn is never priced as one model.
+    const mixedModelSnap = snapshotBotRunCost(
+      makeProjection([
+        {
+          runAttemptId: "attempt-1",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            inputTokens: 1700,
+            outputTokens: 50,
+            hasSubagents: false,
+            models: ["claude-sonnet-4", "claude-opus-4"],
+          },
+        },
+      ]),
+      BotRunId.make("run-incomplete"),
+      { rateTable },
+    );
+    expect(mixedModelSnap).toMatchObject({
+      status: "unpriced",
+      amountUsd: null,
+      tokens: { totalTokens: 1750 },
+      reason: "multiple_models",
+    });
   }),
 );
 

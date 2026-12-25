@@ -102,6 +102,7 @@ export function snapshotBotRunCost(
 
   interface CompleteTurnUsage {
     readonly model: string | null;
+    readonly mixedModels: boolean;
     readonly inputTokens: number;
     readonly outputTokens: number;
     readonly cachedInputTokens: number;
@@ -149,6 +150,7 @@ export function snapshotBotRunCost(
     reasoningTokens += turnReasoning;
     completeTurns.push({
       model: turnModel,
+      mixedModels: new Set(usage.models).size > 1,
       inputTokens: turnInput,
       outputTokens: turnOutput,
       cachedInputTokens: turnCached,
@@ -194,6 +196,18 @@ export function snapshotBotRunCost(
 
   let totalCostUsd = 0;
   for (const turn of completeTurns) {
+    // The turn reports one token total, so it cannot be split across the models that produced it.
+    if (turn.mixedModels) {
+      return {
+        status: "unpriced",
+        source: "unpriced",
+        amountUsd: null,
+        currency: null,
+        tokens,
+        model: null,
+        reason: "multiple_models",
+      };
+    }
     if (turn.model === null || turn.model.trim().length === 0) {
       return {
         status: "unpriced",

@@ -50,7 +50,7 @@
     "invariant.bot_mail_delivery_terminal_state": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
@@ -60,7 +60,7 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "77fa8e4a0e3e02856121222662715fe8525aecdeb750ae9ba75c4ea929e44ece"
@@ -116,28 +116,28 @@
     "invariant.dd956_follow_up_completion_evidence": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
     "invariant.delegated_task_breaker_stop": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
     "invariant.delegated_task_lineage": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
     "invariant.delegated_task_migration_lossless": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
@@ -202,14 +202,14 @@
     "invariant.task_chain_cost_truthful": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
     "invariant.task_chain_query": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         },
         "apps/server/src/mcp/McpToolExposure.test.ts": {
           "content_hash": "ce0d19b6da1c0ae29571dd97f314695aa4d87a57645265cc0144b6782e37f621"
@@ -219,7 +219,7 @@
     "invariant.task_chain_report_completeness": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
@@ -236,7 +236,7 @@
     "invariant.task_report_returns_to_requester": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     },
@@ -246,7 +246,7 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "a3926f253f7f4f4d377604ff3055e43d690629590d2558cc740de8f083b1aaa9"
+          "content_hash": "b74c42548145b516153c2370a69e7d4cda70de64841846bb156988d431263ce2"
         }
       }
     }
