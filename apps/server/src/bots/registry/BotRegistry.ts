@@ -561,8 +561,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     by: Bot["createdBy"],
   ) {
     const from = input.from;
-    const template =
-      from.kind === "template" ? (yield* templates.load(from.templateId)).manifest : undefined;
+    const loadedTemplate =
+      from.kind === "template" ? yield* templates.load(from.templateId) : undefined;
+    const template = loadedTemplate?.manifest;
     const name = (input.name ?? template?.displayName ?? "").trim();
     const pools =
       input.modelPools ?? (input.modelSelection ? undefined : template?.defaultModelPools);
@@ -584,7 +585,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     if (from.kind === "manual" && !from.prompt.trim()) return yield* invalid("Enter a Bot prompt.");
     const id = BotId.make(yield* random.uuidV4().pipe(Effect.orDie));
     const { projectId } = yield* folders
-      .ensureBotHomeProject(id, name)
+      .ensureBotHomeProject(
+        id,
+        name,
+        loadedTemplate?.dir !== undefined ? { templateDir: loadedTemplate.dir } : undefined,
+      )
       .pipe(Effect.mapError(() => invalid("The Bot home directory could not be created.")));
     const schedules = yield* Effect.forEach(definitions, (definition) => newSchedule(definition));
     yield* write(

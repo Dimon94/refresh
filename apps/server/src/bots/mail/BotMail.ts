@@ -3,6 +3,7 @@ import {
   DELEGATED_TASK_SEND_TOOL,
   DELEGATED_TASK_STATUS_TOOL,
   DelegatedTaskReplyTo,
+  TaskCostSnapshot,
   TaskReport,
   TaskReportArtifact,
   TaskReportStatus,
@@ -14,8 +15,16 @@ import {
   type DelegatedTaskSendInput,
   BotRunEndedNotification,
   type BotRunId,
+  type TaskChainCostAggregate,
+  type TaskChainExecutor,
+  type TaskChainNode,
+  type TaskChainQueryResult,
 } from "@t3tools/contracts/bots";
-import { type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type ProjectId,
+  type ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -36,6 +45,7 @@ import {
 } from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
 import { readBreaker, type WakeRequest, type WakeTicket } from "../run/wakeQueue.ts";
+import { aggregateTaskChainCost, unavailableCostSnapshot } from "./taskCost.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
 
@@ -99,6 +109,7 @@ export interface DelegatedTaskReceipt {
   readonly summary: string | null;
   readonly report: TaskReport;
   readonly executorName?: string;
+  readonly chainCost?: TaskChainCostAggregate;
 }
 
 // Delivery outcomes distinguish permanent targets (deleted group, unwritable thread,
@@ -152,6 +163,7 @@ interface MailRow {
   readonly parent_task_id: string | null;
   readonly metadata: string | null;
   readonly report_json: string | null;
+  readonly cost_json?: string | null;
   readonly reply_to_json: string;
   readonly text: string;
   readonly state: "running" | "pending" | "delivered" | "failed" | "closed";
@@ -193,12 +205,61 @@ const encodeReplyTo = Schema.encodeSync(Schema.fromJsonString(DelegatedTaskReply
 const decodeEnded = Schema.decodeUnknownOption(BotRunEndedNotification);
 const decodeTaskReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReport));
 const encodeTaskReport = Schema.encodeSync(Schema.fromJsonString(TaskReport));
+const decodeCostSnapshot = Schema.decodeUnknownOption(Schema.fromJsonString(TaskCostSnapshot));
+const encodeCostSnapshot = Schema.encodeSync(Schema.fromJsonString(TaskCostSnapshot));
 const TaskReportFinish = Schema.Struct({
-  status: TaskReportStatus,
+  status: Schema.optionalKey(TaskReportStatus),
   artifacts: Schema.Array(TaskReportArtifact),
   questions: Schema.Array(Schema.String),
 });
 const decodeFinishReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReportFinish));
+
+const parseRawJson = (raw: string | null): Schema.Json | null => {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as Schema.Json;
+  } catch {
+    return null;
+  }
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const nonEmptyStringOrNull = (value: unknown): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value : null;
+
+const executorForChainRow = (row: MailRow, rawReport: Schema.Json | null): TaskChainExecutor => {
+  if (isRecord(rawReport) && rawReport["executorKind"] === "work_session") {
+    return {
+      executorKind: "work_session",
+      projectId: nonEmptyStringOrNull(rawReport["projectId"]) as ProjectId | null,
+      scheduledTaskId: nonEmptyStringOrNull(rawReport["scheduledTaskId"]) as ScheduledTaskId | null,
+      threadId: (nonEmptyStringOrNull(rawReport["executorThreadId"]) ??
+        nonEmptyStringOrNull(rawReport["threadId"])) as ThreadId | null,
+    };
+  }
+  const threadId = isRecord(rawReport)
+    ? (nonEmptyStringOrNull(rawReport["executorThreadId"]) as ThreadId | null)
+    : null;
+  return {
+    executorKind: "bot",
+    botId: row.to_bot_id,
+    runId: row.run_id ?? null,
+    ...(threadId !== null ? { threadId } : {}),
+  };
+};
+
+const costForChainRow = (row: MailRow, executor: TaskChainExecutor): TaskCostSnapshot | null => {
+  if (row.cost_json !== undefined && row.cost_json !== null) {
+    const decoded = decodeCostSnapshot(row.cost_json);
+    if (decoded._tag === "Some") return decoded.value;
+  }
+  if (executor.executorKind === "work_session" && row.state !== "running") {
+    return unavailableCostSnapshot("work_session_cost_unavailable");
+  }
+  return null;
+};
 
 const toMailRecord = (row: MailRow): DelegatedTaskRecord => {
   const decodedReport = row.report_json === null ? null : decodeTaskReport(row.report_json);
@@ -326,6 +387,7 @@ export interface DelegatedTaskDeps {
   readonly wake: PubSub.PubSub<BotId>;
   readonly delivery: DelegatedTaskDeliveryAdapter;
   readonly lastAssistantText: (runId: BotRunId) => Effect.Effect<string | undefined>;
+  readonly readRunCost?: (runId: BotRunId) => Effect.Effect<TaskCostSnapshot>;
 }
 
 interface RunReceiptRow {
@@ -354,6 +416,8 @@ const RECONCILE_INTERVAL_SECONDS = 10;
 
 export const make = (deps: DelegatedTaskDeps) => {
   const { sql, runs, bus, wake, delivery, lastAssistantText } = deps;
+  const readRunCost =
+    deps.readRunCost ?? (() => Effect.succeed(unavailableCostSnapshot("cost_reader_unavailable")));
   const followUpLock = Semaphore.makeUnsafe(1);
   const instanceId = SecureRandom.uuidV4Unsafe();
 
@@ -486,7 +550,7 @@ export const make = (deps: DelegatedTaskDeps) => {
     const decodedFinish =
       runRow.finish_report_json === null ? null : decodeFinishReport(runRow.finish_report_json);
     if (decodedFinish !== null && decodedFinish._tag === "Some") {
-      status = decodedFinish.value.status;
+      status = decodedFinish.value.status ?? "completed";
       summary = finishSummary;
       artifacts = decodedFinish.value.artifacts;
       questions = decodedFinish.value.questions;
@@ -496,6 +560,7 @@ export const make = (deps: DelegatedTaskDeps) => {
     } else {
       const lastText = yield* lastAssistantText(runId).pipe(Effect.orElseSucceed(() => undefined));
       const assistantText = lastText?.trim();
+      const trimmedErrorReason = runRow.error_reason?.trim();
       synthesized = true;
       if (assistantText !== undefined && assistantText.length > 0) {
         const runFailed =
@@ -507,8 +572,8 @@ export const make = (deps: DelegatedTaskDeps) => {
           .map((line) => (line.length > 0 ? `> ${line}` : ">"))
           .join("\n");
         summary = `${executorName} ended without writing a report. Its last message:\n\n${quoted}`;
-        if (runFailed && runRow.error_reason !== null) {
-          summary += `\n\nRun stopped: ${runRow.error_reason}`;
+        if (runFailed && trimmedErrorReason !== undefined && trimmedErrorReason.length > 0) {
+          summary += `\n\nRun stopped: ${trimmedErrorReason}`;
         }
       } else {
         status = "failed";
@@ -518,7 +583,10 @@ export const make = (deps: DelegatedTaskDeps) => {
             : runRow.status === "silent_failure"
               ? `${executorName} ended its turn without a reply or report.`
               : `${executorName} ended without a reply.`;
-        summary = runRow.error_reason ?? noReplyReason;
+        summary =
+          trimmedErrorReason !== undefined && trimmedErrorReason.length > 0
+            ? trimmedErrorReason
+            : noReplyReason;
       }
     }
     const report: TaskReport = {
@@ -578,8 +646,11 @@ export const make = (deps: DelegatedTaskDeps) => {
       executorRunId: mail.run_id,
       status: failed ? "failed" : "completed",
       summary:
-        mail.receipt_summary ??
-        (failed ? "The Run ended without a reply." : "The Run ended without a summary."),
+        mail.receipt_summary !== null && mail.receipt_summary.trim().length > 0
+          ? mail.receipt_summary
+          : failed
+            ? "The Run ended without a reply."
+            : "The Run ended without a summary.",
       artifacts: [],
       questions: [],
       ...(mail.metadata !== null ? { metadata: mail.metadata } : {}),
@@ -986,9 +1057,98 @@ export const make = (deps: DelegatedTaskDeps) => {
     return { sender, mail: null, mails: rows.map(toMailRecord) };
   });
 
+  const snapshotRunCostSafe = Effect.fn("DelegatedTasks.snapshotRunCostSafe")(function* (
+    runId: BotRunId,
+  ) {
+    return yield* readRunCost(runId).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Delegated task cost snapshot failed", cause).pipe(
+          Effect.as(unavailableCostSnapshot("cost_snapshot_failed")),
+        ),
+      ),
+    );
+  });
+
+  const ensureTaskCostSnapshot = Effect.fn("DelegatedTasks.ensureTaskCostSnapshot")(function* (
+    mail: MailRow,
+  ) {
+    if (mail.cost_json !== undefined && mail.cost_json !== null) return;
+    const rawReport = parseRawJson(mail.report_json);
+    const executor = executorForChainRow(mail, rawReport);
+    const snapshot =
+      executor.executorKind === "work_session"
+        ? unavailableCostSnapshot("work_session_cost_unavailable")
+        : yield* snapshotRunCostSafe(mail.run_id);
+    const costJson = encodeCostSnapshot(snapshot);
+    yield* sql`
+      UPDATE delegated_tasks SET cost_json = COALESCE(cost_json, ${costJson})
+      WHERE id = ${mail.id}
+    `.pipe(Effect.orDie);
+  });
+
+  const recordTaskCostSnapshot = Effect.fn("DelegatedTasks.recordTaskCostSnapshot")(function* (
+    taskId: string,
+    snapshot: TaskCostSnapshot,
+  ) {
+    const costJson = encodeCostSnapshot(snapshot);
+    yield* sql`
+      UPDATE delegated_tasks SET cost_json = COALESCE(cost_json, ${costJson})
+      WHERE id = ${taskId}
+    `.pipe(Effect.orDie);
+  });
+
+  const queryTaskChain = Effect.fn("DelegatedTasks.queryTaskChain")(function* (
+    rootTaskId: string,
+  ): Effect.fn.Return<TaskChainQueryResult> {
+    const rows = yield* sql<MailRow>`
+      SELECT * FROM delegated_tasks
+      WHERE root_task_id = ${rootTaskId} OR id = ${rootTaskId}
+      ORDER BY CASE WHEN id = ${rootTaskId} THEN 0 ELSE 1 END, created_at ASC, rowid ASC
+    `.pipe(Effect.orDie);
+    if (rows.length === 0) {
+      return { found: false, rootTaskId };
+    }
+    const tasks: Array<TaskChainNode> = rows.map((row) => {
+      const rawReport = parseRawJson(row.report_json);
+      const executor = executorForChainRow(row, rawReport);
+      const cost = costForChainRow(row, executor);
+      return {
+        taskId: row.id,
+        parentTaskId: row.parent_task_id,
+        rootTaskId: row.root_task_id ?? row.id,
+        requester: {
+          botId: row.from_bot_id,
+          replyTo: decodeReplyTo(row.reply_to_json),
+        },
+        executor,
+        state: row.state,
+        createdAt: row.created_at,
+        completedAt: row.completed_at,
+        report: rawReport,
+        cost,
+      };
+    });
+    const cost = aggregateTaskChainCost(tasks);
+    return {
+      found: true,
+      rootTaskId,
+      tasks,
+      cost,
+    };
+  });
+
   // Receipt recording is pure bookkeeping: once the target run is terminal the receipt
   // status is durable evidence, independent of when or whether the reply gets delivered.
   const recordReceipt = Effect.fn("DelegatedTasks.recordReceipt")(function* (runId: BotRunId) {
+    const runningMails = yield* sql<MailRow>`
+      SELECT * FROM delegated_tasks WHERE run_id = ${runId} AND state = 'running' ORDER BY rowid
+    `.pipe(Effect.orDie);
+    if (runningMails.length === 0) return;
+    const preRunRow = yield* readRunReceipt(runId);
+    if (preRunRow === undefined || preRunRow.status === "running") return;
+    const costSnapshot = yield* snapshotRunCostSafe(runId);
+    const costJson = encodeCostSnapshot(costSnapshot);
+
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -999,22 +1159,24 @@ export const make = (deps: DelegatedTaskDeps) => {
           const runRow = yield* readRunReceipt(runId);
           if (runRow === undefined || runRow.status === "running") return;
           const receiptStatus = runRow.status;
-          const receiptSummary = runRow.finish_summary ?? runRow.error_reason;
           const now = DateTime.formatIso(yield* DateTime.now);
           for (const mail of mails) {
             const [sender] = yield* sql<SenderRow>`
               SELECT * FROM delegated_task_senders WHERE bot_id = ${mail.from_bot_id}
             `;
+            const report = yield* buildTaskReport(mail, runId, runRow);
+            const reportJson = encodeTaskReport(report);
+            const receiptSummary =
+              runRow.finish_summary?.trim() || runRow.error_reason?.trim() || report.summary;
             // A receipt for a mail written before a reset belongs to the old generation:
             // record it as closed evidence and never wake the sender.
             if ((sender?.generation ?? 0) !== mail.generation) {
               yield* sql`UPDATE delegated_tasks SET state = 'closed', receipt_status = ${receiptStatus},
-                receipt_summary = ${receiptSummary}, completed_at = ${now}
+                receipt_summary = ${receiptSummary}, report_json = COALESCE(report_json, ${reportJson}),
+                cost_json = COALESCE(cost_json, ${costJson}), completed_at = ${now}
                 WHERE id = ${mail.id} AND state = 'running'`;
               continue;
             }
-            const report = yield* buildTaskReport(mail, runId, runRow);
-            const reportJson = encodeTaskReport(report);
             if (runRow.status === "timed_out") {
               yield* sql`UPDATE delegated_task_senders SET tripped = 1 WHERE bot_id = ${mail.from_bot_id}`;
             }
@@ -1022,6 +1184,7 @@ export const make = (deps: DelegatedTaskDeps) => {
             // mail simply waits for resume here rather than carrying its own pending branch.
             yield* sql`UPDATE delegated_tasks SET state = 'pending', receipt_status = ${receiptStatus},
               receipt_summary = ${receiptSummary}, report_json = ${reportJson},
+              cost_json = COALESCE(cost_json, ${costJson}),
               completed_at = ${now}, next_attempt_at = ${now}
               WHERE id = ${mail.id} AND state = 'running'`;
           }
@@ -1071,7 +1234,10 @@ export const make = (deps: DelegatedTaskDeps) => {
     const [claimed] = yield* claimAttempts(mailId, prior.attempts, expiry);
     if (claimed === undefined) return;
     const attempt = claimed.attempts;
+    yield* ensureTaskCostSnapshot(claimed);
     const { report, executorName } = yield* reportForDelivery(claimed);
+    const chainResult = yield* queryTaskChain(claimed.root_task_id ?? claimed.id);
+    const chainCost = chainResult.found ? chainResult.cost : undefined;
     const outcome = yield* delivery[decodeReplyTo(claimed.reply_to_json).kind]({
       mailId: claimed.id,
       fromBotId: claimed.from_bot_id,
@@ -1082,6 +1248,7 @@ export const make = (deps: DelegatedTaskDeps) => {
       summary: claimed.receipt_summary,
       report,
       executorName,
+      ...(chainCost !== undefined ? { chainCost } : {}),
     } satisfies DelegatedTaskReceipt).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Delegated task delivery attempt failed", cause).pipe(
@@ -1233,5 +1400,16 @@ export const make = (deps: DelegatedTaskDeps) => {
       ),
     ).pipe(Stream.runDrain);
 
-  return { send, followUp, status, readSender, applyAction, onRunEnded, reconcile, listen };
+  return {
+    send,
+    followUp,
+    status,
+    queryTaskChain,
+    recordTaskCostSnapshot,
+    readSender,
+    applyAction,
+    onRunEnded,
+    reconcile,
+    listen,
+  };
 };

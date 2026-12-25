@@ -1,11 +1,12 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { TaskReport } from "@t3tools/contracts/bots";
+import type { TaskChainCostAggregate, TaskReport } from "@t3tools/contracts/bots";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { OrchestratorDispatchError } from "../../orchestration-v2/Orchestrator.ts";
 import type { ThreadManagementServiceShape } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Mail from "./BotMail.ts";
+import { formatTaskChainCostSection } from "./taskCost.ts";
 
 type ThreadDispatch = ThreadManagementServiceShape["dispatch"];
 
@@ -37,7 +38,11 @@ const classifyThreadDispatchError = (
     : "transient";
 };
 
-export const formatTaskReport = (report: TaskReport, executorName: string): string => {
+export const formatTaskReport = (
+  report: TaskReport,
+  executorName: string,
+  chainCost?: TaskChainCostAggregate,
+): string => {
   const status =
     report.status === "completed"
       ? "Completed"
@@ -62,6 +67,9 @@ export const formatTaskReport = (report: TaskReport, executorName: string): stri
         })
         .join("\n"),
     );
+  }
+  if (chainCost !== undefined) {
+    sections.push(formatTaskChainCostSection(chainCost));
   }
   if (report.status === "needs_input") {
     sections.push(`Answer with a new delegated task and inReplyTo \`${report.taskId}\`.`);
@@ -88,7 +96,7 @@ export const makeThreadDelivery =
         commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
         threadId: replyTo.threadId,
         messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
-        text: formatTaskReport(receipt.report, executorName),
+        text: formatTaskReport(receipt.report, executorName, receipt.chainCost),
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "system",

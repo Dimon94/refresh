@@ -7,6 +7,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -164,6 +165,64 @@ export const BotAutoApprovedTools = Schema.Array(
 export const DELEGATED_TASK_MOUNT_ID = "bot-mail";
 export const DELEGATED_TASK_SEND_TOOL = "plugin_delegated_task_send";
 export const DELEGATED_TASK_STATUS_TOOL = "plugin_delegated_task_status";
+export const TASK_CHAIN_QUERY_TOOL = "task_chain_query";
+export const TaskCostSource = Schema.Literals([
+  "provider_reported",
+  "model_priced",
+  "unpriced",
+  "unavailable",
+]);
+export type TaskCostSource = typeof TaskCostSource.Type;
+export const TaskCostStatus = Schema.Literals(["priced", "unpriced", "unavailable"]);
+export type TaskCostStatus = typeof TaskCostStatus.Type;
+export const TaskTokenTotals = Schema.Struct({
+  inputTokens: NonNegativeInt,
+  outputTokens: NonNegativeInt,
+  cachedInputTokens: Schema.optionalKey(NonNegativeInt),
+  cacheCreationTokens: Schema.optionalKey(NonNegativeInt),
+  reasoningTokens: Schema.optionalKey(NonNegativeInt),
+  totalTokens: NonNegativeInt,
+});
+export type TaskTokenTotals = typeof TaskTokenTotals.Type;
+export const TaskCostSnapshot = Schema.Struct({
+  status: TaskCostStatus,
+  source: TaskCostSource,
+  amountUsd: Schema.NullOr(Schema.Number),
+  currency: Schema.NullOr(Schema.Literal("USD")),
+  tokens: Schema.NullOr(TaskTokenTotals),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type TaskCostSnapshot = typeof TaskCostSnapshot.Type;
+export const TaskChainCostAggregate = Schema.Struct({
+  currency: Schema.NullOr(Schema.Literal("USD")),
+  knownCostUsd: Schema.NullOr(Schema.Number),
+  knownTokens: Schema.NullOr(TaskTokenTotals),
+  complete: Schema.Boolean,
+  sources: Schema.Array(TaskCostSource),
+  taskCount: NonNegativeInt,
+  pricedTaskCount: NonNegativeInt,
+  unpricedTaskCount: NonNegativeInt,
+  unavailableTaskCount: NonNegativeInt,
+  missingSnapshotTaskCount: NonNegativeInt,
+});
+export type TaskChainCostAggregate = typeof TaskChainCostAggregate.Type;
+export const TaskChainExecutor = Schema.Union([
+  Schema.Struct({
+    executorKind: Schema.Literal("bot"),
+    botId: BotId,
+    runId: Schema.NullOr(BotRunId),
+    threadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+  }),
+  Schema.Struct({
+    executorKind: Schema.Literal("work_session"),
+    projectId: Schema.NullOr(ProjectId),
+    scheduledTaskId: Schema.NullOr(ScheduledTaskId),
+    threadId: Schema.NullOr(ThreadId),
+  }),
+]);
+export type TaskChainExecutor = typeof TaskChainExecutor.Type;
 export const TaskReportStatus = Schema.Literals(["completed", "failed", "needs_input"]);
 export type TaskReportStatus = typeof TaskReportStatus.Type;
 export const TaskReportArtifact = Schema.Struct({
@@ -222,6 +281,41 @@ export const DelegatedTaskSendResult = Schema.Struct({
   deduped: Schema.Boolean,
 });
 export type DelegatedTaskSendResult = typeof DelegatedTaskSendResult.Type;
+export const TaskChainRequester = Schema.Struct({
+  botId: BotId,
+  replyTo: DelegatedTaskReplyTo,
+});
+export type TaskChainRequester = typeof TaskChainRequester.Type;
+export const TaskChainNode = Schema.Struct({
+  taskId: TrimmedNonEmptyString,
+  parentTaskId: Schema.NullOr(TrimmedNonEmptyString),
+  rootTaskId: TrimmedNonEmptyString,
+  requester: TaskChainRequester,
+  executor: TaskChainExecutor,
+  state: Schema.Literals(["running", "pending", "delivered", "failed", "closed"]),
+  createdAt: Schema.String,
+  completedAt: Schema.NullOr(Schema.String),
+  report: Schema.NullOr(Schema.Json),
+  cost: Schema.NullOr(TaskCostSnapshot),
+});
+export type TaskChainNode = typeof TaskChainNode.Type;
+export const TaskChainQueryInput = Schema.Struct({
+  rootTaskId: TrimmedNonEmptyString,
+});
+export type TaskChainQueryInput = typeof TaskChainQueryInput.Type;
+export const TaskChainQueryResult = Schema.Union([
+  Schema.Struct({
+    found: Schema.Literal(false),
+    rootTaskId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    found: Schema.Literal(true),
+    rootTaskId: TrimmedNonEmptyString,
+    tasks: Schema.Array(TaskChainNode),
+    cost: TaskChainCostAggregate,
+  }),
+]);
+export type TaskChainQueryResult = typeof TaskChainQueryResult.Type;
 export const BOT_DEFAULT_MAX_RUNS_PER_HOUR = 20;
 export const BOT_MAX_RUNS_PER_HOUR_LIMIT = 200;
 export const BotMaxRunsPerHour = PositiveInt.check(

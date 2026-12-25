@@ -13,6 +13,7 @@ import {
   BotRunTrigger,
   type EmitInput,
   type MessageSource,
+  type TaskCostSnapshot,
   type TopicEmitResult,
 } from "@t3tools/contracts/bots";
 import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -51,6 +52,7 @@ import {
   type DelegatedTaskRuns,
 } from "./BotMail.ts";
 import * as Wakes from "../run/wakeQueue.ts";
+import { aggregateTaskChainCost, formatTaskChainCostSection } from "./taskCost.ts";
 import { formatTaskReport, makeThreadDelivery } from "./threadDelivery.ts";
 
 const encodeTrigger = Schema.encodeSync(Schema.fromJsonString(BotRunTrigger));
@@ -1872,7 +1874,7 @@ it.effect(
           commandId: `bot-mail-receipt:${sent.taskId}`,
           messageId: `bot-mail:${sent.taskId}`,
           threadId: caller,
-          text: "**Task Report** from Researcher · Completed\n\nFound the answer.",
+          text: "**Task Report** from Researcher · Completed\n\nFound the answer.\n\n**Task-Chain Cost**\nunavailable (1 unavailable) · tokens unavailable",
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "system",
@@ -2041,7 +2043,7 @@ it.effect("DD-1013 redelivery after a crash posts the report once", () =>
       expect(yield* deliver(deliveries[1]!)).toEqual(deliveryOk);
       expect(posted.size).toBe(1);
       expect(posted.get(`bot-mail-receipt:${sent.taskId}`)).toMatchObject({
-        text: "**Task Report** from Bot bot-target · Completed\n\ndurable result",
+        text: "**Task Report** from Bot bot-target · Completed\n\ndurable result\n\n**Task-Chain Cost**\nunavailable (1 unavailable) · tokens unavailable",
         dispatchMode: { type: "queue_after_active" },
       });
     }),
@@ -2604,6 +2606,479 @@ it.effect("DD-1013 failed deliveries count as undelivered until reset", () =>
         undeliveredReports: 0,
       });
       expect("lastUndeliveredReason" in reset.sender).toBe(false);
+    }),
+  ),
+);
+
+it.effect("DD-1016 every Bot can query a complete task chain by root id", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const rootRequester = botId("root-req");
+      const midWorker = botId("mid-worker");
+      const leafWorker = botId("leaf-worker");
+      const rootThread = threadId("root-conv");
+      const midRunThread = threadId("mid-run");
+      yield* insertBot(sql, rootRequester, { conversationThreadId: rootThread });
+      yield* insertBot(sql, midWorker);
+      yield* insertBot(sql, leafWorker);
+
+      const root = yield* mail.send(rootThread, {
+        toBotId: midWorker,
+        text: "secret prompt that must not leak",
+      });
+      yield* sql`UPDATE bot_runs SET thread_id = ${midRunThread} WHERE id = ${root.runId}`;
+      const child = yield* mail.send(midRunThread, {
+        toBotId: leafWorker,
+        text: "another secret child prompt",
+      });
+
+      // Also insert a work_session variant row under the same root (M3 alignment).
+      const wsReport = JSON.stringify({
+        executorKind: "work_session",
+        taskId: "task-ws-1",
+        rootTaskId: root.rootTaskId,
+        parentTaskId: root.taskId,
+        requesterBotId: midWorker,
+        projectId: "proj-work-1",
+        scheduledTaskId: "sched-work-1",
+        executorThreadId: "thread-work-session-1",
+        status: "completed",
+        summary: "Work session finished PR review",
+        artifacts: [{ url: "https://example.com/pr/1", title: "PR #1" }],
+        questions: [],
+        synthesized: false,
+      });
+      yield* sql`
+        INSERT INTO delegated_tasks (
+          id, root_task_id, parent_task_id, from_bot_id, to_bot_id, generation,
+          run_id, reply_to_json, text, state, report_json, created_at, completed_at
+        ) VALUES (
+          'task-ws-1', ${root.rootTaskId}, ${root.taskId}, ${midWorker}, ${leafWorker}, 0,
+          'run-ws-placeholder', ${JSON.stringify({ kind: "run", runId: root.runId })},
+          'work session prompt', 'delivered', ${wsReport}, '2026-12-24T00:05:00.000Z', '2026-12-24T00:06:00.000Z'
+        )
+      `;
+
+      const chain = yield* mail.queryTaskChain(root.rootTaskId);
+      expect(chain.found).toBe(true);
+      if (!chain.found) return;
+
+      expect(chain.tasks.map((task) => task.taskId)).toEqual([
+        root.taskId,
+        child.taskId,
+        "task-ws-1",
+      ]);
+      expect(chain.tasks[0]?.parentTaskId).toBeNull();
+      expect(chain.tasks[0]?.requester).toEqual({
+        botId: rootRequester,
+        replyTo: { kind: "thread", threadId: rootThread },
+      });
+      expect(chain.tasks[0]?.executor).toMatchObject({
+        executorKind: "bot",
+        botId: midWorker,
+        runId: root.runId,
+      });
+      expect(chain.tasks[1]?.parentTaskId).toBe(root.taskId);
+      expect(chain.tasks[1]?.requester).toEqual({
+        botId: midWorker,
+        replyTo: { kind: "run", runId: root.runId },
+      });
+      // Work session executor variant does not fabricate a Bot or Run.
+      expect(chain.tasks[2]?.executor).toEqual({
+        executorKind: "work_session",
+        projectId: "proj-work-1",
+        scheduledTaskId: "sched-work-1",
+        threadId: "thread-work-session-1",
+      });
+      // Prompt text is never exposed in the query result.
+      expect(JSON.stringify(chain)).not.toContain("secret prompt");
+      expect(JSON.stringify(chain)).not.toContain("work session prompt");
+    }),
+  ),
+);
+
+it.effect("DD-1016 task-chain query is read-only and unknown roots are explicit", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const missing = yield* mail.queryTaskChain("unknown-root-id");
+      expect(missing).toEqual({ found: false, rootTaskId: "unknown-root-id" });
+
+      const sender = botId("ro-sender");
+      const target = botId("ro-target");
+      const caller = threadId("ro-caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+      const sent = yield* mail.send(caller, { toBotId: target, text: "read-only check" });
+
+      const snapshotBefore = yield* sql`SELECT * FROM delegated_tasks WHERE id = ${sent.taskId}`;
+      const result = yield* mail.queryTaskChain(sent.rootTaskId);
+      const snapshotAfter = yield* sql`SELECT * FROM delegated_tasks WHERE id = ${sent.taskId}`;
+
+      expect(result.found).toBe(true);
+      expect(snapshotAfter).toEqual(snapshotBefore);
+    }),
+  ),
+);
+
+it.effect("DD-1016 task-chain cost is aggregated per task without double counting", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const sql = yield* BotDatabase.BotDatabase;
+      const wake = yield* BotDatabase.DelegatedTaskWake;
+      const sender = botId("cost-sender");
+      const mid = botId("cost-mid");
+      const leaf = botId("cost-leaf");
+      const caller = threadId("cost-caller");
+      const midThread = threadId("cost-mid-run");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, mid);
+      yield* insertBot(sql, leaf);
+
+      let nextRun = 0;
+      const costsByRun = new Map<string, TaskCostSnapshot>();
+      const deliveries: Array<DelegatedTaskReceipt> = [];
+      const mail = make({
+        sql,
+        wake,
+        bus: {
+          subscribe: () => Stream.empty,
+          emit: () => Effect.die("unused"),
+        },
+        runs: {
+          requestWake: (request) =>
+            Effect.gen(function* () {
+              const runId = BotRunId.make(`cost-run-${++nextRun}`);
+              if (request.claim !== undefined && !(yield* request.claim(runId))) return undefined;
+              yield* sql`
+                INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status)
+                VALUES (${runId}, ${request.botId}, ${encodeTrigger(request.trigger)}, ${request.input ?? null}, ${yield* isoNow}, 'running')
+              `.pipe(Effect.orDie);
+              return { runId, deduped: false, coalesced: false };
+            }),
+        },
+        delivery: {
+          group: (r) => Effect.sync(() => (deliveries.push(r), deliveryOk)),
+          thread: (r) => Effect.sync(() => (deliveries.push(r), deliveryOk)),
+          run: (r) => Effect.sync(() => (deliveries.push(r), deliveryOk)),
+        },
+        lastAssistantText: () => Effect.undefined,
+        readRunCost: (runId) =>
+          Effect.succeed(
+            costsByRun.get(runId) ?? {
+              status: "unavailable",
+              source: "unavailable",
+              amountUsd: null,
+              currency: null,
+              tokens: null,
+              reason: "missing",
+            },
+          ),
+      });
+
+      const root = yield* mail.send(caller, { toBotId: mid, text: "root task" });
+      yield* sql`UPDATE bot_runs SET thread_id = ${midThread} WHERE id = ${root.runId}`;
+      const child = yield* mail.send(midThread, { toBotId: leaf, text: "child task" });
+
+      costsByRun.set(root.runId, {
+        status: "priced",
+        source: "provider_reported",
+        amountUsd: 0.12,
+        currency: "USD",
+        tokens: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 },
+        model: "claude-sonnet-4",
+      });
+      costsByRun.set(child.runId, {
+        status: "priced",
+        source: "model_priced",
+        amountUsd: 0.08,
+        currency: "USD",
+        tokens: { inputTokens: 500, outputTokens: 300, totalTokens: 800 },
+        model: "gpt-5.4",
+      });
+
+      yield* endRun(sql, child.runId, "succeeded", { summary: "child done" });
+      yield* mail.onRunEnded(child.runId);
+      yield* endRun(sql, root.runId, "succeeded", { summary: "root done" });
+      yield* mail.onRunEnded(root.runId);
+      // Reconcile again: must not double-count or overwrite recorded snapshots.
+      yield* mail.reconcile();
+
+      const chain = yield* mail.queryTaskChain(root.rootTaskId);
+      expect(chain.found).toBe(true);
+      if (!chain.found) return;
+      expect(chain.cost.complete).toBe(true);
+      expect(chain.cost.taskCount).toBe(2);
+      expect(chain.cost.pricedTaskCount).toBe(2);
+      expect(chain.cost.knownCostUsd).toBeCloseTo(0.2, 6);
+      expect(chain.cost.knownTokens).toEqual({
+        inputTokens: 1500,
+        outputTokens: 500,
+        totalTokens: 2000,
+      });
+      expect(chain.cost.sources).toEqual(["provider_reported", "model_priced"]);
+
+      // Direct aggregation also deduplicates repeated taskIds.
+      const deduped = aggregateTaskChainCost([
+        { taskId: root.taskId, cost: chain.tasks[0]!.cost },
+        { taskId: root.taskId, cost: chain.tasks[0]!.cost },
+        { taskId: child.taskId, cost: chain.tasks[1]!.cost },
+      ]);
+      expect(deduped.taskCount).toBe(2);
+      expect(deduped.knownCostUsd).toBeCloseTo(0.2, 6);
+    }),
+  ),
+);
+
+it.effect("DD-1016 unpriced and unavailable cost is never displayed as zero", () =>
+  Effect.sync(() => {
+    const unpricedOnly = aggregateTaskChainCost([
+      {
+        taskId: "t-unpriced",
+        cost: {
+          status: "unpriced",
+          source: "unpriced",
+          amountUsd: null,
+          currency: null,
+          tokens: { inputTokens: 400, outputTokens: 100, totalTokens: 500 },
+          model: "custom-local-model",
+          reason: "unpriced_model",
+        },
+      },
+    ]);
+    expect(unpricedOnly.knownCostUsd).toBeNull();
+    expect(unpricedOnly.currency).toBeNull();
+    expect(unpricedOnly.complete).toBe(false);
+    const unpricedSection = formatTaskChainCostSection(unpricedOnly);
+    expect(unpricedSection).toContain("unpriced");
+    expect(unpricedSection).not.toContain("$0");
+
+    const unavailableOnly = aggregateTaskChainCost([
+      {
+        taskId: "t-unavailable",
+        cost: {
+          status: "unavailable",
+          source: "unavailable",
+          amountUsd: null,
+          currency: null,
+          tokens: null,
+          reason: "work_session_cost_unavailable",
+        },
+      },
+    ]);
+    expect(unavailableOnly.knownCostUsd).toBeNull();
+    expect(unavailableOnly.knownTokens).toBeNull();
+    expect(unavailableOnly.complete).toBe(false);
+    const unavailableSection = formatTaskChainCostSection(unavailableOnly);
+    expect(unavailableSection).toContain("unavailable");
+    expect(unavailableSection).toContain("tokens unavailable");
+    expect(unavailableSection).not.toContain("$0");
+    expect(unavailableSection).not.toContain("0 tokens");
+  }),
+);
+
+it.effect("DD-1016 Task Report includes the host-rendered task-chain cost once", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const sql = yield* BotDatabase.BotDatabase;
+      const wake = yield* BotDatabase.DelegatedTaskWake;
+      const sender = botId("fmt-sender");
+      const target = botId("fmt-target");
+      const caller = threadId("fmt-caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+
+      const posted: Array<{
+        readonly commandId: string;
+        readonly messageId: string;
+        readonly text: string;
+      }> = [];
+      const threadDeliver = makeThreadDelivery(((command: {
+        readonly commandId: string;
+        readonly messageId: string;
+        readonly text: string;
+      }) =>
+        Effect.sync(() => {
+          if (!posted.some((entry) => entry.commandId === command.commandId)) {
+            posted.push(command);
+          }
+        })) as never);
+
+      let nextRun = 0;
+      const mail = make({
+        sql,
+        wake,
+        bus: {
+          subscribe: () => Stream.empty,
+          emit: () => Effect.die("unused"),
+        },
+        runs: {
+          requestWake: (request) =>
+            Effect.gen(function* () {
+              const runId = BotRunId.make(`fmt-run-${++nextRun}`);
+              if (request.claim !== undefined && !(yield* request.claim(runId))) return undefined;
+              yield* sql`
+                INSERT INTO bot_runs (id, bot_id, trigger_json, input, started_at, status)
+                VALUES (${runId}, ${request.botId}, ${encodeTrigger(request.trigger)}, ${request.input ?? null}, ${yield* isoNow}, 'running')
+              `.pipe(Effect.orDie);
+              return { runId, deduped: false, coalesced: false };
+            }),
+        },
+        delivery: {
+          group: () => Effect.succeed(deliveryOk),
+          thread: threadDeliver,
+          run: () => Effect.succeed(deliveryOk),
+        },
+        lastAssistantText: () => Effect.undefined,
+        readRunCost: () =>
+          Effect.succeed({
+            status: "priced",
+            source: "model_priced",
+            amountUsd: 0.0042,
+            currency: "USD",
+            tokens: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+            model: "claude-sonnet-4",
+          }),
+      });
+
+      const sent = yield* mail.send(caller, { toBotId: target, text: "analyze" });
+      yield* endRun(sql, sent.runId, "succeeded", { summary: "Analysis complete." });
+      yield* mail.onRunEnded(sent.runId);
+      yield* mail.reconcile();
+
+      expect(posted).toHaveLength(1);
+      expect(posted[0]!.commandId).toBe(`bot-mail-receipt:${sent.taskId}`);
+      expect(posted[0]!.messageId).toBe(`bot-mail:${sent.taskId}`);
+      expect(posted[0]!.text).toContain("**Task Report**");
+      expect(posted[0]!.text).toContain("Analysis complete.");
+      expect(posted[0]!.text).toContain("**Task-Chain Cost**");
+      expect(posted[0]!.text).toContain("$0.0042 USD (model-priced)");
+      expect(posted[0]!.text).toContain("1,000 tokens");
+      expect(posted[0]!.text.match(/\*\*Task-Chain Cost\*\*/g)).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("DD-1016 finish without status preserves report artifacts and questions", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("f1-sender");
+      const target = botId("f1-target");
+      const caller = threadId("f1-caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+
+      const sent = yield* mail.send(caller, { toBotId: target, text: "draft plan" });
+      const reportWithoutStatus = JSON.stringify({
+        artifacts: [{ url: "https://example.com/spec", title: "Draft Spec" }],
+        questions: ["Should we enable feature flag X?"],
+      });
+      yield* sql`
+        UPDATE bot_runs
+        SET status = 'succeeded', finish_summary = 'Draft complete', finish_report_json = ${reportWithoutStatus}
+        WHERE id = ${sent.runId}
+      `;
+      yield* mail.onRunEnded(sent.runId);
+
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]!.report).toMatchObject({
+        status: "completed",
+        summary: "Draft complete",
+        artifacts: [{ url: "https://example.com/spec", title: "Draft Spec" }],
+        questions: ["Should we enable feature flag X?"],
+        synthesized: false,
+      });
+    }),
+  ),
+);
+
+it.effect("DD-1016 host-synthesized report never has an empty summary", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail, deliveries } = yield* setup;
+      const sender = botId("f2-sender");
+      const target = botId("f2-target");
+      const caller = threadId("f2-caller");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, target);
+
+      const blankError = yield* mail.send(caller, { toBotId: target, text: "blank error" });
+      yield* endRun(sql, blankError.runId, "errored", { reason: "   " });
+      yield* mail.onRunEnded(blankError.runId);
+
+      const emptyTimeout = yield* mail.send(caller, { toBotId: target, text: "empty timeout" });
+      yield* endRun(sql, emptyTimeout.runId, "timed_out", { reason: "" });
+      yield* mail.onRunEnded(emptyTimeout.runId);
+
+      expect(deliveries[0]!.report.synthesized).toBe(true);
+      expect(deliveries[0]!.report.summary.trim().length).toBeGreaterThan(0);
+      expect(deliveries[1]!.report.synthesized).toBe(true);
+      expect(deliveries[1]!.report.summary).toBe("Timed out without a reply.");
+
+      const rows = yield* sql<{ receipt_summary: string | null }>`
+        SELECT receipt_summary FROM delegated_tasks WHERE id IN (${blankError.taskId}, ${emptyTimeout.taskId})
+      `;
+      for (const row of rows) {
+        expect(row.receipt_summary?.trim().length).toBeGreaterThan(0);
+      }
+    }),
+  ),
+);
+
+it.effect("DD-1016 task-chain query returns stored and synthesized reports unchanged", () =>
+  withBotDb(
+    Effect.gen(function* () {
+      const { sql, mail } = yield* setup;
+      const sender = botId("f3-sender");
+      const mid = botId("f3-mid");
+      const leaf = botId("f3-leaf");
+      const caller = threadId("f3-caller");
+      const midThread = threadId("f3-mid-thread");
+      yield* insertBot(sql, sender, { conversationThreadId: caller });
+      yield* insertBot(sql, mid);
+      yield* insertBot(sql, leaf);
+
+      const root = yield* mail.send(caller, { toBotId: mid, text: "root" });
+      yield* sql`UPDATE bot_runs SET thread_id = ${midThread} WHERE id = ${root.runId}`;
+      const child = yield* mail.send(midThread, { toBotId: leaf, text: "child" });
+
+      yield* endRun(sql, child.runId, "errored", { reason: "   " });
+      yield* mail.onRunEnded(child.runId);
+      yield* sql`
+        UPDATE bot_runs
+        SET status = 'succeeded', finish_summary = 'Root done',
+          finish_report_json = ${JSON.stringify({
+            artifacts: [{ url: "https://example.com/out", title: "Out" }],
+            questions: ["Confirm rollout?"],
+          })}
+        WHERE id = ${root.runId}
+      `;
+      yield* mail.onRunEnded(root.runId);
+      yield* mail.reconcile();
+
+      const chain = yield* mail.queryTaskChain(root.rootTaskId);
+      expect(chain.found).toBe(true);
+      if (!chain.found) return;
+      expect(chain.tasks).toHaveLength(2);
+      expect(chain.tasks[0]?.report).toMatchObject({
+        taskId: root.taskId,
+        status: "completed",
+        summary: "Root done",
+        artifacts: [{ url: "https://example.com/out", title: "Out" }],
+        questions: ["Confirm rollout?"],
+        synthesized: false,
+      });
+      expect(chain.tasks[1]?.report).toMatchObject({
+        taskId: child.taskId,
+        status: "failed",
+        synthesized: true,
+      });
+      expect(
+        String((chain.tasks[1]?.report as { summary?: string } | null)?.summary ?? "").trim()
+          .length,
+      ).toBeGreaterThan(0);
     }),
   ),
 );

@@ -3499,3 +3499,110 @@ it.effect("clearScheduleGate removes the wake gate while preserving precheck", (
     ),
   ),
 );
+
+it.effect("DD-1016 reporting Skill uses the task-chain query and ordinary scheduled run path", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(
+        ({ endThread, launches, opened, scan }) =>
+          Effect.gen(function* () {
+            const sql = yield* BotDatabase;
+            const bus = yield* TopicBus;
+            const wake = yield* PubSub.sliding<BotId>(16);
+            const registry = yield* BotRegistry;
+            const runs = yield* BotRunService;
+
+            const requester = yield* enabledBot("Requester");
+            const worker = yield* enabledBot("Worker");
+            const mail = makeDelegatedTasks({
+              sql,
+              runs,
+              bus,
+              wake,
+              delivery: {
+                group: () => Effect.succeed({ ok: true }),
+                thread: () => Effect.succeed({ ok: true }),
+                run: () => Effect.succeed({ ok: true }),
+              },
+              lastAssistantText: () => Effect.undefined,
+              readRunCost: () =>
+                Effect.succeed({
+                  status: "priced",
+                  source: "model_priced",
+                  amountUsd: 0.015,
+                  currency: "USD",
+                  tokens: { inputTokens: 1000, outputTokens: 250, totalTokens: 1250 },
+                  model: "claude-sonnet-4",
+                }),
+            });
+
+            const requesterThread = "bot-conv-requester" as ThreadId;
+            yield* sql`UPDATE bots SET conversation_thread_id = ${requesterThread} WHERE id = ${requester.id}`;
+            const rootTask = yield* mail.send(requesterThread, {
+              toBotId: worker.id,
+              text: "Prepare Q4 summary",
+            });
+            const workerThread = yield* Queue.take(opened);
+            yield* runs.finish(rootTask.runId, "Q4 summary ready", {
+              report: {
+                status: "needs_input",
+                artifacts: [{ url: "https://example.com/q4", title: "Q4 Draft" }],
+                questions: ["Approve publishing Q4 summary?"],
+              },
+            });
+            yield* endThread(workerThread, "completed");
+            yield* runs.awaitOutcome(rootTask.runId);
+            yield* mail.onRunEnded(rootTask.runId);
+
+            // Any ordinary Bot (without bot-mail mount) configured with a normal ScheduledTask.
+            const reporter = yield* enabledBot("Reporter");
+            const prompt = `Use task-chain-reporting for rootTaskId ${rootTask.rootTaskId}.`;
+            const updated = yield* registry.addSchedule(reporter.id, {
+              cron: "0 3 * * *",
+              prompt,
+              enabled: true,
+              skipIfRunning: true,
+            });
+            expect(updated.schedules).toHaveLength(1);
+
+            yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+            yield* scan();
+            yield* TestClock.adjust("6 seconds");
+            const scheduledThread = yield* Queue.take(opened);
+            expect(launches.at(-1)?.text).toContain(prompt);
+
+            // Unclaimed scheduled Run can call task_chain_query with auto-approval and pull the full chain.
+            expect(
+              isClaimToolApproved(scheduledThread, "task_chain_query", {
+                rootTaskId: rootTask.rootTaskId,
+              }),
+            ).toBe(true);
+            const chain = yield* mail.queryTaskChain(rootTask.rootTaskId);
+            expect(chain.found).toBe(true);
+            if (chain.found) {
+              expect(chain.tasks).toHaveLength(1);
+              expect(chain.tasks[0]?.taskId).toBe(rootTask.taskId);
+              expect(chain.cost.knownCostUsd).toBeCloseTo(0.015, 6);
+              expect(chain.cost.complete).toBe(true);
+            }
+
+            const running = yield* runs.listRunning();
+            const reporterRun = running.find((r) => r.botId === reporter.id);
+            expect(reporterRun).toBeDefined();
+            yield* runs.finish(
+              reporterRun!.id,
+              "Scheduled report: Q4 summary ready; pending human decision: Approve publishing Q4 summary?; cost $0.02 USD (model-priced).",
+            );
+            yield* endThread(scheduledThread, "completed");
+            const finished = yield* runs.awaitOutcome(reporterRun!.id);
+            expect(finished.outcome).toEqual({
+              status: "succeeded",
+              summary:
+                "Scheduled report: Q4 summary ready; pending human decision: Approve publishing Q4 summary?; cost $0.02 USD (model-priced).",
+            });
+          }),
+        true,
+      ),
+    ),
+  ),
+);

@@ -1,4 +1,9 @@
-import type { BotRunId } from "@t3tools/contracts/bots";
+import {
+  isBotConversationThread,
+  isBotGroupThread,
+  TASK_CHAIN_QUERY_TOOL,
+  type BotRunId,
+} from "@t3tools/contracts/bots";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Layer from "effect/Layer";
 
@@ -43,6 +48,12 @@ export function botRunEnvForThread(threadId: ThreadId): Record<string, string> {
 
 export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unknown): boolean {
   const run = runningByThread.get(threadId);
+  if (
+    tool === TASK_CHAIN_QUERY_TOOL &&
+    (run !== undefined || isBotConversationThread(threadId) || isBotGroupThread(threadId))
+  ) {
+    return true;
+  }
   if (!run?.claimed || !args || typeof args !== "object" || Array.isArray(args)) return false;
   if (
     ("runId" in args && args.runId !== run.runId) ||

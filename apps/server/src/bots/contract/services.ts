@@ -57,9 +57,16 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { parseRateTable, type RateTable } from "../../usage/usagePricing.ts";
 import * as Mentions from "../mentions/BotMentions.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -70,6 +77,7 @@ import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as Conversations from "../conversations/BotConversations.ts";
 import * as Groups from "../groups/BotGroups.ts";
 import * as Mail from "../mail/BotMail.ts";
+import { snapshotBotRunCost, unavailableCostSnapshot } from "../mail/taskCost.ts";
 import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as MemoryService from "../memory/BotMemoryService.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
@@ -210,9 +218,10 @@ export { botRunEnvForThread } from "../run/botRunEnv.ts";
 export const ensureBotHomeProject = Effect.fn("Bots.ensureBotHomeProject")(function* (
   botId: BotId,
   displayName: string,
+  options?: { readonly templateDir?: string },
 ) {
   const folders = yield* ManagedProjectFolders;
-  return yield* folders.ensureBotHomeProject(botId, displayName);
+  return yield* folders.ensureBotHomeProject(botId, displayName, options);
 });
 
 export { isBotHomeProject } from "../../project/ManagedProjectFolders.ts";
@@ -352,6 +361,13 @@ export const lastAssistantTextFor = (
   return text === undefined || text.length === 0 ? undefined : text;
 };
 
+const RatesCacheDocument = Schema.Struct({
+  document: Schema.Unknown,
+});
+const decodeRatesCacheDocument = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(RatesCacheDocument),
+);
+
 const delegatedTasksLayer = Layer.effect(
   DelegatedTasks,
   Effect.gen(function* () {
@@ -361,6 +377,10 @@ const delegatedTasksLayer = Layer.effect(
     const bus = yield* TopicBus;
     const groups = yield* BotGroups;
     const threads = yield* ThreadManagementService;
+    const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const path = yield* Effect.serviceOption(Path.Path);
+    const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     const resolveExecutorName = Effect.fn("Bots.resolveExecutorName")(function* (botId: BotId) {
       const [bot] = yield* sql<{ name: string | null }>`
         SELECT name FROM bots WHERE id = ${botId}
@@ -377,6 +397,38 @@ const delegatedTasksLayer = Layer.effect(
         .pipe(Effect.orElseSucceed(() => null));
       if (projection === null) return undefined;
       return lastAssistantTextFor(projection, runId);
+    });
+    const loadRateTable = Effect.fn("Bots.loadRateTable")(
+      function* (): Effect.fn.Return<RateTable> {
+        if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) {
+          return new Map();
+        }
+        const cachePath = path.value.join(config.value.stateDir, "usage-model-rates.json");
+        return yield* fs.value.readFileString(cachePath).pipe(
+          Effect.flatMap((raw) => decodeRatesCacheDocument(raw)),
+          Effect.map((saved) => parseRateTable(saved.document)),
+          Effect.orElseSucceed(() => new Map() as RateTable),
+        );
+      },
+    );
+    const readRunCost = Effect.fn("Bots.readRunCost")(function* (runId: BotRunId) {
+      const [run] = yield* sql<{ thread_id: ThreadId | null }>`
+        SELECT thread_id FROM bot_runs WHERE id = ${runId}
+      `.pipe(Effect.orDie);
+      if (run?.thread_id === undefined || run.thread_id === null) {
+        return unavailableCostSnapshot("missing_thread");
+      }
+      const projection = yield* threads
+        .getThreadProjection(run.thread_id)
+        .pipe(Effect.orElseSucceed(() => null));
+      const rateTable = yield* loadRateTable();
+      const overrides = Option.isSome(settings)
+        ? yield* settings.value.getSettings.pipe(
+            Effect.map((s) => s.usagePriceOverrides),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+      return snapshotBotRunCost(projection, runId, { rateTable, overrides });
     });
     const delivery: Mail.DelegatedTaskDeliveryAdapter = {
       group: (receipt) => {
@@ -395,6 +447,7 @@ const delegatedTasksLayer = Layer.effect(
               summary: receipt.summary ?? "",
               report: receipt.report,
               executorName,
+              ...(receipt.chainCost !== undefined ? { chainCost: receipt.chainCost } : {}),
             })
             .pipe(
               Effect.as(Mail.deliveryOk),
@@ -431,7 +484,11 @@ const delegatedTasksLayer = Layer.effect(
               ? { kind: "agent", threadId: row.thread_id }
               : { kind: "manual", by: "user" };
           const executorName = yield* resolveExecutorName(receipt.toBotId);
-          const text = MailThreadDelivery.formatTaskReport(receipt.report, executorName);
+          const text = MailThreadDelivery.formatTaskReport(
+            receipt.report,
+            executorName,
+            receipt.chainCost,
+          );
           const request = {
             botId: receipt.fromBotId,
             trigger,
@@ -455,7 +512,15 @@ const delegatedTasksLayer = Layer.effect(
         });
       },
     };
-    const delegatedTasks = Mail.make({ sql, runs, bus, wake, delivery, lastAssistantText });
+    const delegatedTasks = Mail.make({
+      sql,
+      runs,
+      bus,
+      wake,
+      delivery,
+      lastAssistantText,
+      readRunCost,
+    });
     const ready = yield* Deferred.make<void>();
     yield* Effect.forkIn(
       Effect.interruptible(

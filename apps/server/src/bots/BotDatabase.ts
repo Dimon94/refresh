@@ -360,6 +360,7 @@ const make = Effect.gen(function* () {
           parent_task_id TEXT,
           metadata TEXT,
           report_json TEXT,
+          cost_json TEXT,
           from_bot_id TEXT NOT NULL REFERENCES bots(id),
           to_bot_id TEXT NOT NULL REFERENCES bots(id),
           generation INTEGER NOT NULL,
@@ -436,6 +437,8 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE delegated_tasks ADD COLUMN metadata TEXT`;
       if (!delegatedTaskColumns.some(({ name }) => name === "report_json"))
         yield* sql`ALTER TABLE delegated_tasks ADD COLUMN report_json TEXT`;
+      if (!delegatedTaskColumns.some(({ name }) => name === "cost_json"))
+        yield* sql`ALTER TABLE delegated_tasks ADD COLUMN cost_json TEXT`;
       yield* sql`UPDATE delegated_tasks SET root_task_id = id WHERE root_task_id IS NULL`;
       yield* sql`
         CREATE UNIQUE INDEX IF NOT EXISTS delegated_tasks_dedupe
@@ -445,6 +448,7 @@ const make = Effect.gen(function* () {
         CREATE INDEX IF NOT EXISTS delegated_tasks_by_from ON delegated_tasks (from_bot_id, created_at DESC)
       `;
       yield* sql`CREATE INDEX IF NOT EXISTS delegated_tasks_by_run ON delegated_tasks (run_id)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS delegated_tasks_by_root ON delegated_tasks (root_task_id, created_at ASC)`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_dedupe`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_by_from`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_by_run`;

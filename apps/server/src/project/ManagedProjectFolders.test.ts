@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BotId } from "@t3tools/contracts/bots";
 import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -23,6 +24,12 @@ import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  BOT_SKILL_ROOTS,
+  TASK_CHAIN_REPORTING_SKILL_MD,
+  TASK_CHAIN_REPORTING_SKILL_NAME,
+  materializeBotSkills,
+} from "../bots/skills/materializeBotSkills.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -533,4 +540,112 @@ it.effect("preserves an owned named project folder when interrupted after commit
       },
     );
   }),
+);
+
+it.effect("DD-1016 bundled and template Skills materialize into every Bot home", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+
+      const templateDir = path.join(baseDir, "template-with-skills");
+      yield* fileSystem.makeDirectory(path.join(templateDir, "skills", "custom-ops"), {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(
+        path.join(templateDir, "skills", "custom-ops", "SKILL.md"),
+        "---\nname: custom-ops\ndescription: Template ops skill\n---\nRun ops checks.\n",
+      );
+
+      const { homeDir } = yield* folders.ensureBotHomeProject(
+        "bot-skills-1" as BotId,
+        "Reporter Bot",
+        { templateDir },
+      );
+
+      for (const root of BOT_SKILL_ROOTS) {
+        const bundledPath = path.join(homeDir, root, TASK_CHAIN_REPORTING_SKILL_NAME, "SKILL.md");
+        const templatePath = path.join(homeDir, root, "custom-ops", "SKILL.md");
+        assert.isTrue(yield* fileSystem.exists(bundledPath));
+        assert.equal(yield* fileSystem.readFileString(bundledPath), TASK_CHAIN_REPORTING_SKILL_MD);
+        assert.isTrue(yield* fileSystem.exists(templatePath));
+        assert.include(yield* fileSystem.readFileString(templatePath), "Run ops checks.");
+      }
+    }),
+  ),
+);
+
+it.effect("DD-1016 reporting Skill updates owned files without deleting user Skills", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+
+      const templateDir = path.join(baseDir, "template-v1");
+      yield* fileSystem.makeDirectory(path.join(templateDir, "skills", "ops-v1"), {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(
+        path.join(templateDir, "skills", "ops-v1", "SKILL.md"),
+        "v1 skill content",
+      );
+
+      const { homeDir } = yield* folders.ensureBotHomeProject(
+        "bot-skills-2" as BotId,
+        "Reporter Bot 2",
+        { templateDir },
+      );
+
+      for (const root of BOT_SKILL_ROOTS) {
+        const userSkillDir = path.join(homeDir, root, "user-custom-skill");
+        yield* fileSystem.makeDirectory(userSkillDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(userSkillDir, "SKILL.md"),
+          "user owned skill content",
+        );
+      }
+
+      const templateDirV2 = path.join(baseDir, "template-v2");
+      yield* fileSystem.makeDirectory(path.join(templateDirV2, "skills", "ops-v2"), {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(
+        path.join(templateDirV2, "skills", "ops-v2", "SKILL.md"),
+        "v2 skill content",
+      );
+
+      const updatedReportingMd = `${TASK_CHAIN_REPORTING_SKILL_MD}\n<!-- v2 -->\n`;
+      yield* materializeBotSkills(homeDir, {
+        templateDir: templateDirV2,
+        bundledFiles: [
+          [
+            `${TASK_CHAIN_REPORTING_SKILL_NAME}/SKILL.md`,
+            new TextEncoder().encode(updatedReportingMd),
+          ],
+        ],
+      });
+
+      for (const root of BOT_SKILL_ROOTS) {
+        assert.equal(
+          yield* fileSystem.readFileString(
+            path.join(homeDir, root, TASK_CHAIN_REPORTING_SKILL_NAME, "SKILL.md"),
+          ),
+          updatedReportingMd,
+        );
+        assert.isFalse(yield* fileSystem.exists(path.join(homeDir, root, "ops-v1", "SKILL.md")));
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(homeDir, root, "ops-v2", "SKILL.md")),
+          "v2 skill content",
+        );
+        assert.equal(
+          yield* fileSystem.readFileString(
+            path.join(homeDir, root, "user-custom-skill", "SKILL.md"),
+          ),
+          "user owned skill content",
+        );
+      }
+    }),
+  ),
 );

@@ -2,6 +2,9 @@ import {
   BotNotImplementedError,
   REFRESH_BOTS_MCP_TOOL,
   RefreshBotsRequest,
+  TASK_CHAIN_QUERY_TOOL,
+  TaskChainQueryInput,
+  TaskChainQueryResult,
 } from "@t3tools/contracts/bots";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
@@ -23,4 +26,14 @@ const RefreshBotsTool = Tool.make(REFRESH_BOTS_MCP_TOOL, {
   ],
 });
 
-export const BotsToolkit = Toolkit.make(RefreshBotsTool);
+const TaskChainQueryTool = Tool.make(TASK_CHAIN_QUERY_TOOL, {
+  description:
+    "Read-only lookup of a Delegated Task chain by rootTaskId. Returns every task row sharing that root in root-first creation order, each layer's Requester and executor, stored Task Reports, per-task cost snapshots, and truthful chain cost aggregate. Returns found: false for unknown roots.",
+  parameters: TaskChainQueryInput,
+  success: TaskChainQueryResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [McpInvocationContext.McpInvocationContext],
+});
+
+export const BotsToolkit = Toolkit.make(RefreshBotsTool, TaskChainQueryTool);

@@ -8,10 +8,13 @@ import {
   type BotValidationError,
   REFRESH_BOTS_MCP_TOOL,
   type RefreshBotsRequest,
+  TASK_CHAIN_QUERY_TOOL,
+  type TaskChainQueryInput,
 } from "@t3tools/contracts/bots";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -132,17 +135,22 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
   if (source.kind !== "bot_run") return yield* missingRun();
   const runs = yield* BotServices.BotRunService;
   const id = source.botRunId;
+  const hasReportContent =
+    request.action === "runFinish" &&
+    (request.status !== undefined ||
+      (request.artifacts !== undefined && request.artifacts.length > 0) ||
+      (request.questions !== undefined && request.questions.length > 0));
   const receipt =
     request.action === "runStart"
       ? runs.start(id)
       : runs
           .finish(id, request.summary, {
             ...(request.quiet === undefined ? {} : { quiet: request.quiet }),
-            ...(request.status === undefined
+            ...(!hasReportContent
               ? {}
               : {
                   report: {
-                    status: request.status,
+                    status: request.status ?? "completed",
                     artifacts: request.artifacts ?? [],
                     questions: request.questions ?? [],
                   },
@@ -258,6 +266,7 @@ export const layer = McpToolAccess.toLayer(
       | Path.Path
     >();
     const config = yield* Effect.serviceOption(ServerConfig);
+    const delegatedTasks = yield* Effect.serviceOption(BotServices.DelegatedTasks);
     const path = yield* Path.Path;
     const db = yield* BotDatabase;
     const groups = yield* BotServices.BotGroups;
@@ -449,6 +458,17 @@ export const layer = McpToolAccess.toLayer(
       }
     };
     return {
+      [TASK_CHAIN_QUERY_TOOL]: McpToolAccess.reads((request: TaskChainQueryInput) => {
+        if (Option.isNone(delegatedTasks)) {
+          return Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Delegated task ledger is unavailable.",
+            }),
+          );
+        }
+        return delegatedTasks.value.queryTaskChain(request.rootTaskId);
+      }),
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) =>
           action === "bot_recall" ||

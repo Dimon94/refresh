@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import { BOT_HEARTBEAT_TEMPLATE, BOT_SYSTEM_RULES } from "../bots/botRuntimeContext.ts";
+import { materializeBotSkills } from "../bots/skills/materializeBotSkills.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -128,6 +129,7 @@ export class ManagedProjectFolders extends Context.Service<
     readonly ensureBotHomeProject: (
       botId: BotId,
       displayName: string,
+      options?: { readonly templateDir?: string },
     ) => Effect.Effect<
       { readonly projectId: ProjectId; readonly homeDir: string },
       ScratchUnavailableError
@@ -377,6 +379,7 @@ const make = Effect.gen(function* () {
   const ensureBotHomeProject = Effect.fn("ManagedProjectFolders.ensureBotHomeProject")(function* (
     botId: BotId,
     displayName: string,
+    options?: { readonly templateDir?: string },
   ) {
     const unavailable = () => new ScratchUnavailableError({ baseDir: config.baseDir });
     if (!/^[A-Za-z0-9_-]+$/.test(botId)) return yield* unavailable();
@@ -409,6 +412,11 @@ const make = Effect.gen(function* () {
     yield* seedFile("MEMORY.md", "# Memory\n");
     yield* seedFile("AGENTS.md", `${BOT_SYSTEM_RULES}\n`);
     yield* seedFile("HEARTBEAT.md", BOT_HEARTBEAT_TEMPLATE);
+    yield* materializeBotSkills(homeDir, options).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(unavailable),
+    );
     const existing = yield* projects.getByWorkspaceRoot(homeDir).pipe(Effect.mapError(unavailable));
     if (Option.isSome(existing)) return { projectId: existing.value.id, homeDir };
     const projectId = botHomeProjectId(botId);
