@@ -491,6 +491,48 @@ const delegatedTasksLayer = Layer.effect(
   }),
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, botGroupsLayer, topicBusLayer)));
 
+export const findLaunchedWorkSessionThread = Effect.fn(
+  "Bots.WorkSessions.findLaunchedWorkSessionThread",
+)(function* (
+  mainSql: SqlClient.SqlClient,
+  input: { readonly projectId: ProjectId; readonly scheduledTaskId: string },
+) {
+  const messageRows = yield* mainSql<{ thread_id: string }>`
+    SELECT m.thread_id
+    FROM orchestration_v2_projection_messages m
+    JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+    WHERE t.project_id = ${input.projectId}
+      AND json_extract(m.payload_json, '$.scheduledTaskId') = ${input.scheduledTaskId}
+    ORDER BY m.rowid DESC LIMIT 1
+  `.pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("Work session projection message lookup failed", {
+        projectId: input.projectId,
+        scheduledTaskId: input.scheduledTaskId,
+        cause,
+      }),
+    ),
+    Effect.orElseSucceed(() => []),
+  );
+  if (messageRows[0] !== undefined) return ThreadId.make(messageRows[0].thread_id);
+  const pendingRows = yield* mainSql<{ pending_outcome_thread_id: string | null }>`
+    SELECT pending_outcome_thread_id FROM scheduled_tasks
+    WHERE task_id = ${input.scheduledTaskId} AND pending_outcome_thread_id IS NOT NULL
+    LIMIT 1
+  `.pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("Work session pending outcome lookup failed", {
+        scheduledTaskId: input.scheduledTaskId,
+        cause,
+      }),
+    ),
+    Effect.orElseSucceed(() => []),
+  );
+  return pendingRows[0]?.pending_outcome_thread_id
+    ? ThreadId.make(pendingRows[0].pending_outcome_thread_id)
+    : null;
+});
+
 const followWorkSessionContinuation = (
   start: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -592,21 +634,10 @@ const workSessionsLayer = Layer.effect(
     const findLaunchedThread: NonNullable<WorkSessionLive.WorkSessionDeps["findLaunchedThread"]> =
       Effect.fn("Bots.WorkSessions.findLaunchedThread")(function* ({ projectId, scheduledTaskId }) {
         if (mainSql._tag === "None") return null;
-        const [messageRow] = yield* mainSql.value<{ thread_id: string }>`
-          SELECT thread_id FROM orchestration_v2_projection_messages
-          WHERE project_id = ${projectId}
-            AND json_extract(payload_json, '$.scheduledTaskId') = ${scheduledTaskId}
-          ORDER BY rowid DESC LIMIT 1
-        `.pipe(Effect.orElseSucceed(() => []));
-        if (messageRow !== undefined) return ThreadId.make(messageRow.thread_id);
-        const [pendingRow] = yield* mainSql.value<{ pending_outcome_thread_id: string | null }>`
-          SELECT pending_outcome_thread_id FROM scheduled_tasks
-          WHERE task_id = ${scheduledTaskId} AND pending_outcome_thread_id IS NOT NULL
-          LIMIT 1
-        `.pipe(Effect.orElseSucceed(() => []));
-        return pendingRow?.pending_outcome_thread_id
-          ? ThreadId.make(pendingRow.pending_outcome_thread_id)
-          : null;
+        return yield* findLaunchedWorkSessionThread(mainSql.value, {
+          projectId,
+          scheduledTaskId,
+        });
       });
 
     const awaitExecution: WorkSessionLive.WorkSessionDeps["awaitExecution"] = Effect.fn(

@@ -21,10 +21,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { findLaunchedWorkSessionThread } from "../contract/services.ts";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
@@ -943,4 +945,46 @@ it.effect(
         expect(failedUnrecoverable?.report?.summary).toContain("could not be recovered");
       }),
     ),
+);
+
+it.effect(
+  "DD-1015 findLaunchedWorkSessionThread recovers launched threads from migrated orchestration projection tables",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const repoA = projectId("repo-a");
+      const repoB = projectId("repo-b");
+      const launched = ThreadId.make("launched-work-thread-1");
+      const otherThread = ThreadId.make("other-project-thread-1");
+      const taskId = ScheduledTaskId.make("work-session:proj-lookup-1");
+      const now = yield* isoNow;
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES
+          (${launched}, ${repoA}, 'Work', 'codex', 'approval-required', 'default', ${now}, ${now}, '{}'),
+          (${otherThread}, ${repoB}, 'Other', 'codex', 'approval-required', 'default', ${now}, ${now}, '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES
+          ('msg-1', ${launched}, 'user', 0, ${now}, ${now}, ${JSON.stringify({ scheduledTaskId: taskId })}),
+          ('msg-2', ${otherThread}, 'user', 0, ${now}, ${now}, ${JSON.stringify({ scheduledTaskId: taskId })})
+      `;
+
+      const found = yield* findLaunchedWorkSessionThread(sql, {
+        projectId: repoA,
+        scheduledTaskId: taskId,
+      });
+      expect(found).toBe(launched);
+
+      const missing = yield* findLaunchedWorkSessionThread(sql, {
+        projectId: repoA,
+        scheduledTaskId: ScheduledTaskId.make("work-session:missing"),
+      });
+      expect(missing).toBeNull();
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.orDie),
 );

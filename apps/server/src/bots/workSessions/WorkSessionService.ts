@@ -661,33 +661,38 @@ export const make = Effect.fn("WorkSessions.make")(function* (deps: WorkSessionD
       rows,
       (row) =>
         Effect.gen(function* () {
-          if (row.state === "pending") {
-            yield* attemptDelivery(row.id);
-            return;
-          }
           if (inFlightStarts.has(row.id)) {
             return;
           }
-          if (row.executor_thread_id !== null) {
-            yield* watchSession(row.id);
+          const [fresh] = yield* sql<WorkSessionRow>`
+            SELECT * FROM work_sessions WHERE id = ${row.id}
+          `.pipe(Effect.orDie);
+          if (fresh === undefined) return;
+          if (fresh.state === "pending") {
+            yield* attemptDelivery(fresh.id);
+            return;
+          }
+          if (fresh.state !== "running") return;
+          if (fresh.executor_thread_id !== null) {
+            yield* watchSession(fresh.id);
             return;
           }
           const task = yield* scheduledTasks
-            .find(row.scheduled_task_id)
+            .find(fresh.scheduled_task_id)
             .pipe(Effect.orElseSucceed(() => null));
           if (task === null) {
-            yield* recordOutcome(row.id, {
+            yield* recordOutcome(fresh.id, {
               status: "failed",
               reason: "Scheduled task was removed before the work session started.",
             });
             return;
           }
           if (task.lastRunStatus === "never") {
-            inFlightStarts.add(row.id);
-            yield* dispatchScheduledTask(row.id, row.scheduled_task_id).pipe(
+            inFlightStarts.add(fresh.id);
+            yield* dispatchScheduledTask(fresh.id, fresh.scheduled_task_id).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
-                  inFlightStarts.delete(row.id);
+                  inFlightStarts.delete(fresh.id);
                 }),
               ),
             );
@@ -698,18 +703,18 @@ export const make = Effect.fn("WorkSessions.make")(function* (deps: WorkSessionD
             (findLaunchedThread === undefined
               ? null
               : yield* findLaunchedThread({
-                  projectId: row.project_id,
-                  scheduledTaskId: row.scheduled_task_id,
+                  projectId: fresh.project_id,
+                  scheduledTaskId: fresh.scheduled_task_id,
                 }).pipe(Effect.orElseSucceed(() => null)));
           if (recoveredThreadId !== null) {
             yield* sql`
               UPDATE work_sessions SET executor_thread_id = ${recoveredThreadId}
-              WHERE id = ${row.id} AND executor_thread_id IS NULL
+              WHERE id = ${fresh.id} AND executor_thread_id IS NULL
             `.pipe(Effect.orDie);
-            yield* watchSession(row.id);
+            yield* watchSession(fresh.id);
             return;
           }
-          yield* recordOutcome(row.id, {
+          yield* recordOutcome(fresh.id, {
             status: "failed",
             reason:
               task.lastRunError ?? "Work session thread could not be recovered after restart.",
