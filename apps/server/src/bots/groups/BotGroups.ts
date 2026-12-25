@@ -1236,6 +1236,63 @@ export const make = Effect.fn("BotGroups.make")(function* (
     return result;
   });
 
+  const deliverWorkSessionReport = Effect.fn("BotGroups.deliverWorkSessionReport")(
+    function* (input: {
+      readonly groupId: BotGroupId;
+      readonly requesterBotId: BotId;
+      readonly taskId: string;
+      readonly report: TaskReport;
+      readonly executorName: string;
+    }) {
+      const text = formatTaskReport(input.report, input.executorName);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const messageId = `work-session-result:${input.taskId}`;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [group] = yield* sql<{ status: "active" | "archived" }>`
+            SELECT status FROM bot_groups WHERE id = ${input.groupId}
+          `;
+            if (group === undefined)
+              return yield* new BotGroupNotFoundError({ groupId: input.groupId });
+            if (group.status !== "active")
+              return yield* new BotGroupArchivedError({ groupId: input.groupId });
+            const [member] = yield* sql`
+            SELECT 1 FROM bot_group_members
+            WHERE group_id = ${input.groupId} AND bot_id = ${input.requesterBotId}
+          `;
+            if (member === undefined)
+              return yield* new BotValidationError({
+                message: "The requester Bot is not a member of this group.",
+              });
+            const [insertedMessage] = yield* sql<MessageRow>`
+            INSERT OR IGNORE INTO bot_group_messages (
+              id, group_id, sender_kind, sender_bot_id, sender_thread_id, text, mentions_json, turn_id, created_at
+            )
+            VALUES (
+              ${messageId}, ${input.groupId}, 'user', NULL, NULL,
+              ${text}, ${encodeMentions([input.requesterBotId])}, NULL, ${now}
+            )
+            RETURNING *
+          `;
+            if (insertedMessage === undefined) return;
+            yield* sql`
+            INSERT INTO bot_group_turns (
+              id, group_id, bot_id, source_message_id, thread_id, status, position, error_reason, created_at, started_at, ended_at
+            )
+            VALUES (
+              ${"work-session:" + input.taskId}, ${input.groupId}, ${input.requesterBotId}, ${messageId}, NULL, 'queued', 0, NULL, ${now}, NULL, NULL
+            )
+          `;
+            yield* sql`UPDATE bot_groups SET updated_at = ${now} WHERE id = ${input.groupId}`;
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: Effect.die }));
+      yield* notify(input.groupId);
+      yield* ensureDrainRunning(input.groupId);
+    },
+  );
+
   // A delegated task reply lands in the room as the sender's message and wakes the original
   // sender exactly once: the mail-result message id is stable per task id, so duplicate
   // delivery inserts nothing and enqueueing is idempotent with it.
@@ -1399,6 +1456,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     unarchive,
     sendMessage,
     deliverMailReceipt,
+    deliverWorkSessionReport,
     cancelQueue,
     clearContext,
     subscribe,

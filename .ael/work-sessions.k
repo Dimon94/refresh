@@ -111,23 +111,35 @@ ael.Invariant("bot_task_report_unchanged") {
 }
 
 impl.Bind(ref.invariant("work_session_uses_scheduled_once")) {
-    unverified = [impl.Gap { reason = "Work Session dispatch and ScheduledTask reuse tests are added by this MMF after mmf_signoff." }]
+    verified_by = [
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 dispatches a once ScheduledTask in the work project and allows multiple Bots on the same repo"),
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 rejects unknown projects, missing default models, and non-Bot callers without side effects"),
+    ]
 }
 
 impl.Bind(ref.invariant("work_session_no_bot_context")) {
-    unverified = [impl.Gap { reason = "Work Session prompt isolation tests are added by this MMF after mmf_signoff." }]
+    verified_by = [
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 isolates Work Session prompt and model from Bot memory, credentials, runs, and delegated_tasks"),
+    ]
 }
 
 impl.Bind(ref.invariant("work_session_reports_to_requester")) {
-    unverified = [impl.Gap { reason = "Work Session Task Report synthesis, delivery and restart tests are added by this MMF after mmf_signoff." }]
+    verified_by = [
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 synthesizes completed and failed Work Session reports with non-empty summaries and queues busy thread delivery"),
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 recovers delivery after transient failure, lease expiry, and permanent refusal without dropping the report"),
+    ]
 }
 
 impl.Bind(ref.invariant("work_session_identity_and_lineage")) {
-    unverified = [impl.Gap { reason = "Work Session dedupe and task-chain lineage tests are added by this MMF after mmf_signoff." }]
+    verified_by = [
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 enforces per-Bot dispatchKey dedupe across restarts and records task-chain lineage"),
+    ]
 }
 
 impl.Bind(ref.invariant("bot_task_report_unchanged")) {
-    unverified = [impl.Gap { reason = "Bot Task Report compatibility and wake tests are added by this MMF after mmf_signoff." }]
+    verified_by = [
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 preserves Bot Task Report wire compatibility, fields, and needs_input formatting alongside work_session reports"),
+    ]
 }
 
 # BDD scenarios (executable anchors are added when the Work Session tests exist):

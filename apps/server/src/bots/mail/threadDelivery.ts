@@ -1,5 +1,6 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { TaskReport } from "@t3tools/contracts/bots";
+import type { WorkSessionDeliveryEnvelope } from "../workSessions/WorkSessionService.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -71,6 +72,41 @@ export const formatTaskReport = (report: TaskReport, executorName: string): stri
 
 const defaultExecutorName = (receipt: Mail.DelegatedTaskReceipt): Effect.Effect<string> =>
   Effect.succeed(receipt.executorName ?? receipt.toBotId);
+
+export const makeWorkSessionThreadDelivery =
+  (dispatch: ThreadDispatch) =>
+  (envelope: WorkSessionDeliveryEnvelope): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> => {
+    const replyTo = envelope.replyTo;
+    if (replyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
+    return dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`work-session-report:${envelope.taskId}`),
+      threadId: replyTo.threadId,
+      messageId: MessageId.make(`work-session:${envelope.taskId}`),
+      text: formatTaskReport(envelope.report, envelope.executorName),
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "system",
+      creationSource: "server",
+    }).pipe(
+      Effect.as(Mail.deliveryOk),
+      Effect.catchTags({
+        OrchestratorDispatchError: (error) =>
+          classifyThreadDispatchError(error) === "permanent"
+            ? Effect.succeed(Mail.deliveryPermanent("The target thread is unwritable."))
+            : Effect.succeed(Mail.deliveryTransient("Thread delivery failed; it will be retried.")),
+        OrchestratorCommandRejectedError: () =>
+          Effect.succeed(Mail.deliveryPermanent("The target thread rejected the report.")),
+        OrchestratorCommandPreviouslyRejectedError: () =>
+          Effect.succeed(Mail.deliveryPermanent("The target thread rejected the report.")),
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logError("Work session thread delivery failed", cause).pipe(
+          Effect.as(Mail.deliveryTransient("Thread delivery failed unexpectedly.")),
+        ),
+      ),
+    );
+  };
 
 export const makeThreadDelivery =
   (

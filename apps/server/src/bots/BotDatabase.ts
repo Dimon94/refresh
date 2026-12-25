@@ -448,6 +448,47 @@ const make = Effect.gen(function* () {
       yield* sql`DROP INDEX IF EXISTS bot_mail_dedupe`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_by_from`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_by_run`;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS work_sessions (
+          id TEXT PRIMARY KEY NOT NULL,
+          root_task_id TEXT NOT NULL,
+          parent_task_id TEXT,
+          requester_bot_id TEXT NOT NULL REFERENCES bots(id),
+          initiating_thread_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          scheduled_task_id TEXT NOT NULL,
+          executor_thread_id TEXT,
+          dispatch_key TEXT,
+          metadata TEXT,
+          reply_to_json TEXT NOT NULL,
+          text TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('running', 'pending', 'delivered', 'failed')),
+          report_json TEXT,
+          created_at TEXT NOT NULL,
+          completed_at TEXT,
+          failure_reason TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+          lease_owner TEXT,
+          lease_expires_at TEXT,
+          next_attempt_at TEXT
+        )
+      `;
+      yield* sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS work_sessions_dedupe
+          ON work_sessions (requester_bot_id, dispatch_key) WHERE dispatch_key IS NOT NULL
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS work_sessions_by_requester
+          ON work_sessions (requester_bot_id, created_at DESC)
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS work_sessions_by_scheduled_task
+          ON work_sessions (scheduled_task_id)
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS work_sessions_by_root
+          ON work_sessions (root_task_id)
+      `;
       // DD-991: queued rows sharing a batch_run_id become one Bot Run. Dispatched rows stay
       // for a while so a replayed delivery resolves to the Run that already carried it.
       yield* sql`

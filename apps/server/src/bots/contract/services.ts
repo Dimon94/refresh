@@ -5,10 +5,11 @@ import {
   type ActivityUndoneNotification,
   type ActivitySummary,
   BotGroupId,
+  botHomeProjectId,
   type BotBusyError,
   type BotCircuitBreakerError,
   type BotNotFoundError,
-  type BotValidationError,
+  BotValidationError,
   type Bot,
   type BotConversation,
   type BotConversationClearResult,
@@ -52,12 +53,23 @@ import {
   type TopicNotAllowedError,
   type TopicPage,
 } from "@t3tools/contracts/bots";
-import { MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import {
+  MessageId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as Mentions from "../mentions/BotMentions.ts";
@@ -71,13 +83,20 @@ import * as Conversations from "../conversations/BotConversations.ts";
 import * as Groups from "../groups/BotGroups.ts";
 import * as Mail from "../mail/BotMail.ts";
 import * as MailThreadDelivery from "../mail/threadDelivery.ts";
+import * as WorkSessionLive from "../workSessions/WorkSessionService.ts";
 import * as MemoryService from "../memory/BotMemoryService.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
 import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
-import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import {
+  isTerminalRunStatus,
+  ThreadManagementService,
+} from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 export { BotMemoryService } from "../memory/BotMemoryService.ts";
@@ -261,6 +280,11 @@ export class BotMentions extends Context.Service<
 export class DelegatedTasks extends Context.Service<DelegatedTasks, ReturnType<typeof Mail.make>>()(
   "t3/bots/contract/services/DelegatedTasks",
 ) {}
+
+export class WorkSessions extends Context.Service<
+  WorkSessions,
+  Effect.Success<ReturnType<typeof WorkSessionLive.make>>
+>()("t3/bots/contract/services/WorkSessions") {}
 
 // DD-785 — the tag lives in BotThreadGuard.ts so orchestration services can import it
 // without loading the bot implementation graph.
@@ -470,6 +494,265 @@ const delegatedTasksLayer = Layer.effect(
     return delegatedTasks;
   }),
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, botGroupsLayer, topicBusLayer)));
+
+const followWorkSessionContinuation = (
+  start: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+) => {
+  const ordered = runs.toSorted((left, right) => left.ordinal - right.ordinal);
+  const seen = new Set<RunId>([start.id]);
+  let active = start;
+  while (true) {
+    const next = ordered.find(
+      (candidate) =>
+        !seen.has(candidate.id) &&
+        !(
+          candidate.status === "cancelled" &&
+          candidate.startedAt === null &&
+          (candidate.usageLimitContinuationOfRunId !== undefined ||
+            candidate.manualContinuationOfRunId !== undefined)
+        ) &&
+        (candidate.restartContinuationOfRunId === active.id ||
+          candidate.usageLimitContinuationOfRunId === active.id ||
+          (active.status === "failed" && candidate.manualContinuationOfRunId === active.id)),
+    );
+    if (next === undefined) return { active, chainRunIds: seen };
+    seen.add(next.id);
+    active = next;
+  }
+};
+
+const workSessionsLayer = Layer.effect(
+  WorkSessions,
+  Effect.gen(function* () {
+    const sql = yield* BotDatabase.BotDatabase;
+    const scheduledTasks = yield* ScheduledTaskService;
+    const runs = yield* BotRunService;
+    const groups = yield* BotGroups;
+    const threads = yield* ThreadManagementService;
+    const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+    const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+
+    const resolveTargetProject = Effect.fn("Bots.WorkSessions.resolveTargetProject")(function* (
+      projectId: ProjectId,
+    ) {
+      if (projects._tag === "None") {
+        return yield* new BotValidationError({ message: "Target project not found." });
+      }
+      const projectOption = yield* projects.value
+        .getById(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (projectOption._tag === "None") {
+        return yield* new BotValidationError({ message: "Target project not found." });
+      }
+      const project = projectOption.value;
+      const serverSettings =
+        settings._tag === "Some" ? yield* settings.value.getSettings.pipe(Effect.orDie) : undefined;
+      const resolved =
+        serverSettings === undefined
+          ? undefined
+          : resolveProjectSettings(serverSettings, projectId, project).settings;
+      const modelSelection =
+        resolved?.defaultModelSelection ?? project.defaultModelSelection ?? null;
+      if (modelSelection === null) {
+        return yield* new BotValidationError({
+          message: "Target project has no usable default model selection.",
+        });
+      }
+      return {
+        projectId,
+        title: project.title,
+        modelSelection,
+        workspaceStrategy: { type: "root" } as const,
+        runtimeMode: resolved?.defaultRuntimeMode ?? "approval-required",
+        interactionMode: "default" as const,
+      };
+    });
+
+    const resolveProjectTitle = Effect.fn("Bots.WorkSessions.resolveProjectTitle")(function* (
+      projectId: ProjectId,
+    ) {
+      if (projects._tag === "None") return projectId;
+      const projectOption = yield* projects.value
+        .getById(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const title = projectOption._tag === "Some" ? projectOption.value.title.trim() : "";
+      return title.length > 0 ? title : projectId;
+    });
+
+    const resolveInitiatingThread = Effect.fn("Bots.WorkSessions.resolveInitiatingThread")(
+      function* (threadId: ThreadId, requesterBotId: BotId) {
+        const shell = yield* threads
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        return {
+          projectId: shell?.projectId ?? botHomeProjectId(requesterBotId),
+          threadId,
+        };
+      },
+    );
+
+    const awaitExecution: WorkSessionLive.WorkSessionDeps["awaitExecution"] = Effect.fn(
+      "Bots.WorkSessions.awaitExecution",
+    )(function* ({ scheduledTaskId, threadId }) {
+      while (true) {
+        const shell = yield* threads
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (shell === null || shell.deletedAt !== null) {
+          return {
+            status: "failed",
+            reason: "Work session thread was deleted before completing.",
+          };
+        }
+        const thread = { projectId: shell.projectId, threadId };
+        const records = yield* threads
+          .getProjectThreadRecords(thread, ["runs", "messages"])
+          .pipe(Effect.orElseSucceed(() => null));
+        if (records === null) {
+          return {
+            status: "failed",
+            reason: "Work session thread records could not be read.",
+          };
+        }
+        const initialMessage =
+          records.messages.find((message) => message.scheduledTaskId === scheduledTaskId) ??
+          records.messages[0];
+        const baseRun =
+          (initialMessage === undefined
+            ? undefined
+            : records.runs.find((candidate) => candidate.userMessageId === initialMessage.id)) ??
+          records.runs[0];
+        if (baseRun === undefined) {
+          const task = yield* scheduledTasks
+            .find(scheduledTaskId)
+            .pipe(Effect.orElseSucceed(() => null));
+          return {
+            status: "failed",
+            reason: task?.lastRunError ?? "Work session started without a run.",
+          };
+        }
+        const { active, chainRunIds } = followWorkSessionContinuation(baseRun, records.runs);
+        if (!isTerminalRunStatus(active.status)) {
+          yield* threads
+            .waitForThread({
+              ...thread,
+              runId: active.id,
+              timeoutMs: 60_000,
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          continue;
+        }
+        const latest = yield* threads
+          .getProjectThreadRecords(thread, ["messages", "turnItems"])
+          .pipe(Effect.orElseSucceed(() => ({ messages: records.messages, turnItems: [] })));
+        if (active.status === "completed") {
+          const lastAssistant =
+            latest.messages.findLast(
+              (message) =>
+                message.role === "assistant" &&
+                (message.runId === null || chainRunIds.has(message.runId)),
+            ) ?? latest.messages.findLast((message) => message.role === "assistant");
+          return { status: "completed", summary: lastAssistant?.text };
+        }
+        const failure = latestRootProviderFailure(active, latest.turnItems)?.message;
+        const fallback =
+          active.status === "cancelled"
+            ? "Work session was cancelled."
+            : active.status === "interrupted"
+              ? "Work session was interrupted."
+              : "Work session failed.";
+        return { status: "failed", reason: failure ?? fallback };
+      }
+    });
+
+    const delivery: WorkSessionLive.WorkSessionDeliveryAdapter = {
+      group: (envelope) => {
+        const replyTo = envelope.replyTo;
+        if (replyTo.kind !== "group") return Effect.succeed(Mail.deliveryOk);
+        return groups
+          .deliverWorkSessionReport({
+            groupId: BotGroupId.make(replyTo.groupId),
+            requesterBotId: envelope.requesterBotId,
+            taskId: envelope.taskId,
+            report: envelope.report,
+            executorName: envelope.executorName,
+          })
+          .pipe(
+            Effect.as(Mail.deliveryOk),
+            Effect.catchTags({
+              BotGroupNotFoundError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The target group no longer exists.")),
+              BotGroupArchivedError: () =>
+                Effect.succeed(Mail.deliveryPermanent("The target group is archived.")),
+              BotValidationError: (error) => Effect.succeed(Mail.deliveryPermanent(error.message)),
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logError("Work session group delivery failed", cause).pipe(
+                Effect.as(Mail.deliveryTransient("Group delivery failed unexpectedly.")),
+              ),
+            ),
+          );
+      },
+      thread: MailThreadDelivery.makeWorkSessionThreadDelivery((command) =>
+        threads.dispatch(command),
+      ),
+      run: (envelope) => {
+        const replyTo = envelope.replyTo;
+        if (replyTo.kind !== "run") return Effect.succeed(Mail.deliveryOk);
+        return Effect.gen(function* () {
+          const [row] = yield* sql<{ thread_id: ThreadId | null }>`
+            SELECT thread_id FROM bot_runs WHERE id = ${replyTo.runId}
+          `.pipe(Effect.orDie);
+          const trigger: BotRunTrigger =
+            row?.thread_id !== undefined && row?.thread_id !== null
+              ? { kind: "agent", threadId: row.thread_id }
+              : { kind: "manual", by: "user" };
+          const text = MailThreadDelivery.formatTaskReport(envelope.report, envelope.executorName);
+          return yield* runs
+            .requestWake({
+              botId: envelope.requesterBotId,
+              trigger,
+              input: text,
+              dedupeKey: `work-session-report:${envelope.taskId}`,
+            })
+            .pipe(
+              Effect.as(Mail.deliveryOk),
+              Effect.catchTags({
+                BotNotFoundError: () =>
+                  Effect.succeed(Mail.deliveryPermanent("The requester Bot no longer exists.")),
+              }),
+              Effect.catchCause((cause) =>
+                Effect.logError("Work session run delivery failed", cause).pipe(
+                  Effect.as(Mail.deliveryTransient("Run delivery failed unexpectedly.")),
+                ),
+              ),
+            );
+        });
+      },
+    };
+
+    const workSessions = yield* WorkSessionLive.make({
+      sql,
+      scheduledTasks,
+      resolveTargetProject,
+      resolveProjectTitle,
+      resolveInitiatingThread,
+      awaitExecution,
+      delivery,
+    });
+    const ready = yield* Deferred.make<void>();
+    yield* Effect.forkIn(
+      Effect.interruptible(
+        workSessions.listen(Deferred.succeed(ready, undefined).pipe(Effect.asVoid)),
+      ),
+      yield* Effect.scope,
+    );
+    yield* Deferred.await(ready);
+    yield* workSessions.reconcile({ resetLeases: true });
+    return workSessions;
+  }),
+).pipe(Layer.provide(Layer.mergeAll(BotDatabase.layer, botRunLayer, botGroupsLayer)));
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
 export const botMemoryLayer = MemoryService.layer;
 
@@ -481,6 +764,7 @@ export const layer = Layer.mergeAll(
   botGroupsLayer,
   botMentionsLayer,
   delegatedTasksLayer,
+  workSessionsLayer,
   botThreadGuardLayer,
   builtInDeskLayer,
   botMemoryLayer,

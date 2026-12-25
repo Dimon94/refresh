@@ -36,6 +36,7 @@ import {
 } from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
 import { readBreaker, type WakeRequest, type WakeTicket } from "../run/wakeQueue.ts";
+import { deriveBotCaller, resolveRunningDelegatedTaskLineage } from "./callerContext.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
 
@@ -358,56 +359,7 @@ export const make = (deps: DelegatedTaskDeps) => {
   const instanceId = SecureRandom.uuidV4Unsafe();
 
   /** The caller is always the thread the tool ran in; input never picks the sender. */
-  const deriveCaller = Effect.fn("DelegatedTasks.deriveCaller")(function* (
-    callerThreadId: ThreadId,
-  ) {
-    const [turn] = yield* sql<{ bot_id: BotId; group_id: string }>`
-      SELECT bot_id, group_id FROM bot_group_turns
-      WHERE status = 'running' AND thread_id = ${callerThreadId} LIMIT 1
-    `.pipe(Effect.orDie);
-    if (turn !== undefined)
-      return {
-        fromBotId: turn.bot_id,
-        replyTo: { kind: "group", groupId: turn.group_id } as const,
-      };
-    const [member] = yield* sql<{ bot_id: BotId; group_id: string }>`
-      SELECT bot_id, group_id FROM bot_group_members
-      WHERE thread_id = ${callerThreadId} LIMIT 1
-    `.pipe(Effect.orDie);
-    if (member !== undefined)
-      return {
-        fromBotId: member.bot_id,
-        replyTo: { kind: "group", groupId: member.group_id } as const,
-      };
-    const [run] = yield* sql<{ bot_id: BotId; id: BotRunId }>`
-      SELECT bot_id, id FROM bot_runs WHERE thread_id = ${callerThreadId} LIMIT 1
-    `.pipe(Effect.orDie);
-    if (run !== undefined)
-      return {
-        fromBotId: run.bot_id,
-        replyTo: { kind: "run", runId: run.id } as const,
-      };
-    const [bot] = yield* sql<{ id: BotId }>`
-      SELECT id FROM bots WHERE conversation_thread_id = ${callerThreadId} LIMIT 1
-    `.pipe(Effect.orDie);
-    if (bot !== undefined)
-      return {
-        fromBotId: bot.id,
-        replyTo: { kind: "thread", threadId: callerThreadId } as const,
-      };
-    const [link] = yield* sql<{ bot_id: BotId }>`
-      SELECT bot_id FROM bot_thread_links
-      WHERE thread_id = ${callerThreadId} AND relation = 'conversation' LIMIT 1
-    `.pipe(Effect.orDie);
-    if (link !== undefined)
-      return {
-        fromBotId: link.bot_id,
-        replyTo: { kind: "thread", threadId: callerThreadId } as const,
-      };
-    return yield* invalid(
-      "Delegated tasks can only be sent from a Bot conversation, run or group.",
-    );
-  });
+  const deriveCaller = (callerThreadId: ThreadId) => deriveBotCaller(sql, callerThreadId);
 
   const resolveExecutorName = Effect.fn("DelegatedTasks.resolveExecutorName")(function* (
     botId: BotId,
@@ -434,22 +386,8 @@ export const make = (deps: DelegatedTaskDeps) => {
       : (runRow?.bot_id ?? fallbackBotId);
   };
 
-  const resolveLineage = Effect.fn("DelegatedTasks.resolveLineage")(function* (
-    fromBotId: BotId,
-    callerThreadId: ThreadId,
-    mailId: string,
-  ) {
-    const [parent] = yield* sql<{ id: string; root_task_id: string | null }>`
-      SELECT t.id, t.root_task_id FROM bot_runs r
-      JOIN delegated_tasks t ON t.id = json_extract(r.trigger_json, '$.mailId')
-      WHERE r.thread_id = ${callerThreadId} AND r.bot_id = ${fromBotId}
-        AND r.status = 'running' AND t.to_bot_id = ${fromBotId}
-      ORDER BY r.started_at DESC, r.id DESC LIMIT 1
-    `.pipe(Effect.orDie);
-    return parent === undefined
-      ? { parentTaskId: null, rootTaskId: mailId }
-      : { parentTaskId: parent.id, rootTaskId: parent.root_task_id ?? parent.id };
-  });
+  const resolveLineage = (fromBotId: BotId, callerThreadId: ThreadId, mailId: string) =>
+    resolveRunningDelegatedTaskLineage(sql, fromBotId, callerThreadId, mailId);
 
   const resolveAnsweredLineage = Effect.fn("DelegatedTasks.resolveAnsweredLineage")(function* (
     fromBotId: BotId,
