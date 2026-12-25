@@ -598,12 +598,28 @@ it.effect("DD-1016 reporting Skill updates owned files without deleting user Ski
         { templateDir },
       );
 
+      // Re-ensuring home without templateDir (conversations, groups, probes) must preserve template skills.
+      yield* folders.ensureBotHomeProject("bot-skills-2" as BotId, "Reporter Bot 2");
+      for (const root of BOT_SKILL_ROOTS) {
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(homeDir, root, "ops-v1", "SKILL.md")),
+          "v1 skill content",
+        );
+      }
+
       for (const root of BOT_SKILL_ROOTS) {
         const userSkillDir = path.join(homeDir, root, "user-custom-skill");
         yield* fileSystem.makeDirectory(userSkillDir, { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(userSkillDir, "SKILL.md"),
           "user owned skill content",
+        );
+        // User also pre-created a skill at the exact path a future template version introduces.
+        const collidingUserDir = path.join(homeDir, root, "ops-v2");
+        yield* fileSystem.makeDirectory(collidingUserDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(collidingUserDir, "SKILL.md"),
+          "user custom ops-v2 content",
         );
       }
 
@@ -613,7 +629,14 @@ it.effect("DD-1016 reporting Skill updates owned files without deleting user Ski
       });
       yield* fileSystem.writeFileString(
         path.join(templateDirV2, "skills", "ops-v2", "SKILL.md"),
-        "v2 skill content",
+        "v2 template content",
+      );
+      yield* fileSystem.makeDirectory(path.join(templateDirV2, "skills", "ops-v3"), {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(
+        path.join(templateDirV2, "skills", "ops-v3", "SKILL.md"),
+        "v3 template content",
       );
 
       const updatedReportingMd = `${TASK_CHAIN_REPORTING_SKILL_MD}\n<!-- v2 -->\n`;
@@ -636,8 +659,13 @@ it.effect("DD-1016 reporting Skill updates owned files without deleting user Ski
         );
         assert.isFalse(yield* fileSystem.exists(path.join(homeDir, root, "ops-v1", "SKILL.md")));
         assert.equal(
+          yield* fileSystem.readFileString(path.join(homeDir, root, "ops-v3", "SKILL.md")),
+          "v3 template content",
+        );
+        // Pre-existing user file at colliding path was neither overwritten nor claimed.
+        assert.equal(
           yield* fileSystem.readFileString(path.join(homeDir, root, "ops-v2", "SKILL.md")),
-          "v2 skill content",
+          "user custom ops-v2 content",
         );
         assert.equal(
           yield* fileSystem.readFileString(

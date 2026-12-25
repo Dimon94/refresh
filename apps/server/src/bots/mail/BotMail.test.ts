@@ -52,7 +52,11 @@ import {
   type DelegatedTaskRuns,
 } from "./BotMail.ts";
 import * as Wakes from "../run/wakeQueue.ts";
-import { aggregateTaskChainCost, formatTaskChainCostSection } from "./taskCost.ts";
+import {
+  aggregateTaskChainCost,
+  formatTaskChainCostSection,
+  snapshotBotRunCost,
+} from "./taskCost.ts";
 import { formatTaskReport, makeThreadDelivery } from "./threadDelivery.ts";
 
 const encodeTrigger = Schema.encodeSync(Schema.fromJsonString(BotRunTrigger));
@@ -2718,6 +2722,17 @@ it.effect("DD-1016 task-chain query is read-only and unknown roots are explicit"
 
       expect(result.found).toBe(true);
       expect(snapshotAfter).toEqual(snapshotBefore);
+
+      // Querying by a non-root child task id returns explicit not-found.
+      const childTarget = botId("ro-child-target");
+      const targetRunThread = threadId("ro-target-run");
+      yield* insertBot(sql, childTarget);
+      yield* sql`UPDATE bot_runs SET thread_id = ${targetRunThread} WHERE id = ${sent.runId}`;
+      const child = yield* mail.send(targetRunThread, { toBotId: childTarget, text: "child" });
+      expect(yield* mail.queryTaskChain(child.taskId)).toEqual({
+        found: false,
+        rootTaskId: child.taskId,
+      });
     }),
   ),
 );
@@ -2875,6 +2890,92 @@ it.effect("DD-1016 unpriced and unavailable cost is never displayed as zero", ()
     expect(unavailableSection).toContain("tokens unavailable");
     expect(unavailableSection).not.toContain("$0");
     expect(unavailableSection).not.toContain("0 tokens");
+
+    // Incomplete, partial, subagent, or thread-level-only turn usage must never be priced as complete or coerce missing tokens to 0.
+    const makeProjection = (providerTurns: ReadonlyArray<Record<string, unknown>>) =>
+      ({
+        runs: [
+          {
+            id: "orch-run-1",
+            userMessageId: "bot-run:run-incomplete:prompt",
+            modelSelection: { model: "claude-sonnet-4" },
+          },
+        ],
+        attempts: [{ id: "attempt-1", runId: "orch-run-1" }],
+        providerTurns,
+      }) as never;
+    const rateTable = new Map([
+      [
+        "claude-sonnet-4",
+        {
+          inputCostPerToken: 0.00001,
+          outputCostPerToken: 0.00003,
+          cacheReadCostPerToken: 0.000001,
+          cacheCreationCostPerToken: 0.0000125,
+          cacheCreation1hCostPerToken: 0.0000125,
+          fast: null,
+          ultrafast: null,
+          contextTiers: [],
+        },
+      ],
+    ]);
+
+    const partialSnap = snapshotBotRunCost(
+      makeProjection([
+        {
+          runAttemptId: "attempt-1",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "partial",
+            inputTokens: 1000,
+            hasSubagents: false,
+          },
+        },
+      ]),
+      BotRunId.make("run-incomplete"),
+      { rateTable },
+    );
+    expect(partialSnap.status).toBe("unavailable");
+    expect(partialSnap.amountUsd).toBeNull();
+    expect(partialSnap.tokens).toBeNull();
+
+    const subagentSnap = snapshotBotRunCost(
+      makeProjection([
+        {
+          runAttemptId: "attempt-1",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            inputTokens: 1000,
+            outputTokens: 200,
+            hasSubagents: true,
+          },
+        },
+      ]),
+      BotRunId.make("run-incomplete"),
+      { rateTable },
+    );
+    expect(subagentSnap.status).toBe("unavailable");
+    expect(subagentSnap.amountUsd).toBeNull();
+    expect(subagentSnap.tokens).toBeNull();
+
+    const threadLevelOnlySnap = snapshotBotRunCost(
+      makeProjection([
+        {
+          runAttemptId: "attempt-1",
+          tokenUsage: {
+            usedTokens: 1000,
+            inputTokens: 1000,
+            updatedAt: "2026-12-24T00:00:00.000Z",
+          },
+        },
+      ]),
+      BotRunId.make("run-incomplete"),
+      { rateTable },
+    );
+    expect(threadLevelOnlySnap.status).toBe("unavailable");
+    expect(threadLevelOnlySnap.amountUsd).toBeNull();
+    expect(threadLevelOnlySnap.tokens).toBeNull();
   }),
 );
 

@@ -1102,7 +1102,7 @@ export const make = (deps: DelegatedTaskDeps) => {
   ): Effect.fn.Return<TaskChainQueryResult> {
     const rows = yield* sql<MailRow>`
       SELECT * FROM delegated_tasks
-      WHERE root_task_id = ${rootTaskId} OR id = ${rootTaskId}
+      WHERE root_task_id = ${rootTaskId} OR (root_task_id IS NULL AND id = ${rootTaskId})
       ORDER BY CASE WHEN id = ${rootTaskId} THEN 0 ELSE 1 END, created_at ASC, rowid ASC
     `.pipe(Effect.orDie);
     if (rows.length === 0) {

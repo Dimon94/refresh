@@ -66,58 +66,6 @@ export function snapshotBotRunCost(
       attemptIds.has(turn.runAttemptId),
   );
 
-  let hasTokens = false;
-  let hasUnavailableTurn = false;
-  let inputTokens = 0;
-  let outputTokens = 0;
-  let cachedInputTokens = 0;
-  let cacheCreationTokens = 0;
-  let reasoningTokens = 0;
-  let model: string | null = orchestrationRun.modelSelection?.model ?? null;
-  let modelCalls = 0;
-
-  for (const turn of turns) {
-    if (turn.model !== undefined && turn.model.length > 0) {
-      model = turn.model;
-    } else if (turn.turnTokenUsage?.models !== undefined && turn.turnTokenUsage.models.length > 0) {
-      model = turn.turnTokenUsage.models[0] ?? model;
-    }
-
-    if (turn.turnTokenUsage !== undefined) {
-      const usage = turn.turnTokenUsage;
-      if (
-        usage.usageStatus === "unavailable" &&
-        usage.inputTokens === undefined &&
-        usage.outputTokens === undefined
-      ) {
-        hasUnavailableTurn = true;
-        continue;
-      }
-      if (usage.inputTokens !== undefined || usage.outputTokens !== undefined) {
-        hasTokens = true;
-        modelCalls += 1;
-        inputTokens += finiteNonNegativeInt(usage.inputTokens);
-        outputTokens += finiteNonNegativeInt(usage.outputTokens);
-        cachedInputTokens += finiteNonNegativeInt(usage.cachedInputTokens);
-        cacheCreationTokens += finiteNonNegativeInt(usage.cacheCreationTokens);
-        reasoningTokens += finiteNonNegativeInt(usage.reasoningTokens);
-      }
-      continue;
-    }
-
-    if (
-      turn.tokenUsage !== undefined &&
-      (turn.tokenUsage.inputTokens !== undefined || turn.tokenUsage.outputTokens !== undefined)
-    ) {
-      hasTokens = true;
-      modelCalls += 1;
-      inputTokens += finiteNonNegativeInt(turn.tokenUsage.inputTokens);
-      outputTokens += finiteNonNegativeInt(turn.tokenUsage.outputTokens);
-      cachedInputTokens += finiteNonNegativeInt(turn.tokenUsage.cachedInputTokens);
-      reasoningTokens += finiteNonNegativeInt(turn.tokenUsage.reasoningOutputTokens);
-    }
-  }
-
   const reported =
     typeof pricing.reportedCostUsd === "number" &&
     Number.isFinite(pricing.reportedCostUsd) &&
@@ -125,7 +73,7 @@ export function snapshotBotRunCost(
       ? pricing.reportedCostUsd
       : null;
 
-  if (!hasTokens) {
+  if (turns.length === 0) {
     if (reported !== null) {
       return {
         status: "priced",
@@ -133,10 +81,92 @@ export function snapshotBotRunCost(
         amountUsd: reported,
         currency: "USD",
         tokens: null,
-        model,
+        model: orchestrationRun.modelSelection?.model ?? null,
       };
     }
-    return unavailableCostSnapshot(hasUnavailableTurn ? "usage_unavailable" : "missing_usage");
+    return unavailableCostSnapshot("missing_usage");
+  }
+
+  const overrideTable =
+    pricing.overrides !== undefined && Object.keys(pricing.overrides).length > 0
+      ? createOverrideRateTable(pricing.overrides)
+      : undefined;
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedInputTokens = 0;
+  let cacheCreationTokens = 0;
+  let reasoningTokens = 0;
+  let lastModel: string | null = orchestrationRun.modelSelection?.model ?? null;
+  let incompleteReason: string | null = null;
+
+  interface CompleteTurnUsage {
+    readonly model: string | null;
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+    readonly cachedInputTokens: number;
+    readonly cacheCreationTokens: number;
+    readonly reasoningTokens: number;
+  }
+  const completeTurns: Array<CompleteTurnUsage> = [];
+
+  for (const turn of turns) {
+    const turnModel =
+      turn.model !== undefined && turn.model.length > 0
+        ? turn.model
+        : turn.turnTokenUsage?.models !== undefined && turn.turnTokenUsage.models.length > 0
+          ? (turn.turnTokenUsage.models[0] ?? orchestrationRun.modelSelection?.model ?? null)
+          : (orchestrationRun.modelSelection?.model ?? null);
+    if (turnModel !== null) lastModel = turnModel;
+
+    const usage = turn.turnTokenUsage;
+    if (usage === undefined) {
+      incompleteReason ??=
+        turn.tokenUsage !== undefined ? "thread_level_usage_only" : "missing_turn_usage";
+      continue;
+    }
+    if (usage.usageStatus !== "complete") {
+      incompleteReason ??= usage.usageStatus === "partial" ? "partial_usage" : "usage_unavailable";
+      continue;
+    }
+    if (usage.hasSubagents || usage.otherUsage !== undefined) {
+      incompleteReason ??= "subagent_usage_incomplete";
+      continue;
+    }
+
+    const turnInput = finiteNonNegativeInt(usage.inputTokens);
+    const turnOutput = finiteNonNegativeInt(usage.outputTokens);
+    const turnCached = finiteNonNegativeInt(usage.cachedInputTokens);
+    const turnCacheCreation = finiteNonNegativeInt(usage.cacheCreationTokens);
+    const turnReasoning = finiteNonNegativeInt(usage.reasoningTokens);
+    inputTokens += turnInput;
+    outputTokens += turnOutput;
+    cachedInputTokens += turnCached;
+    cacheCreationTokens += turnCacheCreation;
+    reasoningTokens += turnReasoning;
+    completeTurns.push({
+      model: turnModel,
+      inputTokens: turnInput,
+      outputTokens: turnOutput,
+      cachedInputTokens: turnCached,
+      cacheCreationTokens: turnCacheCreation,
+      reasoningTokens: turnReasoning,
+    });
+  }
+
+  // Never report partial, subagent-omitted, or thread-level usage as complete cost or coerce missing tokens to 0.
+  if (incompleteReason !== null || completeTurns.length === 0) {
+    if (reported !== null) {
+      return {
+        status: "priced",
+        source: "provider_reported",
+        amountUsd: reported,
+        currency: "USD",
+        tokens: null,
+        model: lastModel,
+      };
+    }
+    return unavailableCostSnapshot(incompleteReason ?? "missing_usage");
   }
 
   const tokens: TaskTokenTotals = {
@@ -148,70 +178,72 @@ export function snapshotBotRunCost(
     totalTokens: inputTokens + outputTokens,
   };
 
-  if (model === null || model.trim().length === 0) {
-    if (reported !== null) {
-      return {
-        status: "priced",
-        source: "provider_reported",
-        amountUsd: reported,
-        currency: "USD",
-        tokens,
-        model: null,
-      };
-    }
+  if (reported !== null) {
     return {
-      status: "unpriced",
-      source: "unpriced",
-      amountUsd: null,
-      currency: null,
+      status: "priced",
+      source: "provider_reported",
+      amountUsd: reported,
+      currency: "USD",
       tokens,
-      model: null,
-      reason: "unknown_model",
+      model: lastModel,
     };
   }
 
-  const uncachedInputTokens = Math.max(0, inputTokens - cachedInputTokens - cacheCreationTokens);
-  const overrideTable =
-    pricing.overrides !== undefined && Object.keys(pricing.overrides).length > 0
-      ? createOverrideRateTable(pricing.overrides)
-      : undefined;
-  const priced = priceUsageWithCacheSavings(
-    pricing.rateTable,
-    {
-      model,
-      totals: {
-        uncachedInputTokens,
-        cachedInputTokens,
-        cacheCreationTokens,
-        outputTokens,
-        reasoningTokens,
+  let totalCostUsd = 0;
+  for (const turn of completeTurns) {
+    if (turn.model === null || turn.model.trim().length === 0) {
+      return {
+        status: "unpriced",
+        source: "unpriced",
+        amountUsd: null,
+        currency: null,
+        tokens,
+        model: null,
+        reason: "unknown_model",
+      };
+    }
+    const uncachedInputTokens = Math.max(
+      0,
+      turn.inputTokens - turn.cachedInputTokens - turn.cacheCreationTokens,
+    );
+    const priced = priceUsageWithCacheSavings(
+      pricing.rateTable,
+      {
+        model: turn.model,
+        totals: {
+          uncachedInputTokens,
+          cachedInputTokens: turn.cachedInputTokens,
+          cacheCreationTokens: turn.cacheCreationTokens,
+          outputTokens: turn.outputTokens,
+          reasoningTokens: turn.reasoningTokens,
+        },
+        speed: "standard",
+        modelCalls: 1,
+        reportedCostUsd: null,
       },
-      speed: "standard",
-      modelCalls: Math.max(1, modelCalls),
-      reportedCostUsd: reported,
-    },
-    overrideTable,
-  );
-
-  if (priced.costSource === "unpriced") {
-    return {
-      status: "unpriced",
-      source: "unpriced",
-      amountUsd: null,
-      currency: null,
-      tokens,
-      model,
-      reason: "unpriced_model",
-    };
+      overrideTable,
+    );
+    if (priced.costSource === "unpriced") {
+      return {
+        status: "unpriced",
+        source: "unpriced",
+        amountUsd: null,
+        currency: null,
+        tokens,
+        model: turn.model,
+        reason: "unpriced_model",
+      };
+    }
+    totalCostUsd += priced.costUsd;
   }
 
   return {
     status: "priced",
-    source: priced.costSource === "providerReported" ? "provider_reported" : "model_priced",
-    amountUsd: priced.costUsd,
+    source: "model_priced",
+    amountUsd: totalCostUsd,
     currency: "USD",
     tokens,
-    model,
+    model: lastModel,
   };
 }
 

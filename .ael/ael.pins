@@ -50,7 +50,7 @@
     "invariant.bot_mail_delivery_terminal_state": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
@@ -60,7 +60,7 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
           "content_hash": "77fa8e4a0e3e02856121222662715fe8525aecdeb750ae9ba75c4ea929e44ece"
@@ -116,28 +116,28 @@
     "invariant.dd956_follow_up_completion_evidence": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
     "invariant.delegated_task_breaker_stop": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
     "invariant.delegated_task_lineage": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
     "invariant.delegated_task_migration_lossless": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
@@ -202,14 +202,14 @@
     "invariant.task_chain_cost_truthful": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
     "invariant.task_chain_query": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         },
         "apps/server/src/mcp/McpToolExposure.test.ts": {
           "content_hash": "ce0d19b6da1c0ae29571dd97f314695aa4d87a57645265cc0144b6782e37f621"
@@ -219,7 +219,7 @@
     "invariant.task_chain_report_completeness": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
@@ -229,14 +229,14 @@
           "content_hash": "77fa8e4a0e3e02856121222662715fe8525aecdeb750ae9ba75c4ea929e44ece"
         },
         "apps/server/src/project/ManagedProjectFolders.test.ts": {
-          "content_hash": "41066afe4b1854af751d599ff4cd10d922aba39bd59b1277c1e6a25dd2efc637"
+          "content_hash": "4f8e19f88e03ae22d9c9cad4c899952381c782f812044dd755189ee1a03dffa4"
         }
       }
     },
     "invariant.task_report_returns_to_requester": {
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     },
@@ -246,7 +246,7 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/mail/BotMail.test.ts": {
-          "content_hash": "3d684d0263c534738599ee797cb1b95e1c3a26d30b3b11e1907714508c546c20"
+          "content_hash": "7623f1c3a6c956d363ba49b25f0dbadd269b97bf8acbaf2733fbe01a633d692e"
         }
       }
     }

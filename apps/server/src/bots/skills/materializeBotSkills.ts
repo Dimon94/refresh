@@ -32,7 +32,9 @@ export const TASK_CHAIN_REPORTING_SKILL_MD = [
 
 const ManagedSkillsManifest = Schema.Struct({
   version: Schema.Literal(1),
-  ownedFiles: Schema.Array(Schema.String),
+  ownedBundled: Schema.optionalKey(Schema.Array(Schema.String)),
+  ownedTemplate: Schema.optionalKey(Schema.Array(Schema.String)),
+  ownedFiles: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(ManagedSkillsManifest));
 const encodeManifest = Schema.encodeSync(Schema.fromJsonString(ManagedSkillsManifest));
@@ -119,19 +121,22 @@ export const materializeBotSkills = Effect.fn("Bots.materializeBotSkills")(funct
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const desired = new Map<string, Uint8Array>();
+  const desiredBundled = new Map<string, Uint8Array>();
   for (const [rel, data] of options?.bundledFiles ?? BUNDLED_SKILL_FILES) {
-    if (isSafeRelativePath(rel)) desired.set(rel, data);
-  }
-  if (options?.templateDir !== undefined && options.templateDir.length > 0) {
-    const templateSkillsDir = path.join(options.templateDir, "skills");
-    const templateFiles = yield* readTemplateSkillFiles(fs, path, templateSkillsDir);
-    for (const [rel, data] of templateFiles) {
-      if (isSafeRelativePath(rel)) desired.set(rel, data);
-    }
+    if (isSafeRelativePath(rel)) desiredBundled.set(rel, data);
   }
 
-  const nextOwned = [...desired.keys()].toSorted((a, b) => a.localeCompare(b));
+  const hasTemplateDir = options?.templateDir !== undefined && options.templateDir.length > 0;
+  const desiredTemplate = new Map<string, Uint8Array>();
+  if (hasTemplateDir) {
+    const templateSkillsDir = path.join(options.templateDir!, "skills");
+    const templateFiles = yield* readTemplateSkillFiles(fs, path, templateSkillsDir);
+    for (const [rel, data] of templateFiles) {
+      if (isSafeRelativePath(rel) && !desiredBundled.has(rel)) {
+        desiredTemplate.set(rel, data);
+      }
+    }
+  }
 
   for (const relativeRoot of BOT_SKILL_ROOTS) {
     const rootDir = path.join(homeDir, relativeRoot);
@@ -143,27 +148,76 @@ export const materializeBotSkills = Effect.fn("Bots.materializeBotSkills")(funct
       .pipe(Effect.orElseSucceed(() => null));
     const decodedManifest =
       existingManifestRaw === null ? null : decodeManifest(existingManifestRaw);
-    const previousOwned =
-      decodedManifest !== null && decodedManifest._tag === "Some"
-        ? decodedManifest.value.ownedFiles
-        : [];
 
-    for (const rel of previousOwned) {
-      if (!isSafeRelativePath(rel) || desired.has(rel)) continue;
+    const prevBundled = new Set<string>(
+      decodedManifest !== null && decodedManifest._tag === "Some"
+        ? (decodedManifest.value.ownedBundled ??
+            (decodedManifest.value.ownedFiles ?? []).filter((rel) => desiredBundled.has(rel)))
+        : [],
+    );
+    const prevTemplate = new Set<string>(
+      decodedManifest !== null && decodedManifest._tag === "Some"
+        ? (decodedManifest.value.ownedTemplate ??
+            (decodedManifest.value.ownedFiles ?? []).filter((rel) => !desiredBundled.has(rel)))
+        : [],
+    );
+
+    // Prune retired bundled files owned by the host.
+    for (const rel of prevBundled) {
+      if (!isSafeRelativePath(rel) || desiredBundled.has(rel)) continue;
       const stalePath = path.join(rootDir, rel);
       yield* fs.remove(stalePath, { force: true }).pipe(Effect.ignore);
       yield* pruneEmptyParents(fs, path, rootDir, path.dirname(stalePath));
     }
 
-    for (const [rel, data] of desired) {
+    // Prune retired template files ONLY when a templateDir was explicitly supplied.
+    // Callers without templateDir (conversations, groups, probes) preserve existing template skills.
+    if (hasTemplateDir) {
+      for (const rel of prevTemplate) {
+        if (!isSafeRelativePath(rel) || desiredTemplate.has(rel) || desiredBundled.has(rel)) {
+          continue;
+        }
+        const stalePath = path.join(rootDir, rel);
+        yield* fs.remove(stalePath, { force: true }).pipe(Effect.ignore);
+        yield* pruneEmptyParents(fs, path, rootDir, path.dirname(stalePath));
+      }
+    }
+
+    const nextBundled = new Set<string>();
+    for (const [rel, data] of desiredBundled) {
       const targetPath = path.join(rootDir, rel);
       const existing = yield* fs.readFile(targetPath).pipe(Effect.orElseSucceed(() => null));
+      if (existing !== null && !prevBundled.has(rel)) {
+        // Pre-existing user-authored file at the same path: never overwrite or claim ownership.
+        continue;
+      }
+      nextBundled.add(rel);
       if (existing !== null && bytesEqual(existing, data)) continue;
       yield* fs.makeDirectory(path.dirname(targetPath), { recursive: true });
       yield* fs.writeFile(targetPath, data);
     }
 
-    const nextManifestText = encodeManifest({ version: 1, ownedFiles: nextOwned });
+    const nextTemplate = new Set<string>(hasTemplateDir ? [] : prevTemplate);
+    if (hasTemplateDir) {
+      for (const [rel, data] of desiredTemplate) {
+        const targetPath = path.join(rootDir, rel);
+        const existing = yield* fs.readFile(targetPath).pipe(Effect.orElseSucceed(() => null));
+        if (existing !== null && !prevTemplate.has(rel)) {
+          // Pre-existing user-authored file at the same path: never overwrite or claim ownership.
+          continue;
+        }
+        nextTemplate.add(rel);
+        if (existing !== null && bytesEqual(existing, data)) continue;
+        yield* fs.makeDirectory(path.dirname(targetPath), { recursive: true });
+        yield* fs.writeFile(targetPath, data);
+      }
+    }
+
+    const nextManifestText = encodeManifest({
+      version: 1,
+      ownedBundled: [...nextBundled].toSorted((a, b) => a.localeCompare(b)),
+      ownedTemplate: [...nextTemplate].toSorted((a, b) => a.localeCompare(b)),
+    });
     if (existingManifestRaw !== nextManifestText) {
       yield* fs.writeFileString(manifestPath, nextManifestText);
     }
