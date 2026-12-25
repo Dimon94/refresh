@@ -1,6 +1,12 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   BotId,
   BotRunId,
@@ -26,7 +32,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { findLaunchedWorkSessionThread } from "../contract/services.ts";
+import { awaitWorkSessionExecution, findLaunchedWorkSessionThread } from "../contract/services.ts";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
@@ -987,4 +993,64 @@ it.effect(
       });
       expect(missing).toBeNull();
     }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.orDie),
+);
+
+it.effect("DD-1015 waits for a pending restart continuation instead of reporting the cut run", () =>
+  Effect.gen(function* () {
+    const scheduledTaskId = ScheduledTaskId.make("work-session:restart-cut");
+    const thread = threadId("restart-cut");
+    const cut = {
+      id: RunId.make("run-cut"),
+      ordinal: 1,
+      status: "cancelled",
+      userMessageId: MessageId.make("msg-start"),
+    };
+    const continuation = {
+      id: RunId.make("run-continuation"),
+      ordinal: 2,
+      status: "completed",
+      userMessageId: MessageId.make("msg-continue"),
+      restartContinuationOfRunId: cut.id,
+    };
+    const runs: Array<typeof cut> = [cut];
+    const messages = [{ id: cut.userMessageId, role: "user", runId: cut.id, scheduledTaskId }];
+    const threads = {
+      getThreadShell: () => Effect.succeed({ projectId: projectId("repo-a"), deletedAt: null }),
+      getProjectThreadRecords: () =>
+        Effect.sync(() => ({
+          runs: [...runs],
+          messages: [
+            ...messages,
+            ...(runs.length > 1
+              ? [
+                  {
+                    id: MessageId.make("msg-answer"),
+                    role: "assistant",
+                    runId: continuation.id,
+                    text: "Finished after the restart.",
+                  },
+                ]
+              : []),
+          ],
+          turnItems: [],
+        })),
+      waitForThread: () =>
+        Effect.sync(() => {
+          if (runs.length > 1) return { threadId: thread, run: continuation, timedOut: false };
+          runs.push(continuation);
+          return { threadId: thread, run: cut, timedOut: true };
+        }),
+    } as unknown as Parameters<typeof awaitWorkSessionExecution>[0]["threads"];
+
+    const outcome = yield* awaitWorkSessionExecution({
+      threads,
+      scheduledTasks: { find: () => Effect.die("unused") },
+    })({
+      taskId: "restart-cut",
+      projectId: projectId("repo-a"),
+      scheduledTaskId,
+      threadId: thread,
+    });
+    expect(outcome).toEqual({ status: "completed", summary: "Finished after the restart." });
+  }),
 );

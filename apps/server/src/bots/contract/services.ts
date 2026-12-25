@@ -560,6 +560,107 @@ const followWorkSessionContinuation = (
   }
 };
 
+export const awaitWorkSessionExecution = ({
+  threads,
+  scheduledTasks,
+}: {
+  readonly threads: Pick<
+    ThreadManagementService["Service"],
+    "getThreadShell" | "getProjectThreadRecords" | "waitForThread"
+  >;
+  readonly scheduledTasks: Pick<ScheduledTaskService["Service"], "find">;
+}): WorkSessionLive.WorkSessionDeps["awaitExecution"] =>
+  Effect.fn("Bots.WorkSessions.awaitExecution")(function* ({ scheduledTaskId, threadId }) {
+    let resumeRunId: RunId | undefined;
+    while (true) {
+      const shellResult = yield* threads.getThreadShell(threadId).pipe(
+        Effect.match({
+          onFailure: () => ({ ok: false as const }),
+          onSuccess: (shell) => ({ ok: true as const, shell }),
+        }),
+      );
+      if (!shellResult.ok) {
+        yield* Effect.sleep("1 second");
+        continue;
+      }
+      const shell = shellResult.shell;
+      if (shell === null || shell.deletedAt !== null) {
+        return {
+          status: "failed",
+          reason: "Work session thread was deleted before completing.",
+        };
+      }
+      const thread = { projectId: shell.projectId, threadId };
+      const recordsResult = yield* threads
+        .getProjectThreadRecords(thread, ["runs", "messages"])
+        .pipe(
+          Effect.match({
+            onFailure: () => ({ ok: false as const }),
+            onSuccess: (records) => ({ ok: true as const, records }),
+          }),
+        );
+      if (!recordsResult.ok) {
+        yield* Effect.sleep("1 second");
+        continue;
+      }
+      const records = recordsResult.records;
+      const initialMessage =
+        records.messages.find((message) => message.scheduledTaskId === scheduledTaskId) ??
+        records.messages[0];
+      const baseRun =
+        (initialMessage === undefined
+          ? undefined
+          : records.runs.find((candidate) => candidate.userMessageId === initialMessage.id)) ??
+        records.runs[0];
+      if (baseRun === undefined) {
+        const task = yield* scheduledTasks
+          .find(scheduledTaskId)
+          .pipe(Effect.orElseSucceed(() => null));
+        return {
+          status: "failed",
+          reason: task?.lastRunError ?? "Work session started without a run.",
+        };
+      }
+      const { active, chainRunIds } = followWorkSessionContinuation(
+        records.runs.find((run) => run.id === resumeRunId) ?? baseRun,
+        records.runs,
+      );
+      // A run cut by a restart is terminal before its continuation exists; only the wait knows one is due.
+      const waited = yield* threads
+        .waitForThread({ ...thread, runId: active.id, timeoutMs: 60_000 })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (waited === null) {
+        yield* Effect.sleep("1 second");
+        continue;
+      }
+      if (waited.run !== null && waited.run.id !== active.id) {
+        resumeRunId = waited.run.id;
+        continue;
+      }
+      if (waited.timedOut || !isTerminalRunStatus(active.status)) continue;
+      const latest = yield* threads
+        .getProjectThreadRecords(thread, ["messages", "turnItems"])
+        .pipe(Effect.orElseSucceed(() => ({ messages: records.messages, turnItems: [] })));
+      if (active.status === "completed") {
+        const lastAssistant =
+          latest.messages.findLast(
+            (message) =>
+              message.role === "assistant" &&
+              (message.runId === null || chainRunIds.has(message.runId)),
+          ) ?? latest.messages.findLast((message) => message.role === "assistant");
+        return { status: "completed", summary: lastAssistant?.text };
+      }
+      const failure = latestRootProviderFailure(active, latest.turnItems)?.message;
+      const fallback =
+        active.status === "cancelled"
+          ? "Work session was cancelled."
+          : active.status === "interrupted"
+            ? "Work session was interrupted."
+            : "Work session failed.";
+      return { status: "failed", reason: failure ?? fallback };
+    }
+  });
+
 const workSessionsLayer = Layer.effect(
   WorkSessions,
   Effect.gen(function* () {
@@ -640,91 +741,7 @@ const workSessionsLayer = Layer.effect(
         });
       });
 
-    const awaitExecution: WorkSessionLive.WorkSessionDeps["awaitExecution"] = Effect.fn(
-      "Bots.WorkSessions.awaitExecution",
-    )(function* ({ scheduledTaskId, threadId }) {
-      while (true) {
-        const shellResult = yield* threads.getThreadShell(threadId).pipe(
-          Effect.match({
-            onFailure: () => ({ ok: false as const }),
-            onSuccess: (shell) => ({ ok: true as const, shell }),
-          }),
-        );
-        if (!shellResult.ok) {
-          yield* Effect.sleep("1 second");
-          continue;
-        }
-        const shell = shellResult.shell;
-        if (shell === null || shell.deletedAt !== null) {
-          return {
-            status: "failed",
-            reason: "Work session thread was deleted before completing.",
-          };
-        }
-        const thread = { projectId: shell.projectId, threadId };
-        const recordsResult = yield* threads
-          .getProjectThreadRecords(thread, ["runs", "messages"])
-          .pipe(
-            Effect.match({
-              onFailure: () => ({ ok: false as const }),
-              onSuccess: (records) => ({ ok: true as const, records }),
-            }),
-          );
-        if (!recordsResult.ok) {
-          yield* Effect.sleep("1 second");
-          continue;
-        }
-        const records = recordsResult.records;
-        const initialMessage =
-          records.messages.find((message) => message.scheduledTaskId === scheduledTaskId) ??
-          records.messages[0];
-        const baseRun =
-          (initialMessage === undefined
-            ? undefined
-            : records.runs.find((candidate) => candidate.userMessageId === initialMessage.id)) ??
-          records.runs[0];
-        if (baseRun === undefined) {
-          const task = yield* scheduledTasks
-            .find(scheduledTaskId)
-            .pipe(Effect.orElseSucceed(() => null));
-          return {
-            status: "failed",
-            reason: task?.lastRunError ?? "Work session started without a run.",
-          };
-        }
-        const { active, chainRunIds } = followWorkSessionContinuation(baseRun, records.runs);
-        if (!isTerminalRunStatus(active.status)) {
-          yield* threads
-            .waitForThread({
-              ...thread,
-              runId: active.id,
-              timeoutMs: 60_000,
-            })
-            .pipe(Effect.orElseSucceed(() => null));
-          continue;
-        }
-        const latest = yield* threads
-          .getProjectThreadRecords(thread, ["messages", "turnItems"])
-          .pipe(Effect.orElseSucceed(() => ({ messages: records.messages, turnItems: [] })));
-        if (active.status === "completed") {
-          const lastAssistant =
-            latest.messages.findLast(
-              (message) =>
-                message.role === "assistant" &&
-                (message.runId === null || chainRunIds.has(message.runId)),
-            ) ?? latest.messages.findLast((message) => message.role === "assistant");
-          return { status: "completed", summary: lastAssistant?.text };
-        }
-        const failure = latestRootProviderFailure(active, latest.turnItems)?.message;
-        const fallback =
-          active.status === "cancelled"
-            ? "Work session was cancelled."
-            : active.status === "interrupted"
-              ? "Work session was interrupted."
-              : "Work session failed.";
-        return { status: "failed", reason: failure ?? fallback };
-      }
-    });
+    const awaitExecution = awaitWorkSessionExecution({ threads, scheduledTasks });
 
     const delivery: WorkSessionLive.WorkSessionDeliveryAdapter = {
       group: (envelope) => {
