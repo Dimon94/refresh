@@ -2976,6 +2976,55 @@ it.effect("DD-1016 unpriced and unavailable cost is never displayed as zero", ()
     expect(threadLevelOnlySnap.status).toBe("unavailable");
     expect(threadLevelOnlySnap.amountUsd).toBeNull();
     expect(threadLevelOnlySnap.tokens).toBeNull();
+
+    // Zero otherUsage with hasSubagents: false means verified zero extra usage (Claude first turn) and prices normally.
+    const zeroOtherUsageSnap = snapshotBotRunCost(
+      makeProjection([
+        {
+          runAttemptId: "attempt-1",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            inputTokens: 1700,
+            outputTokens: 50,
+            hasSubagents: false,
+            otherUsage: { inputTokens: 0, outputTokens: 0 },
+          },
+        },
+      ]),
+      BotRunId.make("run-incomplete"),
+      { rateTable },
+    );
+    expect(zeroOtherUsageSnap.status).toBe("priced");
+    expect(zeroOtherUsageSnap.source).toBe("model_priced");
+    expect(zeroOtherUsageSnap.amountUsd).toBeCloseTo(0.0185, 6);
+    expect(zeroOtherUsageSnap.tokens).toEqual({
+      inputTokens: 1700,
+      outputTokens: 50,
+      totalTokens: 1750,
+    });
+
+    // Non-zero otherUsage is still treated as incomplete.
+    const nonZeroOtherUsageSnap = snapshotBotRunCost(
+      makeProjection([
+        {
+          runAttemptId: "attempt-1",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            inputTokens: 1700,
+            outputTokens: 50,
+            hasSubagents: false,
+            otherUsage: { inputTokens: 10, outputTokens: 0 },
+          },
+        },
+      ]),
+      BotRunId.make("run-incomplete"),
+      { rateTable },
+    );
+    expect(nonZeroOtherUsageSnap.status).toBe("unavailable");
+    expect(nonZeroOtherUsageSnap.amountUsd).toBeNull();
+    expect(nonZeroOtherUsageSnap.tokens).toBeNull();
   }),
 );
 

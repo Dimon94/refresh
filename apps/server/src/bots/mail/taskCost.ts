@@ -129,7 +129,10 @@ export function snapshotBotRunCost(
       incompleteReason ??= usage.usageStatus === "partial" ? "partial_usage" : "usage_unavailable";
       continue;
     }
-    if (usage.hasSubagents || usage.otherUsage !== undefined) {
+    const hasNonZeroOtherUsage =
+      usage.otherUsage !== undefined &&
+      (usage.otherUsage.inputTokens > 0 || usage.otherUsage.outputTokens > 0);
+    if (usage.hasSubagents || hasNonZeroOtherUsage) {
       incompleteReason ??= "subagent_usage_incomplete";
       continue;
     }
