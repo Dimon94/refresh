@@ -106,7 +106,7 @@
     "invariant.bot_task_report_unchanged": {
       "verifier_files": {
         "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
-          "content_hash": "14b5bb2f04a798e691e51e4ef3007bae1ddbff29ca88cd962a2f7c8efd01fc34"
+          "content_hash": "91311bce46c76d877b96b37a2da0a9d8bce68e1ae64d1bbcc303496022b11d8b"
         }
       }
     },
@@ -216,28 +216,28 @@
     "invariant.work_session_identity_and_lineage": {
       "verifier_files": {
         "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
-          "content_hash": "14b5bb2f04a798e691e51e4ef3007bae1ddbff29ca88cd962a2f7c8efd01fc34"
+          "content_hash": "91311bce46c76d877b96b37a2da0a9d8bce68e1ae64d1bbcc303496022b11d8b"
         }
       }
     },
     "invariant.work_session_no_bot_context": {
       "verifier_files": {
         "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
-          "content_hash": "14b5bb2f04a798e691e51e4ef3007bae1ddbff29ca88cd962a2f7c8efd01fc34"
+          "content_hash": "91311bce46c76d877b96b37a2da0a9d8bce68e1ae64d1bbcc303496022b11d8b"
         }
       }
     },
     "invariant.work_session_reports_to_requester": {
       "verifier_files": {
         "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
-          "content_hash": "14b5bb2f04a798e691e51e4ef3007bae1ddbff29ca88cd962a2f7c8efd01fc34"
+          "content_hash": "91311bce46c76d877b96b37a2da0a9d8bce68e1ae64d1bbcc303496022b11d8b"
         }
       }
     },
     "invariant.work_session_uses_scheduled_once": {
       "verifier_files": {
         "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
-          "content_hash": "14b5bb2f04a798e691e51e4ef3007bae1ddbff29ca88cd962a2f7c8efd01fc34"
+          "content_hash": "91311bce46c76d877b96b37a2da0a9d8bce68e1ae64d1bbcc303496022b11d8b"
         }
       }
     },
