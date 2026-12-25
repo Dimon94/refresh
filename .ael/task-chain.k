@@ -69,8 +69,8 @@ ael.Invariant("task_chain_reporting_skill") {
 
 impl.Bind(ref.invariant("task_chain_reporting_skill")) {
     verified_by = [
-        impl.file("apps/server/src/project/ManagedProjectFolders.test.ts", "DD-1016 bundled and template Skills materialize into every Bot home"),
-        impl.file("apps/server/src/project/ManagedProjectFolders.test.ts", "DD-1016 reporting Skill updates owned files without deleting user Skills"),
+        impl.file("apps/server/src/bots/skills/materializeBotSkills.test.ts", "DD-1016 bundled and template Skills materialize into every Bot home"),
+        impl.file("apps/server/src/bots/skills/materializeBotSkills.test.ts", "DD-1016 reporting Skill updates owned files without deleting user Skills"),
         impl.file("apps/server/src/bots/run/BotRunService.test.ts", "DD-1016 reporting Skill uses the task-chain query and ordinary scheduled run path"),
     ]
 }
