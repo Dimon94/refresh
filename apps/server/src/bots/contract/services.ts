@@ -73,6 +73,7 @@ import * as Mail from "../mail/BotMail.ts";
 import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as MemoryService from "../memory/BotMemoryService.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
+import { recordHumanNeedsInputInboxCard } from "../desk/inboxCardIntake.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
 import * as Runs from "../run/BotRunService.ts";
@@ -291,6 +292,8 @@ export class BuiltInDesk extends Context.Service<
     readonly activityRevision: () => Stream.Stream<number>;
     // DD-787
     readonly listInbox: (state: InboxState, page: DeskPage) => Effect.Effect<readonly InboxItem[]>;
+    readonly listInboxForThread: (threadId: ThreadId) => Effect.Effect<readonly InboxItem[]>;
+    readonly subscribeThreadInbox: (threadId: ThreadId) => Stream.Stream<readonly InboxItem[]>;
     readonly decide: (
       messageId: string,
       decision: DecideInboxInput,
@@ -415,10 +418,18 @@ const delegatedTasksLayer = Layer.effect(
             );
         });
       },
-      thread: MailThreadDelivery.makeThreadDelivery(
-        (command) => threads.dispatch(command),
-        (receipt) => resolveExecutorName(receipt.toBotId),
-      ),
+      thread: Effect.fn("DelegatedTasks.deliverThread")(function* (
+        receipt: Mail.DelegatedTaskReceipt,
+      ) {
+        const executorName = yield* resolveExecutorName(receipt.toBotId);
+        if (receipt.replyTo.kind === "thread" && receipt.report.status === "needs_input") {
+          yield* recordHumanNeedsInputInboxCard(bus, receipt, executorName);
+        }
+        return yield* MailThreadDelivery.makeThreadDelivery(
+          (command) => threads.dispatch(command),
+          () => Effect.succeed(executorName),
+        )(receipt);
+      }),
       run: (receipt) => {
         const replyTo = receipt.replyTo;
         if (replyTo.kind !== "run") return Effect.succeed(Mail.deliveryOk);

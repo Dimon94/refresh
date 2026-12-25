@@ -148,6 +148,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsHandTo]: "bots",
   [WS_METHODS.botThreadAttribution]: "bots",
   [WS_METHODS.botInboxList]: "bots",
+  [WS_METHODS.botInboxSubscribeThread]: "bots",
   [WS_METHODS.botInboxDecide]: "bots",
   [WS_METHODS.botInboxPendingCount]: "bots",
   [WS_METHODS.botInboxSourceOf]: "bots",

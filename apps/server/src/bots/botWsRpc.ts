@@ -137,6 +137,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botActivitySubscribe]: () => desk.activityRevision(),
       [WS_METHODS.botActivityUndo]: ({ messageId }) => desk.undo(messageId),
       [WS_METHODS.botInboxList]: ({ state, page }) => desk.listInbox(state, page),
+      [WS_METHODS.botInboxSubscribeThread]: ({ threadId }) => desk.subscribeThreadInbox(threadId),
       [WS_METHODS.botInboxDecide]: ({ messageId, decision }) => desk.decide(messageId, decision),
       [WS_METHODS.botInboxPendingCount]: () => desk.pendingInboxCount(),
       [WS_METHODS.botInboxSourceOf]: ({ messageId }) =>

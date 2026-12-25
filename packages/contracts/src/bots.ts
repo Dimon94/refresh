@@ -463,11 +463,27 @@ export const ActivityPayload = Schema.Struct({
   ),
 });
 export type ActivityPayload = typeof ActivityPayload.Type;
+export const InboxTaskContext = Schema.Struct({
+  taskId: TrimmedNonEmptyString,
+  rootTaskId: TrimmedNonEmptyString,
+  executorBotId: BotId,
+  executorName: Schema.optionalKey(Schema.String),
+  executorThreadId: Schema.NullOr(ThreadId),
+  executorRunId: BotRunId,
+  questions: Schema.Array(Schema.String),
+});
+export type InboxTaskContext = typeof InboxTaskContext.Type;
 export const InboxPayload = Schema.Struct({
   title: Schema.String,
   detail: Schema.String,
   basis: Schema.String,
   proposedAction: Schema.String,
+  tried: Schema.optionalKey(Schema.String),
+  diagnostic: Schema.optionalKey(Schema.String),
+  anchorThreadId: Schema.optionalKey(ThreadId),
+  proposerBotId: Schema.optionalKey(BotId),
+  proposerName: Schema.optionalKey(Schema.String),
+  task: Schema.optionalKey(InboxTaskContext),
 });
 export type InboxPayload = typeof InboxPayload.Type;
 const ActivityUndo = Schema.Struct({ at: IsoDateTime, by: Schema.Literal("user") });

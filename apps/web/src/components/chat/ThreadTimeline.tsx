@@ -1,7 +1,9 @@
 import { mergeBotMentionsIntoTimeline } from "@t3tools/client-runtime/bot-mentions";
+import { mergeInboxCardsIntoTimeline } from "@t3tools/client-runtime/inbox-cards";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useThreadBotMentions } from "../../bots/useBotMentions";
+import { useThreadInboxCards } from "../../bots/useThreadInboxCards";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useThreadNodes, useTimelineVisibleTurnItems } from "../../state/entities";
@@ -67,6 +69,7 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
   const mentions = useThreadBotMentions(draftEntries === null ? threadDetailRef : null);
+  const inboxItems = useThreadInboxCards(draftEntries === null ? threadDetailRef : null);
   const entriesWithMentions =
     mentions.length === 0
       ? displayedEntries
@@ -82,12 +85,27 @@ export function ThreadTimeline({
             mention,
           }),
         });
+  const entriesWithInboxCards =
+    inboxItems.length === 0
+      ? entriesWithMentions
+      : mergeInboxCardsIntoTimeline<TimelineEntry, TimelineEntry>({
+          entries: entriesWithMentions,
+          items: inboxItems,
+          messageIdOf: (entry) => (entry.kind === "message" ? entry.message.id : null),
+          createdAtOf: (entry) => entry.createdAt,
+          place: (item) => ({
+            id: `inbox-card:${item.message.id}`,
+            kind: "inbox-card",
+            createdAt: item.message.createdAt,
+            item,
+          }),
+        });
   return (
     <FileLinkOpenerContext value={openFileLinkFromChat}>
       <MessagesTimeline
         {...timelineProps}
         syncing={syncing}
-        timelineEntries={entriesWithMentions}
+        timelineEntries={entriesWithInboxCards}
       />
     </FileLinkOpenerContext>
   );

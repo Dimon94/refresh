@@ -3,8 +3,14 @@ import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
+  INBOX_PRESET_DEFAULT_REASONS,
+  isInboxDecisionInputValid,
+  parseInboxCardPayload,
+} from "@t3tools/client-runtime/inbox-cards";
+import {
   InboxPayload,
   InboxRejectionCode,
+  parseBotConversationThreadId,
   type DecideInboxInput,
   type HomePulseCardActions,
   type InboxItem,
@@ -20,8 +26,10 @@ import {
   ArrowUpRightIcon,
   BotIcon,
   ChevronRightIcon,
+  CircleCheckIcon,
   MessageSquareDashedIcon,
   PlusIcon,
+  RotateCcwIcon,
 } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -46,6 +54,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { openPluginThread } from "../plugins/openThread";
 import { openPluginMainView } from "../plugins/pluginHostStore";
 import { usePluginPulseCards } from "../plugins/PulseWidgetHost";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useQuietThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useEnvironmentScope } from "../state/session";
@@ -70,12 +79,6 @@ import { buildThreadRouteParams } from "../threadRoutes";
 const pageSize = 20;
 const recentThreadLimit = 6;
 const isInboxPayload = Schema.is(InboxPayload);
-const presetDefaultReasons: Partial<Record<InboxRejectionCode, string>> = {
-  wrong_timing: "Not right now",
-  insufficient_basis: "Insufficient basis",
-  risk_too_high: "Risk or cost too high",
-  out_of_scope: "Out of scope",
-};
 
 type HomePanelTab = "triage" | "recent" | "history";
 
@@ -90,6 +93,7 @@ function InboxRowSource({
   const source = useAtomValue(inboxEnvironment.source({ environmentId, input: { messageId } }));
   const origin = AsyncResult.getOrElse(source, () => undefined);
   const thread = origin?.kind === "thread" ? { environmentId, threadId: origin.threadId } : null;
+  const botAddress = thread ? parseBotConversationThreadId(thread.threadId) : null;
   const shell = useQuietThreadShell(thread);
   const sourceMessage = AsyncResult.isFailure(source)
     ? botsMessages.inboxSourceFailed
@@ -104,16 +108,27 @@ function InboxRowSource({
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
-        {thread && (
-          <Link
-            to="/$environmentId/$threadId"
-            params={thread}
-            className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
-            {m(botsMessages.inboxOpenSource)}
-            <ArrowUpRightIcon className="size-3.5" aria-hidden />
-          </Link>
-        )}
+        {thread &&
+          (botAddress ? (
+            <Link
+              to="/bots/$environmentId/$botId"
+              params={{ environmentId, botId: botAddress.botId }}
+              search={{ threadId: thread.threadId }}
+              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              {m(botsMessages.inboxOpenSource)}
+              <ArrowUpRightIcon className="size-3.5" aria-hidden />
+            </Link>
+          ) : (
+            <Link
+              to="/$environmentId/$threadId"
+              params={thread}
+              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              {m(botsMessages.inboxOpenSource)}
+              <ArrowUpRightIcon className="size-3.5" aria-hidden />
+            </Link>
+          ))}
         {shell && <ArchiveThreadAction thread={shell} source />}
       </div>
       {sourceMessage && <p className="text-xs text-muted-foreground">{m(sourceMessage)}</p>}
@@ -130,6 +145,7 @@ function InboxRow({
   environmentId: EnvironmentId;
   page: ReturnType<typeof inboxEnvironment.list>;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const reasonId = useId();
   const canDecide = useAtomValue(inboxEnvironment.decide.permissionAtom(environmentId));
@@ -142,17 +158,18 @@ function InboxRow({
   const run = useDeskCommand();
   const key: OptimisticItemKey = `inbox:${environmentId}:${item.message.id}`;
   const entry = useAtomValue(deskLedgerAtom).get(key);
-  const payload = item.message.payload;
-  if (!isInboxPayload(payload)) return null;
+  const card = parseInboxCardPayload(item);
+  if (card === null) return null;
   const hidden = !item.decision && isDeskItemHidden(entry);
   const open = expanded || rejecting || reasonRequired || Boolean(entry?.error);
+  const botLabel = card.proposerName ?? m(botsMessages.groupSenderBot);
+  const consequenceCopy =
+    card.consequenceKind === "task"
+      ? gt`After you adopt or reject, ${{ botLabel }} will continue; dismissing stops this task.`
+      : gt`After you adopt or reject, ${{ botLabel }} will continue; dismissing stops follow-up on this item.`;
 
   async function decide(decision: DecideInboxInput) {
-    if (
-      decision.kind === "rejected" &&
-      (decision.reasonCode === undefined || decision.reasonCode === "other") &&
-      !decision.reason.trim()
-    ) {
+    if (!isInboxDecisionInputValid(decision)) {
       setReasonRequired(true);
       return;
     }
@@ -177,7 +194,10 @@ function InboxRow({
       indicatorClassName={item.decision ? "bg-muted-foreground/40" : "bg-warning"}
       header={
         <>
-          <span className="truncate text-sm font-medium text-foreground">{payload.title}</span>
+          <span className="truncate text-sm font-medium text-foreground">{card.title}</span>
+          {card.proposerName ? (
+            <span className="shrink-0 text-xs text-muted-foreground">{card.proposerName}</span>
+          ) : null}
           {item.decision && (
             <span className="shrink-0 text-xs text-muted-foreground">
               {m(
@@ -205,15 +225,21 @@ function InboxRow({
       }
     >
       <div className="grid gap-3 border-t border-border/50 bg-muted/20 px-4 py-3 text-sm">
-        <p className="whitespace-pre-wrap wrap-anywhere text-foreground">{payload.detail}</p>
+        <p className="whitespace-pre-wrap wrap-anywhere text-foreground">{card.detail}</p>
         <dl className="grid gap-2 text-sm sm:grid-cols-[max-content_1fr]">
           <dt className="font-medium">{m(botsMessages.inboxBasis)}</dt>
-          <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-            {payload.basis}
-          </dd>
+          <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">{card.basis}</dd>
+          {card.tried ? (
+            <>
+              <dt className="font-medium">{m(botsMessages.inboxTried)}</dt>
+              <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+                {card.tried}
+              </dd>
+            </>
+          ) : null}
           <dt className="font-medium">{m(botsMessages.inboxProposedAction)}</dt>
           <dd className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-            {payload.proposedAction}
+            {card.proposedAction}
           </dd>
         </dl>
         {open && <InboxRowSource environmentId={environmentId} messageId={item.message.id} />}
@@ -234,7 +260,8 @@ function InboxRow({
                   <strong className="block">{m(botsMessages[item.decision.reasonCode])}</strong>
                 )}
                 {(!item.decision.reasonCode ||
-                  (item.decision.reason !== presetDefaultReasons[item.decision.reasonCode] &&
+                  (item.decision.reason !==
+                    INBOX_PRESET_DEFAULT_REASONS[item.decision.reasonCode] &&
                     item.decision.reason !== m(botsMessages[item.decision.reasonCode]))) && (
                   <p className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">
                     {item.decision.reason}
@@ -309,30 +336,33 @@ function InboxRow({
                 </div>
               </form>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm-pill"
-                  disabled={!canDecide}
-                  onClick={() => void decide({ kind: "adopted" })}
-                >
-                  {m(botsMessages.inboxAdopt)}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm-pill"
-                  disabled={!canDecide}
-                  onClick={() => setRejecting(true)}
-                >
-                  {m(botsMessages.inboxReject)}
-                </Button>
-                <Button
-                  variant="ghost-muted"
-                  size="sm-pill"
-                  disabled={!canDecide}
-                  onClick={() => void decide({ kind: "dismissed" })}
-                >
-                  {m(botsMessages.inboxDismiss)}
-                </Button>
+              <div className="grid gap-2">
+                <p className="text-xs text-muted-foreground">{consequenceCopy}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm-pill"
+                    disabled={!canDecide}
+                    onClick={() => void decide({ kind: "adopted" })}
+                  >
+                    {m(botsMessages.inboxAdopt)}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm-pill"
+                    disabled={!canDecide}
+                    onClick={() => setRejecting(true)}
+                  >
+                    {m(botsMessages.inboxReject)}
+                  </Button>
+                  <Button
+                    variant="ghost-muted"
+                    size="sm-pill"
+                    disabled={!canDecide}
+                    onClick={() => void decide({ kind: "dismissed" })}
+                  >
+                    {m(botsMessages.inboxDismiss)}
+                  </Button>
+                </div>
               </div>
             )}
             {(reasonRequired || entry?.error) && (
@@ -347,7 +377,15 @@ function InboxRow({
   );
 }
 
-function InboxList({ environmentId, state }: { environmentId: EnvironmentId; state: InboxState }) {
+function InboxList({
+  environmentId,
+  state,
+  showEmptyPending = false,
+}: {
+  environmentId: EnvironmentId;
+  state: InboxState;
+  showEmptyPending?: boolean;
+}) {
   const m = useMessages();
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const beforeSeq = cursors.at(-1);
@@ -380,13 +418,30 @@ function InboxList({ environmentId, state }: { environmentId: EnvironmentId; sta
       {AsyncResult.isFailure(data) && (
         <div className="p-3">
           <Alert variant="error" size="compact">
-            <AlertDescription>{m(botsMessages.inboxLoadFailed)}</AlertDescription>
+            <div className="flex items-center justify-between gap-2">
+              <AlertDescription>{m(botsMessages.inboxLoadFailed)}</AlertDescription>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => appAtomRegistry.refresh(page)}
+              >
+                <RotateCcwIcon aria-hidden />
+                {m(botsMessages.avatarRetry)}
+              </Button>
+            </div>
           </Alert>
         </div>
       )}
       {AsyncResult.isSuccess(data) && empty && state === "decided" && (
         <p className="px-4 py-4 text-sm text-muted-foreground">
           {m(botsMessages.inboxEmptyDecided)}
+        </p>
+      )}
+      {AsyncResult.isSuccess(data) && empty && state === "pending" && showEmptyPending && (
+        <p className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground">
+          <CircleCheckIcon className="size-4 shrink-0 text-icon-muted" aria-hidden />
+          {m(botsMessages.inboxEmptyPending)}
         </p>
       )}
       {visible.map((item) => (
@@ -642,13 +697,15 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
   const [statusOpen, setStatusOpen] = useState(false);
 
   const activeTab: HomePanelTab =
-    selectedTab === "history"
-      ? "history"
-      : selectedTab === "recent"
-        ? "recent"
-        : hasTriage
-          ? "triage"
-          : "recent";
+    selectedTab === "triage"
+      ? "triage"
+      : selectedTab === "history"
+        ? "history"
+        : selectedTab === "recent"
+          ? "recent"
+          : hasTriage
+            ? "triage"
+            : "recent";
 
   const activeProjects = projects.filter(
     (project) => project.environmentId === environmentId && !project.archivedAt,
@@ -691,14 +748,12 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
                 size="sm"
                 className="flex w-full flex-wrap"
               >
-                {hasTriage && (
-                  <TabsTab value="triage">
-                    {m(botsMessages.homeTabTriage)}
-                    {triageCount > 0 && (
-                      <span className="tabular-nums text-muted-foreground">{triageCount}</span>
-                    )}
-                  </TabsTab>
-                )}
+                <TabsTab value="triage">
+                  {m(botsMessages.homeTabTriage)}
+                  {triageCount > 0 && (
+                    <span className="tabular-nums text-muted-foreground">{triageCount}</span>
+                  )}
+                </TabsTab>
                 <TabsTab value="recent">{m(botsMessages.homeTabRecent)}</TabsTab>
                 <TabsTab value="history" className="ml-auto">
                   {m(botsMessages.homeHistory)}
@@ -706,21 +761,25 @@ function ConnectedHome({ environmentId }: { environmentId: EnvironmentId }) {
               </TabsList>
             </header>
 
-            {(hasTriage || hasInFlightTriage) && (
-              <TabsPanel value="triage" keepMounted={hasInFlightTriage} data-home-zone="triage">
-                <HomeInterrupts environmentId={environmentId} />
-                {attentionThreads.map((item) => (
-                  <AttentionThreadRow
-                    key={`${item.thread.environmentId}:${item.thread.id}`}
-                    item={item}
-                  />
-                ))}
-                <InboxList environmentId={environmentId} state="pending" />
-                {alertCards.map((card) => (
-                  <AlertPulseRow key={card.id} card={card} actions={actions} />
-                ))}
-              </TabsPanel>
-            )}
+            <TabsPanel value="triage" keepMounted={hasInFlightTriage} data-home-zone="triage">
+              <HomeInterrupts environmentId={environmentId} />
+              {attentionThreads.map((item) => (
+                <AttentionThreadRow
+                  key={`${item.thread.environmentId}:${item.thread.id}`}
+                  item={item}
+                />
+              ))}
+              <InboxList
+                environmentId={environmentId}
+                state="pending"
+                showEmptyPending={
+                  interruptCount === 0 && attentionThreads.length === 0 && alertCards.length === 0
+                }
+              />
+              {alertCards.map((card) => (
+                <AlertPulseRow key={card.id} card={card} actions={actions} />
+              ))}
+            </TabsPanel>
 
             <TabsPanel value="recent">
               <RecentThreadsList environmentId={environmentId} />

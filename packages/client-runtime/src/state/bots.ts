@@ -613,6 +613,10 @@ function createInboxEnvironmentAtoms<R, E>(runtime: Atom.AtomRuntime<Environment
     label: "environment-data:inbox:pending-count",
     tag: WS_METHODS.botInboxPendingCount,
   });
+  const forThread = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:inbox:thread",
+    tag: WS_METHODS.botInboxSubscribeThread,
+  });
   const list = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:inbox:list",
     tag: WS_METHODS.botInboxList,
@@ -626,5 +630,5 @@ function createInboxEnvironmentAtoms<R, E>(runtime: Atom.AtomRuntime<Environment
     label: "inbox:decide",
     tag: WS_METHODS.botInboxDecide,
   });
-  return { list, source, decide, pendingCount };
+  return { list, forThread, source, decide, pendingCount };
 }

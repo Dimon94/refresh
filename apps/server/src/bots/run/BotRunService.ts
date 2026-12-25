@@ -69,6 +69,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { buildBotRuntimeContext } from "../botRuntimeContext.ts";
 import { cooldownMs, runTopicTriggers } from "./topicTriggers.ts";
+import { runInboxDecisionWakes } from "../desk/inboxDecisionWake.ts";
 import * as Wakes from "./wakeQueue.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import {
@@ -1470,6 +1471,13 @@ export const make = Effect.gen(function* () {
         ),
       ),
     ),
+  );
+
+  const [initialInboxDecided] = yield* sql<{ readonly seq: number }>`
+    SELECT COALESCE(MAX(seq), 0) AS seq FROM topic_messages WHERE topic = 'refresh.inbox.decided'
+  `.pipe(Effect.orDie);
+  yield* ServerActivation.forkParked(
+    runInboxDecisionWakes(sql, bus, initialInboxDecided?.seq ?? 0, requestWake),
   );
 
   yield* ServerActivation.forkParked(

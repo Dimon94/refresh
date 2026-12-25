@@ -64,6 +64,21 @@ const toMessage = (row: MessageRow) =>
     createdAt: row.created_at,
   });
 
+const toInboxItem = (row: MessageRow & DecisionRow): InboxItem => ({
+  message: toMessage(row),
+  decision:
+    row.kind === null
+      ? null
+      : row.kind === "rejected"
+        ? {
+            kind: row.kind,
+            reason: row.reason,
+            at: row.at,
+            ...(row.reason_code === null ? {} : { reasonCode: row.reason_code }),
+          }
+        : { kind: row.kind, at: row.at },
+});
+
 export const listInbox = Effect.fn("BuiltInDesk.listInbox")(function* (
   state: InboxState,
   page: DeskPage,
@@ -76,20 +91,37 @@ export const listInbox = Effect.fn("BuiltInDesk.listInbox")(function* (
         AND m.seq < ${page.beforeSeq ?? Number.MAX_SAFE_INTEGER}
       ORDER BY m.seq DESC LIMIT ${page.limit}
     `.pipe(Effect.orDie);
-  return rows.map((row): InboxItem => ({
-    message: toMessage(row),
-    decision:
-      row.kind === null
-        ? null
-        : row.kind === "rejected"
-          ? {
-              kind: row.kind,
-              reason: row.reason,
-              at: row.at,
-              ...(row.reason_code === null ? {} : { reasonCode: row.reason_code }),
-            }
-          : { kind: row.kind, at: row.at },
-  }));
+  return rows.map(toInboxItem);
+});
+
+export const listInboxForThread = Effect.fn("BuiltInDesk.listInboxForThread")(function* (
+  threadId: ThreadId,
+) {
+  const sql = yield* BotDatabase;
+  const rows = yield* sql<MessageRow & DecisionRow>`
+      SELECT m.*, d.kind, d.at, d.reason, d.reason_code
+      FROM topic_messages AS m LEFT JOIN desk_decisions AS d ON d.message_id = m.id
+      WHERE m.topic = ${inbox}
+        AND (
+          json_extract(m.payload_json, '$.anchorThreadId') = ${threadId}
+          OR (
+            json_extract(m.payload_json, '$.anchorThreadId') IS NULL
+            AND json_extract(m.source_json, '$.kind') = 'thread'
+            AND json_extract(m.source_json, '$.threadId') = ${threadId}
+          )
+          OR (
+            json_extract(m.payload_json, '$.anchorThreadId') IS NULL
+            AND json_extract(m.source_json, '$.kind') = 'bot_run'
+            AND EXISTS (
+              SELECT 1 FROM bots AS b
+              WHERE b.id = json_extract(m.source_json, '$.botId')
+                AND b.conversation_thread_id = ${threadId}
+            )
+          )
+        )
+      ORDER BY m.seq ASC
+    `.pipe(Effect.orDie);
+  return rows.map(toInboxItem);
 });
 
 export const make = Effect.gen(function* () {
@@ -168,23 +200,51 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const subscribeThreadInbox = (threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(decisions);
+        return Stream.merge(
+          Stream.concat(Stream.make(undefined), Stream.fromSubscription(subscription)),
+          bus.subscribe(inbox).pipe(Stream.as(undefined)),
+        ).pipe(
+          Stream.mapEffect(() =>
+            listInboxForThread(threadId).pipe(Effect.provideService(BotDatabase, sql)),
+          ),
+        );
+      }),
+    );
+
   const sourceOf = Effect.fn("BuiltInDesk.sourceOf")(function* (
     messageId: string,
   ): Effect.fn.Return<InboxSource> {
     if (!(yield* CanReadInboxSourceThread)) return { kind: "forbidden" };
-    const [row] = yield* sql<{ readonly source_json: string }>`
-      SELECT source_json FROM topic_messages WHERE id = ${messageId} AND topic = ${inbox}
+    const [row] = yield* sql<{
+      readonly source_json: string;
+      readonly anchor_thread_id: ThreadId | null;
+    }>`
+      SELECT source_json, json_extract(payload_json, '$.anchorThreadId') AS anchor_thread_id
+      FROM topic_messages WHERE id = ${messageId} AND topic = ${inbox}
     `.pipe(Effect.orDie);
     if (row === undefined) return { kind: "none" };
-    const source = decodeSource(row.source_json);
-    if (source.kind !== "thread" && source.kind !== "bot_run") return { kind: "none" };
-
-    let threadId = source.kind === "thread" ? source.threadId : null;
-    if (source.kind === "bot_run") {
-      const [run] = yield* sql<{ readonly thread_id: ThreadId | null }>`
-        SELECT thread_id FROM bot_runs WHERE id = ${source.botRunId}
-      `.pipe(Effect.orDie);
-      threadId = run?.thread_id ?? null;
+    let threadId: ThreadId | null = row.anchor_thread_id;
+    if (threadId === null) {
+      const source = decodeSource(row.source_json);
+      if (source.kind === "thread") {
+        threadId = source.threadId;
+      } else if (source.kind === "bot_run") {
+        const [bot] = yield* sql<{ readonly conversation_thread_id: ThreadId | null }>`
+          SELECT conversation_thread_id FROM bots WHERE id = ${source.botId}
+        `.pipe(Effect.orDie);
+        if (bot?.conversation_thread_id !== undefined && bot.conversation_thread_id !== null) {
+          threadId = bot.conversation_thread_id;
+        } else {
+          const [run] = yield* sql<{ readonly thread_id: ThreadId | null }>`
+            SELECT thread_id FROM bot_runs WHERE id = ${source.botRunId}
+          `.pipe(Effect.orDie);
+          threadId = run?.thread_id ?? null;
+        }
+      }
     }
     if (threadId === null) return { kind: "none" };
     const titles = yield* threads.getThreadTitles([threadId]).pipe(Effect.orDie);
@@ -194,6 +254,9 @@ export const make = Effect.gen(function* () {
   return {
     listInbox: (state: InboxState, page: DeskPage) =>
       listInbox(state, page).pipe(Effect.provideService(BotDatabase, sql)),
+    listInboxForThread: (threadId: ThreadId) =>
+      listInboxForThread(threadId).pipe(Effect.provideService(BotDatabase, sql)),
+    subscribeThreadInbox,
     decide,
     pendingInboxCount,
     sourceOf,

@@ -17,7 +17,7 @@ import type {
   ToolActivityIcon,
   ToolActivitySource,
 } from "@t3tools/contracts/providerRuntime";
-import type { BotMention } from "@t3tools/contracts/bots";
+import type { BotMention, InboxItem } from "@t3tools/contracts/bots";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
@@ -145,6 +145,12 @@ export type TimelineEntry = (
       readonly kind: "bot-mention";
       readonly createdAt: string;
       readonly mention: BotMention;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "inbox-card";
+      readonly createdAt: string;
+      readonly item: InboxItem;
     }
   | {
       readonly id: string;

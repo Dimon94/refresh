@@ -19,7 +19,15 @@ import {
   type BotPresenceThreadShell,
   type BotTodoKind,
 } from "@t3tools/client-runtime/state/bots";
-import type { Bot, BotGroup, BotId, BotRun } from "@t3tools/contracts/bots";
+import { parseInboxCardPayload } from "@t3tools/client-runtime/inbox-cards";
+import {
+  parseBotConversationThreadId,
+  type Bot,
+  type BotGroup,
+  type BotId,
+  type BotRun,
+} from "@t3tools/contracts/bots";
+import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useMessages, Var } from "gt-react";
@@ -57,8 +65,10 @@ import { BotAvatar } from "./BotAvatar";
 import type { BotAvatarActivityState } from "./botAvatarEngine";
 import { botsMessages } from "./messages";
 import {
+  inboxEnvironment,
   openBotDialog,
   openBotGroupDialog,
+  primaryBotsAtom,
   primaryPendingBadgeCountAtom,
   useOpenBotConversation,
 } from "./state";
@@ -67,16 +77,61 @@ import { useAttentionThreads } from "./useAttentionThreads";
 
 type RosterFilter = "all" | "running" | "idle";
 
+const noInboxListAtom = Atom.make(null);
+
 export function SidebarBotInbox() {
   const m = useMessages();
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const selected = useLocation({ select: ({ pathname }) => pathname === "/" });
-  const attentionThreads = useAttentionThreads(useAtomValue(primaryEnvironmentIdAtom));
+  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const attentionThreads = useAttentionThreads(environmentId);
   const pendingCount = useAtomValue(primaryPendingBadgeCountAtom) + attentionThreads.length;
+  const botsResult = useAtomValue(primaryBotsAtom);
+  const newestPendingResult = useAtomValue(
+    environmentId && pendingCount > 0
+      ? inboxEnvironment.list({
+          environmentId,
+          input: { state: "pending", page: { limit: 1 } },
+        })
+      : noInboxListAtom,
+  );
+  const newestPendingItem =
+    newestPendingResult !== null && AsyncResult.isSuccess(newestPendingResult)
+      ? newestPendingResult.value[0]
+      : undefined;
+  const newestCard = newestPendingItem ? parseInboxCardPayload(newestPendingItem) : null;
+  const bots = botsResult !== null && AsyncResult.isSuccess(botsResult) ? botsResult.value : [];
+  const proposerBotThreadId =
+    newestCard?.proposerBotId != null
+      ? (bots.find((bot) => bot.id === newestCard.proposerBotId)?.conversationThreadId ?? null)
+      : null;
+  const targetThreadId = newestCard?.anchorThreadId ?? proposerBotThreadId;
+
+  const openTargetConversationOrHome = () => {
+    if (isMobile) setOpenMobile(false);
+    if (environmentId && targetThreadId) {
+      const botAddress = parseBotConversationThreadId(targetThreadId);
+      if (botAddress) {
+        void navigate({
+          to: "/bots/$environmentId/$botId",
+          params: { environmentId, botId: botAddress.botId },
+          search: { threadId: targetThreadId },
+        });
+        return;
+      }
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: targetThreadId },
+      });
+      return;
+    }
+    void navigate({ to: "/" });
+  };
+
   return (
     <SidebarMenu className="mt-2" data-sidebar-inbox>
-      <SidebarMenuItem>
+      <SidebarMenuItem className="relative">
         <SidebarMenuButton
           aria-current={selected ? "page" : undefined}
           isActive={selected}
@@ -87,13 +142,17 @@ export function SidebarBotInbox() {
         >
           <HomeIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
           <span>{m(botsMessages.homeDesk)}</span>
-          {pendingCount > 0 && (
-            <span className="ml-auto rounded-md bg-accent px-1.5 text-xs tabular-nums">
-              {" "}
-              {pendingCount}
-            </span>
-          )}
         </SidebarMenuButton>
+        {pendingCount > 0 && (
+          <button
+            type="button"
+            data-sidebar-inbox-badge=""
+            onClick={openTargetConversationOrHome}
+            className="absolute end-1.5 top-1.5 inline-flex h-5 min-w-5 cursor-pointer items-center justify-center rounded-md bg-accent px-1.5 text-xs tabular-nums text-sidebar-foreground outline-none hover:bg-warning/16 hover:text-warning-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {pendingCount}
+          </button>
+        )}
       </SidebarMenuItem>
     </SidebarMenu>
   );

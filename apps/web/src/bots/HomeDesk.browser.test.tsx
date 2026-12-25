@@ -2,6 +2,7 @@ import appCss from "../index.css?inline";
 import { RegistryContext } from "@effect/atom-react";
 import { HOME_WIDGETS_CONTRACT_VERSION } from "@t3tools/contracts/plugins";
 import {
+  AlreadyDecidedError,
   BotGroupId,
   BotId,
   BotRunId,
@@ -12,6 +13,7 @@ import {
   type InboxItem,
   type BotRun,
 } from "@t3tools/contracts/bots";
+import * as Exit from "effect/Exit";
 import {
   IsoDateTime,
   EnvironmentId,
@@ -60,6 +62,7 @@ import {
 } from "../state/threads";
 import { botDialog, botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
 import { HomeDesk } from "./InboxPage";
+import { InboxConversationCard } from "./InboxConversationCard";
 import { readThreadShell } from "../state/entities";
 import {
   reloadPlugins,
@@ -356,7 +359,7 @@ it("separates native approvals and decisions, gates responses and keeps the merg
   expect(
     screen.container.querySelector('[data-home-zone="interrupt-resume"]')?.textContent,
   ).toContain("Build sources");
-  await expect.element(screen.getByRole("button", { name: "Home 2" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "2", exact: true })).toBeVisible();
   channel.allowed = true;
   await screen.rerender(
     <RegistryContext value={registry}>
@@ -500,7 +503,7 @@ it("archives an Inbox source independently of its decision", async () => {
   await archive.click();
   await expect.element(archive).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Adopt", exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Home 1" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "1", exact: true })).toBeVisible();
   expect(channel.send).toHaveBeenLastCalledWith(threadEnvironment.archive.label, {
     environmentId: env,
     input: { threadId: thread.id },
@@ -520,7 +523,7 @@ it("counts a decision once when the count stream updates before its list", async
   const { registry, ui, count, pendingPage } = setup({ items: [proposal, other] });
   await using screen = await render(ui);
   await screen.getByRole("button", { name: "Adopt", exact: true }).first().click();
-  const badge = screen.getByRole("button", { name: "Home 1" });
+  const badge = screen.getByRole("button", { name: "1", exact: true });
   await expect.element(badge).toBeVisible();
   await act(() => registry.set(count, AsyncResult.success(1)));
   await expect.element(badge).toBeVisible();
@@ -1180,13 +1183,15 @@ it("keeps Home out of cold start and surfaces an error Alert when pending inbox 
   const triageTab = screen.getByRole("tab", { name: "Needs attention" });
   await expect.element(triageTab).toHaveAttribute("aria-selected", "true");
   const alert = screen.getByRole("alert");
-  await expect.element(alert).toHaveTextContent("Could not load Inbox items.");
+  await expect.element(alert.getByText("Could not load Inbox items.")).toBeVisible();
   expect(alert.element().getAttribute("data-slot")).toBe("alert");
   expect(alert.element().getAttribute("data-variant")).toBe("error");
   await screen.getByRole("tab", { name: "Recent" }).click();
   await expect.element(screen.getByText("No recent conversations yet.")).toBeVisible();
   await triageTab.click();
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Could not load Inbox items.");
+  await expect
+    .element(screen.getByRole("alert").getByText("Could not load Inbox items."))
+    .toBeVisible();
 });
 
 it("exposes accessible Home Tabs with aria-controls, roving tabIndex, and arrow-key switching", async () => {
@@ -1432,15 +1437,117 @@ it("Home Desk tablist supports arrow/Home/End navigation, roving tabIndex, tabpa
   await screen.getByRole("button", { name: "Adopt", exact: true }).click();
 
   // Triage count drops to 0 while the optimistic decision is still in flight;
-  // Recent becomes active, while the triage tabpanel stays mounted (hidden).
+  // Needs attention stays visible (Decision A) and mounted without the count badge.
   await expect.element(triageTab).not.toBeInTheDocument();
-  await assertActiveTabAndPanel(recentTab, [historyTab]);
-  const hiddenTriageZone = screen.container.querySelector<HTMLElement>('[data-home-zone="triage"]');
-  expect(hiddenTriageZone).not.toBeNull();
-  expect(hiddenTriageZone!.getAttribute("role")).toBe("tabpanel");
-  expect(hiddenTriageZone!.hidden).toBe(true);
+  const emptyTriageTab = tablist.getByRole("tab", { name: "Needs attention", exact: true });
+  await assertActiveTabAndPanel(emptyTriageTab, [recentTab, historyTab]);
+  const triageZone = screen.container.querySelector<HTMLElement>('[data-home-zone="triage"]');
+  expect(triageZone).not.toBeNull();
+  expect(triageZone!.getAttribute("role")).toBe("tabpanel");
 
   await act(() => pendingDecision.resolve(AsyncResult.success(undefined) as never));
+});
+
+it("DD-1014 renders in-conversation Inbox card, validates rejection, distinguishes dismiss copy, and handles already-decided race", async () => {
+  channel.send.mockReset();
+  const envId = EnvironmentId.make("local");
+  const threadId = botConversationThreadId(BotId.make("release-bot"), 1);
+  const taskItem: InboxItem = {
+    message: {
+      id: "inbox-card-task-1",
+      seq: 1,
+      topic: "refresh.inbox",
+      source: { kind: "thread", threadId },
+      dedupeKey: "task-needs-input:task-1",
+      createdAt: "2026-12-25T00:00:00.000Z",
+      payload: {
+        title: "Delay orders migration until 23:00?",
+        detail: "Migration 0042 locks the orders table for 4 minutes during QA load test.",
+        basis: "Dry-run took 3m52s on staging replica.",
+        proposedAction: "Run migration at 23:00 and continue other steps now.",
+        tried: "CONCURRENTLY still briefly locked the table.",
+        diagnostic: 'lock wait timeout on relation "orders"',
+        anchorThreadId: threadId,
+        proposerBotId: BotId.make("release-bot"),
+        proposerName: "Release Bot",
+        task: {
+          taskId: "task-1",
+          rootTaskId: "task-1",
+          executorBotId: BotId.make("release-bot"),
+          executorName: "Release Bot",
+          executorThreadId: ThreadId.make("exec-thread-1"),
+          executorRunId: BotRunId.make("exec-run-1"),
+          questions: ["Delay orders migration until 23:00?"],
+        },
+      },
+    },
+    decision: null,
+  };
+  const escalationItem: InboxItem = {
+    message: {
+      id: "inbox-card-esc-1",
+      seq: 2,
+      topic: "refresh.inbox",
+      source: { kind: "thread", threadId },
+      dedupeKey: "cert-expiry",
+      createdAt: "2026-12-25T00:01:00.000Z",
+      payload: {
+        title: "Renew staging TLS certificate now?",
+        detail: "Certificate expires in 3 days.",
+        basis: "Auto-renewal failed due to missing DNS record.",
+        proposedAction: "Renew now with 20s gateway reload.",
+        anchorThreadId: threadId,
+        proposerBotId: BotId.make("ops-bot"),
+        proposerName: "Ops Bot",
+      },
+    },
+    decision: null,
+  };
+  channel.send
+    .mockResolvedValueOnce(
+      Exit.succeed({
+        ...taskItem,
+        decision: { kind: "rejected", reason: "Run at 20:00", at: "2026-12-25T00:02:00.000Z" },
+      }),
+    )
+    .mockResolvedValueOnce(Exit.fail(new AlreadyDecidedError({ messageId: "inbox-card-esc-1" })));
+
+  const registry = AtomRegistry.make({
+    initialValues: [Atom.initialValue(inboxEnvironment.decide.permissionAtom(envId), true)],
+  });
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <InboxConversationCard environmentId={envId} item={taskItem} />
+      <InboxConversationCard environmentId={envId} item={escalationItem} />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText(/dismissing stops this task/i)).toBeVisible();
+  await expect.element(screen.getByText(/dismissing stops follow-up on this item/i)).toBeVisible();
+
+  const taskCard = screen.container.querySelector('[data-inbox-card="inbox-card-task-1"]')!;
+  await userEvent.click(taskCard.querySelector("button[aria-expanded]")!);
+  await expect.element(screen.getByText("Dry-run took 3m52s on staging replica.")).toBeVisible();
+  await expect.element(screen.getByText('lock wait timeout on relation "orders"')).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: /^Reject$/i }).first());
+  await userEvent.click(screen.getByRole("button", { name: /Confirm rejection/i }));
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  expect(channel.send).not.toHaveBeenCalled();
+
+  await userEvent.type(screen.getByRole("textbox"), "Run at 20:00");
+  await userEvent.click(screen.getByRole("button", { name: /Confirm rejection/i }));
+  expect(channel.send).toHaveBeenCalledWith("inbox:decide", {
+    environmentId: envId,
+    input: {
+      messageId: "inbox-card-task-1",
+      decision: { kind: "rejected", reason: "Run at 20:00" },
+    },
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: /^Adopt$/i }).last());
+  await expect.element(screen.getByText(/already decided elsewhere/i)).toBeVisible();
 });
 
 it("Bot Roster popover tablist has accessible name, roving tabIndex, keyboard navigation, and linked tabpanel without breaking search", async () => {
