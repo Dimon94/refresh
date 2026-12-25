@@ -16,6 +16,7 @@ import { WORK_SESSION_START_TOOL, WORK_SESSION_STATUS_TOOL } from "@t3tools/cont
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -765,4 +766,181 @@ it.effect(
         "**Task Report** from Repo A · Completed\n\nAll tests pass.",
       );
     }),
+);
+
+it.effect(
+  "DD-1015 recovers restart windows between upsert/runNow and after launch, and does not race in-flight start",
+  () =>
+    withDb((sql) =>
+      Effect.gen(function* () {
+        const botA = botId("alpha");
+        const convA = threadId("conv-a");
+        const repoA = projectId("repo-a");
+        yield* insertBot(sql, botA, { conversationThreadId: convA });
+
+        // P1-3: periodic reconcile while start's upsert is still in flight must NOT fail the session.
+        const upsertGate = yield* Deferred.make<void>();
+        const upsertEntered = yield* Deferred.make<void>();
+        const harnessRace = makeHarness(sql);
+        const raceDeps: WorkSessionDeps = {
+          ...harnessRace.deps,
+          scheduledTasks: {
+            ...harnessRace.deps.scheduledTasks,
+            upsert: (input) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(upsertEntered, undefined);
+                yield* Deferred.await(upsertGate);
+                return yield* harnessRace.deps.scheduledTasks.upsert(input);
+              }),
+          },
+        };
+        const raceService = yield* make(raceDeps);
+        const startFiber = yield* Effect.forkScoped(
+          raceService.start(convA, { projectId: repoA, text: "Slow upsert task" }),
+        );
+        yield* Deferred.await(upsertEntered);
+        yield* raceService.reconcile();
+        expect(harnessRace.deliveries).toHaveLength(0);
+        yield* Deferred.succeed(upsertGate, undefined);
+        const started = yield* Fiber.await(startFiber);
+        expect(started._tag).toBe("Success");
+        if (started._tag === "Success") {
+          yield* harnessRace.completeExecution(started.value.threadId!, {
+            status: "completed",
+            summary: "Completed after slow upsert.",
+          });
+          const rec = yield* raceService.getById(started.value.taskId);
+          expect(rec?.state).toBe("delivered");
+          expect(rec?.report?.status).toBe("completed");
+          expect(rec?.report?.summary).toBe("Completed after slow upsert.");
+        }
+
+        // P1-2: crash between upsert and runNow (lastRunStatus === "never") dispatches on reconcile.
+        const now = yield* isoNow;
+        const harnessPreRun = makeHarness(sql);
+        const preRunTaskId = ScheduledTaskId.make("work-session:pre-run-1");
+        yield* harnessPreRun.deps.scheduledTasks
+          .upsert({
+            id: preRunTaskId,
+            title: "Pre-run crash",
+            prompt: "Finish after restart",
+            enabled: false,
+            schedule: { type: "once", runAt: now },
+            projectId: repoA,
+            threadId: null,
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection: WORK_MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(Effect.orDie);
+        yield* sql`
+          INSERT INTO work_sessions (
+            id, root_task_id, parent_task_id, requester_bot_id, initiating_thread_id,
+            project_id, scheduled_task_id, executor_thread_id, dispatch_key, metadata,
+            reply_to_json, text, state, created_at
+          ) VALUES (
+            'pre-run-1', 'pre-run-1', NULL, ${botA}, ${convA},
+            ${repoA}, ${preRunTaskId}, NULL, NULL, NULL,
+            ${JSON.stringify({ kind: "thread", threadId: convA })},
+            'Finish after restart', 'running', ${now}
+          )
+        `;
+        const preRunService = yield* make(harnessPreRun.deps);
+        yield* preRunService.reconcile({ resetLeases: true });
+        const recoveredPreRun = yield* preRunService.getById("pre-run-1");
+        expect(recoveredPreRun?.executorThreadId).not.toBeNull();
+        yield* harnessPreRun.completeExecution(recoveredPreRun!.executorThreadId!, {
+          status: "completed",
+          summary: "Recovered pre-run task.",
+        });
+        const donePreRun = yield* preRunService.getById("pre-run-1");
+        expect(donePreRun?.state).toBe("delivered");
+        expect(donePreRun?.report?.summary).toBe("Recovered pre-run task.");
+
+        // P1-1: crash after new_thread launch (task.threadId is null, lastRunStatus === "succeeded")
+        // recovers thread via findLaunchedThread, or synthesizes failure when unrecoverable.
+        const recoveredThread = ThreadId.make("recovered-work-thread-1");
+        const postLaunchTaskId = ScheduledTaskId.make("work-session:post-launch-1");
+        const unrecoverableTaskId = ScheduledTaskId.make("work-session:unrecoverable-1");
+        const harnessPost = makeHarness(sql);
+        yield* harnessPost.deps.scheduledTasks
+          .upsert({
+            id: postLaunchTaskId,
+            title: "Post-launch crash",
+            prompt: "Recover thread",
+            enabled: false,
+            schedule: { type: "once", runAt: now },
+            projectId: repoA,
+            threadId: null,
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection: WORK_MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(Effect.orDie);
+        harnessPost.tasks.set(postLaunchTaskId, {
+          ...harnessPost.tasks.get(postLaunchTaskId)!,
+          lastRunStatus: "succeeded",
+          runCount: 1,
+        });
+        yield* harnessPost.deps.scheduledTasks
+          .upsert({
+            id: unrecoverableTaskId,
+            title: "Unrecoverable crash",
+            prompt: "Lost thread",
+            enabled: false,
+            schedule: { type: "once", runAt: now },
+            projectId: repoA,
+            threadId: null,
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection: WORK_MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(Effect.orDie);
+        harnessPost.tasks.set(unrecoverableTaskId, {
+          ...harnessPost.tasks.get(unrecoverableTaskId)!,
+          lastRunStatus: "succeeded",
+          runCount: 1,
+        });
+        yield* sql`
+          INSERT INTO work_sessions (
+            id, root_task_id, parent_task_id, requester_bot_id, initiating_thread_id,
+            project_id, scheduled_task_id, executor_thread_id, dispatch_key, metadata,
+            reply_to_json, text, state, created_at
+          ) VALUES
+            ('post-launch-1', 'post-launch-1', NULL, ${botA}, ${convA}, ${repoA}, ${postLaunchTaskId}, NULL, NULL, NULL, ${JSON.stringify({ kind: "thread", threadId: convA })}, 'Recover thread', 'running', ${now}),
+            ('unrecoverable-1', 'unrecoverable-1', NULL, ${botA}, ${convA}, ${repoA}, ${unrecoverableTaskId}, NULL, NULL, NULL, ${JSON.stringify({ kind: "thread", threadId: convA })}, 'Lost thread', 'running', ${now})
+        `;
+        const postService = yield* make({
+          ...harnessPost.deps,
+          findLaunchedThread: ({ scheduledTaskId: stid }) =>
+            Effect.succeed(stid === postLaunchTaskId ? recoveredThread : null),
+        });
+        yield* postService.reconcile({ resetLeases: true });
+        yield* harnessPost.completeExecution(recoveredThread, {
+          status: "completed",
+          summary: "Recovered via scheduledTaskId lookup.",
+        });
+        const donePost = yield* postService.getById("post-launch-1");
+        expect(donePost?.state).toBe("delivered");
+        expect(donePost?.executorThreadId).toBe(recoveredThread);
+        expect(donePost?.report?.summary).toBe("Recovered via scheduledTaskId lookup.");
+
+        const failedUnrecoverable = yield* postService.getById("unrecoverable-1");
+        expect(failedUnrecoverable?.state).toBe("delivered");
+        expect(failedUnrecoverable?.report?.status).toBe("failed");
+        expect(failedUnrecoverable?.report?.summary).toContain("could not be recovered");
+      }),
+    ),
 );

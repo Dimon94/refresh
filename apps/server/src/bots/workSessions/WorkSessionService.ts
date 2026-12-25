@@ -151,6 +151,10 @@ export interface WorkSessionDeps {
     threadId: ThreadId,
     requesterBotId: BotId,
   ) => Effect.Effect<OrchestrationV2ThreadReference>;
+  readonly findLaunchedThread?: (input: {
+    readonly projectId: ProjectId;
+    readonly scheduledTaskId: ScheduledTaskId;
+  }) => Effect.Effect<ThreadId | null>;
   readonly awaitExecution: (input: {
     readonly taskId: string;
     readonly projectId: ProjectId;
@@ -287,11 +291,13 @@ export const make = Effect.fn("WorkSessions.make")(function* (deps: WorkSessionD
     resolveTargetProject,
     resolveProjectTitle,
     resolveInitiatingThread,
+    findLaunchedThread,
     awaitExecution,
     delivery,
   } = deps;
   const instanceId = SecureRandom.uuidV4Unsafe();
   const activeWatchers = yield* FiberMap.make<string>();
+  const inFlightStarts = new Set<string>();
 
   const claimAttempts = Effect.fn("WorkSessions.claimAttempts")(function* (
     taskId: string,
@@ -445,6 +451,39 @@ export const make = Effect.fn("WorkSessions.make")(function* (deps: WorkSessionD
     );
   });
 
+  const dispatchScheduledTask = Effect.fn("WorkSessions.dispatchScheduledTask")(function* (
+    taskId: string,
+    scheduledTaskId: ScheduledTaskId,
+  ) {
+    const runResult = yield* scheduledTasks.runNow({ id: scheduledTaskId }).pipe(
+      Effect.match({
+        onFailure: (error) => ({
+          ok: false as const,
+          reason: error.message || "Work session failed to start.",
+        }),
+        onSuccess: (result) =>
+          result.threadId !== null && result.dispatchFailed !== true
+            ? { ok: true as const, threadId: result.threadId }
+            : {
+                ok: false as const,
+                reason: result.task.lastRunError ?? "Work session failed to launch a thread.",
+              },
+      }),
+    );
+
+    if (!runResult.ok) {
+      yield* recordOutcome(taskId, { status: "failed", reason: runResult.reason });
+      return null;
+    }
+
+    yield* sql`
+      UPDATE work_sessions SET executor_thread_id = ${runResult.threadId}
+      WHERE id = ${taskId}
+    `.pipe(Effect.orDie);
+    yield* watchSession(taskId);
+    return runResult.threadId;
+  });
+
   const start = Effect.fn("WorkSessions.start")(function* (
     callerThreadId: ThreadId,
     input: WorkSessionStartInput,
@@ -507,85 +546,60 @@ export const make = Effect.fn("WorkSessions.make")(function* (deps: WorkSessionD
       }
     }
 
-    const upsertResult = yield* scheduledTasks
-      .upsert({
-        id: scheduledTaskId,
-        commandId: CommandId.make(`work-session:${taskId}`),
-        title: deriveWorkSessionTitle(input.text),
-        prompt: input.text,
-        enabled: false,
-        schedule: { type: "once", runAt: nowIso },
-        projectId: input.projectId,
-        threadId: null,
-        threadMode: "new_thread",
-        workspaceStrategy: target.workspaceStrategy,
-        modelSelection: target.modelSelection,
-        runtimeMode: target.runtimeMode,
-        interactionMode: target.interactionMode,
-        createdBy: "system",
-        creationSource: "server",
-        createdFrom,
-      })
-      .pipe(
-        Effect.catch((error) =>
-          sql`DELETE FROM work_sessions WHERE id = ${taskId}`.pipe(
-            Effect.orDie,
-            Effect.andThen(
-              Effect.fail(
-                new BotValidationError({
-                  message: error.message || "Could not create Work Session scheduled task.",
-                }),
+    inFlightStarts.add(taskId);
+    return yield* Effect.gen(function* () {
+      const upsertResult = yield* scheduledTasks
+        .upsert({
+          id: scheduledTaskId,
+          commandId: CommandId.make(`work-session:${taskId}`),
+          title: deriveWorkSessionTitle(input.text),
+          prompt: input.text,
+          enabled: false,
+          schedule: { type: "once", runAt: nowIso },
+          projectId: input.projectId,
+          threadId: null,
+          threadMode: "new_thread",
+          workspaceStrategy: target.workspaceStrategy,
+          modelSelection: target.modelSelection,
+          runtimeMode: target.runtimeMode,
+          interactionMode: target.interactionMode,
+          createdBy: "system",
+          creationSource: "server",
+          createdFrom,
+        })
+        .pipe(
+          Effect.catch((error) =>
+            sql`DELETE FROM work_sessions WHERE id = ${taskId}`.pipe(
+              Effect.orDie,
+              Effect.andThen(
+                Effect.fail(
+                  new BotValidationError({
+                    message: error.message || "Could not create Work Session scheduled task.",
+                  }),
+                ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-    const runResult = yield* scheduledTasks.runNow({ id: upsertResult.task.id }).pipe(
-      Effect.match({
-        onFailure: (error) => ({
-          ok: false as const,
-          reason: error.message || "Work session failed to start.",
-        }),
-        onSuccess: (result) =>
-          result.threadId !== null && result.dispatchFailed !== true
-            ? { ok: true as const, threadId: result.threadId }
-            : {
-                ok: false as const,
-                reason: result.task.lastRunError ?? "Work session failed to launch a thread.",
-              },
-      }),
-    );
-
-    if (!runResult.ok) {
-      yield* recordOutcome(taskId, { status: "failed", reason: runResult.reason });
+      const launchedThreadId = yield* dispatchScheduledTask(taskId, upsertResult.task.id);
       return {
         taskId,
         rootTaskId: lineage.rootTaskId,
         parentTaskId: lineage.parentTaskId,
         projectId: input.projectId,
         scheduledTaskId: upsertResult.task.id,
-        threadId: null,
+        threadId: launchedThreadId,
         replyTo,
         deduped: false,
       } satisfies WorkSessionStartResult;
-    }
-
-    yield* sql`
-      UPDATE work_sessions SET executor_thread_id = ${runResult.threadId}
-      WHERE id = ${taskId}
-    `.pipe(Effect.orDie);
-    yield* watchSession(taskId);
-    return {
-      taskId,
-      rootTaskId: lineage.rootTaskId,
-      parentTaskId: lineage.parentTaskId,
-      projectId: input.projectId,
-      scheduledTaskId: upsertResult.task.id,
-      threadId: runResult.threadId,
-      replyTo,
-      deduped: false,
-    } satisfies WorkSessionStartResult;
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          inFlightStarts.delete(taskId);
+        }),
+      ),
+    );
   });
 
   const status = Effect.fn("WorkSessions.status")(function* (
@@ -651,6 +665,9 @@ export const make = Effect.fn("WorkSessions.make")(function* (deps: WorkSessionD
             yield* attemptDelivery(row.id);
             return;
           }
+          if (inFlightStarts.has(row.id)) {
+            return;
+          }
           if (row.executor_thread_id !== null) {
             yield* watchSession(row.id);
             return;
@@ -665,20 +682,38 @@ export const make = Effect.fn("WorkSessions.make")(function* (deps: WorkSessionD
             });
             return;
           }
-          if (task.threadId !== null) {
+          if (task.lastRunStatus === "never") {
+            inFlightStarts.add(row.id);
+            yield* dispatchScheduledTask(row.id, row.scheduled_task_id).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  inFlightStarts.delete(row.id);
+                }),
+              ),
+            );
+            return;
+          }
+          const recoveredThreadId =
+            task.threadId ??
+            (findLaunchedThread === undefined
+              ? null
+              : yield* findLaunchedThread({
+                  projectId: row.project_id,
+                  scheduledTaskId: row.scheduled_task_id,
+                }).pipe(Effect.orElseSucceed(() => null)));
+          if (recoveredThreadId !== null) {
             yield* sql`
-              UPDATE work_sessions SET executor_thread_id = ${task.threadId}
+              UPDATE work_sessions SET executor_thread_id = ${recoveredThreadId}
               WHERE id = ${row.id} AND executor_thread_id IS NULL
             `.pipe(Effect.orDie);
             yield* watchSession(row.id);
             return;
           }
-          if (task.lastRunStatus === "failed") {
-            yield* recordOutcome(row.id, {
-              status: "failed",
-              reason: task.lastRunError ?? "Work session failed to start.",
-            });
-          }
+          yield* recordOutcome(row.id, {
+            status: "failed",
+            reason:
+              task.lastRunError ?? "Work session thread could not be recovered after restart.",
+          });
         }),
       { discard: true },
     );

@@ -127,6 +127,7 @@ impl.Bind(ref.invariant("work_session_reports_to_requester")) {
     verified_by = [
         impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 synthesizes completed and failed Work Session reports with non-empty summaries and queues busy thread delivery"),
         impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 recovers delivery after transient failure, lease expiry, and permanent refusal without dropping the report"),
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 recovers restart windows between upsert/runNow and after launch, and does not race in-flight start"),
     ]
 }
 

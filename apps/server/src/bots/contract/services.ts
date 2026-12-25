@@ -53,12 +53,7 @@ import {
   type TopicNotAllowedError,
   type TopicPage,
 } from "@t3tools/contracts/bots";
-import {
-  MessageId,
-  type ProjectId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { MessageId, ThreadId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -70,6 +65,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as Mentions from "../mentions/BotMentions.ts";
@@ -532,6 +528,7 @@ const workSessionsLayer = Layer.effect(
     const threads = yield* ThreadManagementService;
     const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
     const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const mainSql = yield* Effect.serviceOption(SqlClient.SqlClient);
 
     const resolveTargetProject = Effect.fn("Bots.WorkSessions.resolveTargetProject")(function* (
       projectId: ProjectId,
@@ -592,13 +589,41 @@ const workSessionsLayer = Layer.effect(
       },
     );
 
+    const findLaunchedThread: NonNullable<WorkSessionLive.WorkSessionDeps["findLaunchedThread"]> =
+      Effect.fn("Bots.WorkSessions.findLaunchedThread")(function* ({ projectId, scheduledTaskId }) {
+        if (mainSql._tag === "None") return null;
+        const [messageRow] = yield* mainSql.value<{ thread_id: string }>`
+          SELECT thread_id FROM orchestration_v2_projection_messages
+          WHERE project_id = ${projectId}
+            AND json_extract(payload_json, '$.scheduledTaskId') = ${scheduledTaskId}
+          ORDER BY rowid DESC LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        if (messageRow !== undefined) return ThreadId.make(messageRow.thread_id);
+        const [pendingRow] = yield* mainSql.value<{ pending_outcome_thread_id: string | null }>`
+          SELECT pending_outcome_thread_id FROM scheduled_tasks
+          WHERE task_id = ${scheduledTaskId} AND pending_outcome_thread_id IS NOT NULL
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        return pendingRow?.pending_outcome_thread_id
+          ? ThreadId.make(pendingRow.pending_outcome_thread_id)
+          : null;
+      });
+
     const awaitExecution: WorkSessionLive.WorkSessionDeps["awaitExecution"] = Effect.fn(
       "Bots.WorkSessions.awaitExecution",
     )(function* ({ scheduledTaskId, threadId }) {
       while (true) {
-        const shell = yield* threads
-          .getThreadShell(threadId)
-          .pipe(Effect.orElseSucceed(() => null));
+        const shellResult = yield* threads.getThreadShell(threadId).pipe(
+          Effect.match({
+            onFailure: () => ({ ok: false as const }),
+            onSuccess: (shell) => ({ ok: true as const, shell }),
+          }),
+        );
+        if (!shellResult.ok) {
+          yield* Effect.sleep("1 second");
+          continue;
+        }
+        const shell = shellResult.shell;
         if (shell === null || shell.deletedAt !== null) {
           return {
             status: "failed",
@@ -606,15 +631,19 @@ const workSessionsLayer = Layer.effect(
           };
         }
         const thread = { projectId: shell.projectId, threadId };
-        const records = yield* threads
+        const recordsResult = yield* threads
           .getProjectThreadRecords(thread, ["runs", "messages"])
-          .pipe(Effect.orElseSucceed(() => null));
-        if (records === null) {
-          return {
-            status: "failed",
-            reason: "Work session thread records could not be read.",
-          };
+          .pipe(
+            Effect.match({
+              onFailure: () => ({ ok: false as const }),
+              onSuccess: (records) => ({ ok: true as const, records }),
+            }),
+          );
+        if (!recordsResult.ok) {
+          yield* Effect.sleep("1 second");
+          continue;
         }
+        const records = recordsResult.records;
         const initialMessage =
           records.messages.find((message) => message.scheduledTaskId === scheduledTaskId) ??
           records.messages[0];
@@ -738,6 +767,7 @@ const workSessionsLayer = Layer.effect(
       resolveTargetProject,
       resolveProjectTitle,
       resolveInitiatingThread,
+      findLaunchedThread,
       awaitExecution,
       delivery,
     });
