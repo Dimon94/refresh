@@ -1141,5 +1141,69 @@ it.effect(
       });
       expect(interruptedApproval).toHaveLength(1);
       expect(interruptedApproval[0]?.runId).toBe(running.id);
+
+      // Case 3: non-blocking Codex async question (responseCapability.type === "message") must NOT stop the run.
+      const completed = { ...running, status: "completed" };
+      let asyncChecks = 0;
+      const interruptedAsync: Array<unknown> = [];
+      const asyncQuestionThreads = {
+        getThreadShell: () => Effect.succeed({ projectId: projectId("repo-a"), deletedAt: null }),
+        getProjectThreadRecords: () =>
+          Effect.sync(() => {
+            asyncChecks += 1;
+            const done = asyncChecks >= 2;
+            return {
+              runs: [done ? completed : running],
+              messages: [
+                ...messages,
+                ...(done
+                  ? [
+                      {
+                        id: MessageId.make("msg-async-done"),
+                        role: "assistant",
+                        runId: running.id,
+                        text: "Completed despite async question.",
+                      },
+                    ]
+                  : []),
+              ],
+              runtimeRequests: [
+                {
+                  id: "req-async-1",
+                  kind: "user_input",
+                  status: "pending",
+                  responseCapability: { type: "message" },
+                },
+              ],
+              turnItems: [],
+            };
+          }),
+        waitForThread: () =>
+          Effect.sync(() => ({
+            threadId: thread,
+            run: asyncChecks >= 2 ? completed : running,
+            timedOut: false,
+          })),
+        interruptThread: (input: unknown) =>
+          Effect.sync(() => {
+            interruptedAsync.push(input);
+            return { type: "interrupted" as const };
+          }),
+      } as unknown as Parameters<typeof awaitWorkSessionExecution>[0]["threads"];
+
+      const asyncOutcome = yield* awaitWorkSessionExecution({
+        threads: asyncQuestionThreads,
+        scheduledTasks: { find: () => Effect.die("unused") },
+      })({
+        taskId: "async-question",
+        projectId: projectId("repo-a"),
+        scheduledTaskId,
+        threadId: thread,
+      });
+      expect(asyncOutcome).toEqual({
+        status: "completed",
+        summary: "Completed despite async question.",
+      });
+      expect(interruptedAsync).toHaveLength(0);
     }),
 );

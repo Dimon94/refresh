@@ -570,13 +570,20 @@ const followWorkSessionContinuation = (
 const EMPTY_QUESTION_CURSOR = canonicalJsonDigest([]);
 
 const pendingHumanDecisionReason = (
-  runtimeRequests: ReadonlyArray<{ readonly kind: string; readonly status: string }> | undefined,
+  runtimeRequests:
+    | ReadonlyArray<{
+        readonly kind: string;
+        readonly status: string;
+        readonly responseCapability?: { readonly type: string };
+      }>
+    | undefined,
 ): string | null => {
   const pending = runtimeRequests?.find(
     (request) =>
       request.status === "pending" &&
       request.kind !== "dynamic_tool_call" &&
-      request.kind !== "auth_refresh",
+      request.kind !== "auth_refresh" &&
+      request.responseCapability?.type !== "message",
   );
   if (pending === undefined) return null;
   return pending.kind === "user_input"
