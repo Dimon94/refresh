@@ -130,6 +130,7 @@ impl.Bind(ref.invariant("work_session_reports_to_requester")) {
         impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 recovers restart windows between upsert/runNow and after launch, and does not race in-flight start"),
         impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 findLaunchedWorkSessionThread recovers launched threads from migrated orchestration projection tables"),
         impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 waits for a pending restart continuation instead of reporting the cut run"),
+        impl.file("apps/server/src/bots/workSessions/WorkSessionService.test.ts", "DD-1015 stops and fails a Work Session when a pending human question or approval blocks execution"),
     ]
 }
 

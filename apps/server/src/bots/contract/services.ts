@@ -53,7 +53,14 @@ import {
   type TopicNotAllowedError,
   type TopicPage,
 } from "@t3tools/contracts/bots";
-import { MessageId, ThreadId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  ThreadId,
+  type ProjectId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -560,6 +567,23 @@ const followWorkSessionContinuation = (
   }
 };
 
+const EMPTY_QUESTION_CURSOR = canonicalJsonDigest([]);
+
+const pendingHumanDecisionReason = (
+  runtimeRequests: ReadonlyArray<{ readonly kind: string; readonly status: string }> | undefined,
+): string | null => {
+  const pending = runtimeRequests?.find(
+    (request) =>
+      request.status === "pending" &&
+      request.kind !== "dynamic_tool_call" &&
+      request.kind !== "auth_refresh",
+  );
+  if (pending === undefined) return null;
+  return pending.kind === "user_input"
+    ? "Work session stopped: requires human input."
+    : `Work session stopped: requires human approval (${pending.kind}).`;
+};
+
 export const awaitWorkSessionExecution = ({
   threads,
   scheduledTasks,
@@ -567,11 +591,31 @@ export const awaitWorkSessionExecution = ({
   readonly threads: Pick<
     ThreadManagementService["Service"],
     "getThreadShell" | "getProjectThreadRecords" | "waitForThread"
-  >;
+  > &
+    Partial<Pick<ThreadManagementService["Service"], "interruptThread">>;
   readonly scheduledTasks: Pick<ScheduledTaskService["Service"], "find">;
 }): WorkSessionLive.WorkSessionDeps["awaitExecution"] =>
-  Effect.fn("Bots.WorkSessions.awaitExecution")(function* ({ scheduledTaskId, threadId }) {
+  Effect.fn("Bots.WorkSessions.awaitExecution")(function* ({ taskId, scheduledTaskId, threadId }) {
     let resumeRunId: RunId | undefined;
+    const stopForHumanDecision = (
+      projectId: ProjectId,
+      runId: RunId,
+      reason: string,
+    ): Effect.Effect<WorkSessionLive.WorkSessionExecutionOutcome> =>
+      (threads.interruptThread === undefined
+        ? Effect.void
+        : threads
+            .interruptThread({
+              projectId,
+              commandId: CommandId.make(`work-session-human-decision:${taskId}:${runId}`),
+              threadId,
+              runId,
+              followRestart: true,
+              reason,
+            })
+            .pipe(Effect.ignore)
+      ).pipe(Effect.as({ status: "failed" as const, reason }));
+
     while (true) {
       const shellResult = yield* threads.getThreadShell(threadId).pipe(
         Effect.match({
@@ -592,7 +636,7 @@ export const awaitWorkSessionExecution = ({
       }
       const thread = { projectId: shell.projectId, threadId };
       const recordsResult = yield* threads
-        .getProjectThreadRecords(thread, ["runs", "messages"])
+        .getProjectThreadRecords(thread, ["runs", "messages", "runtimeRequests"])
         .pipe(
           Effect.match({
             onFailure: () => ({ ok: false as const }),
@@ -625,13 +669,34 @@ export const awaitWorkSessionExecution = ({
         records.runs.find((run) => run.id === resumeRunId) ?? baseRun,
         records.runs,
       );
+      if (!isTerminalRunStatus(active.status)) {
+        const humanReason = pendingHumanDecisionReason(records.runtimeRequests);
+        if (humanReason !== null) {
+          return yield* stopForHumanDecision(thread.projectId, active.id, humanReason);
+        }
+      }
       // A run cut by a restart is terminal before its continuation exists; only the wait knows one is due.
       const waited = yield* threads
-        .waitForThread({ ...thread, runId: active.id, timeoutMs: 60_000 })
+        .waitForThread({
+          ...thread,
+          runId: active.id,
+          timeoutMs: 10_000,
+          questionCursor: EMPTY_QUESTION_CURSOR,
+        })
         .pipe(Effect.orElseSucceed(() => null));
       if (waited === null) {
         yield* Effect.sleep("1 second");
         continue;
+      }
+      if (
+        waited.pendingQuestionRequestIds !== undefined &&
+        waited.pendingQuestionRequestIds.length > 0
+      ) {
+        return yield* stopForHumanDecision(
+          thread.projectId,
+          active.id,
+          "Work session stopped: requires human input.",
+        );
       }
       if (waited.run !== null && waited.run.id !== active.id) {
         resumeRunId = waited.run.id;

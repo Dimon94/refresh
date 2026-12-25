@@ -1054,3 +1054,92 @@ it.effect("DD-1015 waits for a pending restart continuation instead of reporting
     expect(outcome).toEqual({ status: "completed", summary: "Finished after the restart." });
   }),
 );
+
+it.effect(
+  "DD-1015 stops and fails a Work Session when a pending human question or approval blocks execution",
+  () =>
+    Effect.gen(function* () {
+      const scheduledTaskId = ScheduledTaskId.make("work-session:human-decision");
+      const thread = threadId("human-decision");
+      const running = {
+        id: RunId.make("run-blocked"),
+        ordinal: 1,
+        status: "running",
+        userMessageId: MessageId.make("msg-start"),
+      };
+      const messages = [
+        { id: running.userMessageId, role: "user", runId: running.id, scheduledTaskId },
+      ];
+
+      // Case 1: pending user_input question surfaces via waitForThread.
+      const interruptedQuestion: Array<{ readonly runId?: RunId; readonly reason?: string }> = [];
+      const questionThreads = {
+        getThreadShell: () => Effect.succeed({ projectId: projectId("repo-a"), deletedAt: null }),
+        getProjectThreadRecords: () =>
+          Effect.succeed({ runs: [running], messages, runtimeRequests: [], turnItems: [] }),
+        waitForThread: () =>
+          Effect.succeed({
+            threadId: thread,
+            run: running,
+            timedOut: false,
+            pendingQuestionRequestIds: ["req-question-1"],
+          }),
+        interruptThread: (input: { readonly runId?: RunId; readonly reason?: string }) =>
+          Effect.sync(() => {
+            interruptedQuestion.push(input);
+            return { type: "interrupted" as const };
+          }),
+      } as unknown as Parameters<typeof awaitWorkSessionExecution>[0]["threads"];
+
+      const questionOutcome = yield* awaitWorkSessionExecution({
+        threads: questionThreads,
+        scheduledTasks: { find: () => Effect.die("unused") },
+      })({
+        taskId: "human-question",
+        projectId: projectId("repo-a"),
+        scheduledTaskId,
+        threadId: thread,
+      });
+      expect(questionOutcome).toEqual({
+        status: "failed",
+        reason: "Work session stopped: requires human input.",
+      });
+      expect(interruptedQuestion).toHaveLength(1);
+      expect(interruptedQuestion[0]?.runId).toBe(running.id);
+
+      // Case 2: pending human approval on runtimeRequests stops the run with the approval kind.
+      const interruptedApproval: Array<{ readonly runId?: RunId; readonly reason?: string }> = [];
+      const approvalThreads = {
+        getThreadShell: () => Effect.succeed({ projectId: projectId("repo-a"), deletedAt: null }),
+        getProjectThreadRecords: () =>
+          Effect.succeed({
+            runs: [running],
+            messages,
+            runtimeRequests: [{ id: "req-approval-1", kind: "command", status: "pending" }],
+            turnItems: [],
+          }),
+        waitForThread: () => Effect.die("should interrupt before waiting when approval is pending"),
+        interruptThread: (input: { readonly runId?: RunId; readonly reason?: string }) =>
+          Effect.sync(() => {
+            interruptedApproval.push(input);
+            return { type: "interrupted" as const };
+          }),
+      } as unknown as Parameters<typeof awaitWorkSessionExecution>[0]["threads"];
+
+      const approvalOutcome = yield* awaitWorkSessionExecution({
+        threads: approvalThreads,
+        scheduledTasks: { find: () => Effect.die("unused") },
+      })({
+        taskId: "human-approval",
+        projectId: projectId("repo-a"),
+        scheduledTaskId,
+        threadId: thread,
+      });
+      expect(approvalOutcome).toEqual({
+        status: "failed",
+        reason: "Work session stopped: requires human approval (command).",
+      });
+      expect(interruptedApproval).toHaveLength(1);
+      expect(interruptedApproval[0]?.runId).toBe(running.id);
+    }),
+);
