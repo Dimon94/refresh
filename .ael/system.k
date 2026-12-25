@@ -291,6 +291,9 @@ ael.Component("server") {
         ref.invariant("delegated_task_lineage"),
         ref.invariant("delegated_task_migration_lossless"),
         ref.invariant("delegated_task_breaker_stop"),
+        ref.invariant("inbox_card_single_anchor"),
+        ref.invariant("inbox_human_only_first_decision"),
+        ref.invariant("inbox_decision_wakes_executor"),
     ]
 }
 
@@ -323,6 +326,11 @@ ael.Component("web") {
             per = [ref.decision("provider_adapter_isolation")]
             reason = "Web client reads provider capabilities over RPC rather than importing Node provider adapters."
         },
+    ]
+    preserves = [
+        ref.invariant("inbox_card_single_anchor"),
+        ref.invariant("inbox_human_only_first_decision"),
+        ref.invariant("inbox_detail_list_and_badge"),
     ]
 }
 

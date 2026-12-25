@@ -3,7 +3,7 @@
     "invariant.bot_activity_evidence_authority": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
@@ -13,7 +13,7 @@
           "content_hash": "5fc961f585a6c2527595ef046214b8aebb26e4755afec5bb16c1fc4e81ec7f84"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
@@ -23,7 +23,7 @@
           "content_hash": "439026b0e460b64aec24540ac2309279b90745d870ddd8bd99b64a29c15d968f"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
@@ -33,7 +33,7 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
@@ -43,7 +43,7 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
@@ -63,7 +63,7 @@
           "content_hash": "286b09275d0435cd8dcbf25425644c439315c2c69493a12d8cf2f91f1480dc34"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
@@ -79,7 +79,7 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
@@ -99,14 +99,14 @@
           "content_hash": "ce15f124034ef3041c4cd6dc219a72658901551ca546f6d23b040ef3a2b93420"
         },
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         }
       }
     },
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "7f94f72b9d3b6d49ac3a587a2c4257f6e6afe1e1d09eb691b57826281631715a"
@@ -172,6 +172,43 @@
         }
       }
     },
+    "invariant.inbox_card_single_anchor": {
+      "verifier_files": {
+        "apps/server/src/bots/desk/inboxCard.test.ts": {
+          "content_hash": "bc9c8b9e99af328762226455e94c532f3015af6f10f34b764ca62c01c5f0fa14"
+        },
+        "packages/client-runtime/src/inboxCards.test.ts": {
+          "content_hash": "d6f4237b4e5765e2ec18e8aacfb8ed53260fa594a0aeb387ff1692bcd88ea2f2"
+        }
+      }
+    },
+    "invariant.inbox_decision_wakes_executor": {
+      "verifier_files": {
+        "apps/server/src/bots/desk/inboxCard.test.ts": {
+          "content_hash": "bc9c8b9e99af328762226455e94c532f3015af6f10f34b764ca62c01c5f0fa14"
+        },
+        "apps/server/src/bots/run/BotRunService.test.ts": {
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
+        }
+      }
+    },
+    "invariant.inbox_detail_list_and_badge": {
+      "verifier_files": {
+        "apps/web/src/bots/HomeDesk.browser.test.tsx": {
+          "content_hash": "7f94f72b9d3b6d49ac3a587a2c4257f6e6afe1e1d09eb691b57826281631715a"
+        }
+      }
+    },
+    "invariant.inbox_human_only_first_decision": {
+      "verifier_files": {
+        "apps/server/src/bots/desk/inboxCard.test.ts": {
+          "content_hash": "bc9c8b9e99af328762226455e94c532f3015af6f10f34b764ca62c01c5f0fa14"
+        },
+        "apps/web/src/bots/HomeDesk.browser.test.tsx": {
+          "content_hash": "7f94f72b9d3b6d49ac3a587a2c4257f6e6afe1e1d09eb691b57826281631715a"
+        }
+      }
+    },
     "invariant.legacy_coordinator_revocation": {
       "verifier_files": {
         "apps/server/src/bots/groups/BotGroups.test.ts": {
@@ -192,7 +229,7 @@
     "invariant.schedule_wake_cost": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
-          "content_hash": "e55ae10ea2605484b18de360e20188c600fbe3f2b9554796964073bb8f06fafd"
+          "content_hash": "eadc7b9921d9c81f26941050e93ac2aac1a209fcaf4c1a86b49b13da119ee4b9"
         },
         "apps/web/src/bots/HomeDesk.browser.test.tsx": {
           "content_hash": "7f94f72b9d3b6d49ac3a587a2c4257f6e6afe1e1d09eb691b57826281631715a"

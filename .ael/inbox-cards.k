@@ -38,12 +38,13 @@ ael.Invariant("inbox_decision_wakes_executor") {
     title = "Adopt or reject wakes the original executor in a new Bot Run with the decision"
     category = "liveness"
     scope = [ref.component("server")]
-    statement = "R8 after a human adopt or reject, the host wakes the proposer in a new Bot Run with its original context: for a human-requester needs_input Task Report, the original executor Bot that emitted it, bound to its executor thread, executor run, pending questions and task id; for a Bot's refresh.inbox escalation, the Bot that proposed that item. The wake input carries the adopted outcome, or the rejection reason on reject. R9 dismiss only closes the item without waking any Bot and the card states that the task will not continue (or for non-task escalations, that follow-up stops); concurrent, retried or duplicate notifications for one decision wake at most once and never create a second Bot Run. R10 the woken Bot sees the decision and any rejection reason in the new run, and the original executor resumes its task from the breakpoint where applicable under the existing run, budget and hourly breaker rules, with no new delegation depth, budget or concurrency cap."
+    statement = "R8 after a human adopt or reject, the host wakes the proposer in a new Bot Run with its original context: for a human-requester needs_input Task Report, the original executor Bot that emitted it, bound to its executor thread, executor run, pending questions and task id; for a Bot's refresh.inbox escalation, the Bot that proposed that item. The wake input carries the adopted outcome, or the rejection reason on reject. R9 dismiss only closes the item without waking any Bot and the card states that the task will not continue (or for non-task escalations, that follow-up stops); concurrent, retried or duplicate notifications for one decision wake at most once and never create a second Bot Run. A decision committed while the server is down still wakes after restart. R10 the woken Bot sees the decision and any rejection reason in the new run, and the original executor resumes its task from the breakpoint where applicable under the existing run, budget and hourly breaker rules, with no new delegation depth, budget or concurrency cap."
 }
 
 impl.Bind(ref.invariant("inbox_decision_wakes_executor")) {
     verified_by = [
         impl.file("apps/server/src/bots/desk/inboxCard.test.ts", "R8/R9 resolves wake targets for adopt/reject with original executor context and never wakes on dismiss"),
+        impl.file("apps/server/src/bots/run/BotRunService.test.ts", "DD-1014 R8/R9 a decision made just before a crash wakes its proposer exactly once"),
     ]
 }
 
