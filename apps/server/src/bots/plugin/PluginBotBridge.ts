@@ -11,13 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import {
-  BotConversations,
-  BotRegistry,
-  BotRunService,
-  TemplateLoader,
-  TopicBus,
-} from "../contract/services.ts";
+import { BotConversations, BotRegistry, BotRunService, TopicBus } from "../contract/services.ts";
 import { BotDatabase } from "../BotDatabase.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
@@ -29,7 +23,6 @@ const decodePage = Schema.decodeUnknownEffect(TopicPage);
 
 export const make = Effect.gen(function* () {
   const registry = yield* BotRegistry;
-  const templates = yield* TemplateLoader;
   const runs = yield* BotRunService;
   const conversations = yield* BotConversations;
   const topics = yield* TopicBus;
@@ -215,7 +208,7 @@ export const make = Effect.gen(function* () {
         list: () => runPromise(registry.list()),
         openConversation: (botId) =>
           runPromise(conversations.open(botId).pipe(Effect.map(({ threadId }) => ({ threadId })))),
-        importTemplate: (dir) => runPromise(templates.importDir(dir)),
+        importTemplate: (dir, options) => runPromise(registry.importTemplate(dir, options)),
         create: (input) => runPromise(registry.create(input, source)),
         setEnabled: (botId, enabled) => runPromise(registry.setEnabled(botId, enabled)),
         runNow: (botId, input) => runPromise(runs.trigger(botId, source, input)),

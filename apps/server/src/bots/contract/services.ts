@@ -32,6 +32,7 @@ import {
   type DeskFilter,
   type DeskPage,
   type EmitInput,
+  type ImportTemplateOptions,
   type InboxDecidedNotification,
   type InboxItem,
   type InboxSource,
@@ -115,6 +116,10 @@ export class BotRegistry extends Context.Service<
       scheduleId: ScheduleId,
     ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly remove: (id: BotId) => Effect.Effect<void, BotNotFoundError | BotStillEnabledError>;
+    readonly importTemplate: (
+      sourceDir: string,
+      options?: ImportTemplateOptions,
+    ) => Effect.Effect<TemplateManifest, TemplateError>;
     readonly subscribe: () => Stream.Stream<readonly Bot[]>;
   }
 >()("t3/bots/contract/services/BotRegistry") {}

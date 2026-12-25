@@ -326,6 +326,10 @@ export const LoadedTemplate = Schema.Struct({
   dir: Schema.String,
 });
 export type LoadedTemplate = typeof LoadedTemplate.Type;
+export const ImportTemplateOptions = Schema.Struct({
+  syncExistingBots: Schema.optionalKey(Schema.Boolean),
+});
+export type ImportTemplateOptions = typeof ImportTemplateOptions.Type;
 
 export const BotRunTrigger = Schema.Union([
   Schema.Struct({
@@ -655,7 +659,7 @@ export interface PluginBots {
   registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
   list(): Promise<readonly Bot[]>;
   openConversation(botId: BotId): Promise<{ threadId: ThreadId }>;
-  importTemplate(dir: string): Promise<TemplateManifest>;
+  importTemplate(dir: string, options?: ImportTemplateOptions): Promise<TemplateManifest>;
   create(input: CreateBotInput): Promise<Bot>;
   setEnabled(botId: BotId, enabled: boolean): Promise<Bot>;
   runNow(botId: BotId, input?: string): Promise<BotRun>;

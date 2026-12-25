@@ -62,6 +62,7 @@ const botTables = [
   "delegated_task_senders",
   "delegated_tasks",
   "desk_decisions",
+  "inbox_decision_wake_cursor",
   "topic_messages",
 ];
 

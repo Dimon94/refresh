@@ -421,8 +421,11 @@ export function createBotEnvironmentAtoms<R, E>(
   const importTemplate = createEnvironmentRpcCommand(runtime, {
     label: "bots:import-template",
     tag: WS_METHODS.botTemplatesImport,
-    onSuccess: ({ environmentId }, registry) =>
-      Effect.sync(() => registry.refresh(templates({ environmentId, input: {} }))),
+    onSuccess: ({ environmentId }, registry, result) =>
+      Effect.sync(() => {
+        registry.refresh(templates({ environmentId, input: {} }));
+        registry.refresh(template({ environmentId, input: { templateId: result.id } }));
+      }),
   });
   const runs = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:bots:runs",
