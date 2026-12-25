@@ -1062,6 +1062,61 @@ it.effect("DD-920 S1 queues distinct decisions while busy and resumes only their
   ),
 );
 
+it.effect("DD-1014 R8/R9 a decision made just before a crash wakes its proposer exactly once", () =>
+  withFixture(({ endThread, home, launches, opened, stop, open }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const runs = yield* BotRunService;
+      const proposer = yield* registry.create(
+        { name: "Proposer", from: { kind: "manual", prompt: "Check" } },
+        { kind: "user" },
+      );
+      yield* registry.setEnabled(proposer.id, true);
+      const first = yield* runs.trigger(proposer.id, manual);
+      yield* Queue.take(opened);
+      const { message } = yield* (yield* TopicBus).emit(
+        { kind: "bot_run", botId: proposer.id, botRunId: first.id },
+        {
+          topic: "refresh.inbox",
+          payload: { title: "Ship", detail: "Details", basis: "Reviewed", proposedAction: "Ship" },
+        },
+      );
+      yield* runs.finish(first.id, "done");
+      yield* endThread(first.threadId!, "completed");
+      yield* runs.awaitOutcome(first.id);
+      yield* TestClock.adjust("1 second");
+      yield* stop;
+      // Only the desk is up, so the decision commits and nothing wakes the Bot.
+      yield* Effect.gen(function* () {
+        yield* (yield* BuiltInDesk).decide(message.id, { kind: "adopted" });
+      }).pipe(
+        Effect.provide(
+          builtInDeskLayer.pipe(
+            Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+            Layer.provide(ServerConfig.layerTest(home, home)),
+          ),
+        ),
+        Effect.scoped,
+      );
+      const restarted = yield* open();
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("2 seconds");
+        yield* Queue.take(opened);
+        const [woken] = yield* (yield* BotRunService).listForBot(proposer.id, page);
+        expect(woken?.trigger).toMatchObject({ kind: "topic", topic: "refresh.inbox.decided" });
+        expect(woken?.input).toContain("ADOPTED");
+        yield* (yield* BotRunService).finish(woken!.id, "done");
+        yield* endThread(woken!.threadId!, "completed");
+        yield* (yield* BotRunService).awaitOutcome(woken!.id);
+      }).pipe(Effect.provide(restarted.context));
+      yield* restarted.stop;
+      const again = yield* open();
+      yield* TestClock.adjust("31 seconds").pipe(Effect.provide(again.context));
+      expect(launches).toHaveLength(2);
+    }),
+  ),
+);
+
 it.effect(
   "DD-920 S2 S3 coalesces overlapping rules, restores pending work and honors unsubscribe",
   () =>

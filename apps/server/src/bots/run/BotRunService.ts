@@ -1473,12 +1473,7 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const [initialInboxDecided] = yield* sql<{ readonly seq: number }>`
-    SELECT COALESCE(MAX(seq), 0) AS seq FROM topic_messages WHERE topic = 'refresh.inbox.decided'
-  `.pipe(Effect.orDie);
-  yield* ServerActivation.forkParked(
-    runInboxDecisionWakes(sql, bus, initialInboxDecided?.seq ?? 0, requestWake),
-  );
+  yield* ServerActivation.forkParked(runInboxDecisionWakes(sql, bus, requestWake));
 
   yield* ServerActivation.forkParked(
     runTopicTriggers(sql, bus.commits, (event) =>

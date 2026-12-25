@@ -117,8 +117,6 @@ export const resolveInboxDecisionWake = Effect.fn("InboxDecisionWake.resolveInbo
     let targetBotId: BotId | null = null;
     if (payload.task !== undefined) {
       targetBotId = payload.task.executorBotId;
-    } else if (payload.proposerBotId !== undefined) {
-      targetBotId = payload.proposerBotId;
     } else if (notice.message.source.kind === "bot_run") {
       // Legacy bots with an explicit refresh.inbox.decided topic subscription are
       // already woken by topicTriggers; skip here to prevent a duplicate Run.
@@ -144,36 +142,41 @@ export const runInboxDecisionWakes = Effect.fn("InboxDecisionWake.runInboxDecisi
   function* (
     sql: BotDatabase["Service"],
     bus: Pick<TopicBus["Service"], "commits" | "read">,
-    initialAfterSeq: number,
     requestWake: (
       request: Omit<WakeRequest, "now">,
     ) => Effect.Effect<WakeTicket | undefined, BotNotFoundError>,
   ) {
-    let afterSeq = initialAfterSeq;
     const drain = Effect.gen(function* () {
+      const [cursor] = yield* sql<{ readonly seq: number }>`
+        SELECT seq FROM inbox_decision_wake_cursor
+      `.pipe(Effect.orDie);
+      let afterSeq = cursor!.seq;
       while (true) {
         const batch = yield* bus.read("refresh.inbox.decided", { afterSeq, limit: 128 });
         if (batch.length === 0) break;
         for (const noticeMessage of batch) {
-          afterSeq = noticeMessage.seq;
           const target = yield* resolveInboxDecisionWake(sql, noticeMessage);
-          if (target === null) continue;
-          const trigger: BotRunTrigger = {
-            kind: "topic",
-            topic: "refresh.inbox.decided",
-            messageId: noticeMessage.id,
-            seq: noticeMessage.seq,
-          };
-          yield* requestWake({
-            botId: target.botId,
-            trigger,
-            input: target.input,
-            dedupeKey: target.dedupeKey,
-          }).pipe(
-            Effect.catchTags({
-              BotNotFoundError: () => Effect.void,
-            }),
-          );
+          if (target !== null) {
+            const trigger: BotRunTrigger = {
+              kind: "topic",
+              topic: "refresh.inbox.decided",
+              messageId: noticeMessage.id,
+              seq: noticeMessage.seq,
+            };
+            yield* requestWake({
+              botId: target.botId,
+              trigger,
+              input: target.input,
+              dedupeKey: target.dedupeKey,
+            }).pipe(
+              Effect.catchTags({
+                BotNotFoundError: () => Effect.void,
+              }),
+            );
+          }
+          // Advance only after the wake is queued; a replay after a crash is deduplicated there.
+          afterSeq = noticeMessage.seq;
+          yield* sql`UPDATE inbox_decision_wake_cursor SET seq = ${afterSeq}`.pipe(Effect.orDie);
         }
         if (batch.length < 128) break;
       }

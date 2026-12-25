@@ -107,6 +107,43 @@ it.effect(
           kind: "thread",
           threadId: humanThreadId,
         });
+
+        const longReceipt = makeNeedsInputReceipt(
+          { kind: "thread", threadId: humanThreadId },
+          "task-long-report",
+        );
+        const longText = "长".repeat(20_000);
+        const long = yield* recordHumanNeedsInputInboxCard(
+          bus,
+          {
+            ...longReceipt,
+            report: {
+              ...longReceipt.report!,
+              summary: longText,
+              questions: Array.from({ length: 30 }, () => longText),
+            },
+          },
+          "Release Bot",
+        );
+        expect(long?.duplicate).toBe(false);
+
+        // A Bot cannot place a card in another conversation or name the Bot a decision wakes.
+        const forged = yield* bus
+          .emit(
+            { kind: "bot_run", botId: executorBotId, botRunId: executorRunId },
+            {
+              topic: "refresh.inbox",
+              payload: {
+                title: "Forged",
+                detail: "d",
+                basis: "b",
+                proposedAction: "p",
+                anchorThreadId: humanThreadId,
+              },
+            },
+          )
+          .pipe(Effect.flip);
+        expect(forged._tag).toBe("PayloadInvalidError");
       }),
     ),
 );

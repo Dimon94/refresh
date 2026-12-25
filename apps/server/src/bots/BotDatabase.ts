@@ -469,6 +469,17 @@ const make = Effect.gen(function* () {
         CREATE INDEX IF NOT EXISTS bot_wake_queue_ready
           ON bot_wake_queue (ready_at, seq) WHERE state = 'queued'
       `;
+      // Starts at the newest decision so upgrading never wakes Bots for old ones.
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS inbox_decision_wake_cursor (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          seq INTEGER NOT NULL
+        )
+      `;
+      yield* sql`
+        INSERT OR IGNORE INTO inbox_decision_wake_cursor (id, seq)
+        SELECT 1, COALESCE(MAX(seq), 0) FROM topic_messages WHERE topic = 'refresh.inbox.decided'
+      `;
       yield* sql`
         CREATE TABLE IF NOT EXISTS bot_wake_breakers (
           bot_id TEXT PRIMARY KEY NOT NULL REFERENCES bots(id),

@@ -22,6 +22,7 @@ import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -89,6 +90,9 @@ export const readBySource = Effect.fn("TopicBus.readBySource")(function* (
   `.pipe(Effect.orDie);
   return rows.map(toMessage);
 });
+
+// These choose the conversation that shows a card and the Bot its decision wakes.
+const hostInboxFields = ["anchorThreadId", "proposerBotId", "proposerName", "task"] as const;
 
 const encodePayload = (topic: string, payload: unknown) => {
   if (!isJson(payload)) {
@@ -289,6 +293,14 @@ export const make = Effect.gen(function* () {
     )
       return yield* new PayloadInvalidError({
         message: "Bot scope requires an Inbox item from a Bot Run with a dedupe key.",
+      });
+    if (
+      topic === "refresh.inbox" &&
+      source.kind !== "host" &&
+      hostInboxFields.some((field) => Predicate.hasProperty(input.payload, field))
+    )
+      return yield* new PayloadInvalidError({
+        message: `Only the host can set ${hostInboxFields.join(", ")} on an Inbox item.`,
       });
     const payload = yield* Effect.try({
       try: () => encodePayload(topic, input.payload),

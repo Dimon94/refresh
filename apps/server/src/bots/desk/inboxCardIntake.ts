@@ -5,9 +5,10 @@ import type { TopicBus } from "../contract/services.ts";
 import type { DelegatedTaskReceipt } from "../mail/BotMail.ts";
 
 const MAX_TITLE_LENGTH = 160;
-const MAX_DETAIL_LENGTH = 8_000;
-const MAX_BASIS_LENGTH = 8_000;
-const MAX_QUESTION_LENGTH = 1_000;
+// Questions are stored twice; at 3 UTF-8 bytes per character the total stays under TopicBus's 64 KB.
+const MAX_DETAIL_LENGTH = 4_000;
+const MAX_BASIS_LENGTH = 4_000;
+const MAX_QUESTION_LENGTH = 500;
 const MAX_QUESTIONS = 20;
 
 const truncateText = (value: string, maxLength: number): string =>
@@ -95,7 +96,7 @@ export const recordHumanNeedsInputInboxCard = Effect.fn(
   if (payload === null) return null;
   return yield* bus
     .emit(
-      { kind: "thread", threadId: receipt.replyTo.threadId },
+      { kind: "host" },
       {
         topic: "refresh.inbox",
         dedupeKey: `task-needs-input:${receipt.report.taskId}`,
