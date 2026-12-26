@@ -347,9 +347,16 @@ it.effect("S16 releases subscriptions through the M1a lifecycle and preserves Bo
         bus.emit(user, { topic, payload }).pipe(Effect.map(({ message }) => message));
       const original = yield* bindRoute("received");
       expect(yield* original()).toEqual([fromRun]);
+      const registry = yield* Bots.BotRegistry;
+      const staleEnable = yield* bindRoute("enable");
       const beforeDisable = yield* snapshots;
       yield* host.setEnabled(pluginId, false);
       expect(yield* snapshots).toEqual(beforeDisable);
+      yield* registry.setEnabled(bot.id, false);
+      const disabled = yield* snapshots;
+      const outcome = yield* staleEnable(bot.id).pipe(Effect.result);
+      expect(outcome).toMatchObject({ failure: { cause: { message: "Plugin is inactive." } } });
+      expect(yield* snapshots).toEqual(disabled);
       yield* notify("disabled");
       yield* TestClock.adjust(0);
       expect(yield* original()).toEqual([fromRun]);

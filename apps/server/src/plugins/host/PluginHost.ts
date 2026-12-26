@@ -43,6 +43,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import * as PluginBotBridge from "../../bots/plugin/PluginBotBridge.ts";
+import { assertActive, guardWrite } from "../activation.ts";
 import type { PluginRouteHandler, PluginServerContext, RemovePluginResult } from "../contracts.ts";
 import { watchEnablementRequests } from "../enablement/commands.ts";
 import * as HostVersion from "../hostVersion.ts";
@@ -442,17 +443,19 @@ const make = Effect.fn("PluginHost.make")(function* (
       ...botCapabilities(pluginId, pluginScope),
       config: yield* activationConfig(pluginId, manifest.configSchema),
       threads: {
-        start: (input) => runPromise(threads.start(pluginId, input)),
-        send: (threadId, input) => runPromise(threads.send(pluginId, threadId, input)),
+        start: guardWrite(pluginScope, (input) => runPromise(threads.start(pluginId, input))),
+        send: guardWrite(pluginScope, (threadId, input) =>
+          runPromise(threads.send(pluginId, threadId, input)),
+        ),
         result: (turn, opts) => runPromise(threads.result(pluginId, turn, opts)),
-        interrupt: (turn) => runPromise(threads.interrupt(pluginId, turn)),
+        interrupt: guardWrite(pluginScope, (turn) => runPromise(threads.interrupt(pluginId, turn))),
       },
       textGeneration: {
         generate: (input) => runPromise(textGeneration.generate(pluginId, input)),
       },
       tools: {
         register: (tool) => {
-          if (pluginScope.state._tag === "Closed") throw new Error("Plugin is inactive.");
+          assertActive(pluginScope);
           const published =
             SubscriptionRef.getUnsafe(snapshot).active.get(pluginId)?.scope === pluginScope;
           return runSync(published ? tools.register(pluginId, tool) : tools.stage(pluginId, tool));

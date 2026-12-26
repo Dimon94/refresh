@@ -21,6 +21,7 @@ import {
 import { BotDatabase } from "../BotDatabase.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { assertActive, guardWrite } from "../../plugins/activation.ts";
 
 type Capabilities = { readonly bus: PluginBotBus; readonly bots: PluginBots };
 export type Factory = (pluginId: string, scope: Scope.Scope) => Capabilities;
@@ -162,7 +163,7 @@ export const make = Effect.gen(function* () {
     };
     return {
       bus: {
-        publish: (topic, payload, opts) =>
+        publish: guardWrite(scope, (topic, payload, opts) =>
           runPromise(
             topics
               .emit(source, {
@@ -173,7 +174,9 @@ export const make = Effect.gen(function* () {
               })
               .pipe(Effect.map(({ message }) => message)),
           ),
+        ),
         subscribe: (topic, handler) => {
+          assertActive(scope);
           const fiber = runFork(
             topics.subscribe(topic).pipe(
               Stream.runForEach((message) =>
@@ -202,12 +205,15 @@ export const make = Effect.gen(function* () {
       bots: {
         registerProbe,
         list: () => runPromise(registry.list()),
-        openConversation: (botId) =>
+        openConversation: guardWrite(scope, (botId) =>
           runPromise(conversations.open(botId).pipe(Effect.map(({ threadId }) => ({ threadId })))),
-        importTemplate: (dir) => runPromise(templates.importDir(dir)),
-        create: (input) => runPromise(registry.create(input, source)),
-        setEnabled: (botId, enabled) => runPromise(registry.setEnabled(botId, enabled)),
-        runNow: (botId, input) => runPromise(runs.trigger(botId, source, input)),
+        ),
+        importTemplate: guardWrite(scope, (dir) => runPromise(templates.importDir(dir))),
+        create: guardWrite(scope, (input) => runPromise(registry.create(input, source))),
+        setEnabled: guardWrite(scope, (botId, enabled) =>
+          runPromise(registry.setEnabled(botId, enabled)),
+        ),
+        runNow: guardWrite(scope, (botId, input) => runPromise(runs.trigger(botId, source, input))),
         getRun: (runId) => runPromise(runs.get(runId)),
         readCeoActivity: (botId) => runPromise(evidence.readCeoActivity(botId)),
         readCeoFollowUp: (botId, subjectId, openedAt) =>
