@@ -38,6 +38,11 @@ import {
   DelegatedTaskSendInput,
   BotValidationError,
 } from "@t3tools/contracts/bots";
+import {
+  WORK_SESSION_START_TOOL,
+  WORK_SESSION_STATUS_TOOL,
+  WorkSessionStartInput,
+} from "@t3tools/contracts/workSessions";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
@@ -103,8 +108,14 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as BotsHandlers from "./toolkits/bots/handlers.ts";
-import { BotGroups, BotThreadGuard, DelegatedTasks } from "../bots/contract/services.ts";
+import {
+  BotGroups,
+  BotThreadGuard,
+  DelegatedTasks,
+  WorkSessions,
+} from "../bots/contract/services.ts";
 import { DELEGATED_TASK_TOOLS } from "../bots/mail/BotMail.ts";
+import { WORK_SESSION_TOOLS } from "../bots/workSessions/WorkSessionService.ts";
 import { botThreadCaller } from "./toolkits/thread/botGuard.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -553,6 +564,7 @@ const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeDelegatedTaskSendInput = Schema.decodeEffect(DelegatedTaskSendInput);
+const decodeWorkSessionStartInput = Schema.decodeEffect(WorkSessionStartInput);
 
 const respondDelegatedTask = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -1918,6 +1930,7 @@ const layerPluginTools = Layer.effectDiscard(
     const host = yield* PluginHost.PluginHost;
     const groups = yield* BotGroups;
     const delegatedTasks = yield* Effect.serviceOption(DelegatedTasks);
+    const workSessions = yield* Effect.serviceOption(WorkSessions);
     const settings = yield* ServerSettings.ServerSettingsService;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -1965,6 +1978,12 @@ const layerPluginTools = Layer.effectDiscard(
                         new McpSchema.Tool({ name, description, inputSchema }),
                     )
                   : []),
+                ...(workSessions._tag === "Some" && mounted.has(DELEGATED_TASK_MOUNT_ID)
+                  ? WORK_SESSION_TOOLS.map(
+                      ({ name, description, inputSchema }) =>
+                        new McpSchema.Tool({ name, description, inputSchema }),
+                    )
+                  : []),
                 // Catalog entries stand in for the hidden plugin tools only while
                 // exposure defers them; a fully listed thread already sees the tools.
                 ...(toolExposure === undefined ? [] : pluginCatalogDescriptors(titles, mounted)),
@@ -1993,6 +2012,25 @@ const layerPluginTools = Layer.effectDiscard(
             delegatedTasks.value.status(
               thread.threadId,
               typeof args?.mailId === "string" ? args.mailId : undefined,
+            ),
+          );
+        }
+        if (name === WORK_SESSION_START_TOOL || name === WORK_SESSION_STATUS_TOOL) {
+          if (workSessions._tag !== "Some" || !mounted.has(DELEGATED_TASK_MOUNT_ID)) {
+            return yield* new Cause.NoSuchElementError();
+          }
+          if (name === WORK_SESSION_START_TOOL) {
+            return yield* respondDelegatedTask(
+              Effect.flatMap(
+                decodeWorkSessionStartInput(args as typeof WorkSessionStartInput.Encoded),
+                (input) => workSessions.value.start(thread.threadId, input),
+              ),
+            );
+          }
+          return yield* respondDelegatedTask(
+            workSessions.value.status(
+              thread.threadId,
+              typeof args?.taskId === "string" ? args.taskId : undefined,
             ),
           );
         }
@@ -2147,6 +2185,7 @@ const layerToolExposure = Layer.effect(
                 })),
             }),
             ...DELEGATED_TASK_TOOLS,
+            ...WORK_SESSION_TOOLS,
           ];
         })
       : Effect.succeed([
@@ -2158,6 +2197,7 @@ const layerToolExposure = Layer.effect(
           })),
           ...Option.match(plugins, { onNone: () => [], onSome: pluginToolDescriptors }),
           ...DELEGATED_TASK_TOOLS,
+          ...WORK_SESSION_TOOLS,
         ]);
     return McpToolExposure.make(listTools, () =>
       server.notifications["notifications/tools/list_changed"]({}),

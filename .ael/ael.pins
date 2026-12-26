@@ -103,6 +103,13 @@
         }
       }
     },
+    "invariant.bot_task_report_unchanged": {
+      "verifier_files": {
+        "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
+          "content_hash": "4de68114077f92e56a0f2febc2befd3c5dd9a2529764958766584e95a8f5892b"
+        }
+      }
+    },
     "invariant.bot_topic_delivery": {
       "verifier_files": {
         "apps/server/src/bots/run/BotRunService.test.ts": {
@@ -203,6 +210,34 @@
       "verifier_files": {
         "apps/server/src/bots/mail/BotMail.test.ts": {
           "content_hash": "286b09275d0435cd8dcbf25425644c439315c2c69493a12d8cf2f91f1480dc34"
+        }
+      }
+    },
+    "invariant.work_session_identity_and_lineage": {
+      "verifier_files": {
+        "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
+          "content_hash": "4de68114077f92e56a0f2febc2befd3c5dd9a2529764958766584e95a8f5892b"
+        }
+      }
+    },
+    "invariant.work_session_no_bot_context": {
+      "verifier_files": {
+        "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
+          "content_hash": "4de68114077f92e56a0f2febc2befd3c5dd9a2529764958766584e95a8f5892b"
+        }
+      }
+    },
+    "invariant.work_session_reports_to_requester": {
+      "verifier_files": {
+        "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
+          "content_hash": "4de68114077f92e56a0f2febc2befd3c5dd9a2529764958766584e95a8f5892b"
+        }
+      }
+    },
+    "invariant.work_session_uses_scheduled_once": {
+      "verifier_files": {
+        "apps/server/src/bots/workSessions/WorkSessionService.test.ts": {
+          "content_hash": "4de68114077f92e56a0f2febc2befd3c5dd9a2529764958766584e95a8f5892b"
         }
       }
     },

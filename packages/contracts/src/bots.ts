@@ -7,6 +7,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -171,7 +172,8 @@ export const TaskReportArtifact = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
 });
 export type TaskReportArtifact = typeof TaskReportArtifact.Type;
-export const TaskReport = Schema.Struct({
+export const BotTaskReport = Schema.Struct({
+  executorKind: Schema.optionalKey(Schema.Literal("bot")),
   taskId: TrimmedNonEmptyString,
   rootTaskId: TrimmedNonEmptyString,
   parentTaskId: Schema.NullOr(TrimmedNonEmptyString),
@@ -186,6 +188,27 @@ export const TaskReport = Schema.Struct({
   metadata: Schema.optionalKey(Schema.String),
   synthesized: Schema.Boolean,
 });
+export type BotTaskReport = typeof BotTaskReport.Type;
+export const WorkSessionTaskReportStatus = Schema.Literals(["completed", "failed"]);
+export type WorkSessionTaskReportStatus = typeof WorkSessionTaskReportStatus.Type;
+export const WorkSessionTaskReport = Schema.Struct({
+  executorKind: Schema.Literal("work_session"),
+  taskId: TrimmedNonEmptyString,
+  rootTaskId: TrimmedNonEmptyString,
+  parentTaskId: Schema.NullOr(TrimmedNonEmptyString),
+  requesterBotId: BotId,
+  executorProjectId: ProjectId,
+  executorScheduledTaskId: ScheduledTaskId,
+  executorThreadId: Schema.NullOr(ThreadId),
+  status: WorkSessionTaskReportStatus,
+  summary: TrimmedNonEmptyString,
+  artifacts: Schema.Array(TaskReportArtifact),
+  questions: Schema.Array(Schema.String),
+  metadata: Schema.optionalKey(Schema.String),
+  synthesized: Schema.Literal(true),
+});
+export type WorkSessionTaskReport = typeof WorkSessionTaskReport.Type;
+export const TaskReport = Schema.Union([BotTaskReport, WorkSessionTaskReport]);
 export type TaskReport = typeof TaskReport.Type;
 export const DelegatedTaskSender = Schema.Struct({
   mounted: Schema.Boolean,
