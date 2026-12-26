@@ -37,7 +37,6 @@ import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import { BotDatabase } from "../BotDatabase.ts";
 import { isBotRunThreadQuiet } from "./botRunEnv.ts";
 import { resolveAgentAwarenessRelayPublishSnapshot } from "../../relay/AgentAwarenessRelay.ts";
@@ -215,7 +214,6 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
         folders,
         ManagedPolicy.layerTest(),
         settingsLayer,
-        Layer.succeed(PluginTextGeneration, {} as unknown as PluginTextGeneration["Service"]),
         Layer.succeed(
           SecretRequests.SecretRequests,
           {} as unknown as SecretRequests.SecretRequests["Service"],
@@ -235,7 +233,6 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
     ids,
     serverEnv,
     scheduledTasks,
-    Layer.succeed(PluginTextGeneration, {} as unknown as PluginTextGeneration["Service"]),
     Layer.succeed(
       SecretRequests.SecretRequests,
       {} as unknown as SecretRequests.SecretRequests["Service"],

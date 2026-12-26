@@ -106,6 +106,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
+import * as PromptGeneration from "./textGeneration/PromptGeneration.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as MessageTranslation from "./textGeneration/MessageTranslation.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
@@ -889,7 +890,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
 ).pipe(
   Layer.provideMerge(
-    layerOrchestrationApplication.pipe(Layer.provideMerge(PluginTextGeneration.layer)),
+    layerOrchestrationApplication.pipe(
+      Layer.provideMerge(PluginTextGeneration.layer),
+      Layer.provideMerge(PromptGeneration.layer),
+    ),
   ),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(MilestoneHub.layer),

@@ -165,11 +165,6 @@ const withFixture = <A, E, R>(
           Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
           Layer.provide(Layer.mergeAll(dependencies, ManagedPolicy.layerTest())),
           Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-          Layer.provide(
-            Layer.mock(PluginTextGeneration.PluginTextGeneration)({
-              generate: () => Effect.succeed({ text: '{"shouldWake":false}' }),
-            }),
-          ),
         ),
       ),
     );
