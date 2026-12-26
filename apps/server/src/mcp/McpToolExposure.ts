@@ -1,3 +1,4 @@
+import { TASK_CHAIN_QUERY_TOOL } from "@t3tools/contracts/bots";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ const BOT_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_launch",
   "t3_thread_read",
   "t3_thread_send",
+  TASK_CHAIN_QUERY_TOOL,
 ]);
 
 const MAX_RESULTS = 10;

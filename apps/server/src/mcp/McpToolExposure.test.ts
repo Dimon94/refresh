@@ -1,8 +1,16 @@
 import { assert, it } from "@effect/vitest";
-import { DELEGATED_TASK_MOUNT_ID } from "@t3tools/contracts/bots";
+import {
+  DELEGATED_TASK_MOUNT_ID,
+  TASK_CHAIN_QUERY_TOOL,
+  type BotId,
+  type BotRunId,
+  botConversationThreadId,
+} from "@t3tools/contracts/bots";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { DELEGATED_TASK_TOOLS } from "../bots/mail/BotMail.ts";
+import { isClaimToolApproved, registerBotRunThread } from "../bots/run/botRunEnv.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 
 const tool = (
@@ -371,3 +379,65 @@ it("isListed exposes cross-project coordination tools directly for bots only", (
     assert.isTrue(service.isListed("session-1", name, "deferred-proxy", true));
   }
 });
+
+it.effect("DD-1016 task_chain_query is exposed without mounting Delegated Tasks", () =>
+  Effect.gen(function* () {
+    const queryTool = tool(
+      TASK_CHAIN_QUERY_TOOL,
+      "Read-only lookup of a Delegated Task chain by rootTaskId.",
+    );
+    const service = exposure([...DELEGATED_TASK_TOOLS, queryTool]);
+
+    assert.isTrue(service.isListed("session-1", TASK_CHAIN_QUERY_TOOL, "deferred", true));
+    assert.isTrue(service.isListed("session-1", TASK_CHAIN_QUERY_TOOL, "deferred-proxy", true));
+    assert.isFalse(service.isListed("session-1", TASK_CHAIN_QUERY_TOOL, "deferred", false));
+
+    const unmounted = new Set<string>();
+    const found = yield* service.search("session-1", "task_chain_query", {
+      mountedPluginIds: unmounted,
+    });
+    assert.deepEqual(
+      found.map(({ name }) => name),
+      [TASK_CHAIN_QUERY_TOOL],
+    );
+    const sendSearch = yield* service.search("session-1", "plugin_delegated_task_send", {
+      mountedPluginIds: unmounted,
+    });
+    assert.deepEqual(sendSearch, []);
+
+    const unclaimedThread = "bot-run-unclaimed-thread" as ThreadId;
+    const claimedThread = "bot-run-claimed-thread" as ThreadId;
+    const conversationThread = botConversationThreadId("reporter" as BotId, 1);
+    const unregisterUnclaimed = registerBotRunThread(
+      unclaimedThread,
+      "run-unclaimed" as BotRunId,
+      false,
+      [],
+    );
+    const unregisterClaimed = registerBotRunThread(
+      claimedThread,
+      "run-claimed" as BotRunId,
+      true,
+      [],
+    );
+    try {
+      assert.isTrue(
+        isClaimToolApproved(unclaimedThread, TASK_CHAIN_QUERY_TOOL, { rootTaskId: "root-1" }),
+      );
+      assert.isTrue(
+        isClaimToolApproved(claimedThread, TASK_CHAIN_QUERY_TOOL, { rootTaskId: "root-1" }),
+      );
+      assert.isTrue(
+        isClaimToolApproved(conversationThread, TASK_CHAIN_QUERY_TOOL, { rootTaskId: "root-1" }),
+      );
+      assert.isFalse(
+        isClaimToolApproved("ordinary-thread" as ThreadId, TASK_CHAIN_QUERY_TOOL, {
+          rootTaskId: "root-1",
+        }),
+      );
+    } finally {
+      unregisterUnclaimed();
+      unregisterClaimed();
+    }
+  }),
+);

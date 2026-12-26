@@ -291,6 +291,10 @@ ael.Component("server") {
         ref.invariant("delegated_task_lineage"),
         ref.invariant("delegated_task_migration_lossless"),
         ref.invariant("delegated_task_breaker_stop"),
+        ref.invariant("task_chain_query"),
+        ref.invariant("task_chain_cost_truthful"),
+        ref.invariant("task_chain_reporting_skill"),
+        ref.invariant("task_chain_report_completeness"),
     ]
 }
 

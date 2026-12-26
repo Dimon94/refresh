@@ -8,7 +8,9 @@ Template 自带的 Schedule 默认关闭。确认 cron 和提示后，在管理�
 
 主题、Webhook 和 Schedule 在 5 秒内到达的唤醒会合并成一次运行；你正在与 Bot 对话时，它们会等到这一轮结束。每个 Delegated Task 单独运行，Bot 空闲时立即开始。Schedule 默认在上一次运行未结束时跳过本次，可在编辑时关闭「上次运行未结束则跳过」。
 
-Bot 可以在管理对话框的 Delegated Tasks 面板把任务交给其他 Bot，并随时暂停或继续。每个交出的任务都会向发起它的对话回报 Task Report，状态为 Completed、Needs input 或 Failed；如果执行的 Bot 结束时没有写报告，Refresh 会代写并附上它最后的消息或运行停止原因。Delegated Tasks 不再有轮数限制、轮数计数器或上限选择器，轮数耗尽也不再会自动停止。自动停止只有两种：后台运行达到每小时上限后，包括 Delegated Tasks 在内的后台唤醒都会停下，直到你手动重置熔断；交出的任务超时后，发起它的 Bot 不能再交出新任务，直到你在 Delegated Tasks 面板重置。
+Bot 可以在管理对话框的 Delegated Tasks 面板把任务交给其他 Bot，并随时暂停或继续。每个交出的任务都会向发起它的对话回报 Task Report，状态为 Completed、Needs input 或 Failed；如果执行的 Bot 结束时没有写报告，Refresh 会代写并附上它最后的消息或运行停止原因。每条 Task Report 会在同一条消息内附带宿主计算的任务链成本（已知美元与 token、计价来源及不完整标记）；缺失、未计价或不可用的成本会如实标出，不会显示为 `$0`。Delegated Tasks 不再有轮数限制、轮数计数器或上限选择器，轮数耗尽也不再会自动停止。自动停止只有两种：后台运行达到每小时上限后，包括 Delegated Tasks 在内的后台唤醒都会停下，直到你手动重置熔断；交出的任务超时后，发起它的 Bot 不能再交出新任务，直到你在 Delegated Tasks 面板重置。
+
+任意 Bot（无论是否挂载 Delegated Tasks）都可以随时调用只读的 `task_chain_query` 工具，按根任务 id 拉取整条任务链上各层任务、Requester、执行方（Bot 或 Work Session）、已存 Task Report 与任务链成本；查询不会修改任务状态，也不会订阅或广播全量 Bot 动态。所有 Bot 的私有目录都会自动安装内置的 `task-chain-reporting` Skill 及模板自带 Skill。要让任意 Bot 定时汇报某条任务链，只需为该 Bot 添加一条普通 Schedule，在提示里指明根任务 id 与 `task-chain-reporting` Skill 即可：到点后 Bot 会拉取最新任务链，向对话发出一条包含任务结果、需人工决定问题与真实成本的汇总；中间委派过程仍留在各自线程中。
 
 每个 Bot 每小时最多运行 20 次后台任务，可在管理对话框的设置页改为 1 到 200。达到上限后，后台运行会停止并在 Inbox 提醒，重启服务也不会自动恢复。查看最近的运行后，在 Bot 对话顶部或管理对话框点击「重置熔断」即可继续。你发给 Bot 的消息不受影响。
 

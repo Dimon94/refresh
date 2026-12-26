@@ -754,9 +754,11 @@ export const make = Effect.gen(function* () {
         return;
       }
 
-      const home = yield* ensureBotHomeProject(botId, bot.name).pipe(
-        Effect.provideService(ManagedProjectFolders, folders),
-      );
+      const home = yield* ensureBotHomeProject(
+        botId,
+        bot.name,
+        template?.dir !== undefined ? { templateDir: template.dir } : undefined,
+      ).pipe(Effect.provideService(ManagedProjectFolders, folders));
       const allocated = ThreadId.make(yield* random.uuidV4().pipe(Effect.orDie));
       threadId = allocated;
       const version = template?.version;
