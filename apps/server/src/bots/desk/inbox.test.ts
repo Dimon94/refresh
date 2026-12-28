@@ -113,7 +113,7 @@ it.effect(
           yield* Effect.flip(publish(bus, "Too large", { kind: "user" }, "x".repeat(65_537))),
         ).toMatchObject({ _tag: "PayloadInvalidError" });
         expect(yield* desk.listInbox("pending", page)).toEqual([
-          { message: second, decision: null },
+          { message: second, decision: null, proposerName: "Fixture" },
           { message: first, decision: null },
         ]);
         expect(yield* desk.listInbox("pending", { beforeSeq: second.seq, limit: 1 })).toEqual([
@@ -127,7 +127,11 @@ it.effect(
               .listInbox("decided", page)
               .pipe(
                 Effect.tap((history) =>
-                  Effect.sync(() => expect(history).toContainEqual(notice.payload)),
+                  Effect.sync(() =>
+                    expect(history).toContainEqual(
+                      expect.objectContaining(notice.payload as object),
+                    ),
+                  ),
                 ),
               ),
           ),
@@ -160,7 +164,7 @@ it.effect(
           yield* Effect.flip(desk.decide(second.id, { kind: "rejected", reason: " \n " })),
         ).toMatchObject({ _tag: "ReasonRequiredError", messageId: second.id });
         expect(yield* desk.listInbox("pending", page)).toEqual([
-          { message: second, decision: null },
+          { message: second, decision: null, proposerName: "Fixture" },
         ]);
         const rejected = yield* desk.decide(second.id, {
           kind: "rejected",
@@ -203,7 +207,10 @@ it.effect(
         ]);
         expect(yield* bus.read(decidedTopic, page)).toEqual(received);
         expect(yield* desk.listInbox("pending", page)).toEqual([]);
-        expect(yield* desk.listInbox("decided", page)).toEqual([rejected, adopted]);
+        expect(yield* desk.listInbox("decided", page)).toEqual([
+          { ...rejected, proposerName: "Fixture" },
+          adopted,
+        ]);
         expect(yield* fs.readFile(memory)).toEqual(memoryBefore);
         expect(yield* sql`SELECT id FROM bot_runs`).toEqual([{ id: runId }]);
         expect(triggerRun).not.toHaveBeenCalled();

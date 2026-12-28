@@ -45,7 +45,8 @@ export function parseInboxCardPayload(item: InboxItem): InboxCardModel | null {
     payload.task?.executorBotId ??
     payload.proposerBotId ??
     (item.message.source.kind === "bot_run" ? item.message.source.botId : null);
-  const proposerName = payload.task?.executorName ?? payload.proposerName ?? null;
+  const proposerName =
+    payload.task?.executorName ?? payload.proposerName ?? item.proposerName ?? null;
   const anchorThreadId =
     payload.anchorThreadId ??
     (item.message.source.kind === "thread" ? item.message.source.threadId : null);

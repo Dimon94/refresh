@@ -186,7 +186,12 @@ it.effect("R2/R6 streams thread inbox updates on decision and enforces first-dec
           },
         },
       );
-      expect(yield* desk.listInboxForThread(humanThreadId)).toHaveLength(1);
+      expect(yield* desk.listInboxForThread(humanThreadId)).toMatchObject([
+        { proposerName: "Release Bot" },
+      ]);
+      expect(yield* desk.listInbox("pending", { limit: 10 })).toMatchObject([
+        { proposerName: "Release Bot" },
+      ]);
       expect(yield* desk.listInboxForThread(executorThreadId)).toEqual([]);
       expect(yield* desk.sourceOf(escalation.message.id)).toEqual({
         kind: "thread",

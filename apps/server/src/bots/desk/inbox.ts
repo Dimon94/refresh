@@ -64,8 +64,11 @@ const toMessage = (row: MessageRow) =>
     createdAt: row.created_at,
   });
 
-const toInboxItem = (row: MessageRow & DecisionRow): InboxItem => ({
+type InboxRow = MessageRow & DecisionRow & { readonly proposer_name: string | null };
+
+const toInboxItem = (row: InboxRow): InboxItem => ({
   message: toMessage(row),
+  ...(row.proposer_name === null ? {} : { proposerName: row.proposer_name }),
   decision:
     row.kind === null
       ? null
@@ -79,13 +82,27 @@ const toInboxItem = (row: MessageRow & DecisionRow): InboxItem => ({
         : { kind: row.kind, at: row.at },
 });
 
+const proposerName = (sql: BotDatabase["Service"]) => sql`
+  CASE json_extract(m.source_json, '$.kind')
+    WHEN 'bot_run' THEN (
+      SELECT name FROM bots WHERE id = json_extract(m.source_json, '$.botId')
+    )
+    WHEN 'thread' THEN COALESCE(
+      (SELECT name FROM bots
+        WHERE conversation_thread_id = json_extract(m.source_json, '$.threadId') LIMIT 1),
+      (SELECT b.name FROM bot_thread_links AS l JOIN bots AS b ON b.id = l.bot_id
+        WHERE l.thread_id = json_extract(m.source_json, '$.threadId')
+          AND l.relation = 'conversation' LIMIT 1)
+    )
+  END AS proposer_name`;
+
 export const listInbox = Effect.fn("BuiltInDesk.listInbox")(function* (
   state: InboxState,
   page: DeskPage,
 ) {
   const sql = yield* BotDatabase;
-  const rows = yield* sql<MessageRow & DecisionRow>`
-      SELECT m.*, d.kind, d.at, d.reason, d.reason_code
+  const rows = yield* sql<InboxRow>`
+      SELECT m.*, d.kind, d.at, d.reason, d.reason_code, ${proposerName(sql)}
       FROM topic_messages AS m LEFT JOIN desk_decisions AS d ON d.message_id = m.id
       WHERE m.topic = ${inbox} AND (d.kind IS NULL) = ${state === "pending" ? 1 : 0}
         AND m.seq < ${page.beforeSeq ?? Number.MAX_SAFE_INTEGER}
@@ -98,8 +115,8 @@ const listInboxForThread = Effect.fn("BuiltInDesk.listInboxForThread")(function*
   threadId: ThreadId,
 ) {
   const sql = yield* BotDatabase;
-  const rows = yield* sql<MessageRow & DecisionRow>`
-      SELECT m.*, d.kind, d.at, d.reason, d.reason_code
+  const rows = yield* sql<InboxRow>`
+      SELECT m.*, d.kind, d.at, d.reason, d.reason_code, ${proposerName(sql)}
       FROM topic_messages AS m LEFT JOIN desk_decisions AS d ON d.message_id = m.id
       WHERE m.topic = ${inbox}
         AND (

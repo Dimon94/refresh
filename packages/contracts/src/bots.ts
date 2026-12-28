@@ -540,6 +540,7 @@ const InboxDecision = Schema.Union([
 export const InboxItem = Schema.Struct({
   message: TopicMessage,
   decision: Schema.NullOr(InboxDecision),
+  proposerName: Schema.optionalKey(Schema.String),
 });
 export type InboxItem = typeof InboxItem.Type;
 export const ActivityUndoneNotification = Schema.Struct({
