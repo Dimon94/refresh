@@ -112,6 +112,7 @@ const withRegistry = <A, E, R>(body: Effect.Effect<A, E, R>) =>
         } as unknown as GitWorkflow.GitWorkflowService["Service"]),
       ),
       Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+      Layer.provide(SqlitePersistence.layerMemory),
       Layer.provideMerge(serverConfigLayer),
     );
     const schedulerLayer = Layer.succeed(
