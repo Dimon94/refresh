@@ -193,5 +193,6 @@
   "7ac6c5e098aabe51": "Le délai d’attente de wslpath a expiré sans réponse de WSL.",
   "98f22d2462790e6b": "Désactiver l’environnement local ?",
   "908e6ec350f9692f": "Le service en arrière-plan fonctionne déjà, donc Refresh ne peut pas démarrer son propre serveur. Le service continue de fonctionner et vous pouvez vous y connecter dans Paramètres → Environnements.",
-  "ef38662af2745542": "Désactiver et ouvrir"
+  "ef38662af2745542": "Désactiver et ouvrir",
+  "e7526290d42a763c": ["Ouvrir ", ["appName"]]
 }

@@ -68,7 +68,7 @@ import {
 } from "../plugins/pluginHostStore";
 import type { PluginHomeWidgetDefinition, PluginHomeWidgetSnapshot } from "../plugins/types";
 import { sortHomePulseCards } from "./HomePulseCardShell";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPalette } from "../components/CommandPaletteHost";
 import { openCommandPalette } from "../commandPaletteBus";
 import { Route as Index } from "../routes/_chat.index";
 import { Route as Inbox } from "../routes/_chat.inbox";

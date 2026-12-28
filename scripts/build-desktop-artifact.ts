@@ -51,10 +51,7 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
-import {
-  resolveNightlyReleaseMetadata,
-  resolveNightlyTargetVersion,
-} from "./resolve-nightly-release.ts";
+import { resolvePreviewVersion } from "./refresh/preview-version.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -961,15 +958,10 @@ const resolveLocalPreview = Effect.fn("desktopArtifact.resolveLocalPreview")(fun
   const timestamp = DateTime.toEpochMillis(now);
   const builtAt = DateTime.formatIso(now);
   const date = builtAt.slice(0, 10).replaceAll("-", "");
-  const baseVersion = yield* resolveNightlyTargetVersion(
+  const version = yield* resolvePreviewVersion(
     resolveTaggedSourceVersion(repoRoot, desktopPackageJson.version),
-  );
-  const { version } = resolveNightlyReleaseMetadata(
-    baseVersion,
     date,
     timestamp,
-    commit,
-    "preview",
   );
   return { version, commit, builtAt, dirty: status.stdout.length > 0 };
 });

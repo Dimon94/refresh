@@ -63,6 +63,10 @@ export type ServicePreflightResult =
       readonly status: "blocked";
       readonly version: string;
       readonly reason: string;
+      /** Checking again gives the same answer until the service restarts. Clients stop offering the
+          release, so it is false when a probe or read failed or the answer can change. Undefined
+          from releases that predate it. */
+      readonly untilRestart: boolean | undefined;
     };
 
 /** What a trial risks under a launcher that may have a fixed deadline. Absent for a local
@@ -110,6 +114,7 @@ export function runServicePreflight(input: {
         `Install the matching Refresh build on the server machine. Check that \`refresh --version\` prints ${version}, then run \`refresh service install\` with that CLI.`,
         "The desktop update and the server launcher are installed separately.",
       ].join(" "),
+      untilRestart: true,
     };
   }
 
@@ -120,6 +125,8 @@ export function runServicePreflight(input: {
     running !== undefined &&
     (running === null || !rollsBackSafely(running))
   ) {
+    // A launcher probe that timed out can succeed on the next try.
+    const untilRestart = running !== null;
     const moreInfo = `More info: ${updatingTroubleshootingUrl("update-refused-old-service-launcher")}`;
     // A committed remote update already repointed the service; only its old launcher still runs.
     // The command comes first because web cuts long errors short.
@@ -128,6 +135,7 @@ export function runServicePreflight(input: {
         status: "blocked",
         version,
         reason: `Run \`${trial.restartCommand}\` on the server, then update again. The service still runs an old launcher; nothing was changed. ${moreInfo}`,
+        untilRestart,
       };
     }
     return {
@@ -140,6 +148,7 @@ export function runServicePreflight(input: {
         "Update manually on the server; nothing was changed.",
         moreInfo,
       ].join(" "),
+      untilRestart,
     };
   }
 
@@ -149,11 +158,14 @@ export function runServicePreflight(input: {
       status: "blocked",
       version,
       reason: `Could not read this database to confirm Refresh ${version} supports it.`,
+      untilRestart: false,
     };
   }
-  if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
+  if ("message" in recorded) {
+    return { status: "blocked", version, reason: recorded.message, untilRestart: false };
+  }
   const { reason, latest = 0 } = checkMigrationHistory(recorded);
-  if (reason) return { status: "blocked", version, reason };
+  if (reason) return { status: "blocked", version, reason, untilRestart: true };
 
   if (trial === undefined || latest >= BUILD_MIGRATION_HEAD) {
     return { status: "ready", version, launcherProtocol };
@@ -179,6 +191,7 @@ export function runServicePreflight(input: {
         `t3@${version} has database migrations to run, and they can take longer than that.`,
         ...runLocally,
       ].join(" "),
+      untilRestart: true,
     };
   }
   if (lastUpdate?.status === "rolled-back" && lastUpdate.reason === "prepared-timeout") {
@@ -190,6 +203,7 @@ export function runServicePreflight(input: {
         `The background service's launcher does not confirm that it waits for a long database upgrade, so t3@${version} could be rolled back the same way.`,
         ...runLocally,
       ].join(" "),
+      untilRestart: true,
     };
   }
   if (
@@ -206,6 +220,7 @@ export function runServicePreflight(input: {
         "The background service's launcher does not confirm that it waits that long, so the update could be rolled back.",
         ...runLocally,
       ].join(" "),
+      untilRestart: false,
     };
   }
 
@@ -368,7 +383,12 @@ function decodeServicePreflightResult(
     typeof record.version === "string" &&
     typeof record.reason === "string"
   ) {
-    return { status: "blocked", version: record.version, reason: record.reason };
+    return {
+      status: "blocked",
+      version: record.version,
+      reason: record.reason,
+      untilRestart: typeof record.untilRestart === "boolean" ? record.untilRestart : undefined,
+    };
   }
   return undefined;
 }
@@ -434,6 +454,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
       return yield* new PinnedRuntimePreflightBlockedError({
         version: input.targetVersion,
         reason: preflight.reason,
+        untilRestart: preflight.untilRestart,
       });
     }
   },

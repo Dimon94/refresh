@@ -140,6 +140,7 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as PubSub from "effect/PubSub";
+import * as LaunchNotices from "./LaunchNotices.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpGatewayToolIndex from "./McpGatewayToolIndex.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -433,6 +434,7 @@ const layerFullServerPeerForwarding = PeerForwarding.layer.pipe(
 const layerFullServerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,
   RemoteDelegation.layer,
+  LaunchNotices.layer,
   ThreadHandoff.layer,
   HandoffImport.layer,
   ThreadIssueService.layer,

@@ -193,5 +193,6 @@
   "7ac6c5e098aabe51": "Se agotó el tiempo de espera de wslpath mientras esperaba una respuesta de WSL.",
   "98f22d2462790e6b": "¿Desactivar el entorno local?",
   "908e6ec350f9692f": "El servicio en segundo plano ya está en ejecución, así que Refresh no puede iniciar su propio servidor. El servicio seguirá en ejecución y puedes conectarte a él en Ajustes → Entornos.",
-  "ef38662af2745542": "Desactivar y abrir"
+  "ef38662af2745542": "Desactivar y abrir",
+  "e7526290d42a763c": ["Abrir ", ["appName"]]
 }

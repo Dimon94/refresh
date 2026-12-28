@@ -1,0 +1,7 @@
+{
+  "id": "refresh-brand-server-cli-app-test-ts",
+  "upstreamPath": "apps/server/src/cli/app.test.ts",
+  "summary": "Place the fake desktop app in Refresh's default home instead of ~/.t3.",
+  "reason": "Refresh keeps its state in ~/.refresh, so the CLI looks there when no base directory is given.",
+  "exitCondition": "Remove when the upstream test derives the default home instead of hard-coding .t3."
+}
