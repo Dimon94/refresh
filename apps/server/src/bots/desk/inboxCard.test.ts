@@ -108,24 +108,26 @@ it.effect(
           threadId: humanThreadId,
         });
 
-        const longReceipt = makeNeedsInputReceipt(
-          { kind: "thread", threadId: humanThreadId },
-          "task-long-report",
-        );
-        const longText = "长".repeat(20_000);
-        const long = yield* recordHumanNeedsInputInboxCard(
-          bus,
-          {
-            ...longReceipt,
-            report: {
-              ...longReceipt.report!,
-              summary: longText,
-              questions: Array.from({ length: 30 }, () => longText),
+        for (const [index, character] of ["长", "\u0001", "\ud800"].entries()) {
+          const longReceipt = makeNeedsInputReceipt(
+            { kind: "thread", threadId: humanThreadId },
+            `task-long-report-${index}`,
+          );
+          const longText = character.repeat(20_000);
+          const long = yield* recordHumanNeedsInputInboxCard(
+            bus,
+            {
+              ...longReceipt,
+              report: {
+                ...longReceipt.report!,
+                summary: longText,
+                questions: Array.from({ length: 30 }, () => longText),
+              },
             },
-          },
-          "Release Bot",
-        );
-        expect(long?.duplicate).toBe(false);
+            "Release Bot",
+          );
+          expect(long?.duplicate).toBe(false);
+        }
 
         // A Bot cannot place a card in another conversation or name the Bot a decision wakes.
         const forged = yield* bus

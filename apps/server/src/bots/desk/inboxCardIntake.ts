@@ -11,6 +11,9 @@ const MAX_BASIS_LENGTH = 4_000;
 const MAX_QUESTION_LENGTH = 500;
 const MAX_QUESTIONS = 20;
 
+// JSON escapes control characters and lone surrogates to 6 bytes each, which breaks the bound above.
+const cleanText = (value: string): string => value.replace(/[^\P{Cc}\n\t]/gu, "").toWellFormed();
+
 const truncateText = (value: string, maxLength: number): string =>
   value.length <= maxLength ? value : `${value.slice(0, maxLength - 1)}…`;
 
@@ -31,14 +34,15 @@ const buildNeedsInputInboxPayload = (
     return null;
   }
   const { report } = receipt;
+  const summary = cleanText(report.summary).trim();
   const boundedQuestions = report.questions
     .slice(0, MAX_QUESTIONS)
-    .map((q) => truncateText(q, MAX_QUESTION_LENGTH));
+    .map((q) => truncateText(cleanText(q), MAX_QUESTION_LENGTH));
   const firstQuestion = boundedQuestions.map((q) => q.trim()).find((q) => q.length > 0);
   const title =
-    (firstQuestion ? compactLine(firstQuestion) : compactLine(report.summary)) ||
+    (firstQuestion ? compactLine(firstQuestion) : compactLine(summary)) ||
     `${executorName} needs your decision`;
-  const detail = truncateText(report.summary.trim() || firstQuestion || title, MAX_DETAIL_LENGTH);
+  const detail = truncateText(summary || firstQuestion || title, MAX_DETAIL_LENGTH);
   const basisParts: Array<string> = [];
   if (boundedQuestions.length > 0) {
     basisParts.push(boundedQuestions.map((q) => `- ${q}`).join("\n"));
@@ -51,7 +55,7 @@ const buildNeedsInputInboxPayload = (
     );
   }
   const basis = truncateText(
-    basisParts.length > 0 ? basisParts.join("\n\n") : detail,
+    basisParts.length > 0 ? cleanText(basisParts.join("\n\n")) : detail,
     MAX_BASIS_LENGTH,
   );
   const proposedAction =

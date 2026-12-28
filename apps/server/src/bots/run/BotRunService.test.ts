@@ -1112,6 +1112,41 @@ it.effect("DD-1014 R8/R9 a decision made just before a crash wakes its proposer 
   ),
 );
 
+it.effect("DD-1014 R8 a decision wake that fails to queue is retried without another commit", () =>
+  withFixture(({ endThread, launches, opened }) =>
+    Effect.gen(function* () {
+      const registry = yield* BotRegistry;
+      const runs = yield* BotRunService;
+      const sql = yield* BotDatabase;
+      const proposer = yield* registry.create(
+        { name: "Proposer", from: { kind: "manual", prompt: "Check" } },
+        { kind: "user" },
+      );
+      yield* registry.setEnabled(proposer.id, true);
+      const first = yield* runs.trigger(proposer.id, manual);
+      yield* Queue.take(opened);
+      const { message } = yield* (yield* TopicBus).emit(
+        { kind: "bot_run", botId: proposer.id, botRunId: first.id },
+        {
+          topic: "refresh.inbox",
+          payload: { title: "Ship", detail: "Details", basis: "Reviewed", proposedAction: "Ship" },
+        },
+      );
+      yield* runs.finish(first.id, "done");
+      yield* endThread(first.threadId!, "completed");
+      yield* runs.awaitOutcome(first.id);
+      yield* sql`CREATE TRIGGER hold BEFORE INSERT ON bot_wake_queue
+        BEGIN SELECT RAISE(ABORT, 'held'); END`;
+      yield* (yield* BuiltInDesk).decide(message.id, { kind: "adopted" });
+      yield* TestClock.adjust("1 second");
+      yield* sql`DROP TRIGGER hold`;
+      yield* TestClock.adjust("10 seconds");
+      yield* Queue.take(opened);
+      expect(launches).toHaveLength(2);
+    }),
+  ),
+);
+
 it.effect(
   "DD-920 S2 S3 coalesces overlapping rules, restores pending work and honors unsubscribe",
   () =>

@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/bots";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -180,7 +181,12 @@ export const runInboxDecisionWakes = Effect.fn("InboxDecisionWake.runInboxDecisi
         }
         if (batch.length < 128) break;
       }
-    }).pipe(Effect.catchCause((cause) => Effect.logError("Inbox decision wake failed", cause)));
+    }).pipe(
+      Effect.sandbox,
+      Effect.retry({ schedule: Schedule.exponential("1 second"), times: 10 }),
+      // The cursor has not moved, so the next commit or restart picks the decision up again.
+      Effect.catch((cause) => Effect.logError("Inbox decision wake failed", cause)),
+    );
 
     yield* bus.commits.pipe(
       Stream.mapEffect(() => drain),
