@@ -32,6 +32,7 @@ import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
 } from "../../testkit/PullRequestFixtures.ts";
+import { markBotRunThreadClosed } from "../bots/run/botRunEnv.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -569,6 +570,100 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
       assert.deepEqual(settled, [owner, missingTime, stack]);
     }).pipe(Effect.provide(dependencies));
   }),
+);
+
+it.effect(
+  "closes ended Bot Run threads with automatic settlement off, unless someone replied",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(now));
+      const dependencies = Layer.mergeAll(
+        PendingSettleScripts.layer,
+        pullRequestServiceTestLayer(),
+        gitManagerTestLayer({}),
+      ).pipe(
+        Layer.provideMerge(
+          makeMcpTestBaseLayer({
+            settings: { sidebarAutoSettleOnMerge: false, sidebarAutoSettleAfterDays: null },
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const fs = yield* FileSystem.FileSystem;
+        yield* projects.create({
+          projectId: ProjectId.make("project:settlement"),
+          commandId: CommandId.make("settlement:bot-project"),
+          title: "Bot home",
+          workspaceRoot: yield* fs.makeTempDirectoryScoped(),
+        });
+        const plain = yield* createThread("bot-plain");
+        const ended = yield* createThread("bot-ended");
+        const replied = yield* createThread("bot-replied");
+        const reopened = yield* createThread("bot-reopened", { settledOverride: "active" });
+        const ids = [plain, ended, replied, reopened];
+        for (const id of ids) yield* createRun(id);
+        const endedAt = DateTime.subtract(now, { hours: 1 });
+        yield* store.apply({
+          id: EventId.make("event:bot-reply"),
+          type: "message.updated",
+          threadId: replied,
+          occurredAt: now,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: MessageId.make("message:bot-reply"),
+            threadId: replied,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: "One more thing",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        // The server's own notice that a launched thread ended is no reply.
+        yield* store.apply({
+          id: EventId.make("event:bot-notice"),
+          type: "message.updated",
+          threadId: ended,
+          occurredAt: now,
+          payload: {
+            createdBy: "agent",
+            creationSource: "server",
+            id: MessageId.make("message:launch-notice:here:child:run"),
+            threadId: ended,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: "One more thing",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* createRun(ended, "completed", 2, {
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+        });
+        for (const id of [ended, replied, reopened])
+          markBotRunThreadClosed(id, DateTime.toEpochMillis(endedAt));
+
+        const service = yield* ThreadSettlementService.make;
+        yield* service.start();
+        yield* TestClock.adjust("1 minute");
+        yield* service.drain;
+        const settled = yield* Effect.filter(ids, (id) =>
+          store.getThread(id).pipe(Effect.map((thread) => thread.settledOverride === "settled")),
+        );
+        assert.deepEqual(settled, [ended]);
+      }).pipe(Effect.provide(dependencies));
+    }),
 );
 
 it.effect("sql: lists only active threads with pull request links, oldest first", () =>

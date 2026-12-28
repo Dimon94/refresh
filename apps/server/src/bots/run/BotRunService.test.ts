@@ -1,3 +1,4 @@
+import { layerRunReportsOff } from "./runReportsOff.testLayer.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
 import { voice } from "../BotVoice.ts";
 import { BOT_SYSTEM_RULES } from "../botRuntimeContext.ts";
@@ -272,6 +273,7 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false, wakeWindowMs 
     Layer.provide(
       Layer.mergeAll(
         textGenerationMock,
+        layerRunReportsOff,
         launchLayer,
         management,
         folders,

@@ -18,6 +18,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -25,6 +26,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { layerRunReportsOff } from "../../bots/run/runReportsOff.testLayer.ts";
 import { BotDatabase } from "../../bots/BotDatabase.ts";
 import * as Bots from "../../bots/contract/services.ts";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -88,6 +90,7 @@ const withFixture = <A, E, R>(
       for (const run of scanSources) yield* run;
     });
     const dependencies = Layer.mergeAll(
+      layerRunReportsOff,
       Layer.mock(ManagedProjectFolders)({
         namedProjectsRoot: baseDir,
         ensureBotHomeProject: (id) =>
@@ -129,6 +132,7 @@ const withFixture = <A, E, R>(
           }),
       }),
       Layer.mock(ThreadManagementService)({
+        streamReactorEvents: () => Stream.never,
         getThreadShell: (id) =>
           Effect.sync(() =>
             runs.has(id) ? ({ id, deletedAt: null } as OrchestrationV2ThreadShell) : null,

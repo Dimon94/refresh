@@ -25,6 +25,22 @@ export function isBotRunThreadQuiet(threadId: ThreadId): boolean {
   return quietBotRunThreads.has(threadId);
 }
 
+/** When each Bot Run whose result needs nothing more from its own thread ended. */
+const closedBotRunThreads = new Map<ThreadId, number>();
+
+export function markBotRunThreadClosed(threadId: ThreadId, endedAtMs: number): void {
+  closedBotRunThreads.set(threadId, endedAtMs);
+}
+
+/** False once someone writes in the thread after its Run ended: it is a conversation again. */
+export function isBotRunThreadClosed(threadId: ThreadId, latestUserMessageAtMs: number | null) {
+  const endedAtMs = closedBotRunThreads.get(threadId);
+  return (
+    endedAtMs !== undefined &&
+    (latestUserMessageAtMs === null || latestUserMessageAtMs <= endedAtMs)
+  );
+}
+
 export function registerBotRunThread(
   threadId: ThreadId,
   runId: BotRunId,

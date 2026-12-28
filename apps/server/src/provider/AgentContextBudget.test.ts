@@ -1,3 +1,4 @@
+import { layerRunReportsOff } from "../bots/run/runReportsOff.testLayer.ts";
 import {
   botGroupsLayer,
   botThreadGuardLayer,
@@ -326,7 +327,7 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
       botThreadGuardLayer,
       topicBusLayer,
       PullRequestSyncReactor.layer,
-    ),
+    ).pipe(Layer.provide(layerRunReportsOff)),
   ),
   Layer.provide(layerPeersAndHandoff),
 );

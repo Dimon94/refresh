@@ -138,14 +138,15 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           keepExisting: item.status === "pending",
           moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
-          // A request that belongs to no run, its reply, and a failed delivery of that reply are
-          // news. Clients would take a position ahead of the first run for history they have not
-          // loaded, and drop it.
+          // A request that belongs to no run, its reply, a failed delivery of that reply, and a
+          // report posted from another thread are news. Clients would take a position ahead of the
+          // first run for history they have not loaded, and drop it.
           ...(item.runId === null &&
           item.nodeId !== null &&
           (item.type === "approval_request" ||
             item.type === "user_input_request" ||
             item.type === "user_message" ||
+            item.type === "assistant_message" ||
             item.type === "error")
             ? { placement: "newest_run" as const }
             : {}),

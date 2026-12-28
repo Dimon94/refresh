@@ -316,7 +316,7 @@ export const botManagementLayer = botRegistryLayer.pipe(
 );
 
 export const botRunLayer = Layer.effect(BotRunService, Runs.make).pipe(
-  Layer.provide(Layer.merge(botManagementLayer, topicBusLayer)),
+  Layer.provide(Layer.mergeAll(botManagementLayer, topicBusLayer, botConversationsLayer)),
 );
 
 export const botGroupsLayer = Layer.effect(

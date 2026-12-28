@@ -1537,6 +1537,8 @@ export const layerApplication = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(Layer.mergeAll(BotDatabase.layer, BotServices.layer)),
+      // Bot Runs report to their Bot's conversation, from here and from the WebSocket routes.
+      Layer.provideMerge(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
     );

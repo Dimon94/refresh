@@ -21,6 +21,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import { LAUNCH_NOTICE_MESSAGE_PREFIX } from "./launchNoticeMessage.ts";
 import { forkParked, withoutParentSpan } from "../serverActivation.ts";
 
 const NOTICE_WAIT = Duration.hours(24);
@@ -154,7 +155,7 @@ const make = Effect.gen(function* () {
       type: "message.dispatch",
       commandId: CommandId.make(`server:launch-notice:${key}`),
       threadId: notice.callerId,
-      messageId: MessageId.make(`message:launch-notice:${key}`),
+      messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}${key}`),
       text: `The thread you launched, ${notice.link ?? threadId}, ended: ${status}. Read it with t3_thread_read threadId ${threadId}${where}.`,
       notification: {
         source: { kind: "system", launchedThreadId: threadId },

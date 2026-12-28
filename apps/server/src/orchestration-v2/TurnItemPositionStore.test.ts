@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -54,5 +55,41 @@ it.effect("reuses an item's position without attempting another allocation inser
       yield* positions.allocate({ ...input, threadId: ThreadId.make("thread:other") }),
       1,
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("places a report posted from another thread after the newest run", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadId = ThreadId.make("thread:report");
+    const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
+    yield* sql`
+      CREATE TEMP TABLE orchestration_v2_projection_runs (thread_id TEXT, run_id TEXT, ordinal INTEGER, status TEXT)
+    `;
+    yield* sql`
+      INSERT INTO temp.orchestration_v2_projection_runs VALUES (${threadId}, 'run:3', 3, 'completed')
+    `;
+    const report = yield* positions.normalize({
+      id: TurnItemId.make("item:report"),
+      threadId,
+      runId: null,
+      nodeId: NodeId.make("node:report"),
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "assistant_message",
+      messageId: MessageId.make("message:report"),
+      text: "Done",
+      streaming: false,
+    });
+    assert.equal(report.ordinal, 3_000_001);
   }).pipe(Effect.provide(layerTest)),
 );

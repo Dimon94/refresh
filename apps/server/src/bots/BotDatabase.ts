@@ -62,6 +62,7 @@ const make = Effect.gen(function* () {
         finish_received_at TEXT,
         finish_summary TEXT,
         finish_report_json TEXT,
+        follow_up_text TEXT,
         ended_at TEXT,
         status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'silent_failure', 'errored', 'timed_out', 'skipped_precheck', 'skipped_gate')),
         error_reason TEXT,
@@ -260,6 +261,8 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE bot_runs ADD COLUMN coalesced_count INTEGER NOT NULL DEFAULT 1`;
       if (!runColumns.some(({ name }) => name === "finish_report_json"))
         yield* sql`ALTER TABLE bot_runs ADD COLUMN finish_report_json TEXT`;
+      if (!runColumns.some(({ name }) => name === "follow_up_text"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN follow_up_text TEXT`;
       if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
         yield* sql`ALTER TABLE bots ADD COLUMN can_manage_bots INTEGER NOT NULL DEFAULT 0`;
       }

@@ -37,8 +37,8 @@ import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { BotDatabase } from "../BotDatabase.ts";
-import { isBotRunThreadQuiet } from "./botRunEnv.ts";
+import { LAUNCH_NOTICE_MESSAGE_PREFIX } from "../../mcp/launchNoticeMessage.ts";
+import { isBotRunThreadClosed, isBotRunThreadQuiet } from "./botRunEnv.ts";
 import { resolveAgentAwarenessRelayPublishSnapshot } from "../../relay/AgentAwarenessRelay.ts";
 import * as Option from "effect/Option";
 import {
@@ -63,6 +63,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   >();
   const dmReports: Array<{ threadId: ThreadId; text: string }> = [];
   const settledThreads: ThreadId[] = [];
+  const reactorEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent["event"]>();
   let seq = 1;
 
   const launch = Layer.succeed(ThreadLaunchService, {
@@ -112,8 +113,10 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
               }
               return { sequence: seq++, storedEvents: [] };
             }),
+          streamReactorEvents: () => Stream.fromQueue(reactorEvents),
           getThreadEventSequence: () => Effect.succeed(0),
           getThreadRecords: (id: ThreadId) => Effect.sync(() => threads.get(id)!.projection),
+          getThreadProjection: (id: ThreadId) => Effect.sync(() => threads.get(id)!.projection),
           restartContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input?: {
             readonly eventType?: string;
@@ -245,7 +248,6 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   const ctx = yield* Layer.buildWithScope(fullLayer, yield* Scope.Scope);
   const registry = Context.get(ctx, BotRegistry);
   const runs = Context.get(ctx, BotRunService);
-  const db = Context.get(ctx, BotDatabase);
 
   const bot = yield* registry.create(
     {
@@ -259,7 +261,6 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
     { kind: "user" },
   );
   const dmThreadId = botConversationThreadId(bot.id, 1);
-  yield* db`UPDATE bots SET conversation_thread_id = ${dmThreadId} WHERE id = ${bot.id}`;
 
   const completeRunThread = (threadId: ThreadId, status: "completed" | "failed") =>
     Effect.gen(function* () {
@@ -281,7 +282,30 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
       } as unknown as OrchestrationV2StoredEvent);
     });
 
-  return { bot, runs, dmReports, settledThreads, completeRunThread };
+  const followUp = (threadId: ThreadId, text: string) =>
+    Effect.gen(function* () {
+      const entry = threads.get(threadId)!;
+      const run = {
+        ...entry.projection.runs[0]!,
+        id: RunId.make("run-follow-up"),
+        userMessageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}here:child:run-child`),
+        status: "completed",
+      } as OrchestrationV2Run;
+      entry.projection = {
+        ...entry.projection,
+        messages: [
+          { role: "assistant", runId: run.id, text },
+        ] as unknown as OrchestrationV2ThreadProjection["messages"],
+      };
+      const event = {
+        type: "run.updated",
+        threadId,
+        payload: run,
+      } as unknown as OrchestrationV2StoredEvent["event"];
+      yield* Queue.offerAll(reactorEvents, [event, event]);
+    });
+
+  return { bot, dmThreadId, runs, dmReports, settledThreads, completeRunThread, followUp };
 });
 
 it.effect("suppresses DM report and settles run thread when runFinish marks quiet: true", () =>
@@ -344,7 +368,8 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
       backgroundRun: "notify",
       quietHours: { enabled: true, start: "22:00", end: "09:00", timeZone: "UTC" },
     };
-    const { bot, runs, dmReports, completeRunThread } = yield* makeFixture(quietSettings);
+    const { bot, dmThreadId, runs, dmReports, completeRunThread, followUp } =
+      yield* makeFixture(quietSettings);
     // 23:30 UTC falls inside 22:00-09:00 UTC quiet hours.
     yield* TestClock.setTime(Date.UTC(2026, 11, 22, 23, 30));
 
@@ -358,7 +383,12 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
     expect(finishedFound.quiet).toBe(false);
     expect(finishedFound.notificationDisposition).toBe("unread_only");
     expect(dmReports).toHaveLength(1);
+    // The Bot had no conversation yet, so the report opened one.
+    expect(dmReports[0]!.threadId).toBe(dmThreadId);
     expect(dmReports[0]!.text).toContain("New order detected");
+    const endedAt = Date.parse(finishedFound.endedAt!);
+    expect(isBotRunThreadClosed(foundRun.threadId!, null)).toBe(true);
+    expect(isBotRunThreadClosed(foundRun.threadId!, endedAt + 1)).toBe(false);
 
     // Failed run during DND still penetrates as notified.
     const failedRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
@@ -368,5 +398,34 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
     const finishedFailed = yield* runs.get(failedRun.id);
     expect(finishedFailed.outcome.status).toBe("errored");
     expect(finishedFailed.notificationDisposition).toBe("notified");
+    yield* TestClock.adjust("100 millis");
+    expect(dmReports[1]!.text).toContain("Run failed:");
+    expect(isBotRunThreadClosed(failedRun.threadId!, null)).toBe(false);
+
+    // A Run that never called runFinish still hands over and closes its thread.
+    const silentRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+    yield* completeRunThread(silentRun.threadId!, "completed");
+    yield* TestClock.adjust("61 seconds");
+    yield* runs.awaitOutcome(silentRun.id);
+    yield* TestClock.adjust("100 millis");
+    expect(dmReports[2]!.text).toContain("Run ended without a report");
+    expect(isBotRunThreadClosed(silentRun.threadId!, null)).toBe(true);
+
+    const askingRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+    yield* runs.finish(askingRun.id, "Which plan?", {
+      report: { status: "needs_input", artifacts: [], questions: ["Which plan?"] },
+    });
+    yield* completeRunThread(askingRun.threadId!, "completed");
+    yield* runs.awaitOutcome(askingRun.id);
+    yield* TestClock.adjust("100 millis");
+    expect(dmReports[3]!.text).toContain("Which plan?");
+    expect(isBotRunThreadClosed(askingRun.threadId!, null)).toBe(false);
+
+    // A thread the first Run launched ends later and wakes it; that conclusion is reported once.
+    yield* followUp(foundRun.threadId!, "Fix merged");
+    yield* TestClock.adjust("100 millis");
+    expect(dmReports).toHaveLength(5);
+    expect(dmReports[4]!.threadId).toBe(dmThreadId);
+    expect(dmReports[4]!.text).toContain("Fix merged");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

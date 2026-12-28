@@ -21,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
+import { layerRunReportsOff } from "../run/runReportsOff.testLayer.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
@@ -304,6 +305,7 @@ const makeFixture = Effect.fnUntraced(function* () {
     scheduledTasksLayer,
     emptyProvidersLayer,
     emptyTextGenerationLayer,
+    layerRunReportsOff,
     Layer.succeed(BotWakeWindow, 0),
   );
   const servicesLayer = Layer.mergeAll(

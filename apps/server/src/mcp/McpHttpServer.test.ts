@@ -1,3 +1,4 @@
+import { layerRunReportsOff } from "../bots/run/runReportsOff.testLayer.ts";
 import {
   botGroupsLayer,
   botThreadGuardLayer,
@@ -2549,7 +2550,7 @@ it.effect(
               botRunLayer,
               botThreadGuardLayer,
               topicBusLayer,
-            ),
+            ).pipe(Layer.provide(layerRunReportsOff)),
           ),
           Layer.provideMerge(PullRequestSyncReactor.layer),
           Layer.provide(layerFullServerPeersAndHandoff),

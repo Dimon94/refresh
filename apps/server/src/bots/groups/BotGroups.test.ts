@@ -1,3 +1,4 @@
+import { layerRunReportsOff } from "../run/runReportsOff.testLayer.ts";
 import { PromptGeneration } from "../../textGeneration/PromptGeneration.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
 import { isClaimToolApproved } from "../run/botRunEnv.ts";
@@ -379,7 +380,9 @@ function makeTestHarness(
         );
       },
     }),
-  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  ).pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerRunReportsOff)),
+  );
 
   const layer = Layer.mergeAll(Contract.layer, ConversationPrompt.layer, BotDatabase.layer).pipe(
     Layer.provideMerge(stsWiring(Layer.mergeAll(launchLayer, managementLayer, projectsLayer))),
@@ -807,7 +810,9 @@ it.effect("isolates launch failures, interrupts on timeout, and never reuses sta
       providerRegistryLayer,
       launchLayer,
       managementLayer,
-    ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+    ).pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerRunReportsOff)),
+    );
     const layer = Layer.mergeAll(Contract.layer, BotDatabase.layer).pipe(
       Layer.provideMerge(stsWiring(Layer.mergeAll(launchLayer, managementLayer, projectsLayer))),
       Layer.provideMerge(infraLayer),

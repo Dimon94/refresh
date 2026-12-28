@@ -1,3 +1,4 @@
+import { layerRunReportsOff } from "../run/runReportsOff.testLayer.ts";
 import { hash } from "../memory/storage.ts";
 import {
   listMemory,
@@ -173,6 +174,7 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
     Layer.provideMerge(Layer.mergeAll(threadLaunchMock, threadManagementMock)),
     Layer.provideMerge(managedFoldersLayer),
     Layer.provide(gitVcsDriverLayer),
+    Layer.provide(layerRunReportsOff),
     Layer.provide(Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined })),
     Layer.provideMerge(serverConfigLayer),
     Layer.provideMerge(ProcessRunner.layer),
@@ -780,6 +782,12 @@ it.effect("DD-872 rotates, lists legacy runs, and restores one current conversat
       INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
       VALUES (${runId}, ${bot.id}, '{"kind":"manual","by":"user"}', ${threadId}, ${now}, 'running')
     `;
+      yield* sql`UPDATE bot_runs SET status = 'errored', error_reason = 'No quota' WHERE id = ${runId}`;
+      expect(yield* prompt(restoredReset.threadId, 2)).toContain("FAILED: No quota");
+      yield* sql`UPDATE bot_runs SET status = 'silent_failure' WHERE id = ${runId}`;
+      expect(yield* prompt(restoredReset.threadId, 2)).toContain("ENDED WITHOUT A REPORT");
+      yield* sql`UPDATE bot_runs SET follow_up_text = 'Fix merged' WHERE id = ${runId}`;
+      expect(yield* prompt(restoredReset.threadId, 2)).toContain("LATER RESULT: Fix merged");
       expect(yield* conversations.listThreads(bot.id)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ threadId: first, relation: "conversation" }),

@@ -28,11 +28,14 @@ import {
   CommandId,
   IsoDateTime,
   MessageId,
+  NodeId,
   ThreadId,
+  TurnItemId,
   type ProjectId,
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
-import type { TaskReportArtifact, TaskReportStatus } from "@t3tools/contracts/bots";
+import { type TaskReportArtifact, TaskReportStatus } from "@t3tools/contracts/bots";
+import { type OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_BOT_NOTIFICATION_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveBotNotificationPolicy } from "@t3tools/shared/botNotifications";
@@ -51,6 +54,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import { LAUNCH_NOTICE_MESSAGE_PREFIX } from "../../mcp/launchNoticeMessage.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import * as ServerActivation from "../../serverActivation.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -74,9 +78,11 @@ import * as Wakes from "./wakeQueue.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import {
   TopicBus,
+  BotConversations,
   BotRegistry,
   TemplateLoader,
   ensureBotHomeProject,
+  lastAssistantTextFor,
 } from "../contract/services.ts";
 import { makeWakeEvaluator, type GateState } from "../../scheduledTasks/scheduleWake.ts";
 import {
@@ -85,7 +91,11 @@ import {
 } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { promptMemory, wakeScope } from "../memory/BotMemory.ts";
 import { readUserProfilePrompt } from "../memory/BotUserProfile.ts";
-import { markBotRunThreadQuiet, registerBotRunThread } from "./botRunEnv.ts";
+import {
+  markBotRunThreadClosed,
+  markBotRunThreadQuiet,
+  registerBotRunThread,
+} from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
 const RUN_TIMEOUT_MS = 60 * 60_000;
@@ -128,6 +138,9 @@ type FinishReport = {
 };
 
 const encodeFinishReport = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeReportStatus = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ status: TaskReportStatus })),
+);
 
 interface RunRow {
   readonly model_attempts_json: string | null;
@@ -184,6 +197,14 @@ function toRun(row: RunRow): BotRun {
       : {}),
   };
 }
+
+/** A failed Run, or one that asked something, keeps its thread open for the user. */
+const runThreadIsDone = (row: Pick<RunRow, "status" | "finish_report_json">) => {
+  if (row.status === "silent_failure") return true;
+  if (row.status !== "succeeded") return false;
+  const report = Option.getOrUndefined(decodeReportStatus(row.finish_report_json));
+  return report === undefined || report.status === "completed";
+};
 
 const isoTime = (millis: number) =>
   IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(millis)));
@@ -260,9 +281,10 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
   const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
-  const eventSinkOption = yield* Effect.serviceOption(EventSink.EventSinkV2);
-  const idsOption = yield* Effect.serviceOption(IdAllocator.IdAllocatorV2);
-  const serverEnvOption = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const eventSink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const serverEnv = yield* ServerEnvironment.ServerEnvironment;
+  const conversations = yield* BotConversations;
   const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const random = yield* SecureRandom.SecureRandom;
   const scope = yield* Scope.Scope;
@@ -305,32 +327,22 @@ export const make = Effect.gen(function* () {
     registrations.delete(threadId);
   };
 
+  const runReportText = Effect.fn("BotRunService.runReportText")(function* (row: RunRow) {
+    if (row.status === "succeeded") return row.finish_summary?.trim() || undefined;
+    if (row.thread_id === null) return undefined;
+    if (row.status === "errored") return `Run failed: ${row.error_reason ?? "unknown error"}`;
+    if (row.status === "timed_out") return "Run timed out before it finished.";
+    if (row.status !== "silent_failure") return undefined;
+    const last = lastAssistantTextFor(yield* threads.getThreadProjection(row.thread_id), row.id);
+    return last === undefined
+      ? "Run ended without a report or a final message."
+      : `Run ended without a report. Its last message:\n\n${last}`;
+  });
+
   const postRunReportToConversation = Effect.fn("BotRunService.postRunReportToConversation")(
-    function* (row: RunRow, summary: string) {
-      if (
-        Option.isNone(eventSinkOption) ||
-        Option.isNone(idsOption) ||
-        Option.isNone(serverEnvOption)
-      )
-        return;
-      const trimmed = summary.trim();
-      if (!trimmed) return;
-      const [botRow] = yield* sql<{ readonly conversation_thread_id: ThreadId | null }>`
-        SELECT conversation_thread_id FROM bots WHERE id = ${row.bot_id} AND status <> 'deleted'
-      `.pipe(Effect.orDie);
-      const conversationThreadId = botRow?.conversation_thread_id ?? null;
-      if (conversationThreadId === null || conversationThreadId === row.thread_id) return;
-      const shell = yield* threads
-        .getThreadShell(conversationThreadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (
-        shell === null ||
-        shell.deletedAt !== null ||
-        (shell.archivedAt ?? null) !== null ||
-        shell.settledOverride === "settled"
-      )
-        return;
-      const environmentId = yield* serverEnvOption.value.getEnvironmentId;
+    function* (row: Pick<RunRow, "id" | "bot_id" | "thread_id">, reportId: string, report: string) {
+      const environmentId = yield* serverEnv.getEnvironmentId;
+      const { threadId: conversationThreadId } = yield* conversations.open(row.bot_id);
       const runTitle =
         row.thread_id === null
           ? null
@@ -345,26 +357,25 @@ export const make = Effect.gen(function* () {
               { environmentId, threadId: row.thread_id },
               runTitle || `Run ${row.id.slice(0, 8)}`,
             );
-      const text = link === null ? trimmed : `${trimmed}\n\n${link}`;
+      const text = link === null ? report : `${report}\n\n${link}`;
       const now = yield* DateTime.now;
-      const commandId = CommandId.make(`bot-run-report:${row.id}`);
-      yield* eventSinkOption.value.write({
+      const commandId = CommandId.make(reportId);
+      const messageId = MessageId.make(reportId);
+      const nodeId = NodeId.make(reportId);
+      yield* eventSink.write({
         events: [
           {
-            id: yield* idsOption.value.allocate.event({
-              threadId: conversationThreadId,
-              commandId,
-            }),
+            id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
             type: "message.updated",
             threadId: conversationThreadId,
             occurredAt: now,
             payload: {
               createdBy: "agent",
               creationSource: "server",
-              id: MessageId.make(`bot-run-report:${row.id}`),
+              id: messageId,
               threadId: conversationThreadId,
               runId: null,
-              nodeId: null,
+              nodeId,
               role: "assistant",
               text,
               attachments: [],
@@ -374,10 +385,100 @@ export const make = Effect.gen(function* () {
               ...(row.thread_id === null ? {} : { senderThreadId: row.thread_id }),
             },
           },
+          // The timeline renders turn items; the message alone would never show.
+          {
+            id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
+            type: "turn-item.updated",
+            threadId: conversationThreadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(reportId),
+              threadId: conversationThreadId,
+              runId: null,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              // EventSink allocates the real position.
+              ordinal: 0,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "assistant_message",
+              messageId,
+              text,
+              streaming: false,
+            },
+          },
         ],
       });
     },
-    (effect) => effect.pipe(Effect.ignore),
+  );
+
+  /** Hands a finished Run to its Bot's conversation, then lets the settlement sweep close it. */
+  const closeOut = Effect.fn("BotRunService.closeOut")(
+    function* (row: RunRow) {
+      const report = row.quiet === 1 ? undefined : yield* runReportText(row);
+      if (report !== undefined) {
+        yield* postRunReportToConversation(row, `bot-run-report:${row.id}`, report);
+      }
+      if (row.thread_id !== null && row.ended_at !== null && runThreadIsDone(row)) {
+        markBotRunThreadClosed(row.thread_id, Date.parse(row.ended_at));
+      }
+    },
+    (effect, row) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("bot run closeout failed", { runId: row.id, cause }),
+        ),
+      ),
+  );
+
+  /**
+   * A Run that launched threads is woken in its own thread when they end, often after the Run itself
+   * did. What it concludes then belongs in the Bot's conversation too.
+   */
+  const reportFollowUp = Effect.fn("BotRunService.reportFollowUp")(
+    function* (run: OrchestrationV2Run) {
+      const [row] = yield* sql<RunRow>`SELECT * FROM bot_runs WHERE thread_id = ${run.threadId}`;
+      if (row === undefined) return;
+      const { messages } = yield* threads.getThreadRecords(run.threadId, ["messages"]);
+      const last = messages.findLast(
+        (message) => message.role === "assistant" && message.runId === run.id,
+      );
+      const text =
+        run.status === "failed" ? "Follow-up failed; read the thread." : last?.text.trim();
+      if (!text) return;
+      yield* sql`UPDATE bot_runs SET follow_up_text = ${text} WHERE id = ${row.id}`;
+      yield* postRunReportToConversation(row, `bot-run-follow-up:${run.id}`, text);
+    },
+    (effect, run) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("bot run follow-up report failed", { threadId: run.threadId, cause }),
+        ),
+      ),
+  );
+  const reportedFollowUps = new Set<RunId>();
+  const reportFollowUps = Stream.suspend(() => threads.streamReactorEvents("lifecycle")).pipe(
+    Stream.runForEach((event) => {
+      if (event.type !== "run.updated") return Effect.void;
+      const run = event.payload;
+      if (
+        (run.status !== "completed" && run.status !== "failed") ||
+        !run.userMessageId?.startsWith(LAUNCH_NOTICE_MESSAGE_PREFIX) ||
+        reportedFollowUps.has(run.id)
+      ) {
+        return Effect.void;
+      }
+      // A finished run can be updated again; its result is reported once.
+      reportedFollowUps.add(run.id);
+      return reportFollowUp(run);
+    }),
+    Effect.catchCause((cause) => Effect.logWarning("bot run follow-up stream failed", { cause })),
   );
 
   const publish = (row: RunRow) =>
@@ -393,9 +494,8 @@ export const make = Effect.gen(function* () {
               threadId: row.thread_id,
             })
             .pipe(Effect.ignore, Effect.forkIn(scope));
-        } else if (row.status === "succeeded" && row.quiet !== 1 && row.finish_summary !== null) {
-          yield* postRunReportToConversation(row, row.finish_summary).pipe(Effect.forkIn(scope));
         }
+        if (row.status !== "running") yield* closeOut(row).pipe(Effect.forkIn(scope));
       }),
     );
 
@@ -1154,6 +1254,18 @@ export const make = Effect.gen(function* () {
       Stream.mapEffect((run) => withThreadState([run]).pipe(Effect.map(([record]) => record!))),
     );
 
+  // The marks live in memory, so a restart rebuilds them for threads the sweep has not closed yet.
+  const endedRuns = yield* sql<
+    Pick<RunRow, "status" | "finish_report_json"> & { thread_id: ThreadId; ended_at: string }
+  >`
+    SELECT thread_id, ended_at, status, finish_report_json FROM bot_runs
+    WHERE status IN ('succeeded', 'silent_failure')
+      AND thread_id IS NOT NULL AND ended_at IS NOT NULL
+  `.pipe(Effect.orDie);
+  for (const row of endedRuns) {
+    if (runThreadIsDone(row)) markBotRunThreadClosed(row.thread_id, Date.parse(row.ended_at));
+  }
+
   const pending = yield* sql<RunRow>`SELECT * FROM bot_runs WHERE status = 'running'`.pipe(
     Effect.orDie,
   );
@@ -1472,6 +1584,8 @@ export const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  yield* ServerActivation.forkParked(reportFollowUps);
 
   yield* ServerActivation.forkParked(runInboxDecisionWakes(sql, bus, requestWake));
 
