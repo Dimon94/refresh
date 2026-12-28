@@ -21,9 +21,13 @@ import {
 import { BotDatabase } from "../BotDatabase.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { assertActive, guardWrite } from "../../plugins/activation.ts";
 
 type Capabilities = { readonly bus: PluginBotBus; readonly bots: PluginBots };
 export type Factory = (pluginId: string, scope: Scope.Scope) => Capabilities;
+
+type ProbeDefinition = { probe: BotScheduleProbe; explicitBots: Map<BotId, ProbeBinding> };
+type ProbeBinding = { definition: ProbeDefinition; unregister: () => void };
 
 const decodePage = Schema.decodeUnknownEffect(TopicPage);
 
@@ -51,11 +55,8 @@ export const make = Effect.gen(function* () {
 
   return ((pluginId, scope) => {
     const source = { kind: "plugin", pluginId } as const;
-    const definitions = new Map<string, { probe: BotScheduleProbe; explicitBots: Set<BotId> }>();
-    const bindings = new Map<
-      BotId,
-      Map<string, { probe: BotScheduleProbe; unregister: () => void }>
-    >();
+    const definitions = new Map<string, ProbeDefinition>();
+    const bindings = new Map<BotId, Map<string, ProbeBinding>>();
     let knownBots = new Set<BotId>();
     let subscribed = false;
     let closed = false;
@@ -75,15 +76,20 @@ export const make = Effect.gen(function* () {
       for (const entry of botBindings.values()) entry.unregister();
     };
 
-    const bindIfMissing = (botId: BotId, name: string, probe: BotScheduleProbe) => {
-      if (closed || bindings.get(botId)?.has(name)) return;
-      const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
+    const bind = (botId: BotId, name: string, definition: ProbeDefinition) => {
+      const unregister = runSync(runs.registerProbe(pluginId, botId, name, definition.probe));
       let botBindings = bindings.get(botId);
       if (!botBindings) {
         botBindings = new Map();
         bindings.set(botId, botBindings);
       }
-      botBindings.set(name, { probe, unregister });
+      const binding = { definition, unregister };
+      botBindings.set(name, binding);
+      return binding;
+    };
+
+    const bindIfMissing = (botId: BotId, name: string, definition: ProbeDefinition) => {
+      if (!bindings.get(botId)?.has(name)) bind(botId, name, definition);
     };
 
     const reconcileBots = (botIds: Iterable<BotId>) => {
@@ -94,7 +100,7 @@ export const make = Effect.gen(function* () {
       }
       knownBots = activeIds;
       for (const botId of activeIds) {
-        for (const [name, { probe }] of definitions) bindIfMissing(botId, name, probe);
+        for (const [name, definition] of definitions) bindIfMissing(botId, name, definition);
       }
     };
 
@@ -130,50 +136,34 @@ export const make = Effect.gen(function* () {
     const registerProbe = (botId: BotId, name: string, probe: BotScheduleProbe) => {
       if (closed) throw new Error("Plugin is inactive.");
       const existing = bindings.get(botId)?.get(name);
-      const currentDef = definitions.get(name);
-      const alreadyExplicit = currentDef?.probe === probe && currentDef.explicitBots.has(botId);
-
-      let entry: { probe: BotScheduleProbe; unregister: () => void };
-      if (!alreadyExplicit && existing?.probe === probe) {
-        entry = existing;
-      } else {
-        const unregister = runSync(runs.registerProbe(pluginId, botId, name, probe));
-        let botBindings = bindings.get(botId);
-        if (!botBindings) {
-          botBindings = new Map();
-          bindings.set(botId, botBindings);
-        }
-        entry = { probe, unregister };
-        botBindings.set(name, entry);
-      }
-
-      let def = definitions.get(name);
-      if (!def || def.probe !== probe) {
-        def = { probe, explicitBots: new Set() };
-        definitions.set(name, def);
-      }
-      def.explicitBots.add(botId);
+      const current = existing?.definition ?? definitions.get(name);
+      const definition: ProbeDefinition =
+        current?.probe === probe ? current : { probe, explicitBots: new Map() };
+      const binding =
+        existing?.definition === definition && !definition.explicitBots.has(botId)
+          ? existing
+          : bind(botId, name, definition);
+      definitions.set(name, definition);
+      definition.explicitBots.set(botId, binding);
       ensureSubscribed();
-      for (const knownBotId of knownBots) bindIfMissing(knownBotId, name, probe);
+      for (const knownBotId of knownBots) bindIfMissing(knownBotId, name, definition);
 
       return () => {
-        const activeDef = definitions.get(name);
-        if (activeDef?.probe === probe) {
-          activeDef.explicitBots.delete(botId);
-          if (activeDef.explicitBots.size === 0) {
-            definitions.delete(name);
-            for (const [boundBotId, botBindings] of bindings) {
-              if (botBindings.get(name)?.probe === probe) unbindBot(boundBotId, name);
-            }
-            return;
+        if (definition.explicitBots.get(botId) !== binding) return;
+        definition.explicitBots.delete(botId);
+        if (definition.explicitBots.size === 0) {
+          if (definitions.get(name) === definition) definitions.delete(name);
+          for (const [boundBotId, botBindings] of bindings) {
+            if (botBindings.get(name)?.definition === definition) unbindBot(boundBotId, name);
           }
+        } else if (bindings.get(botId)?.get(name) === binding) {
+          unbindBot(botId, name);
         }
-        if (bindings.get(botId)?.get(name) === entry) unbindBot(botId, name);
       };
     };
     return {
       bus: {
-        publish: (topic, payload, opts) =>
+        publish: guardWrite(scope, (topic, payload, opts) =>
           runPromise(
             topics
               .emit(source, {
@@ -184,7 +174,9 @@ export const make = Effect.gen(function* () {
               })
               .pipe(Effect.map(({ message }) => message)),
           ),
+        ),
         subscribe: (topic, handler) => {
+          assertActive(scope);
           const fiber = runFork(
             topics.subscribe(topic).pipe(
               Stream.runForEach((message) =>
@@ -213,12 +205,15 @@ export const make = Effect.gen(function* () {
       bots: {
         registerProbe,
         list: () => runPromise(registry.list()),
-        openConversation: (botId) =>
+        openConversation: guardWrite(scope, (botId) =>
           runPromise(conversations.open(botId).pipe(Effect.map(({ threadId }) => ({ threadId })))),
-        importTemplate: (dir) => runPromise(templates.importDir(dir)),
-        create: (input) => runPromise(registry.create(input, source)),
-        setEnabled: (botId, enabled) => runPromise(registry.setEnabled(botId, enabled)),
-        runNow: (botId, input) => runPromise(runs.trigger(botId, source, input)),
+        ),
+        importTemplate: guardWrite(scope, (dir) => runPromise(templates.importDir(dir))),
+        create: guardWrite(scope, (input) => runPromise(registry.create(input, source))),
+        setEnabled: guardWrite(scope, (botId, enabled) =>
+          runPromise(registry.setEnabled(botId, enabled)),
+        ),
+        runNow: guardWrite(scope, (botId, input) => runPromise(runs.trigger(botId, source, input))),
         getRun: (runId) => runPromise(runs.get(runId)),
         readCeoActivity: (botId) => runPromise(evidence.readCeoActivity(botId)),
         readCeoFollowUp: (botId, subjectId, openedAt) =>

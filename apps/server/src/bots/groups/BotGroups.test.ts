@@ -1,4 +1,4 @@
-import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
+import { PromptGeneration } from "../../textGeneration/PromptGeneration.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
 import { isClaimToolApproved } from "../run/botRunEnv.ts";
 import { BotWakeWindow } from "../run/wakeQueue.ts";
@@ -368,12 +368,16 @@ function makeTestHarness(
     providerRegistryLayer,
     launchLayer,
     managementLayer,
-    Layer.succeed(PluginTextGeneration, {
-      generate: (_, { prompt }) =>
-        Effect.map(options?.reconsider?.(prompt) ?? Effect.die("Unexpected HELD"), (text) => ({
-          text,
-        })),
-      releasePlugin: () => Effect.void,
+    Layer.succeed(PromptGeneration, {
+      generate: ({ prompt, allowFallback }) => {
+        expect(allowFallback).toBe(false);
+        return Effect.map(
+          options?.reconsider?.(prompt) ?? Effect.die("Unexpected HELD"),
+          (text) => ({
+            text,
+          }),
+        );
+      },
     }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
