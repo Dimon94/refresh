@@ -45,7 +45,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
+import { PromptGeneration } from "../../textGeneration/PromptGeneration.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
@@ -254,9 +254,10 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false, wakeWindowMs 
   });
   const manualSchedulerLayer = Layer.succeed(Scheduler.Scheduler, manualScheduler);
   const policyTestLayer = ManagedPolicy.layerTest();
-  const textGenerationMock = Layer.mock(PluginTextGeneration)({
-    generate: (_, input) =>
+  const textGenerationMock = Layer.succeed(PromptGeneration, {
+    generate: (input) =>
       Effect.sync(() => {
+        expect(input.allowFallback).toBe(false);
         gate.calls.push(input.prompt);
         return { text: gate.text };
       }),
@@ -270,13 +271,7 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false, wakeWindowMs 
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(PluginTextGeneration)({
-          generate: (_, input) =>
-            Effect.sync(() => {
-              gate.calls.push(input.prompt);
-              return { text: gate.text };
-            }),
-        }),
+        textGenerationMock,
         launchLayer,
         management,
         folders,

@@ -3,10 +3,9 @@ import { TextGenerationError } from "@t3tools/contracts/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ServerSettings from "../../serverSettings.ts";
-import * as NativeTextGeneration from "../../textGeneration/TextGeneration.ts";
+import { PromptGeneration } from "../../textGeneration/PromptGeneration.ts";
 import type { PluginTextGeneration as TextGeneration } from "../contracts.ts";
 
 export class PluginTextGeneration extends Context.Service<
@@ -24,8 +23,7 @@ const releasePlugin = Effect.fn("PluginTextGeneration.releasePlugin")(() => Effe
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const textGeneration = yield* NativeTextGeneration.TextGeneration;
+  const generator = yield* PromptGeneration;
 
   const generate = Effect.fn("PluginTextGeneration.generate")(function* (
     _pluginId: string,
@@ -42,22 +40,8 @@ const make = Effect.gen(function* () {
         yield* settings.getSettings,
         projectId === undefined ? null : ProjectId.make(projectId),
       ).settings.textGenerationModelSelection;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "refresh-plugin-text-" });
-    const { transcription: text } = yield* textGeneration.generateTranscriptionPostProcessing({
-      cwd,
-      prompt,
-      modelSelection,
-      verbatimPrompt: true,
-      allowFallback,
-    });
-    if (text.trim().length === 0) {
-      return yield* new TextGenerationError({
-        operation: "generateTranscriptionPostProcessing",
-        detail: "The text generator returned no text.",
-      });
-    }
-    return { text };
-  }, Effect.scoped);
+    return yield* generator.generate({ prompt, model: modelSelection, allowFallback });
+  });
 
   return PluginTextGeneration.of({ generate, releasePlugin });
 });
