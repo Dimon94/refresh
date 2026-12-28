@@ -119,7 +119,8 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
               : ("imported" as const),
           })),
         ),
-      [WS_METHODS.botTemplatesImport]: ({ dir }) => templates.importDir(dir),
+      [WS_METHODS.botTemplatesImport]: ({ dir, syncExistingBots }) =>
+        bots.importTemplate(dir, syncExistingBots === undefined ? undefined : { syncExistingBots }),
       [WS_METHODS.botsOpenConversation]: ({ botId, initialMessage }) =>
         conversations.open(botId, initialMessage),
       [WS_METHODS.botsResetConversation]: ({ botId, expectedThreadId }) =>

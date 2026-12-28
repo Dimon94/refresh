@@ -20,8 +20,10 @@ import {
   type BotSchedule,
   type BotScheduleEdit,
   type CreateBotInput,
+  type ImportTemplateOptions,
   type LoadedTemplate,
   type TemplateError,
+  type TemplateManifest,
 } from "@t3tools/contracts/bots";
 import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -128,7 +130,9 @@ interface BotRow {
 }
 
 export const make = Effect.fn("BotRegistry.make")(function* (templates: {
+  readonly list: () => Effect.Effect<readonly TemplateManifest[], TemplateError>;
   readonly load: (templateId: string) => Effect.Effect<LoadedTemplate, TemplateError>;
+  readonly importDir: (sourceDir: string) => Effect.Effect<TemplateManifest, TemplateError>;
 }) {
   const sql = yield* BotDatabase;
   const scheduleResults = yield* BotScheduleResults;
@@ -785,6 +789,272 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     );
   });
 
+  const reconcileTemplateSchedules = Effect.fn("BotRegistry.reconcileTemplateSchedules")(function* (
+    current: readonly BotSchedule[],
+    previousDefs: TemplateManifest["defaultSchedules"] | undefined,
+    nextDefs: TemplateManifest["defaultSchedules"],
+  ) {
+    const previousIndexByScheduleId = new Map<ScheduleId, number>();
+    if (previousDefs !== undefined) {
+      const claimPrev = (
+        predicate: (
+          schedule: BotSchedule,
+          def: TemplateManifest["defaultSchedules"][number],
+        ) => boolean,
+      ) => {
+        for (const [index, def] of previousDefs.entries()) {
+          if ([...previousIndexByScheduleId.values()].includes(index)) continue;
+          const match = current.find(
+            (schedule) => !previousIndexByScheduleId.has(schedule.id) && predicate(schedule, def),
+          );
+          if (match) previousIndexByScheduleId.set(match.id, index);
+        }
+      };
+      claimPrev(
+        (schedule, def) =>
+          schedule.cron === def.cron &&
+          schedule.prompt === def.prompt &&
+          encodeChecks(schedule) === encodeChecks(def),
+      );
+      claimPrev((schedule, def) => schedule.cron === def.cron);
+    }
+    const managedIds = new Set(previousIndexByScheduleId.keys());
+    const usedIds = new Set<ScheduleId>();
+    const matchedByNextIndex = new Map<number, BotSchedule>();
+
+    const matchPass = (
+      predicate: (
+        schedule: BotSchedule,
+        def: TemplateManifest["defaultSchedules"][number],
+        nextIndex: number,
+      ) => boolean,
+      managedFirst = false,
+    ) => {
+      const candidates = managedFirst
+        ? [
+            ...current.filter((schedule) => managedIds.has(schedule.id)),
+            ...current.filter((schedule) => !managedIds.has(schedule.id)),
+          ]
+        : current;
+      for (const [nextIndex, def] of nextDefs.entries()) {
+        if (matchedByNextIndex.has(nextIndex)) continue;
+        const match = candidates.find(
+          (schedule) => !usedIds.has(schedule.id) && predicate(schedule, def, nextIndex),
+        );
+        if (!match) continue;
+        usedIds.add(match.id);
+        matchedByNextIndex.set(nextIndex, match);
+      }
+    };
+
+    matchPass(
+      (schedule, def) =>
+        schedule.cron === def.cron &&
+        schedule.prompt === def.prompt &&
+        encodeChecks(schedule) === encodeChecks(def),
+    );
+    matchPass((schedule, def) => schedule.cron === def.cron, true);
+    matchPass((schedule, def) => schedule.prompt === def.prompt, true);
+    matchPass(
+      (schedule, _def, nextIndex) => previousIndexByScheduleId.get(schedule.id) === nextIndex,
+    );
+
+    const syncedTemplateSchedules = yield* Effect.forEach(nextDefs, (def, nextIndex) => {
+      const stored = matchedByNextIndex.get(nextIndex);
+      if (stored === undefined) return newSchedule(def, false);
+      return Effect.succeed<BotSchedule>({
+        id: stored.id,
+        cron: def.cron,
+        prompt: def.prompt,
+        enabled: stored.enabled,
+        skipIfRunning: def.skipIfRunning ?? true,
+        ...(def.precheck === undefined ? {} : { precheck: def.precheck }),
+        ...(def.gate === undefined ? {} : { gate: def.gate }),
+        ...(stored.nextDueAt === undefined ? {} : { nextDueAt: stored.nextDueAt }),
+        ...(stored.lastResult === undefined ? {} : { lastResult: stored.lastResult }),
+      });
+    });
+
+    const preservedCustom = current.filter(
+      (schedule) => !usedIds.has(schedule.id) && !managedIds.has(schedule.id),
+    );
+    const removed = current
+      .filter((schedule) => !usedIds.has(schedule.id) && managedIds.has(schedule.id))
+      .map((schedule) => schedule.id);
+    const schedules = [...syncedTemplateSchedules, ...preservedCustom];
+    const saved = syncedTemplateSchedules.filter((schedule) => {
+      const stored = current.find(({ id }) => id === schedule.id);
+      return (
+        !stored ||
+        stored.cron !== schedule.cron ||
+        stored.prompt !== schedule.prompt ||
+        stored.enabled !== schedule.enabled ||
+        stored.skipIfRunning !== schedule.skipIfRunning ||
+        encodeChecks(stored) !== encodeChecks(schedule)
+      );
+    });
+    return { schedules, saved, removed };
+  });
+
+  const syncBotFromTemplate = Effect.fn("BotRegistry.syncBotFromTemplate")(function* (
+    bot: Bot,
+    manifest: TemplateManifest,
+    previous: TemplateManifest | undefined,
+    forceSync: boolean,
+  ) {
+    const validScheduleDefs = manifest.defaultSchedules.every(
+      (definition) =>
+        Result.isSuccess(parseCronExpression(definition.cron)) &&
+        definition.prompt.trim().length > 0 &&
+        validChecks(definition),
+    );
+    const currentSchedules = yield* readSchedules(bot).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not read Bot schedules during template sync", {
+          botId: bot.id,
+          templateId: manifest.id,
+          cause: error,
+        }).pipe(Effect.as(null)),
+      ),
+    );
+    const schedulePlan =
+      validScheduleDefs && currentSchedules !== null
+        ? yield* reconcileTemplateSchedules(
+            currentSchedules,
+            previous?.defaultSchedules,
+            manifest.defaultSchedules,
+          )
+        : undefined;
+    const nextSchedules = schedulePlan?.schedules ?? currentSchedules ?? bot.schedules;
+
+    const prevPoolsEncoded = previous?.defaultModelPools
+      ? encodePools(previous.defaultModelPools)
+      : null;
+    const nextPoolsEncoded = manifest.defaultModelPools
+      ? encodePools(manifest.defaultModelPools)
+      : null;
+    const shouldSyncPools =
+      manifest.defaultModelPools !== undefined &&
+      (forceSync || bot.modelPools === undefined || prevPoolsEncoded !== nextPoolsEncoded);
+
+    let nextPools = bot.modelPools;
+    let nextSelection = bot.modelSelection;
+    if (shouldSyncPools && manifest.defaultModelPools !== undefined) {
+      const projected = yield* projectPool(manifest.defaultModelPools, nextSchedules).pipe(
+        Effect.result,
+      );
+      if (projected._tag === "Success") {
+        nextPools = manifest.defaultModelPools;
+        nextSelection = projected.success;
+      } else {
+        yield* Effect.logWarning("Skipped template modelPools sync due to invalid pool", {
+          botId: bot.id,
+          templateId: manifest.id,
+          reason: projected.failure.message,
+        });
+      }
+    } else if (bot.modelPools !== undefined && schedulePlan !== undefined) {
+      const projected = yield* projectPool(bot.modelPools, nextSchedules).pipe(Effect.result);
+      if (projected._tag === "Success") nextSelection = projected.success;
+    }
+
+    const validAllowedTopic = (topic: string) =>
+      isTopicName(topic) && (!topic.startsWith("refresh.") || defaultTopics.includes(topic));
+    const nextAllowedTopics = mergeDeclarativeList(
+      bot.allowedTopics,
+      previous?.allowedTopics.filter(validAllowedTopic),
+      manifest.allowedTopics.filter(validAllowedTopic),
+      (topic) => topic,
+      defaultTopics,
+    );
+    const nextCredentialRefs = mergeDeclarativeList(
+      bot.credentialRefs,
+      previous?.credentialRefs,
+      manifest.credentialRefs,
+      (ref) => ref,
+    );
+    const currentSubscriptions = bot.topicSubscriptions ?? [];
+    const nextSubscriptions = mergeDeclarativeList(
+      currentSubscriptions,
+      previous?.topicSubscriptions,
+      manifest.topicSubscriptions ?? [],
+      subscriptionKey,
+    );
+    const subscriptionsChanged =
+      manifest.topicSubscriptions !== undefined || previous?.topicSubscriptions !== undefined;
+
+    // Security boundary: template sync never modifies auto_approved_tools_json or runtime_mode
+    // on existing Bots, so re-importing a template cannot expand tool approvals or elevate mode.
+    yield* write(
+      Effect.gen(function* () {
+        yield* sql`
+          UPDATE bots SET
+            model_selection_json = ${encodeModel(nextSelection)},
+            model_pools_json = ${nextPools ? encodePools(nextPools) : null},
+            credential_refs_json = ${encodeCredentials(nextCredentialRefs)},
+            allowed_topics_json = ${encodeTopics(nextAllowedTopics)}
+          WHERE id = ${bot.id} AND status <> 'deleted'
+        `.pipe(Effect.orDie);
+        if (subscriptionsChanged) {
+          yield* setRules(bot.id, nextSubscriptions).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Skipped template topicSubscriptions sync due to invalid rule", {
+                botId: bot.id,
+                templateId: manifest.id,
+                reason: error.message,
+              }),
+            ),
+          );
+        }
+      }),
+    );
+    if (schedulePlan !== undefined) {
+      yield* Effect.forEach(schedulePlan.saved, (schedule) =>
+        saveSchedule(bot.id, bot.homeProjectId, schedule).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not save synced template schedule", {
+              botId: bot.id,
+              templateId: manifest.id,
+              scheduleId: schedule.id,
+              reason: error.message,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.forEach(schedulePlan.removed, (scheduleId) =>
+        deleteSchedule(scheduleId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not remove obsolete template schedule", {
+              botId: bot.id,
+              templateId: manifest.id,
+              scheduleId,
+              reason: error.message,
+            }),
+          ),
+        ),
+      );
+    }
+  });
+
+  const importTemplate = Effect.fn("BotRegistry.importTemplate")(function* (
+    sourceDir: string,
+    options?: ImportTemplateOptions,
+  ) {
+    const existingManifests = yield* templates
+      .list()
+      .pipe(Effect.orElseSucceed(() => [] as readonly TemplateManifest[]));
+    const manifest = yield* templates.importDir(sourceDir);
+    if (options?.syncExistingBots === false) return manifest;
+    const previous = existingManifests.find((entry) => entry.id === manifest.id);
+    const matchingBots = (yield* readRows())
+      .map(botFromRow)
+      .filter((bot) => bot.source.kind === "template" && bot.source.templateId === manifest.id);
+    yield* Effect.forEach(matchingBots, (bot) =>
+      syncBotFromTemplate(bot, manifest, previous, options?.syncExistingBots === true),
+    );
+    return manifest;
+  });
+
   const subscribe = () =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -811,6 +1081,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     removeSchedule,
     clearScheduleGate,
     remove,
+    importTemplate,
     subscribe,
   };
 });
@@ -841,3 +1112,33 @@ function botFromRow(row: BotRow): Bot {
 }
 
 const avatarKey = ({ shape, color, eyes }: BotAvatar) => `${shape}:${color}:${eyes}`;
+
+const subscriptionKey = (subscription: NonNullable<Bot["topicSubscriptions"]>[number]) =>
+  `${subscription.topic}\0${subscription.sourceBotId ?? ""}`;
+
+function mergeDeclarativeList<T>(
+  current: readonly T[],
+  previous: readonly T[] | undefined,
+  next: readonly T[],
+  keyOf: (item: T) => string,
+  pinned: readonly T[] = [],
+): T[] {
+  const prevKeys = new Set((previous ?? []).map(keyOf));
+  const nextKeys = new Set(next.map(keyOf));
+  const seen = new Set<string>();
+  const merged: T[] = [];
+  const push = (item: T) => {
+    const key = keyOf(item);
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(item);
+  };
+  for (const item of pinned) push(item);
+  for (const item of current) {
+    const key = keyOf(item);
+    if (prevKeys.has(key) && !nextKeys.has(key)) continue;
+    push(item);
+  }
+  for (const item of next) push(item);
+  return merged;
+}
