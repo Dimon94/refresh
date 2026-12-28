@@ -69,6 +69,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
 import { buildBotRuntimeContext } from "../botRuntimeContext.ts";
 import { cooldownMs, runTopicTriggers } from "./topicTriggers.ts";
+import { runInboxDecisionWakes } from "../desk/inboxDecisionWake.ts";
 import * as Wakes from "./wakeQueue.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import {
@@ -1471,6 +1472,8 @@ export const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  yield* ServerActivation.forkParked(runInboxDecisionWakes(sql, bus, requestWake));
 
   yield* ServerActivation.forkParked(
     runTopicTriggers(sql, bus.commits, (event) =>

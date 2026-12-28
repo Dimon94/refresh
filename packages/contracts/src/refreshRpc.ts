@@ -165,7 +165,10 @@ export const BotManagementWsRpcs = [
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.botTemplatesImport, {
-    payload: Schema.Struct({ dir: Schema.String }),
+    payload: Schema.Struct({
+      dir: Schema.String,
+      syncExistingBots: Schema.optionalKey(Schema.Boolean),
+    }),
     success: TemplateManifest,
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
   }),

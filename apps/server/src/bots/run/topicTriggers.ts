@@ -34,6 +34,7 @@ const collect = (sql: BotDatabase["Service"], through: number) =>
       WHEN 'refresh.inbox.decided' THEN json_extract(m.source_json,'$.kind')='host'
         AND json_extract(m.payload_json,'$.message.source.kind')='bot_run'
         AND json_extract(m.payload_json,'$.message.source.botId')=r.bot_id
+        AND json_extract(m.payload_json,'$.decision.kind') IN ('adopted','rejected')
       WHEN 'refresh.bot.run.ended' THEN json_extract(m.source_json,'$.kind')='host'
         AND json_extract(m.payload_json,'$.botId')=r.source
         AND NOT EXISTS (SELECT 1 FROM bot_group_dispatch d
