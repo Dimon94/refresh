@@ -64,7 +64,6 @@ import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
@@ -183,11 +182,6 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
         Layer.provide(NodeCrypto.layer),
         Layer.provideMerge(ManagedPolicy.layerTest()),
         Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-        Layer.provide(
-          Layer.mock(PluginTextGeneration)({
-            generate: () => Effect.succeed({ text: '{"shouldWake":false}' }),
-          }),
-        ),
         Layer.provide(Layer.mergeAll(threadLaunchMock, threadManagementMock, managedFoldersLayer)),
       ),
     ),

@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { PluginTextGeneration } from "../plugins/textGeneration/PluginTextGeneration.ts";
+import { PromptGeneration } from "../textGeneration/PromptGeneration.ts";
 import type { runPool } from "../bots/run/modelPools.ts";
 import { TopicBus } from "../bots/contract/services.ts";
 
@@ -76,7 +76,7 @@ function safeText(value: string, limit: number) {
 
 /** The shared precheck/gate evaluation both the task scheduler and the Bot runner use. */
 export const makeWakeEvaluator = Effect.gen(function* () {
-  const text = yield* Effect.serviceOption(PluginTextGeneration);
+  const text = yield* Effect.serviceOption(PromptGeneration);
   const bus = yield* Effect.serviceOption(TopicBus);
   const probes = new Map<string, BotScheduleProbe>();
   const key = (id: BotId, probeId: string) => `${id}:${probeId}`;
@@ -186,7 +186,7 @@ export const makeWakeEvaluator = Effect.gen(function* () {
     const generate = (model: ModelSelection) =>
       service
         ? service
-            .generate("refresh.bot.schedule", {
+            .generate({
               model,
               allowFallback: false,
               prompt: [

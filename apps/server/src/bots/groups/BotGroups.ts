@@ -1,5 +1,5 @@
 import * as Option from "effect/Option";
-import { PluginTextGeneration } from "../../plugins/textGeneration/PluginTextGeneration.ts";
+import { PromptGeneration } from "../../textGeneration/PromptGeneration.ts";
 import { BotConversationPrompt } from "../conversations/BotConversationPrompt.ts";
 import * as Deferred from "effect/Deferred";
 import {
@@ -309,7 +309,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
 ) {
   const sql = yield* BotDatabase;
   const conversationPrompt = yield* BotConversationPrompt;
-  const generator = yield* Effect.serviceOption(PluginTextGeneration);
+  const generator = yield* Effect.serviceOption(PromptGeneration);
   const folders = yield* ManagedProjectFolders;
   const launch = yield* ThreadLaunchService;
   const threads = yield* ThreadManagementService;
@@ -865,7 +865,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
           author: m.sender_bot_id ? botNameById.get(m.sender_bot_id) : "User",
           text: m.text,
         });
-        const result = yield* generator.value.generate("refresh.bot.group", {
+        const result = yield* generator.value.generate({
           model: decodeModelSelection(botRow.model_selection_json),
           allowFallback: false,
           prompt: [
