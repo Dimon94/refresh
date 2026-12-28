@@ -10,7 +10,7 @@
 
 Refresh runs the coding agents on your machine and gives them one fast interface, extended with Refresh's plugin host architecture.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent.
+It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent.
 
 ## What you get
 

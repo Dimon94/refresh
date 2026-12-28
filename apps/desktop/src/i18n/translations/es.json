@@ -190,5 +190,8 @@
   "bec0b7681040eaa3": "Ya se está descargando una nueva versión de Refresh.",
   "510c379f70f4111f": ["Ya se está descargando Refresh ", ["version"], "."],
   "f3dda0fafb1f28ae": "Refresh cargará esta interfaz al iniciarse. Puedes volver a la anterior desde Ver.",
-  "7ac6c5e098aabe51": "Se agotó el tiempo de espera de wslpath mientras esperaba una respuesta de WSL."
+  "7ac6c5e098aabe51": "Se agotó el tiempo de espera de wslpath mientras esperaba una respuesta de WSL.",
+  "98f22d2462790e6b": "¿Desactivar el entorno local?",
+  "908e6ec350f9692f": "El servicio en segundo plano ya está en ejecución, así que Refresh no puede iniciar su propio servidor. El servicio seguirá en ejecución y puedes conectarte a él en Ajustes → Entornos.",
+  "ef38662af2745542": "Desactivar y abrir"
 }

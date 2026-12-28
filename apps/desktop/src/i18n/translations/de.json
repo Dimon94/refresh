@@ -190,5 +190,8 @@
   "bec0b7681040eaa3": "Eine neue Version von Refresh wird bereits heruntergeladen.",
   "510c379f70f4111f": ["Refresh ", ["version"], " wird bereits heruntergeladen."],
   "f3dda0fafb1f28ae": "Refresh lädt dieses Frontend beim Start. Über „Ansicht“ kannst du jederzeit zurückwechseln.",
-  "7ac6c5e098aabe51": "WSL hat nicht rechtzeitig auf die Anfrage von wslpath geantwortet."
+  "7ac6c5e098aabe51": "WSL hat nicht rechtzeitig auf die Anfrage von wslpath geantwortet.",
+  "98f22d2462790e6b": "Lokale Umgebung ausschalten?",
+  "908e6ec350f9692f": "Der Hintergrunddienst läuft bereits, daher kann Refresh keinen eigenen Server starten. Der Dienst läuft weiter, und du kannst dich unter Einstellungen → Umgebungen mit ihm verbinden.",
+  "ef38662af2745542": "Ausschalten und öffnen"
 }

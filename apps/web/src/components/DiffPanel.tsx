@@ -106,7 +106,7 @@ import {
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
-import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
+import { getDiffHeaderClickAction, getDiffHeaderTitle } from "./diffs/diffHeaderClick";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -2261,12 +2261,7 @@ export default function DiffPanel({
                     else if (action?.type === "toggle") toggleDiffFileCollapsed(action.fileKey);
                   }}
                   onContextMenuCapture={(event) => {
-                    const composedPath = event.nativeEvent.composedPath?.() ?? [];
-                    const title = composedPath.find(
-                      (node): node is HTMLElement =>
-                        node instanceof HTMLElement && node.hasAttribute("data-title"),
-                    );
-                    const filePath = title?.textContent;
+                    const filePath = getDiffHeaderTitle(event.nativeEvent);
                     if (!filePath) return;
                     event.preventDefault();
                     const repositoryFile = repositoryFileTarget(filePath);

@@ -1815,6 +1815,7 @@ function ScheduledTaskEditorForm({
     providers,
     shownInstanceId,
     shownModel,
+    { keepHiddenSelection: true },
   );
 
   const reportFailure = (title: string, error: unknown) => {

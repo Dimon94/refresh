@@ -190,5 +190,8 @@
   "bec0b7681040eaa3": "Nowa wersja Refresh już się pobiera.",
   "510c379f70f4111f": ["Refresh ", ["version"], " już się pobiera."],
   "f3dda0fafb1f28ae": "Refresh wczyta ten interfejs przy uruchomieniu. W każdej chwili możesz wrócić do wbudowanego interfejsu w menu Widok.",
-  "7ac6c5e098aabe51": "Upłynął limit czasu oczekiwania programu wslpath na odpowiedź WSL."
+  "7ac6c5e098aabe51": "Upłynął limit czasu oczekiwania programu wslpath na odpowiedź WSL.",
+  "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
+  "908e6ec350f9692f": "Usługa w tle już działa, więc Refresh nie może uruchomić własnego serwera. Usługa będzie nadal działać i możesz się z nią połączyć w sekcji Ustawienia → Środowiska.",
+  "ef38662af2745542": "Wyłącz i otwórz"
 }
