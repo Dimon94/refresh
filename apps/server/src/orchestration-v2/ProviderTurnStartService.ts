@@ -1,3 +1,4 @@
+import { isBotConversationThread, isBotGroupThread } from "@t3tools/contracts/bots";
 import { BotConversationPrompt } from "../bots/conversations/BotConversationPrompt.ts";
 import {
   CommandId,
@@ -1387,13 +1388,44 @@ export const layer: Layer.Layer<
       );
       const botPrompt = yield* Option.match(botConversationPrompt, {
         onNone: () => Effect.undefined,
-        onSome: (prompt) =>
-          prompt(threadId, run.ordinal, {
-            text: providerMessage.text,
-            owner:
-              providerMessage.createdBy === "user" && providerMessage.scheduledTaskId === undefined,
-            messageId: providerMessage.id,
-          }),
+        onSome: (prompt) => {
+          if (!isBotConversationThread(threadId) && !isBotGroupThread(threadId)) {
+            return Effect.undefined;
+          }
+          return Effect.gen(function* () {
+            const compactions = yield* projectionStore
+              .getThreadRecords(threadId, ["turnItems"], {
+                turnItemTypes: ["compaction"],
+                turnItemStatuses: ["completed"],
+              })
+              .pipe(
+                Effect.map((records) => records.turnItems),
+                Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
+              );
+            const latestCompactionItemId =
+              compactions.reduce<OrchestrationV2TurnItem | undefined>((latest, item) => {
+                if (latest === undefined) return item;
+                return DateTime.toEpochMillis(item.updatedAt) >=
+                  DateTime.toEpochMillis(latest.updatedAt)
+                  ? item
+                  : latest;
+              }, undefined)?.id ?? null;
+            return yield* prompt({
+              threadId,
+              ordinal: run.ordinal,
+              providerThreadId: providerThread.id,
+              latestCompactionItemId,
+              driverKind: providerThread.driver,
+              turn: {
+                text: providerMessage.text,
+                owner:
+                  providerMessage.createdBy === "user" &&
+                  providerMessage.scheduledTaskId === undefined,
+                messageId: providerMessage.id,
+              },
+            });
+          });
+        },
       }).pipe(Effect.result);
       if (botPrompt._tag === "Failure") {
         yield* settleStartFailure({

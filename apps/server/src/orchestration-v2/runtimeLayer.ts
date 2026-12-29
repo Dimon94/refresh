@@ -52,6 +52,8 @@ import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryServic
 import * as ProviderSwitchService from "./ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
+import * as BotAwarenessService from "../bots/awareness/BotAwarenessService.ts";
+import * as BotDatabase from "../bots/BotDatabase.ts";
 import * as BotConversationPrompt from "../bots/conversations/BotConversationPrompt.ts";
 import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -198,7 +200,9 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       TurnItemPositionStore.layer,
-      BotConversationPrompt.layer.pipe(Layer.provide(ProjectStore.layer)),
+      BotConversationPrompt.layer.pipe(
+        Layer.provide(BotAwarenessService.layer.pipe(Layer.provide(BotDatabase.layer))),
+      ),
     ),
   ),
 );

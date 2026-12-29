@@ -53,6 +53,7 @@ import * as Contract from "./services.ts";
 import * as BotProbe from "../run/BotProbe.ts";
 import { BotWakeWindow } from "../run/wakeQueue.ts";
 import { printProbeReport } from "../../cli/bot.ts";
+import * as BotAwarenessService from "../awareness/BotAwarenessService.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
 import * as ServerConfig from "../../config.ts";
@@ -181,7 +182,12 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
             } as OrchestrationV2ThreadShell);
       }),
   });
-  return Layer.merge(Contract.layer, ConversationPrompt.layer).pipe(
+  return Layer.merge(
+    Contract.layer,
+    ConversationPrompt.layer.pipe(
+      Layer.provide(BotAwarenessService.layer.pipe(Layer.provide(BotDatabase.layer))),
+    ),
+  ).pipe(
     Layer.provideMerge(Layer.mergeAll(threadLaunchMock, threadManagementMock)),
     Layer.provideMerge(managedFoldersLayer),
     Layer.provide(gitVcsDriverLayer),
@@ -680,41 +686,94 @@ it.effect(
 
       const memory = path.join(homeDir, "MEMORY.md");
       const heartbeat = path.join(homeDir, "HEARTBEAT.md");
-      expect(yield* fs.exists(path.join(homeDir, "AGENTS.md"))).toBe(true);
+      const agentsPath = path.join(homeDir, "AGENTS.md");
+      expect(yield* fs.exists(agentsPath)).toBe(true);
+      expect(yield* fs.exists(path.join(homeDir, "CLAUDE.md"))).toBe(true);
       expect(yield* fs.exists(heartbeat)).toBe(true);
       expect(yield* fs.exists(path.join(homeDir, "notes"))).toBe(true);
       yield* fs.writeFileString(heartbeat, "# Heartbeat Plan\n- Audit GA4 auth\n");
       const template = yield* (yield* Contract.TemplateLoader).load("probe");
-      const firstPrompt = yield* prompt(id, 1);
-      expect(firstPrompt).toContain(template.soul);
+      const firstPrompt = yield* prompt({
+        threadId: id,
+        ordinal: 1,
+        providerThreadId: "pt-1",
+        latestCompactionItemId: null,
+      });
+      const agentsText = yield* fs.readFileString(agentsPath);
+      expect(agentsText).toContain(template.soul);
+      expect(agentsText).toContain(template.prompt);
+      expect(agentsText).toContain("Reactive Relay");
+      expect(agentsText).toContain("t3_thread_launch");
       expect(firstPrompt).toContain("For long work send one short progress sentence");
       expect(firstPrompt).not.toContain("Default is silence");
-      expect(firstPrompt).toContain(template.prompt);
-      expect(firstPrompt).toContain("## Bot System Rules (Refresh)");
-      expect(firstPrompt).toContain("t3_thread_launch");
-      expect(firstPrompt).toContain("## Working Plan (HEARTBEAT.md)");
-      expect(firstPrompt).toContain("Audit GA4 auth");
-      expect(firstPrompt).toContain("Read-only MEMORY.md snapshot");
-      expect(firstPrompt).not.toContain("Read and maintain");
+      expect(firstPrompt).not.toContain(template.soul);
+      expect(firstPrompt).not.toContain(template.prompt);
+      expect(firstPrompt).not.toContain("Audit GA4 auth");
       expect(firstPrompt).not.toContain("Do not execute Run steps");
-      const nonOwnerFirstPrompt = yield* prompt(id, 1, { text: "hi", owner: false });
+      const nonOwnerFirstPrompt = yield* prompt({
+        threadId: id,
+        ordinal: 1,
+        providerThreadId: "pt-1",
+        latestCompactionItemId: null,
+        turn: { text: "hi", owner: false },
+      });
       expect(nonOwnerFirstPrompt).toContain("Do not execute Run steps");
-      expect(yield* prompt(id, 2)).toBeUndefined();
-      expect(yield* prompt(ThreadId.make("ordinary-thread"), 1)).toBeUndefined();
       expect(
-        yield* prompt(id, 2, {
-          text: '!memory {"action":"remember","text":"Always use UTC"}',
-          owner: false,
+        yield* prompt({
+          threadId: id,
+          ordinal: 2,
+          providerThreadId: "pt-1",
+          latestCompactionItemId: null,
         }),
       ).toBeUndefined();
       expect(
-        yield* prompt(id, 3, {
-          text: '!memory {"action":"remember","text":"Always use UTC"}',
-          owner: true,
+        yield* prompt({
+          threadId: ThreadId.make("ordinary-thread"),
+          ordinal: 1,
+          providerThreadId: null,
+          latestCompactionItemId: null,
+        }),
+      ).toBeUndefined();
+      expect(
+        yield* prompt({
+          threadId: id,
+          ordinal: 2,
+          providerThreadId: "pt-1",
+          latestCompactionItemId: null,
+          turn: {
+            text: '!memory {"action":"remember","text":"Always use UTC","locked":true}',
+            owner: false,
+          },
+        }),
+      ).toBeUndefined();
+      expect(
+        yield* prompt({
+          threadId: id,
+          ordinal: 3,
+          providerThreadId: "pt-1",
+          latestCompactionItemId: null,
+          turn: {
+            text: '!memory {"action":"remember","text":"Always use UTC","locked":true}',
+            owner: true,
+          },
         }),
       ).toContain("Always use UTC");
-      expect(yield* prompt(id, 4)).toContain("Always use UTC");
-      expect(yield* prompt(id, 4)).not.toContain(template.soul);
+      expect(
+        yield* prompt({
+          threadId: id,
+          ordinal: 4,
+          providerThreadId: "pt-1",
+          latestCompactionItemId: null,
+        }),
+      ).toBeUndefined();
+      const reanchored = yield* prompt({
+        threadId: id,
+        ordinal: 5,
+        providerThreadId: "pt-1",
+        latestCompactionItemId: "compaction-1",
+      });
+      expect(reanchored).toContain("Always use UTC");
+      expect(reanchored).not.toContain(template.soul);
       yield* fs.writeFileString(memory, "Remember this.");
 
       yield* registry.setEnabled(bot.id, false);
@@ -722,7 +781,16 @@ it.effect(
       expect(yield* Effect.flip(conversations.open(bot.id))).toEqual(
         new BotDeletedError({ botId: bot.id }),
       );
-      expect(yield* Effect.flip(prompt(id, 2))).toEqual(new BotDeletedError({ botId: bot.id }));
+      expect(
+        yield* Effect.flip(
+          prompt({
+            threadId: id,
+            ordinal: 2,
+            providerThreadId: "pt-1",
+            latestCompactionItemId: null,
+          }),
+        ),
+      ).toEqual(new BotDeletedError({ botId: bot.id }));
       expect(yield* fs.readFileString(memory)).toBe("Remember this.");
       expect(yield* fs.exists(path.join(homeDir, "memory"))).toBe(true);
       expect(yield* nativeThreads.getThreadShell(id)).toMatchObject({
@@ -762,7 +830,21 @@ it.effect("DD-872 rotates, lists legacy runs, and restores one current conversat
         settledOverride: "settled",
       });
       expect(yield* nativeThreads.getThreadShell(second)).toMatchObject({ settledOverride: null });
-      expect(yield* prompt(second, 1)).toEqual(yield* prompt(first, 1));
+      expect(
+        yield* prompt({
+          threadId: second,
+          ordinal: 1,
+          providerThreadId: "pt-2",
+          latestCompactionItemId: null,
+        }),
+      ).toEqual(
+        yield* prompt({
+          threadId: first,
+          ordinal: 1,
+          providerThreadId: "pt-1",
+          latestCompactionItemId: null,
+        }),
+      );
 
       yield* nativeThreads.dispatch({
         commandId: CommandId.make("native-settle"),
@@ -789,16 +871,28 @@ it.effect("DD-872 rotates, lists legacy runs, and restores one current conversat
       expect((yield* conversations.open(bot.id)).threadId).toBe(restoredReset.threadId);
 
       const sql = yield* BotDatabase.BotDatabase;
+      const runEndedAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
-      INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
-      VALUES (${runId}, ${bot.id}, '{"kind":"manual","by":"user"}', ${threadId}, ${now}, 'running')
+      INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, ended_at, status)
+      VALUES (${runId}, ${bot.id}, '{"kind":"manual","by":"user"}', ${threadId}, ${runEndedAt}, ${runEndedAt}, 'running')
     `;
-      yield* sql`UPDATE bot_runs SET status = 'errored', error_reason = 'No quota' WHERE id = ${runId}`;
-      expect(yield* prompt(restoredReset.threadId, 2)).toContain("FAILED: No quota");
-      yield* sql`UPDATE bot_runs SET status = 'silent_failure' WHERE id = ${runId}`;
-      expect(yield* prompt(restoredReset.threadId, 2)).toContain("ENDED WITHOUT A REPORT");
-      yield* sql`UPDATE bot_runs SET follow_up_text = 'Fix merged' WHERE id = ${runId}`;
-      expect(yield* prompt(restoredReset.threadId, 2)).toContain("LATER RESULT: Fix merged");
+      yield* sql`UPDATE bot_runs SET status = 'errored', error_reason = 'No quota', ended_at = ${runEndedAt} WHERE id = ${runId}`;
+      const erroredPrompt = yield* prompt({
+        threadId: restoredReset.threadId,
+        ordinal: 1,
+        providerThreadId: "pt-reset",
+        latestCompactionItemId: null,
+      });
+      expect(erroredPrompt).toContain("[background_run:errored]");
+      expect(erroredPrompt).toContain("No quota");
+      yield* sql`UPDATE bot_runs SET status = 'silent_failure', error_reason = NULL, ended_at = ${runEndedAt} WHERE id = ${runId}`;
+      const silentPrompt = yield* prompt({
+        threadId: restoredReset.threadId,
+        ordinal: 2,
+        providerThreadId: "pt-reset",
+        latestCompactionItemId: null,
+      });
+      expect(silentPrompt).toContain("[background_run:silent_failure]");
       expect(yield* conversations.listThreads(bot.id)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ threadId: first, relation: "conversation" }),
@@ -1716,18 +1810,33 @@ it.effect(
         expect(saved.content).toContain("Reply in Chinese");
         expect((yield* memoryService.getUserProfile()).content).toBe(saved.content);
 
-        const existingPrompt1 = yield* prompt(existingThread, 1, { text: "hi", owner: true });
+        const existingPrompt1 = yield* prompt({
+          threadId: existingThread,
+          ordinal: 1,
+          providerThreadId: "pt-existing",
+          latestCompactionItemId: null,
+          turn: { text: "hi", owner: true },
+        });
         expect(existingPrompt1).toContain("## User Profile (Read-Only)");
         expect(existingPrompt1).toContain("Reply in Chinese, conclusion first.");
-        const existingPrompt2 = yield* prompt(existingThread, 2, {
-          text: "follow up",
-          owner: true,
+        const existingPrompt2 = yield* prompt({
+          threadId: existingThread,
+          ordinal: 2,
+          providerThreadId: "pt-existing",
+          latestCompactionItemId: null,
+          turn: { text: "follow up", owner: true },
         });
         expect(existingPrompt2 ?? "").not.toContain("## User Profile (Read-Only)");
 
         const newBot = yield* registry.create({ ...probe, name: "Brand New Bot" }, by);
         const { threadId: newThread } = yield* conversations.open(newBot.id);
-        const newPrompt1 = yield* prompt(newThread, 1, { text: "hello", owner: true });
+        const newPrompt1 = yield* prompt({
+          threadId: newThread,
+          ordinal: 1,
+          providerThreadId: "pt-new",
+          latestCompactionItemId: null,
+          turn: { text: "hello", owner: true },
+        });
         expect(newPrompt1).toContain("## User Profile (Read-Only)");
         expect(newPrompt1).toContain("No non-urgent pings after 22:00.");
       }),

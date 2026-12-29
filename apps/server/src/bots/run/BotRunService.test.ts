@@ -1,7 +1,7 @@
 import { layerRunReportsOff } from "./runReportsOff.testLayer.ts";
 import { promptMemory } from "../memory/BotMemory.ts";
 import { voice } from "../BotVoice.ts";
-import { BOT_SYSTEM_RULES } from "../botRuntimeContext.ts";
+import * as BotAwarenessService from "../awareness/BotAwarenessService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -66,6 +66,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as BotDatabaseModule from "../BotDatabase.ts";
 import { BotDatabase } from "../BotDatabase.ts";
 import * as BotCommitments from "../commitments/BotCommitments.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
@@ -268,7 +269,9 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false, wakeWindowMs 
     botRunLayer,
     builtInDeskLayer,
     topicBusLayer,
-    ConversationPrompt.layer,
+    ConversationPrompt.layer.pipe(
+      Layer.provide(BotAwarenessService.layer.pipe(Layer.provide(BotDatabaseModule.layer))),
+    ),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -740,11 +743,12 @@ it.effect(
         expect(launches[0]).toMatchObject({
           title: "Probe",
           generateTitle: true,
-          text: [voice.run, template.soul, template.prompt, BOT_SYSTEM_RULES, "Run input"].join(
-            "\n\n",
-          ),
           env: { REFRESH_BOT_RUN_ID: first.id },
         });
+        expect(launches[0]?.text).toContain(voice.run);
+        expect(launches[0]?.text).toContain("Run input");
+        expect(launches[0]?.text).not.toContain(template.soul);
+        expect(launches[0]?.text).not.toContain(template.prompt);
         expect(yield* Effect.flip(runs.trigger(bot.id, manual))).toMatchObject({
           _tag: "BotBusyError",
         });
@@ -762,7 +766,12 @@ it.effect(
           allowedTopics: ["example.topic"],
           input: "Run input",
         });
-        expect(yield* fs.readDirectory(receipt.homeDir)).toEqual([]);
+        const homeAgents = yield* fs.readFileString(path.join(receipt.homeDir, "AGENTS.md"));
+        expect(homeAgents).toContain(template.soul);
+        expect(homeAgents).toContain(template.prompt);
+        expect(yield* fs.readFileString(path.join(receipt.homeDir, "CLAUDE.md"))).toBe(
+          "@AGENTS.md\n",
+        );
 
         const source = { kind: "bot_run", botId: bot.id, botRunId: first.id } as const;
         yield* bus.emit(source, { topic: "example.topic", payload: { original: true } });
@@ -794,7 +803,7 @@ it.effect(
 
         const fact = yield* promptMemory(
           receipt.homeDir,
-          '!memory {"action":"remember","text":"Use the UTC clock"}',
+          '!memory {"action":"remember","text":"Use the UTC clock","locked":true}',
           true,
         );
         expect(fact).toContain("Use the UTC clock");
@@ -808,15 +817,13 @@ it.effect(
         const updated = yield* templates.load("probe");
         expect(updated.version).not.toEqual(template.version);
         expect(second.templateVersion).toEqual(updated.version);
-        expect(launches[1]?.text).toBe(
-          [
-            voice.run,
-            template.soul,
-            "Updated template prompt.",
-            BOT_SYSTEM_RULES,
-            fact,
-            bot.schedules[0]!.prompt,
-          ].join("\n\n"),
+        expect(launches[1]?.text).toContain(voice.run);
+        expect(launches[1]?.text).toContain("Use the UTC clock");
+        expect(launches[1]?.text).toContain("MEMORY.md index:");
+        expect(launches[1]?.text).toContain(bot.schedules[0]!.prompt);
+        expect(launches[1]?.text).not.toContain("Updated template prompt.");
+        expect(yield* fs.readFileString(path.join(receipt.homeDir, "AGENTS.md"))).toContain(
+          "Updated template prompt.",
         );
         expect(yield* runs.listForBot(bot.id, page)).toContainEqual({
           ...succeeded,
@@ -1593,9 +1600,10 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
           gate.text = '{"shouldWake":true,"focusedBrief":"Review #17"}';
           yield* tick(11);
           yield* Queue.take(opened);
-          expect(launches.map((l) => l.text)).toEqual([
-            [voice.run, "Check status", BOT_SYSTEM_RULES, "Daily check", "Review #17"].join("\n\n"),
-          ]);
+          expect(launches).toHaveLength(1);
+          expect(launches[0]?.text).toContain(voice.run);
+          expect(launches[0]?.text).toContain("Daily check\n\nReview #17");
+          expect(launches[0]?.text).not.toContain("Check status");
           expect((yield* registry.list())[0]!.schedules[0]?.id).toBe(schedule.id);
         }),
       ),
@@ -1663,9 +1671,9 @@ it.effect("DD-921 aborts a slow probe, never launches late and keeps manual runs
           });
           expect(launches).toHaveLength(0);
           yield* runs.trigger(bot.id, manual);
-          expect(launches.map((l) => l.text)).toEqual([
-            [voice.run, "Check status", BOT_SYSTEM_RULES].join("\n\n"),
-          ]);
+          expect(launches).toHaveLength(1);
+          expect(launches[0]?.text).toContain(voice.run);
+          expect(launches[0]?.text).not.toContain("Check status");
           expect(gate.calls).toEqual([]);
         }),
       ),
@@ -1969,13 +1977,13 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           const privateFact = "Only Owner can see the ledger reconciliation memo";
           yield* promptMemory(
             home,
-            `!memory ${JSON.stringify({ action: "remember", text: fact })}`,
+            `!memory ${JSON.stringify({ action: "remember", text: fact, locked: true })}`,
             true,
           );
           yield* promptMemory(home, '!memory {"action":"scope","ventures":["owner-only"]}', true);
           yield* promptMemory(
             home,
-            `!memory ${JSON.stringify({ action: "remember", text: privateFact })}`,
+            `!memory ${JSON.stringify({ action: "remember", text: privateFact, locked: true })}`,
             true,
           );
           expect(
@@ -2004,13 +2012,25 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
             VALUES(${room},'Shared room','active',${at},${at})`;
           yield* sql`INSERT INTO bot_group_members(group_id,bot_id,thread_id,joined_at)
             VALUES(${room},${owner.id},${group},${at})`;
-          const directContext = yield* assembleConversation(direct, 1);
-          expect(directContext).toContain(promise.criteria);
+          const directContext = yield* assembleConversation({
+            threadId: direct,
+            ordinal: 1,
+            providerThreadId: "pt-direct",
+            latestCompactionItemId: null,
+          });
+          expect(directContext).toContain("openCommitments=1");
+          expect(directContext).not.toContain(promise.criteria);
           expect(directContext).toContain(privateFact);
-          const sharedContext = yield* assembleConversation(group, 1);
+          const sharedContext = yield* assembleConversation({
+            threadId: group,
+            ordinal: 1,
+            providerThreadId: "pt-group",
+            latestCompactionItemId: null,
+          });
           expect(sharedContext).toContain(fact);
           expect(sharedContext).not.toContain(privateFact);
           expect(sharedContext).not.toContain(promise.criteria);
+          expect(sharedContext).not.toContain("openCommitments");
           const fulfilled = yield* runs.promise(
             thread,
             "Read the acknowledgement",
@@ -2063,13 +2083,13 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
               input: fulfilled.id,
             }),
           ).toBe(false);
-          expect(launches.at(-1)?.text).toContain(promise.criteria);
           const prompt = launches.at(-1)!.text!;
+          expect(prompt).toContain("openCommitments=1");
           expect(prompt).toContain(fact);
           expect(prompt).not.toContain(privateFact);
-          expect(prompt.indexOf(promise.criteria)).toBeLessThan(prompt.indexOf(fact));
-          expect(launches.at(-1)?.text).not.toContain(fulfilled.criteria);
-          expect(launches.at(-1)?.text).not.toContain(cancelled.criteria);
+          expect(prompt).not.toContain(promise.criteria);
+          expect(prompt).not.toContain(fulfilled.criteria);
+          expect(prompt).not.toContain(cancelled.criteria);
           const [run] = yield* runs.listRunning();
           expect(run?.threadId).toBe(wake);
           yield* finishCommitmentFixtureRun(endThread, run!);
@@ -2104,7 +2124,7 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           expect(rows).toMatchObject([{ payload: { basis: pending.promise.id } }]);
           const inspect = yield* runs.trigger(pending.owner.id, manual);
           yield* Queue.take(opened);
-          expect(launches.at(-1)?.text).toContain(rows[0]!.id);
+          expect(launches.at(-1)?.text).toContain("pendingInbox=1");
           expect(launches.at(-1)?.text).not.toContain(pending.promise.criteria);
           yield* finishCommitmentFixtureRun(endThread, inspect);
           yield* desk.decide(rows[0]!.id, { kind: "rejected", reason: "Handle manually" });
@@ -2151,7 +2171,8 @@ it.effect(
           const [run] = yield* runs.listRunning();
           expect(run?.threadId).toBe(wake);
           expect(run?.trigger.kind).toBe("topic");
-          expect(launches.at(-1)?.text).toContain(promise.id);
+          expect(launches.at(-1)?.text).toContain("openCommitments=1");
+          expect(launches.at(-1)?.text).toContain('{"delivered":true}');
           yield* finishCommitmentFixtureRun(endThread, run!);
           yield* registry.setEnabled(bot.id, false);
           yield* TestClock.adjust("1 day");
@@ -3297,15 +3318,11 @@ it.effect("forwards precheck signal as focused brief when schedule has no gate",
           yield* TestClock.adjust(0);
           yield* Queue.take(opened);
           expect(gate.calls).toHaveLength(0);
-          expect(launches.map((l) => l.text)).toEqual([
-            [
-              voice.run,
-              "Check status",
-              BOT_SYSTEM_RULES,
-              "Daily check",
-              '{"kind":"follow_up","findingId":"f-1"}',
-            ].join("\n\n"),
-          ]);
+          expect(launches).toHaveLength(1);
+          expect(launches[0]?.text).toContain(voice.run);
+          expect(launches[0]?.text).toContain("Daily check");
+          expect(launches[0]?.text).toContain('{"kind":"follow_up","findingId":"f-1"}');
+          expect(launches[0]?.text).not.toContain("Check status");
         }),
       ),
     ),
