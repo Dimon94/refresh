@@ -1,4 +1,4 @@
-import { mSource, msg, select, part } from "gt-i18n";
+import { getLocale, mSource, msg, onLocaleChange, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -370,6 +370,7 @@ function sameQuietThreadShell(
 ): boolean {
   return (
     previous.environmentId === next.environmentId &&
+    previous.title === next.title &&
     previous.connectionPhase === next.connectionPhase &&
     previous.pendingSubagentRequest === next.pendingSubagentRequest &&
     previous.remoteWorking === next.remoteWorking &&
@@ -521,6 +522,10 @@ export function createEnvironmentThreadShellAtoms(input: {
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }) {
+  const botTitleLocale = Atom.make((get) => {
+    get.addFinalizer(onLocaleChange((locale) => get.setSelf(locale)));
+    return getLocale();
+  });
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
   const scopedThreads = new WeakMap<
@@ -536,10 +541,12 @@ export function createEnvironmentThreadShellAtoms(input: {
       readonly request: PendingSubagentRequest | null;
       readonly remote: boolean;
       readonly connectionPhase: EnvironmentConnectionPhase | undefined;
+      readonly locale: string | undefined;
       readonly value: EnvironmentThreadShell;
     }
   >();
   const scopedThread = (
+    get: Atom.AtomContext,
     environmentId: EnvironmentId,
     thread: OrchestrationV2ThreadShell,
     subagentRequests: ReadonlyMap<ThreadId, PendingSubagentRequest>,
@@ -551,9 +558,12 @@ export function createEnvironmentThreadShellAtoms(input: {
       remoteWork !== undefined &&
       remoteWork.size > 0 &&
       remoteWork.has(threadKey({ environmentId, threadId: thread.id }));
+    const locale = thread.botRunTitle ? get(botTitleLocale) : undefined;
     const last = lastScoped.get(thread);
+    if (last && last.locale !== locale) scopedThreads.delete(thread);
     if (
       last !== undefined &&
+      last.locale === locale &&
       last.environmentId === environmentId &&
       last.request === request &&
       last.remote === remote &&
@@ -562,7 +572,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       return last.value;
     }
     const value = presentScopedThread(environmentId, thread, request, remote, connectionPhase);
-    lastScoped.set(thread, { environmentId, request, remote, connectionPhase, value });
+    lastScoped.set(thread, { environmentId, request, remote, connectionPhase, locale, value });
     return value;
   };
   const presentScopedThread = (
@@ -951,6 +961,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       return source === null
         ? null
         : scopedThread(
+            get,
             ref.environmentId,
             source,
             get(pendingSubagentRequestsAtom(ref.environmentId)),
@@ -1050,6 +1061,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           if (asksParent(thread)) {
             next.push(
               scopedThread(
+                get,
                 environmentId,
                 thread,
                 get(pendingSubagentRequestsAtom(environmentId)),
@@ -1092,6 +1104,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       const subagentRequests = get(pendingSubagentRequestsAtom(ref.environmentId));
       const next = sideChats.map((thread) =>
         scopedThread(
+          get,
           ref.environmentId,
           thread,
           subagentRequests,
@@ -1142,7 +1155,14 @@ export function createEnvironmentThreadShellAtoms(input: {
           const thread = threads.get(ref.threadId);
           if (thread !== undefined) {
             next.push(
-              scopedThread(ref.environmentId, thread, subagentRequests, connectionPhase, remote),
+              scopedThread(
+                get,
+                ref.environmentId,
+                thread,
+                subagentRequests,
+                connectionPhase,
+                remote,
+              ),
             );
           }
         }
@@ -1175,7 +1195,9 @@ export function createEnvironmentThreadShellAtoms(input: {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
       const connectionPhase = get(input.connectionPhaseAtom(environmentId));
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+        next.push(
+          scopedThread(get, environmentId, thread, subagentRequests, connectionPhase, remote),
+        );
       }
     }
     return next;
@@ -1344,7 +1366,9 @@ export function createEnvironmentThreadShellAtoms(input: {
         ) {
           continue;
         }
-        next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+        next.push(
+          scopedThread(get, environmentId, thread, subagentRequests, connectionPhase, remote),
+        );
       }
     }
     const movedCopies = movedThreadCopyKeys(next);
