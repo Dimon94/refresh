@@ -15,6 +15,7 @@ import {
 import {
   IsoDateTime,
   EnvironmentId,
+  NonNegativeInt,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -46,6 +47,7 @@ import {
 import { toastManager } from "../components/ui/toast";
 import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import { BotBackgroundRunsPanel } from "./BotBackgroundRunsPanel";
+import { BotHome } from "./BotHome";
 import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
 import { BotSchedules } from "./BotSchedules";
@@ -1963,4 +1965,201 @@ it("lazy-mounts inbox row source lookups only when a row expands", async () => {
   await expect
     .element(screen.getByRole("link", { name: "Open source conversation" }))
     .toHaveAttribute("href", "/local/SourceThread");
+});
+
+it("BotWorkbench shows live status strip, triggers Run now, prevents draft flash while loading ownership, and supports multiline draft input", async () => {
+  const botId = BotId.make("bot-live");
+  const runThreadId = ThreadId.make("bg-run-live");
+  const bot: Bot = {
+    id: botId,
+    name: "Ops Bot",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("bot-home:bot-live"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+    mail: {
+      mounted: true,
+      paused: false,
+      tripped: true,
+      undeliveredReports: NonNegativeInt.make(0),
+    },
+  };
+  const runningRun: BotRun = {
+    id: BotRunId.make("run-live-1"),
+    botId,
+    trigger: { kind: "schedule", scheduleId: ScheduleId.make("sched-1"), dueAt: now },
+    input: "Nightly audit",
+    templateVersion: null,
+    startedAt: now,
+    startReceivedAt: null,
+    finishReceivedAt: null,
+    endedAt: null,
+    outcome: { status: "running" },
+    outputCount: 0,
+    threadId: runThreadId,
+    threadState: "opened",
+  };
+  const secondRun: BotRun = {
+    id: BotRunId.make("run-live-2"),
+    botId,
+    trigger: { kind: "webhook", taskId: "task-1", deliveryId: "del-1" },
+    input: "Triage webhook",
+    templateVersion: null,
+    startedAt: now,
+    startReceivedAt: null,
+    finishReceivedAt: null,
+    endedAt: null,
+    outcome: { status: "running" },
+    outputCount: 0,
+    threadId: ThreadId.make("bg-run-live-2"),
+    threadState: "opened",
+  };
+  const { registry } = setup({ runs: [runningRun, secondRun] });
+  using _listSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([bot])));
+  using _canRunSpy = vi
+    .spyOn(botEnvironment.runNow, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _canOpenSpy = vi
+    .spyOn(botEnvironment.openConversation, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _canUpdateSpy = vi
+    .spyOn(botEnvironment.update, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <BotWorkbench environmentId={env} botId={botId} selectedThreadId={null} />
+      </SidebarProvider>
+    </RegistryContext>,
+  );
+
+  // Live status strip collapses running tasks and alerts into one compact hairline row
+  await expect.element(screen.getByText("Nightly audit")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "View", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Delegation paused")).toBeVisible();
+
+  // Clicking +1 reveals all running background runs in a popover
+  await screen.getByRole("button", { name: "2 active background runs" }).click();
+  await expect.element(page.getByText("Triage webhook")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  // Clicking the compact alert trigger reveals full details and recovery actions
+  await screen.getByRole("button", { name: "Delegation paused" }).click();
+  await expect.element(page.getByText("Delegated tasks are paused for this Bot.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Reset", exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  // Header menu triggers Run now
+  await screen.getByRole("button", { name: "Ops Bot · Bot actions" }).click();
+  await page.getByRole("menuitem", { name: "Run now" }).click();
+  expect(channel.send).toHaveBeenCalledWith("bots:run-now", {
+    environmentId: env,
+    input: { botId },
+  });
+
+  // Draft stage supports multiline Shift+Enter and Enter submission
+  const textbox = screen.getByRole("textbox", { name: "Message Ops Bot" });
+  await userEvent.click(textbox);
+  await userEvent.type(textbox, "Line 1{Shift>}{Enter}{/Shift}Line 2{Enter}");
+  expect(channel.send).toHaveBeenCalledWith(
+    "bots:open-conversation",
+    expect.objectContaining({
+      environmentId: env,
+      input: expect.objectContaining({
+        botId,
+        initialMessage: expect.objectContaining({ text: "Line 1\nLine 2" }),
+      }),
+    }),
+  );
+});
+
+it("BotWorkbench renders loading state instead of flashing BotDraftStage while verifying ownership", async () => {
+  const botId = BotId.make("bot-loading");
+  const bot: Bot = {
+    id: botId,
+    name: "Check Bot",
+    avatar: { shape: "blob", color: "blue", eyes: "dot" },
+    homeProjectId: ProjectId.make("bot-home:bot-loading"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const { registry } = setup();
+  using _listSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([bot])));
+  using _threadsSpy = vi
+    .spyOn(botEnvironment, "listThreads")
+    .mockReturnValue(Atom.make(AsyncResult.initial()));
+  using _runsSpy = vi
+    .spyOn(botEnvironment, "runs")
+    .mockReturnValue(Atom.make(AsyncResult.initial()));
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <BotWorkbench
+          environmentId={env}
+          botId={botId}
+          selectedThreadId={ThreadId.make("unloaded-bg-thread")}
+        />
+      </SidebarProvider>
+    </RegistryContext>,
+  );
+
+  await expect.element(screen.getByRole("status")).toBeVisible();
+  expect(document.querySelector("[data-bot-draft-stage]")).toBeNull();
+});
+
+it("BotHome displays AGENTS.md, HEARTBEAT.md, .agents/skills/, MEMORY.md, and memory/ badges", async () => {
+  const botId = BotId.make("bot-home-badges");
+  const bot: Bot = {
+    id: botId,
+    name: "Home Bot",
+    avatar: { shape: "blob", color: "green", eyes: "dot" },
+    homeProjectId: ProjectId.make("bot-home:bot-home-badges"),
+    conversationThreadId: null,
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const { registry } = setup();
+  using _memorySpy = vi.spyOn(botEnvironment, "memory").mockReturnValue(
+    Atom.make(
+      AsyncResult.success({
+        facts: [],
+        residentChars: 0,
+        residentBudget: 2000,
+      }),
+    ),
+  );
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <BotHome bot={bot} environmentId={env} />
+    </RegistryContext>,
+  );
+
+  for (const badge of ["AGENTS.md", "HEARTBEAT.md", ".agents/skills/", "MEMORY.md", "memory/"]) {
+    await expect.element(screen.getByText(badge, { exact: true })).toBeVisible();
+  }
 });

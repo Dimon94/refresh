@@ -6,14 +6,23 @@ import {
   BotId,
   botConversationThreadId,
   botGroupThreadId,
+  botHomeProjectId,
   type Bot,
   type BotGroup,
   type BotGroupMessage,
   type BotGroupRoomStreamEvent,
   type BotGroupSnapshot,
 } from "@t3tools/contracts/bots";
-import { IsoDateTime, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "@effect/vitest";
@@ -27,6 +36,7 @@ import {
   type BotConversationShellSummary,
   type BotPresenceThreadShell,
 } from "./bots.ts";
+import { hasUnseenCompletion } from "./threadStatus.ts";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "./models.ts";
 
 const botId = BotId.make("weekly-bot");
@@ -320,6 +330,143 @@ describe("projectBotPresence", () => {
     expect(projection.todos.visible.map((entry) => entry.bot.id)).toEqual([waitingBot.id]);
     expect(projection.todos.visible[0]?.todoKind).toBe("waiting");
     expect(projection.idle.visible.map((entry) => entry.bot.id)).toEqual([emptyBot.id]);
+  });
+
+  it("promotes wakeBreaker tripped, mail tripped, and undeliveredReports bots out of idle into todo error", () => {
+    const breakerBot: Bot = {
+      ...makeBot("breaker"),
+      wakeBreaker: {
+        maxRunsPerHour: PositiveInt.make(20),
+        trippedAt: IsoDateTime.make("2026-12-16T03:00:00.000Z"),
+        trippedReason: null,
+      },
+    };
+    const mailTrippedBot: Bot = {
+      ...makeBot("mail-tripped"),
+      mail: {
+        mounted: true,
+        paused: false,
+        tripped: true,
+        undeliveredReports: NonNegativeInt.make(0),
+      },
+    };
+    const undeliveredBot: Bot = {
+      ...makeBot("undelivered"),
+      mail: {
+        mounted: true,
+        paused: false,
+        tripped: false,
+        undeliveredReports: NonNegativeInt.make(2),
+        lastUndeliveredReason: "target archived",
+      },
+    };
+    const healthyBot = makeBot("healthy");
+    const bots = [breakerBot, mailTrippedBot, undeliveredBot, healthyBot];
+    const shells = bots.map((bot) => makePresenceShell(bot));
+
+    const projection = projectBotPresence({ bots, shells });
+    expect(projection.idle.all.map((entry) => entry.bot.id)).toEqual([healthyBot.id]);
+    expect(projection.todos.all).toHaveLength(3);
+    expect(projection.todos.all.every((entry) => entry.todoKind === "error")).toBe(true);
+    expect(projection.byBotId.get(breakerBot.id)).toMatchObject({
+      bucket: "todo",
+      todoKind: "error",
+      activityLabel: "Background runs paused (20/hr limit reached)",
+      updatedAt: "2026-12-16T03:00:00.000Z",
+    });
+    expect(projection.byBotId.get(mailTrippedBot.id)).toMatchObject({
+      bucket: "todo",
+      todoKind: "error",
+      activityLabel: "Delegated tasks paused after error",
+    });
+    expect(projection.byBotId.get(undeliveredBot.id)).toMatchObject({
+      bucket: "todo",
+      todoKind: "error",
+      activityLabel: "2 undelivered task reports: target archived",
+    });
+  });
+
+  it("marks never-visited completed Bot home threads as unseen without affecting non-Bot or quiet/settled threads", () => {
+    const bot: Bot = {
+      ...makeBot("watcher"),
+      homeProjectId: botHomeProjectId(BotId.make("watcher")),
+    };
+    const runThreadId = ThreadId.make("bg-run-1");
+    const unvisitedCompleted = makePresenceShell(bot, {
+      id: runThreadId,
+      latestRun: makeRunSummary("r-bg", "completed", "2026-12-16T02:00:00.000Z"),
+      lastVisitedAt: null,
+    });
+
+    expect(hasUnseenCompletion(unvisitedCompleted)).toBe(true);
+    expect(
+      hasUnseenCompletion({
+        ...unvisitedCompleted,
+        latestRun: null,
+        source: {
+          latestRunQuiet: false,
+          lastResultAt: DateTime.makeUnsafe("2026-12-16T02:05:00.000Z"),
+        },
+      }),
+    ).toBe(true);
+    expect(
+      hasUnseenCompletion({
+        ...unvisitedCompleted,
+        lastVisitedAt: "2026-12-16T02:00:00.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      hasUnseenCompletion({
+        ...unvisitedCompleted,
+        source: {
+          latestRunQuiet: true,
+          lastResultAt: DateTime.makeUnsafe("2026-12-16T02:00:00.000Z"),
+        },
+      }),
+    ).toBe(false);
+    expect(
+      hasUnseenCompletion({
+        ...unvisitedCompleted,
+        settledOverride: "settled",
+      }),
+    ).toBe(false);
+    expect(
+      hasUnseenCompletion({
+        ...unvisitedCompleted,
+        archivedAt: "2026-12-16T02:01:00.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      hasUnseenCompletion({
+        ...unvisitedCompleted,
+        deletedAt: "2026-12-16T02:01:00.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      hasUnseenCompletion({
+        ...unvisitedCompleted,
+        projectId: ProjectId.make("regular-project"),
+      }),
+    ).toBe(false);
+
+    const unseenProjection = projectBotPresence({
+      bots: [bot],
+      shells: [makePresenceShell(bot), unvisitedCompleted],
+    });
+    expect(unseenProjection.byBotId.get(bot.id)).toMatchObject({
+      bucket: "todo",
+      todoKind: "unseen",
+      threadId: runThreadId,
+    });
+
+    const visitedProjection = projectBotPresence({
+      bots: [bot],
+      shells: [
+        makePresenceShell(bot),
+        { ...unvisitedCompleted, lastVisitedAt: "2026-12-16T02:00:00.000Z" },
+      ],
+    });
+    expect(visitedProjection.byBotId.get(bot.id)?.bucket).toBe("idle");
   });
 });
 

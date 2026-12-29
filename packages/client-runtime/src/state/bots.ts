@@ -14,6 +14,7 @@ import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type * as Atom from "effect/reactivity/Atom";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -200,6 +201,46 @@ function newestShell(
   return best;
 }
 
+function resolveBotHealthError(
+  bot: Bot,
+  resolve: M,
+): { readonly reason: string; readonly updatedAt: string | null } | null {
+  if (bot.wakeBreaker?.trippedAt != null) {
+    return {
+      reason:
+        bot.wakeBreaker.trippedReason?.trim() ||
+        resolve(
+          msg`Background runs paused (${{ limit: bot.wakeBreaker.maxRunsPerHour }}/hr limit reached)`,
+        ),
+      updatedAt: bot.wakeBreaker.trippedAt,
+    };
+  }
+  if (bot.mail?.tripped === true) {
+    return {
+      reason: resolve(msg("Delegated tasks paused after error")),
+      updatedAt: null,
+    };
+  }
+  const undelivered = bot.mail?.undeliveredReports ?? 0;
+  if (undelivered > 0) {
+    const base = resolve(
+      msg`${plural(
+        { count: undelivered },
+        {
+          one: part`${{ count: undelivered }} undelivered task report`,
+          other: part`${{ count: undelivered }} undelivered task reports`,
+        },
+      )}`,
+    );
+    const detail = bot.mail?.lastUndeliveredReason?.trim();
+    return {
+      reason: detail ? `${base}: ${detail}` : base,
+      updatedAt: null,
+    };
+  }
+  return null;
+}
+
 export function projectBotPresence(input: {
   readonly bots: ReadonlyArray<Bot>;
   readonly shells: ReadonlyArray<BotPresenceThreadShell>;
@@ -207,7 +248,9 @@ export function projectBotPresence(input: {
     Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">
   >;
   readonly options?: ProjectBotPresenceOptions;
+  readonly resolveMessage?: M;
 }): BotPresenceProjection {
+  const resolve = input.resolveMessage ?? mSource;
   const runningCap = input.options?.runningCap ?? DEFAULT_PRESENCE_CAP;
   const idleCap = input.options?.idleCap ?? DEFAULT_PRESENCE_CAP;
   const todoCap = input.options?.todoCap ?? DEFAULT_PRESENCE_CAP;
@@ -277,6 +320,7 @@ export function projectBotPresence(input: {
     }
 
     const activeRun = activeRunByBotId.get(bot.id);
+    const botHealthError = resolveBotHealthError(bot, resolve);
     let entry: BotPresenceEntry;
 
     if (waitingShells.length > 0) {
@@ -316,6 +360,17 @@ export function projectBotPresence(input: {
         activityLabel: target.runtime?.lastError?.trim() || target.title.trim() || null,
         threadId: target.id,
         updatedAt: target.updatedAt,
+      };
+      todos.push(entry);
+    } else if (botHealthError !== null) {
+      const latest = newestShell(botShells);
+      entry = {
+        bucket: "todo",
+        bot,
+        todoKind: "error",
+        activityLabel: botHealthError.reason,
+        threadId: resolveBotActiveThreadId(bot, botShells),
+        updatedAt: botHealthError.updatedAt ?? latest?.updatedAt ?? null,
       };
       todos.push(entry);
     } else if (unseenShells.length > 0) {

@@ -26,7 +26,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { botsMessages } from "./messages";
 import { botEnvironment, closeBotDialog } from "./state";
 
-const memoryEntries = ["MEMORY.md", "memory/"];
+const homeEntries = ["AGENTS.md", "HEARTBEAT.md", ".agents/skills/", "MEMORY.md", "memory/"];
 
 const originMessage = (origin: BotMemoryFact["origin"]) => {
   switch (origin) {
@@ -210,7 +210,7 @@ export function BotHome({ bot, environmentId }: { bot: Bot; environmentId: Envir
           title={m(botsMessages.homeDetails)}
           control={
             <div className="flex flex-wrap gap-1.5">
-              {memoryEntries.map((entry) => (
+              {homeEntries.map((entry) => (
                 <Badge key={entry} variant="secondary" size="sm">
                   <span className="font-mono">{entry}</span>
                 </Badge>
