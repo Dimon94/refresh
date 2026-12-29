@@ -36,15 +36,19 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import * as ServerConfig from "../../config.ts";
+import { botHomeDirectory, ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { BotDatabase, DelegatedTaskWake, BotScheduleResults } from "../BotDatabase.ts";
+import { syncBotHome } from "../home/BotHomeFiles.ts";
 import { applyLegacyMailMounts, applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
 import { cancelOnBotDeletion } from "../commitments/BotCommitments.ts";
@@ -125,6 +129,7 @@ interface BotRow {
   allowed_topics_json: string;
   subscriptions: string;
   source_json: string;
+  manual_prompt: string | null;
   status: Bot["status"];
   created_by_json: string;
 }
@@ -141,8 +146,44 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const providers = yield* ProviderInstanceRegistry;
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.sliding<void>(1);
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
   const mailWake = yield* Effect.serviceOption(DelegatedTaskWake);
+
+  const syncHomeFiles = Effect.fn("BotRegistry.syncHomeFiles")(function* (input: {
+    readonly botId: BotId;
+    readonly name: string;
+    readonly homeDir?: string | undefined;
+    readonly soul?: string | undefined;
+    readonly prompt?: string | undefined;
+    readonly templateDir?: string | undefined;
+  }) {
+    if (fs._tag !== "Some" || path._tag !== "Some") return;
+    const homeDir =
+      input.homeDir ??
+      (serverConfig._tag === "Some"
+        ? botHomeDirectory(serverConfig.value.baseDir, input.botId, path.value)
+        : undefined);
+    if (homeDir === undefined) return;
+    yield* syncBotHome({
+      homeDir,
+      name: input.name,
+      soul: input.soul,
+      prompt: input.prompt,
+      templateDir: input.templateDir,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs.value),
+      Effect.provideService(Path.Path, path.value),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not sync Bot home files", {
+          botId: input.botId,
+          cause,
+        }),
+      ),
+    );
+  });
   if (serverSettings._tag === "Some")
     yield* applyLegacyMailMounts(sql, serverSettings.value).pipe(
       Effect.catchCause((cause) =>
@@ -565,8 +606,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     by: Bot["createdBy"],
   ) {
     const from = input.from;
-    const template =
-      from.kind === "template" ? (yield* templates.load(from.templateId)).manifest : undefined;
+    const loadedTemplate =
+      from.kind === "template" ? yield* templates.load(from.templateId) : undefined;
+    const template = loadedTemplate?.manifest;
     const name = (input.name ?? template?.displayName ?? "").trim();
     const pools =
       input.modelPools ?? (input.modelSelection ? undefined : template?.defaultModelPools);
@@ -587,9 +629,17 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     });
     if (from.kind === "manual" && !from.prompt.trim()) return yield* invalid("Enter a Bot prompt.");
     const id = BotId.make(yield* random.uuidV4().pipe(Effect.orDie));
-    const { projectId } = yield* folders
+    const { projectId, homeDir } = yield* folders
       .ensureBotHomeProject(id, name)
       .pipe(Effect.mapError(() => invalid("The Bot home directory could not be created.")));
+    yield* syncHomeFiles({
+      botId: id,
+      name,
+      homeDir,
+      soul: loadedTemplate?.soul,
+      prompt: loadedTemplate?.prompt ?? (from.kind === "manual" ? from.prompt : undefined),
+      templateDir: loadedTemplate?.dir,
+    });
     const schedules = yield* Effect.forEach(definitions, (definition) => newSchedule(definition));
     yield* write(
       Effect.gen(function* () {
@@ -690,7 +740,24 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       );
       yield* Effect.forEach(plan.removed, deleteSchedule);
     }
-    return yield* get(id);
+    const refreshed = yield* get(id);
+    if (patch.name !== undefined) {
+      const [row] = yield* readRows(id);
+      const loadedTemplate =
+        refreshed.source.kind === "template"
+          ? yield* templates
+              .load(refreshed.source.templateId)
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+      yield* syncHomeFiles({
+        botId: id,
+        name: refreshed.name,
+        soul: loadedTemplate?.soul,
+        prompt: loadedTemplate?.prompt ?? row?.manual_prompt ?? undefined,
+        templateDir: loadedTemplate?.dir,
+      });
+    }
+    return refreshed;
   });
 
   const setEnabled = Effect.fn("BotRegistry.setEnabled")(function* (id: BotId, enabled: boolean) {
@@ -898,10 +965,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
 
   const syncBotFromTemplate = Effect.fn("BotRegistry.syncBotFromTemplate")(function* (
     bot: Bot,
-    manifest: TemplateManifest,
+    loaded: LoadedTemplate,
     previous: TemplateManifest | undefined,
     forceSync: boolean,
   ) {
+    const manifest = loaded.manifest;
     const validScheduleDefs = manifest.defaultSchedules.every(
       (definition) =>
         Result.isSuccess(parseCronExpression(definition.cron)) &&
@@ -1034,6 +1102,13 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         ),
       );
     }
+    yield* syncHomeFiles({
+      botId: bot.id,
+      name: bot.name,
+      soul: loaded.soul,
+      prompt: loaded.prompt,
+      templateDir: loaded.dir,
+    });
   });
 
   const importTemplate = Effect.fn("BotRegistry.importTemplate")(function* (
@@ -1045,12 +1120,13 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       .pipe(Effect.orElseSucceed(() => [] as readonly TemplateManifest[]));
     const manifest = yield* templates.importDir(sourceDir);
     if (options?.syncExistingBots === false) return manifest;
+    const loaded = yield* templates.load(manifest.id);
     const previous = existingManifests.find((entry) => entry.id === manifest.id);
     const matchingBots = (yield* readRows())
       .map(botFromRow)
       .filter((bot) => bot.source.kind === "template" && bot.source.templateId === manifest.id);
     yield* Effect.forEach(matchingBots, (bot) =>
-      syncBotFromTemplate(bot, manifest, previous, options?.syncExistingBots === true),
+      syncBotFromTemplate(bot, loaded, previous, options?.syncExistingBots === true),
     );
     return manifest;
   });

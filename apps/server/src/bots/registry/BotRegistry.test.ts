@@ -154,7 +154,12 @@ const withRegistry = <A, E, R>(body: Effect.Effect<A, E, R>) =>
       } as unknown as ProviderInstanceRegistry["Service"]),
     );
     return yield* body.pipe(
-      Effect.provide(Contract.botManagementLayer.pipe(Layer.provide(baseLayer))),
+      Effect.provide(
+        Contract.botManagementLayer.pipe(
+          Layer.provide(baseLayer),
+          Layer.provideMerge(serverConfigLayer),
+        ),
+      ),
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)));
 
@@ -178,6 +183,7 @@ it.effect(
     withRegistry(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const registry = yield* Contract.BotRegistry;
         const templates = yield* Contract.TemplateLoader;
         const source = yield* fs.makeTempDirectoryScoped({ prefix: "seo-growth-src-" });
@@ -249,11 +255,35 @@ it.effect(
           ],
         };
         yield* writeTemplateDir(source, v2, "Soul v2", "Prompt v2");
+        yield* fs.makeDirectory(path.join(source, "skills", "rank-check"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(source, "skills", "rank-check", "SKILL.md"),
+          "---\nname: rank-check\ndescription: Check keyword rankings on demand.\n---\nBody\n",
+        );
         expect(yield* registry.importTemplate(source)).toEqual(v2);
 
         const loaded = yield* templates.load("seo-growth");
         expect(loaded.soul).toBe("Soul v2");
         expect(loaded.prompt).toBe("Prompt v2");
+
+        const { baseDir } = yield* ServerConfig.ServerConfig;
+        const existingHome = path.join(baseDir, "bots", existing.id);
+        const existingAgents = yield* fs.readFileString(path.join(existingHome, "AGENTS.md"));
+        expect(existingAgents).toContain("Soul v2");
+        expect(existingAgents).toContain("Prompt v2");
+        expect(existingAgents).toContain("rank-check");
+        expect(yield* fs.readFileString(path.join(existingHome, "CLAUDE.md"))).toBe("@AGENTS.md\n");
+        expect(
+          yield* fs.exists(path.join(existingHome, ".agents", "skills", "rank-check", "SKILL.md")),
+        ).toBe(true);
+        expect(
+          yield* fs.exists(path.join(existingHome, ".claude", "skills", "rank-check", "SKILL.md")),
+        ).toBe(true);
+
+        yield* registry.update(existing.id, { name: "SEO Growth Renamed" });
+        expect(yield* fs.readFileString(path.join(existingHome, "AGENTS.md"))).toContain(
+          "# SEO Growth Renamed",
+        );
 
         const synced = yield* registry.get(existing.id);
         expect(synced.autoApprovedTools).toEqual(["plugin_site_inspect"]);

@@ -1,15 +1,4 @@
-import { isBotHomeProject, type BotId } from "@t3tools/contracts/bots";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import type * as SqlClient from "effect/sql/SqlClient";
-
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-
-const HEARTBEAT_MAX_CHARS = 4_000;
-
-export const BOT_SYSTEM_RULES = `## Bot System Rules (Refresh)
+export const LEGACY_BOT_SYSTEM_RULES = `## Bot System Rules (Refresh)
 
 - Your home directory holds your identity, working plan (\`HEARTBEAT.md\`), and daily notes (\`notes/YYYY-MM-DD.md\`). It does not contain business project source code.
 - Be resourceful before asking: inspect live state, check configured projects and teammates, and return with answers or concrete progress. Never push reversible operational chores back to the user when you can delegate or execute them.
@@ -18,72 +7,30 @@ export const BOT_SYSTEM_RULES = `## Bot System Rules (Refresh)
   - Use \`t3_thread_launch\` (top-level execution thread) for coding, bug fixes, site/infra/Yab operations, or multi-step work belonging to a configured Refresh project. Pick the matching \`projectId\` from Configured Refresh Projects below (or \`t3_project_list\`), pass \`notifyOnCompletion: true\`, and track progress with \`t3_thread_read\`, \`t3_thread_send\`, and \`t3_thread_organize\` (\`action: "settle"\`). For Bots, this overrides the generic rule restricting \`t3_thread_launch\` to user-requested threads.
 - Working plan and memory: \`MEMORY.md\` is managed by Refresh BotMemory (\`bot_recall\`, \`propose_observation\`, \`propose_inference\`); never edit \`MEMORY.md\` directly. You own \`HEARTBEAT.md\` and \`notes/YYYY-MM-DD.md\` in your home directory and may read and update them freely.`;
 
+export const BOT_EXCELLENCE_PRINCIPLES = `## Default Behavior Baseline
+
+1. **Reactive Relay (接力不掉棒)**: When a delegated task, subagent, work session, or human decision returns, first check whether you can advance the next step within your authority. If you can, dispatch or execute it in the same turn instead of reporting and waiting to be nudged.
+2. **Act Before Replying & Verify Before Claiming (先做后说、实证交卷)**: Never send empty promises such as "will check later". Execute what can be inspected or dispatched in the current turn, and verify live state or test results before claiming completion instead of relying on stale memory.
+3. **Strict Owner-Only Gate (只卡真红线，其余大胆拿主意)**: Only escalate to the owner for spending or budget overruns, external account credentials, irreversible launches or data deletion, or genuinely uninferable business direction (asking once with a recommended default). Decide and advance reversible engineering and workflow choices autonomously.
+4. **Smart Quiet & High-Signal Rhythm (聪明静默 + 高信噪比汇报)**: When a routine check finds nothing worth interrupting the user for, stay completely quiet (\`quiet: true\`). When reporting progress or blockers, write a few concise lines covering result, concrete evidence, and the next step already underway; avoid long walls of text and habitual filler questions.
+5. **Live Awareness + Progressive Disclosure (眼里有活态、脑子轻装跑)**: Track active tasks and stalled work through the automatically injected live runtime snapshot/delta. Keep working context lean by relying on routing pointers and one-line Skill summaries, loading full \`SKILL.md\`, \`MEMORY.md\` recall, \`HEARTBEAT.md\`, or \`notes/\` only on demand, and re-anchoring cleanly after compaction.`;
+
+export const BOT_OPERATING_RULES = `## Refresh Host Rules
+
+- Your home directory holds your identity (\`AGENTS.md\`), working plan (\`HEARTBEAT.md\`), daily notes (\`notes/YYYY-MM-DD.md\`), and local skills. Business project source code lives in configured Refresh projects, not here.
+- Subagent vs Work Session: use \`delegate_task\` for lightweight research or isolated helper work scoped to your own reasoning; use \`t3_thread_launch\` (with \`projectId\` from \`t3_project_list\` and \`notifyOnCompletion: true\`) for coding, bug fixes, or multi-step work in a configured project, tracking with \`t3_thread_read\`, \`t3_thread_send\`, and \`t3_thread_organize\` (\`action: "settle"\`). For Bots, this overrides generic rules restricting \`t3_thread_launch\`.
+- Memory boundary: \`MEMORY.md\` is managed by Refresh BotMemory (\`refresh_bots\` \`bot_recall\`, \`propose_observation\`, \`propose_inference\`). Never edit \`MEMORY.md\` directly. You own \`HEARTBEAT.md\` and \`notes/YYYY-MM-DD.md\` and may read or update them freely.`;
+
+export const BOT_DISCLOSURE_POINTERS = `## Progressive Disclosure Pointers
+
+- \`MEMORY.md\`: Read-only memory index (never edit directly). Hot \`locked\`/\`pinned\` constraints are injected on turn 1 and after compaction; call \`refresh_bots\` \`bot_recall\` for full lookup and \`propose_observation\`/\`propose_inference\` to propose durable updates.
+- \`HEARTBEAT.md\` & \`notes/YYYY-MM-DD.md\`: Bot-owned working plan and daily notes. Read or update on demand when tracking ongoing goals or recurring checks.
+- User Profile: Read-only owner preferences (short excerpt injected at session start and re-anchor). Check when matching language, tone, or quiet hours.
+- Commitments: Open follow-up promises ledger. Call \`refresh_bots\` \`commitments\` when reviewing deadlines, fulfilling, or cancelling commitments.
+- Task Chains: Multi-hop delegated task lineage and receipts. Call \`plugin_delegated_task_status\` or \`refresh_bots\` \`task_chain\` when inspecting delegated work or root chains.
+- Projects & Peer Bots: Configured workspaces and teammates. Call \`t3_project_list\` before launching a work session and \`refresh_bots\` \`list\` before delegating to another Bot.`;
+
 export const BOT_HEARTBEAT_TEMPLATE = `# Heartbeat Plan
 
 Track active goals, recurring checks, and open follow-ups here.
 `;
-
-export const buildBotRuntimeContext = Effect.fn("BotRuntimeContext.build")(function* (input: {
-  readonly botId: BotId;
-  readonly homeDir: string;
-  readonly sql: SqlClient.SqlClient;
-  readonly projectStore?: Option.Option<ProjectStore.ProjectStoreV2["Service"]>;
-  readonly fs?: Option.Option<FileSystem.FileSystem>;
-  readonly path?: Path.Path;
-}) {
-  const sections: string[] = [BOT_SYSTEM_RULES];
-
-  const projectStore =
-    input.projectStore ?? (yield* Effect.serviceOption(ProjectStore.ProjectStoreV2));
-  if (Option.isSome(projectStore)) {
-    const rows = yield* projectStore.value.list().pipe(Effect.orElseSucceed(() => [] as const));
-    const configured = rows
-      .filter(
-        (row) =>
-          row.deletedAt === null &&
-          row.archivedAt === null &&
-          !isBotHomeProject(row.projectId) &&
-          row.title !== "No project",
-      )
-      .toSorted((a, b) => a.title.localeCompare(b.title));
-    if (configured.length > 0) {
-      sections.push(
-        [
-          "## Configured Refresh Projects",
-          ...configured.map(
-            (row) => `- ${row.title} (projectId: ${row.projectId}, path: ${row.workspaceRoot})`,
-          ),
-        ].join("\n"),
-      );
-    }
-  }
-
-  const peers = yield* input.sql<{ id: string; name: string; status: string }>`
-    SELECT id, name, status FROM bots
-    WHERE status <> 'deleted' AND id <> ${input.botId}
-    ORDER BY name ASC
-  `.pipe(Effect.orElseSucceed(() => [] as const));
-  if (peers.length > 0) {
-    sections.push(
-      [
-        "## Team Roster (Other Bots)",
-        ...peers.map((peer) => `- ${peer.name} (botId: ${peer.id}, status: ${peer.status})`),
-      ].join("\n"),
-    );
-  }
-
-  const fs = input.fs ?? (yield* Effect.serviceOption(FileSystem.FileSystem));
-  const path = input.path ?? Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
-  if (Option.isSome(fs) && path !== undefined) {
-    const heartbeatPath = path.join(input.homeDir, "HEARTBEAT.md");
-    const heartbeat = yield* fs.value
-      .readFileString(heartbeatPath)
-      .pipe(Effect.orElseSucceed(() => ""));
-    const trimmed = heartbeat.trim();
-    if (trimmed.length > 0 && trimmed !== BOT_HEARTBEAT_TEMPLATE.trim()) {
-      sections.push(`## Working Plan (HEARTBEAT.md)\n${trimmed.slice(0, HEARTBEAT_MAX_CHARS)}`);
-    }
-  }
-
-  return sections.join("\n\n");
-});

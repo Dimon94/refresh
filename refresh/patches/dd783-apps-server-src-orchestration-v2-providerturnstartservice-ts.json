@@ -1,7 +1,7 @@
 {
   "id": "dd783-apps-server-src-orchestration-v2-providerturnstartservice-ts",
   "upstreamPath": "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
-  "summary": "Apply Bot conversation instructions at provider start.",
-  "reason": "Read the first-turn definition without sending a synthetic user message and preserve read-only history after deletion.",
-  "exitCondition": "Remove when upstream exposes equivalent Bot conversation behavior."
+  "summary": "Apply Bot conversation prompt, live awareness, and post-compaction re-anchoring at provider start.",
+  "reason": "Inject slim Bot conversation context (hot memory and live awareness snapshot/delta) for Bot conversation and group threads, forwarding providerThread.id, driverKind, and the latest completed compaction item ID for post-compaction re-anchoring while preserving read-only history after deletion.",
+  "exitCondition": "Remove when upstream exposes equivalent Bot conversation and post-compaction re-anchor hooks."
 }

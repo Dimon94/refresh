@@ -15,6 +15,8 @@ import { hash, newId, serialized, storage, type Change } from "./storage.ts";
 const index = "MEMORY.md";
 const day = 86400000;
 const BOT_MEMORY_RESIDENT_BUDGET = 8000;
+export const BOT_MEMORY_HOT_BUDGET = 2000;
+const BOT_MEMORY_HOT_MAX_ITEMS = 20;
 const MEMORY_SECRET_PATTERN =
   /(?:password|token|secret|api[_ -]?key|密码|密钥)\s*[:=：]|-----BEGIN .*PRIVATE KEY|\b(?:sk-|gh[pousr]_|AKIA|xox[baprs]-)[a-z0-9_-]{8,}/iu;
 const REMEMBER_PREFIX = /^remember\s*[:：]\s*(.+)$/i;
@@ -117,7 +119,15 @@ export function wakeScope(by: BotRunTrigger) {
   }
 }
 type Request = { scope?: string } & (
-  | { action: "turn"; text: string; owner: boolean; messageId?: string }
+  | {
+      action: "turn";
+      text: string;
+      owner: boolean;
+      messageId?: string;
+      projection?: "resident" | "hot";
+      includeHotMemory?: boolean;
+      hotBudget?: number;
+    }
   | { action: "bot_recall"; query: string }
   | { action: "bot_propose"; origin: Origin; text: string; source: string }
 );
@@ -189,6 +199,68 @@ export function resident(
     ...lines,
     ...(omitted ? ["Memory truncated (" + omitted + " omitted). Use bot_recall."] : []),
   ].join("\n");
+}
+
+export type HotMemoryFact = Pick<
+  Fact,
+  "id" | "text" | "origin" | "source" | "at" | "pinned" | "locked" | "file"
+>;
+
+function clipToBudget(text: string, budget: number): string {
+  if (budget <= 0) return "";
+  if (text.length <= budget) return text;
+  if (budget === 1) return text.slice(0, 1);
+  return `${text.slice(0, budget - 1)}…`;
+}
+
+export function hotMemoryProjection(
+  facts: readonly HotMemoryFact[],
+  budget = BOT_MEMORY_HOT_BUDGET,
+): string {
+  if (facts.length === 0 || budget <= 0) return "";
+
+  const topicFiles = [
+    ...new Set(facts.map((f) => f.file).filter((file) => file !== index)),
+  ].toSorted((a, b) => a.localeCompare(b));
+  const topicsPart = topicFiles.length > 0 ? ` (topics: ${topicFiles.join(", ")})` : "";
+  const indexLine = clipToBudget(
+    `MEMORY.md index: ${facts.length} ${facts.length === 1 ? "fact" : "facts"}${topicsPart}; call refresh_bots bot_recall for full lookup.`,
+    budget,
+  );
+
+  const hot = [
+    ...facts.filter((f) => f.locked === true),
+    ...facts.filter((f) => f.locked !== true && f.pinned),
+  ];
+  const candidates = hot.slice(0, BOT_MEMORY_HOT_MAX_ITEMS);
+  const lines: string[] = [];
+  let linesChars = 0;
+
+  const trailerFor = (omittedCount: number) =>
+    omittedCount > 0 ? `Memory truncated (${omittedCount} omitted). Use bot_recall.` : "";
+
+  for (const f of candidates) {
+    const line = format({ ...f, venture: null });
+    const nextLinesChars = linesChars + (lines.length > 0 ? 1 : 0) + line.length;
+    const omittedAfter = hot.length - (lines.length + 1);
+    const trailer = trailerFor(omittedAfter);
+    const footerChars = (trailer ? 1 + trailer.length : 0) + 1 + indexLine.length;
+    if (nextLinesChars + footerChars > budget) break;
+    lines.push(line);
+    linesChars = nextLinesChars;
+  }
+
+  const omitted = hot.length - lines.length;
+  const trailer = trailerFor(omitted);
+  const parts: string[] = [...lines];
+  if (trailer) {
+    const withTrailer = [...parts, trailer, indexLine].join("\n");
+    if (withTrailer.length <= budget) {
+      parts.push(trailer);
+    }
+  }
+  parts.push(indexLine);
+  return clipToBudget(parts.join("\n"), budget);
 }
 function legacyFacts(file: string, raw: string, now: number) {
   const facts: Fact[] = [];
@@ -367,12 +439,14 @@ async function execute(home: string, r: Request, now: number) {
           const target = c.target ? "scope:" + clean(c.target) : key;
           state.scopes[target] = [...new Set(c.ventures.map(clean))];
           if (target === key) ventures = state.scopes[target]!;
+          if (r.projection === "hot") result = "Memory scope updated.";
         }
         break;
-      case "remember":
+      case "remember": {
+        const cleanedText = clean(c.text);
         await add(
           {
-            text: clean(c.text),
+            text: cleanedText,
             pinned: c.pinned ?? false,
             locked: c.locked ?? false,
             id: newId(),
@@ -383,7 +457,9 @@ async function execute(home: string, r: Request, now: number) {
           c.constraint,
           c.text,
         );
+        if (r.projection === "hot") result = "Memory saved: " + cleanedText;
         break;
+      }
       case "lock": {
         const target = state.facts.find((f) => f.id === c.id);
         if (!target) throw new MemoryFactNotFoundError({ message: "Unknown memory fact" });
@@ -411,6 +487,7 @@ async function execute(home: string, r: Request, now: number) {
           reviewed.add(p.id);
         }
         state.pending = state.pending.filter((p) => !reviewed.has(p.id));
+        if (r.projection === "hot" && !result) result = "Memory review recorded.";
         break;
       case "snapshot":
         return JSON.stringify({
@@ -526,6 +603,7 @@ async function execute(home: string, r: Request, now: number) {
           .sort((a, b) => a.pos - b.pos)
           .forEach(({ pos, f }) => state.facts.splice(pos, 0, f));
         b.undoable = false;
+        if (r.projection === "hot") result = "Memory batch undone: " + c.id;
         break;
       }
     }
@@ -543,8 +621,12 @@ async function execute(home: string, r: Request, now: number) {
       .map(({ f }) => f.file + " " + format(f))
       .join("\n");
   }
+  const includeHot = r.projection === "hot" ? r.includeHotMemory !== false : true;
   let review =
-    r.owner && !eligible().length && state.pending.length
+    r.owner &&
+    !eligible().length &&
+    state.pending.length &&
+    (includeHot || r.text === "!memory review")
       ? "Memory review pending in another Venture. Switch to its scope to review."
       : "";
   if (
@@ -560,7 +642,13 @@ async function execute(home: string, r: Request, now: number) {
       await save();
     }
   }
-  return [result, resident(valid, r.text), review].filter(Boolean).join("\n");
+  const projection =
+    r.projection === "hot"
+      ? includeHot
+        ? hotMemoryProjection(valid, r.hotBudget ?? BOT_MEMORY_HOT_BUDGET)
+        : ""
+      : resident(valid, r.text);
+  return [result, projection, review].filter(Boolean).join("\n");
 }
 function toMemorySnapshot(facts: readonly Fact[]): BotMemorySnapshot {
   const mapped: BotMemoryFact[] = facts.map((f) => ({
@@ -651,6 +739,56 @@ export const setMemoryLocked = Effect.fn("BotMemory.setLocked")(function* (
     catch: (cause) => new MemoryError({ cause }),
   });
 });
+export interface PromptMemoryForTurnInput {
+  readonly home: string;
+  readonly text: string;
+  readonly owner?: boolean | undefined;
+  readonly messageId?: string | undefined;
+  readonly scope?: string | undefined;
+  readonly includeHotMemory: boolean;
+  readonly hotBudget?: number | undefined;
+}
+
+export const promptMemoryForTurn = (input: PromptMemoryForTurnInput) => {
+  const owner = input.owner ?? false;
+  const scope = input.scope ?? "private";
+  const isMemoryCommand =
+    owner && (input.text.startsWith("!memory ") || REMEMBER_PREFIX.test(input.text.trim()));
+  return memory(input.home, {
+    action: "turn",
+    text: input.text,
+    owner,
+    scope,
+    projection: "hot",
+    includeHotMemory: input.includeHotMemory,
+    ...(input.hotBudget !== undefined ? { hotBudget: input.hotBudget } : {}),
+    ...(input.messageId ? { messageId: input.messageId } : {}),
+  }).pipe(
+    Effect.catch((error) => {
+      const reason = isLockedMemoryError(error.cause)
+        ? error.cause.message
+        : "Memory unavailable or change rejected.";
+      if (!isMemoryCommand) {
+        return input.includeHotMemory ? Effect.succeed(reason) : Effect.succeed("");
+      }
+      return input.includeHotMemory
+        ? memory(input.home, {
+            action: "turn",
+            text: "",
+            owner: false,
+            scope,
+            projection: "hot",
+            includeHotMemory: true,
+            ...(input.hotBudget !== undefined ? { hotBudget: input.hotBudget } : {}),
+          }).pipe(
+            Effect.map((context) => [reason, context].filter(Boolean).join("\n")),
+            Effect.orElseSucceed(() => reason),
+          )
+        : Effect.succeed(reason);
+    }),
+  );
+};
+
 export const promptMemory = (
   home: string,
   text: string,

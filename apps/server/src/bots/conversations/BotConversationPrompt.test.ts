@@ -1,0 +1,341 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { ProjectId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotId, BotRunId, botConversationThreadId } from "@t3tools/contracts/bots";
+import {
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerConfig from "../../config.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProcessRunner from "../../processRunner.ts";
+import * as BotAwarenessService from "../awareness/BotAwarenessService.ts";
+import * as BotDatabase from "../BotDatabase.ts";
+import {
+  BOT_MEMORY_HOT_BUDGET,
+  hotMemoryProjection,
+  promptMemory,
+  type HotMemoryFact,
+} from "../memory/BotMemory.ts";
+import { writeUserProfile } from "../memory/BotUserProfile.ts";
+import * as ConversationPrompt from "./BotConversationPrompt.ts";
+
+const BASE_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-29T00:00:00.000Z"));
+const utcAt = (offsetMs: number) => DateTime.makeUnsafe(BASE_MS + offsetMs);
+const isoAt = (offsetMs: number) => DateTime.formatIso(utcAt(offsetMs));
+
+function makeWorkShell(
+  threadId: ThreadId,
+  overrides: Partial<OrchestrationV2ThreadShell> = {},
+): OrchestrationV2ThreadShell {
+  const createdAt = utcAt(0);
+  return {
+    createdBy: "agent",
+    creationSource: "mcp",
+    id: threadId,
+    projectId: ProjectId.make("proj-app"),
+    title: `Work ${threadId}`,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: threadId,
+    },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: RunId.make("run-work-1"),
+    activeRunId: RunId.make("run-work-1"),
+    activityPhase: "tool",
+    activityLabel: "running build",
+    status: "running",
+    lastError: null,
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt,
+    updatedAt: createdAt,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+describe("BotConversationPrompt", () => {
+  it("keeps hotMemoryProjection strictly bounded to locked/pinned items (<= 20 items, <= 2000 chars) plus 1-line index", () => {
+    const facts: HotMemoryFact[] = [
+      ...Array.from({ length: 25 }, (_, i) => ({
+        id: `locked-${i}`,
+        text: `Locked constraint #${i}: keep builds deterministic`,
+        origin: "explicit" as const,
+        source: "owner",
+        at: BASE_MS + i * 1000,
+        pinned: false,
+        locked: true,
+        file: "MEMORY.md",
+      })),
+      {
+        id: "normal-1",
+        text: "Ordinary background note that should stay behind bot_recall",
+        origin: "explicit",
+        source: "owner",
+        at: BASE_MS,
+        pinned: false,
+        locked: false,
+        file: "reference.md",
+      },
+      {
+        id: "normal-2",
+        text: "Another topic note",
+        origin: "inferred",
+        source: "run-1",
+        at: BASE_MS,
+        pinned: false,
+        locked: false,
+        file: "deploy.md",
+      },
+    ];
+
+    const rendered = hotMemoryProjection(facts, BOT_MEMORY_HOT_BUDGET);
+    expect(rendered.length).toBeLessThanOrEqual(BOT_MEMORY_HOT_BUDGET);
+    expect(rendered).toContain("Locked constraint #0");
+    expect(rendered).not.toContain("Ordinary background note");
+    expect(rendered).not.toContain("Locked constraint #24");
+    expect(rendered).toContain("MEMORY.md index: 27 facts (topics: deploy.md, reference.md)");
+    expect(rendered).toContain("refresh_bots bot_recall");
+    const factLineCount = rendered.split("\n").filter((line) => line.startsWith("- ")).length;
+    expect(factLineCount).toBeLessThanOrEqual(20);
+  });
+
+  it.effect(
+    "slims turn 1, returns undefined on unchanged turn 2, emits live deltas, re-anchors on compaction/provider switch, and supports inline fallback",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-conv-prompt-" });
+
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+        const mockProjectionLayer = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getThreadShell: (tid: ThreadId) => Effect.sync(() => shells.get(tid) ?? null),
+          getThreadRecords: () =>
+            Effect.succeed({
+              subagents: [] as ReadonlyArray<OrchestrationV2Subagent>,
+            }),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]);
+
+        const configLayer = ServerConfig.layerTest(baseDir, baseDir);
+        const dbLayer = BotDatabase.layer.pipe(Layer.provide(configLayer));
+        const awarenessLayer = BotAwarenessService.layer.pipe(
+          Layer.provide(Layer.mergeAll(dbLayer, mockProjectionLayer)),
+        );
+        const promptLayer = ConversationPrompt.layer.pipe(
+          Layer.provide(Layer.mergeAll(dbLayer, awarenessLayer, configLayer, ProcessRunner.layer)),
+        );
+
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          const prompt = yield* ConversationPrompt.BotConversationPrompt;
+
+          const botId = BotId.make("bot-main");
+          const threadId = botConversationThreadId(botId, 1);
+          const workThreadId = ThreadId.make("work-session-1");
+          const homeDir = path.join(baseDir, "bots", botId);
+          yield* fs.makeDirectory(homeDir, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(homeDir, "HEARTBEAT.md"),
+            "# Heartbeat Plan\n- Secret 4KB heartbeat item that must not be inlined\n",
+          );
+
+          yield* sql`
+            INSERT INTO bots (
+              id, name, avatar_json, home_project_id, model_selection_json,
+              credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json
+            )
+            VALUES (
+              ${botId}, 'Ops Companion', '{}', ${ProjectId.make(`bot-home:${botId}`)}, '{}',
+              '[]', '[]', '{"kind":"template","templateId":"probe"}', NULL, 'enabled', '{"kind":"user"}'
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+            VALUES
+              (${botId}, ${threadId}, 'conversation', ${isoAt(0)}),
+              (${botId}, ${workThreadId}, 'launched', ${isoAt(0)})
+          `;
+          // Seed a quiet succeeded run and a commitment to prove old recentRuns/commitments JSON are gone.
+          yield* sql`
+            INSERT INTO bot_runs (
+              id, bot_id, trigger_json, status, started_at, ended_at, finish_summary, quiet
+            )
+            VALUES (
+              ${BotRunId.make("quiet-run-1")}, ${botId}, '{"kind":"manual","by":"user"}',
+              'succeeded', ${isoAt(-60_000)}, ${isoAt(-30_000)}, 'QUIET_RUN_MUST_NOT_LEAK', 1
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_commitments (
+              id, bot_id, run_id, origin_thread_id, criteria, wake_json, status, created_at, due_at, next_due_at
+            )
+            VALUES (
+              'commit-1', ${botId}, 'run-origin-1', ${threadId}, 'COMMITMENT_BODY_SHOULD_STAY_BEHIND_POINTER',
+              '{"kind":"deadline","at":"2026-12-30T00:00:00.000Z"}', 'open', ${BASE_MS}, ${BASE_MS + 3600_000}, ${BASE_MS + 3600_000}
+            )
+          `;
+
+          yield* writeUserProfile(sql, "Respond concisely in Chinese.");
+          yield* promptMemory(
+            homeDir,
+            '!memory {"action":"remember","text":"Always verify tests before merging","locked":true}',
+            true,
+          );
+          yield* promptMemory(
+            homeDir,
+            '!memory {"action":"remember","text":"Ordinary non-pinned detail hidden behind recall"}',
+            true,
+          );
+
+          shells.set(workThreadId, makeWorkShell(workThreadId, { title: "Ship release fix" }));
+
+          // 1. Turn 1 (native codex driver): slim prompt, AGENTS.md synced, live snapshot present.
+          const turn1 = yield* prompt({
+            threadId,
+            ordinal: 1,
+            providerThreadId: "pt-1",
+            latestCompactionItemId: null,
+            driverKind: "codex",
+            turn: { text: "status?", owner: true, messageId: "m-1" },
+          });
+          expect(turn1).toBeDefined();
+          expect(turn1).toContain("Respond concisely in Chinese.");
+          expect(turn1).toContain("Always verify tests before merging");
+          expect(turn1).toContain("MEMORY.md index: 2 facts");
+          expect(turn1).toContain("[Live Runtime Snapshot @");
+          expect(turn1).toContain("Ship release fix");
+          expect(turn1).toContain("openCommitments=1");
+          // Verify old bloat is completely absent.
+          expect(turn1).not.toContain("You verify the Refresh Bot runtime");
+          expect(turn1).not.toContain("QUIET_RUN_MUST_NOT_LEAK");
+          expect(turn1).not.toContain("COMMITMENT_BODY_SHOULD_STAY_BEHIND_POINTER");
+          expect(turn1).not.toContain("Secret 4KB heartbeat item");
+          expect(turn1).not.toContain("Ordinary non-pinned detail hidden behind recall");
+
+          // Verify home AGENTS.md and CLAUDE.md were synced on turn 1.
+          const agentsMd = yield* fs.readFileString(path.join(homeDir, "AGENTS.md"));
+          expect(agentsMd).toContain("You verify the Refresh Bot runtime");
+          expect(agentsMd).toContain("Reactive Relay");
+          expect(yield* fs.readFileString(path.join(homeDir, "CLAUDE.md"))).toBe("@AGENTS.md\n");
+
+          // 2. Turn 2 with no changes -> undefined (zero tokens).
+          const turn2 = yield* prompt({
+            threadId,
+            ordinal: 2,
+            providerThreadId: "pt-1",
+            latestCompactionItemId: null,
+            driverKind: "codex",
+            turn: { text: "continue", owner: true, messageId: "m-2" },
+          });
+          expect(turn2).toBeUndefined();
+
+          // 3. Turn 3 with work session entering waiting_input -> compact delta only.
+          shells.set(
+            workThreadId,
+            makeWorkShell(workThreadId, {
+              title: "Ship release fix",
+              pendingRuntimeRequest: {
+                id: RuntimeRequestId.make("req-1"),
+                kind: "permission",
+                createdAt: utcAt(10_000),
+              },
+              updatedAt: utcAt(10_000),
+            }),
+          );
+          const turn3 = yield* prompt({
+            threadId,
+            ordinal: 3,
+            providerThreadId: "pt-1",
+            latestCompactionItemId: null,
+            driverKind: "codex",
+            turn: { text: "any update?", owner: true, messageId: "m-3" },
+          });
+          expect(turn3).toContain("[Live Runtime Delta]");
+          expect(turn3).toContain("Ship release fix");
+          expect(turn3).toContain("waiting_input:permission");
+          expect(turn3).not.toContain("Respond concisely in Chinese.");
+          expect(turn3).not.toContain("Always verify tests before merging");
+
+          // 4. Turn 4 after compaction -> full re-anchor restores hot memory + full snapshot.
+          const turn4 = yield* prompt({
+            threadId,
+            ordinal: 4,
+            providerThreadId: "pt-1",
+            latestCompactionItemId: "compaction-item-1",
+            driverKind: "codex",
+            turn: { text: "pick up after compaction", owner: true, messageId: "m-4" },
+          });
+          expect(turn4).toContain("Respond concisely in Chinese.");
+          expect(turn4).toContain("Always verify tests before merging");
+          expect(turn4).toContain("[Live Runtime Snapshot @");
+          expect(turn4).toContain("Ship release fix");
+
+          // 5. Turn 5 after provider switch -> full re-anchor again.
+          const turn5 = yield* prompt({
+            threadId,
+            ordinal: 5,
+            providerThreadId: "pt-2-claude",
+            latestCompactionItemId: "compaction-item-1",
+            driverKind: "claudeAgent",
+            turn: { text: "switched provider", owner: true, messageId: "m-5" },
+          });
+          expect(turn5).toContain("Always verify tests before merging");
+          expect(turn5).toContain("[Live Runtime Snapshot @");
+          expect(turn5).not.toContain("You verify the Refresh Bot runtime");
+
+          // 6. Inline fallback (mode: "inline" or non-native driver) includes managed AGENTS.md summary.
+          const inlineTurn = yield* prompt({
+            threadId,
+            ordinal: 6,
+            providerThreadId: "pt-2-claude",
+            latestCompactionItemId: "compaction-item-1",
+            mode: "inline",
+            turn: { text: "inline check", owner: true, messageId: "m-6" },
+          });
+          expect(inlineTurn).toContain("# Ops Companion");
+          expect(inlineTurn).toContain("You verify the Refresh Bot runtime");
+          expect(inlineTurn).toContain("Reactive Relay");
+
+          const nonNativeTurn = yield* prompt({
+            threadId,
+            ordinal: 7,
+            providerThreadId: "pt-3-acp",
+            latestCompactionItemId: "compaction-item-1",
+            driverKind: "customAcpDriver",
+            turn: { text: "custom driver check", owner: true, messageId: "m-7" },
+          });
+          expect(nonNativeTurn).toContain("# Ops Companion");
+          expect(nonNativeTurn).toContain("You verify the Refresh Bot runtime");
+        }).pipe(Effect.provide(Layer.mergeAll(dbLayer, promptLayer)));
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+  );
+});

@@ -50,6 +50,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import * as BotAwarenessService from "../awareness/BotAwarenessService.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as Contract from "../contract/services.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
@@ -384,7 +385,13 @@ function makeTestHarness(
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerRunReportsOff)),
   );
 
-  const layer = Layer.mergeAll(Contract.layer, ConversationPrompt.layer, BotDatabase.layer).pipe(
+  const layer = Layer.mergeAll(
+    Contract.layer,
+    ConversationPrompt.layer.pipe(
+      Layer.provide(BotAwarenessService.layer.pipe(Layer.provide(BotDatabase.layer))),
+    ),
+    BotDatabase.layer,
+  ).pipe(
     Layer.provideMerge(stsWiring(Layer.mergeAll(launchLayer, managementLayer, projectsLayer))),
     Layer.provideMerge(infraLayer),
     Layer.provide(Layer.succeed(BotWakeWindow, 0)),
@@ -507,23 +514,48 @@ it.effect(
 
         const dir = (yield* ServerConfig.ServerConfig).baseDir + "/bots/" + arch.id;
         yield* fs.makeDirectory(dir, { recursive: true });
-        const archPrompt = yield* prompt(archThread, 1);
+        const archPrompt = yield* prompt({
+          threadId: archThread,
+          ordinal: 1,
+          providerThreadId: "pt-arch",
+          latestCompactionItemId: null,
+          mode: "inline",
+        });
         expect(archPrompt).toContain("Release War Room");
         expect(archPrompt).toContain("MEMORY.md");
         expect(archPrompt).toContain("Default is silence");
         expect(archPrompt).toContain("Answer identity questions truthfully as an AI");
         expect(archPrompt).toContain("You are Architect.");
-        expect(archPrompt).toContain(arch.id);
-        expect(archPrompt).toContain("[empty]");
-        expect(archPrompt).not.toContain("Read and maintain");
         expect(archPrompt).toContain("Do not run shell commands");
         expect(archPrompt).toContain("Do not execute Run steps");
-        expect(archPrompt).not.toContain("propose_observation");
-        yield* promptMemory(dir, '!memory {"action":"remember","text":"Release on Friday"}', true);
-        const first = yield* prompt(archThread, 1);
+        yield* promptMemory(
+          dir,
+          '!memory {"action":"remember","text":"Release on Friday","locked":true}',
+          true,
+        );
+        const first = yield* prompt({
+          threadId: archThread,
+          ordinal: 1,
+          providerThreadId: "pt-arch",
+          latestCompactionItemId: null,
+        });
         expect(first?.split("Release on Friday")).toHaveLength(2);
-        expect(yield* prompt(archThread, 2)).toContain("Release on Friday");
-        expect((yield* prompt(revThread, 2)) ?? "").not.toContain("Release on Friday");
+        expect(
+          yield* prompt({
+            threadId: archThread,
+            ordinal: 2,
+            providerThreadId: "pt-arch",
+            latestCompactionItemId: null,
+          }),
+        ).toBeUndefined();
+        expect(
+          (yield* prompt({
+            threadId: revThread,
+            ordinal: 2,
+            providerThreadId: "pt-rev",
+            latestCompactionItemId: null,
+          })) ?? "",
+        ).not.toContain("Release on Friday");
         yield* fs.writeFileString(dir + "/MEMORY.md", "unverified replacement");
         yield* promptMemory(
           dir,
@@ -531,11 +563,17 @@ it.effect(
             JSON.stringify({
               action: "remember",
               text: "中".repeat(8000) + "tail",
+              locked: true,
               constraint: true,
             }),
           true,
         );
-        const longPrompt = yield* prompt(archThread, 1);
+        const longPrompt = yield* prompt({
+          threadId: archThread,
+          ordinal: 1,
+          providerThreadId: "pt-arch",
+          latestCompactionItemId: null,
+        });
         expect(longPrompt).toContain("Memory truncated");
         expect(longPrompt).not.toContain("unverified replacement");
         expect(longPrompt).not.toContain("tail");
@@ -628,7 +666,13 @@ it.effect(
         expect(firstHold).toContain("Release manager");
         expect(firstHold).toContain("MEMORY.md");
         const prompt = yield* ConversationPrompt.BotConversationPrompt;
-        const initial = yield* prompt(harness.launchOrder[0]!.threadId, 1);
+        const initial = yield* prompt({
+          threadId: harness.launchOrder[0]!.threadId,
+          ordinal: 1,
+          providerThreadId: null,
+          latestCompactionItemId: null,
+          mode: "inline",
+        });
         expect(firstHold.startsWith(initial!)).toBe(true);
         yield* Queue.offer(revisions, "shipped 3");
         expect(yield* settled()).toEqual(["@Lee version?", "correction: 3", "shipped 3"]);

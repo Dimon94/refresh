@@ -136,7 +136,7 @@ export class BotAwarenessService extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
   const store = yield* BotAwarenessStore.BotAwarenessStore;
-  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+  const projectionStore = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
 
   const collectSnapshot = Effect.fn("BotAwarenessService.collectSnapshot")(function* (input: {
     readonly botId: BotId;
@@ -242,12 +242,16 @@ const make = Effect.gen(function* () {
               OR EXISTS (SELECT 1 FROM bot_commitments c WHERE c.bot_id = ${input.botId} AND c.inbox_id = m.id)
             )
         `.pipe(Effect.orDie),
-        projectionStore
-          .getThreadRecords(input.threadId, ["subagents"], { omitSettledSubagents: true })
-          .pipe(
-            Effect.map((records) => records.subagents),
-            Effect.orElseSucceed((): ReadonlyArray<OrchestrationV2Subagent> => []),
-          ),
+        Option.match(projectionStore, {
+          onNone: () => Effect.succeed([] as ReadonlyArray<OrchestrationV2Subagent>),
+          onSome: (storeV2) =>
+            storeV2
+              .getThreadRecords(input.threadId, ["subagents"], { omitSettledSubagents: true })
+              .pipe(
+                Effect.map((records) => records.subagents),
+                Effect.orElseSucceed((): ReadonlyArray<OrchestrationV2Subagent> => []),
+              ),
+        }),
       ],
       { concurrency: "unbounded" },
     );
@@ -262,15 +266,17 @@ const make = Effect.gen(function* () {
     for (const row of activeTaskRows) collectCandidateThread(row.executor_thread_id);
     for (const row of activeRunRows) collectCandidateThread(row.thread_id);
 
-    const shellEntries = yield* Effect.forEach(
-      Array.from(candidateThreadIds.values()),
-      (tid) =>
-        projectionStore.getThreadShell(tid).pipe(
-          Effect.orElseSucceed((): OrchestrationV2ThreadShell | null => null),
-          Effect.map((shell) => [tid, shell] as const),
-        ),
-      { concurrency: 8 },
-    );
+    const shellEntries = Option.isSome(projectionStore)
+      ? yield* Effect.forEach(
+          Array.from(candidateThreadIds.values()),
+          (tid) =>
+            projectionStore.value.getThreadShell(tid).pipe(
+              Effect.orElseSucceed((): OrchestrationV2ThreadShell | null => null),
+              Effect.map((shell) => [tid, shell] as const),
+            ),
+          { concurrency: 8 },
+        )
+      : [];
     const shellsByThreadId = new Map<string, OrchestrationV2ThreadShell | null>(shellEntries);
 
     const activeDelegatedTasks: Array<BotAwarenessDelegatedTask> = activeTaskRows.map((row) => {
