@@ -171,6 +171,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botMemorySetLocked]: "bots",
   [WS_METHODS.botUserProfileGet]: "bots",
   [WS_METHODS.botUserProfileSet]: "bots",
+  [WS_METHODS.delegatedTasksChain]: "bots",
+  [WS_METHODS.delegatedTasksList]: "bots",
   [WS_METHODS.botTemplatesList]: "botTemplates",
   [WS_METHODS.botTemplatesGet]: "botTemplates",
   [WS_METHODS.botTemplatesImport]: "botTemplates",

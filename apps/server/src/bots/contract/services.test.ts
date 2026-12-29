@@ -141,11 +141,22 @@ function layerForBots(baseDir: string, launches: ThreadLaunch.ThreadLaunchInput[
     launch: (input) =>
       Effect.sync(() => {
         launches.push(input);
-        return { threadId: input.threadId!, resumed: false, projection: undefined as never };
+        const launchedRun = {
+          id: RunId.make(`fixture:${input.threadId}`),
+          userMessageId: input.initialMessage?.messageId ?? MessageId.make("fixture"),
+          status: "running",
+        };
+        return {
+          threadId: input.threadId!,
+          resumed: false,
+          projection: { runs: [launchedRun] } as never,
+        };
       }),
   });
   const threadManagementMock = Layer.mock(ThreadManagement.ThreadManagementService)({
     hasReceipt: (id) => Effect.sync(() => receipts.has(id)),
+    waitForThread: () => Effect.never,
+    getThreadProjection: () => Effect.succeed(null as never),
     dispatch: (command) =>
       Effect.sync(() => {
         if (receipts.has(command.commandId)) {
@@ -1742,3 +1753,69 @@ it("DD-1013 lastAssistantText finds the bot run's last assistant message through
   expect(Contract.lastAssistantTextFor(projection, runId)).toBe("The service is healthy.");
   expect(Contract.lastAssistantTextFor(projection, BotRunId.make("unknown-run"))).toBeUndefined();
 });
+
+it.effect(
+  "ADR 0011 preserves rootTaskId/parentTaskId/replyMailId across run receipt wake in Contract.layer",
+  () =>
+    withBotServices(
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const delegated = yield* Contract.DelegatedTasks;
+        const sql = yield* BotDatabase.BotDatabase;
+        const botA = yield* registry.setEnabled(
+          (yield* registry.create({ ...create, name: "Bot A" }, by)).id,
+          true,
+        );
+        const botB = yield* registry.setEnabled(
+          (yield* registry.create({ ...create, name: "Bot B" }, by)).id,
+          true,
+        );
+        const botC = yield* registry.setEnabled(
+          (yield* registry.create({ ...create, name: "Bot C" }, by)).id,
+          true,
+        );
+
+        const aRunId = BotRunId.make("run-a-root");
+        const aThread = ThreadId.make("thread-a-root");
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
+          VALUES (${aRunId}, ${botA.id}, '{"kind":"manual","by":"user"}', ${aThread}, ${now}, 'running')
+        `.pipe(Effect.orDie);
+
+        const hop1 = yield* delegated.send(aThread, { toBotId: botB.id, text: "step 1" });
+        const bThread = ThreadId.make("thread-b-hop1");
+        yield* sql`UPDATE bot_runs SET thread_id = ${bThread} WHERE id = ${hop1.runId}`.pipe(
+          Effect.orDie,
+        );
+        const hop2 = yield* delegated.send(bThread, { toBotId: botC.id, text: "step 2" });
+        expect(hop2.rootTaskId).toBe(hop1.taskId);
+
+        // Finish B's first run so B can be woken by C's receipt, then finish C's run.
+        yield* sql`UPDATE bot_runs SET status = 'succeeded', ended_at = ${now} WHERE id = ${hop1.runId}`.pipe(
+          Effect.orDie,
+        );
+        yield* sql`
+          UPDATE bot_runs SET status = 'succeeded', finish_summary = 'Step 2 complete', ended_at = ${now}
+          WHERE id = ${hop2.runId}
+        `.pipe(Effect.orDie);
+        yield* delegated.onRunEnded(hop2.runId);
+
+        const [wokenTrigger] = yield* sql<{ trigger_json: string }>`
+          SELECT trigger_json FROM bot_wake_queue
+          WHERE bot_id = ${botB.id} AND dedupe_key = ${`mail-receipt:${hop2.taskId}`}
+        `.pipe(Effect.orDie);
+        expect(wokenTrigger).toBeDefined();
+        expect(JSON.parse(wokenTrigger!.trigger_json)).toEqual({
+          kind: "agent",
+          threadId: bThread,
+          rootTaskId: hop1.taskId,
+          parentTaskId: hop1.taskId,
+          replyMailId: hop2.taskId,
+        });
+
+        const chain = yield* delegated.readChain(hop2.taskId);
+        expect(chain?.rootTaskId).toBe(hop1.taskId);
+        expect(chain?.tasks.map((task) => task.id)).toEqual([hop1.taskId, hop2.taskId]);
+      }),
+    ),
+);

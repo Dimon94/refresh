@@ -31,6 +31,7 @@ import {
 } from "@t3tools/contracts/bots";
 import {
   CommandId,
+  type EnvironmentId,
   IsoDateTime,
   MessageId,
   ThreadId,
@@ -1249,6 +1250,7 @@ export const make = Effect.fn("BotGroups.make")(function* (
     readonly summary: string;
     readonly report?: TaskReport;
     readonly executorName?: string;
+    readonly environmentId?: EnvironmentId;
   }) {
     const [executor] = yield* sql<{ name: string | null }>`
       SELECT name FROM bots WHERE id = ${receipt.toBotId}
@@ -1259,7 +1261,9 @@ export const make = Effect.fn("BotGroups.make")(function* (
         : receipt.toBotId;
     const text =
       receipt.report !== undefined
-        ? formatTaskReport(receipt.report, executorName)
+        ? formatTaskReport(receipt.report, executorName, {
+            environmentId: receipt.environmentId,
+          })
         : receipt.summary || "Delegated task reply (" + receipt.status + ")";
     const now = DateTime.formatIso(yield* DateTime.now);
     const messageId = `mail-result:${receipt.mailId}`;

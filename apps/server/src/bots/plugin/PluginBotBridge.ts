@@ -1,4 +1,5 @@
 import {
+  DELEGATED_TASK_MOUNT_ID,
   TopicPage,
   type BotId,
   type BotScheduleProbe,
@@ -13,9 +14,11 @@ import * as Stream from "effect/Stream";
 
 import { BotConversations, BotRegistry, BotRunService, TopicBus } from "../contract/services.ts";
 import { BotDatabase } from "../BotDatabase.ts";
-import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
+import { makeBotEvidence } from "../groups/botEvidence.ts";
+import { listDelegatedTasks, readDelegatedTaskChain } from "../mail/BotMail.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { assertActive, guardWrite } from "../../plugins/activation.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 
 type Capabilities = { readonly bus: PluginBotBus; readonly bots: PluginBots };
 export type Factory = (pluginId: string, scope: Scope.Scope) => Capabilities;
@@ -32,12 +35,25 @@ export const make = Effect.gen(function* () {
   const topics = yield* TopicBus;
   const botSql = yield* BotDatabase;
   const projections = yield* ProjectionStoreV2;
-  const evidence = makeCeoEvidence(botSql, projections, (botId) =>
-    // BotRegistry's service surface has no single-bot read, so the bridge resolves the
-    // mount flag through the same list read the registry composes from server settings;
-    // any failure or defect means unverifiable evidence, read as unmounted.
+  const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
+  const evidence = makeBotEvidence(botSql, projections, (botId) =>
+    // Delegated tasks are available to every Bot by default unless explicitly set to false.
     registry.list().pipe(
-      Effect.map((bots) => bots.find((bot) => bot.id === botId)?.mail?.mounted === true),
+      Effect.flatMap((bots) => {
+        const bot = bots.find((candidate) => candidate.id === botId);
+        if (bot === undefined) return Effect.succeed(false);
+        if (serverSettings._tag === "Some") {
+          return serverSettings.value.getSettings.pipe(
+            Effect.map(
+              (settings) =>
+                settings.projectSettingsOverrides[bot.homeProjectId]?.plugins?.[
+                  DELEGATED_TASK_MOUNT_ID
+                ] !== false,
+            ),
+          );
+        }
+        return Effect.succeed(true);
+      }),
       Effect.catchCause(() => Effect.succeed(false)),
     ),
   );
@@ -210,9 +226,15 @@ export const make = Effect.gen(function* () {
         ),
         runNow: guardWrite(scope, (botId, input) => runPromise(runs.trigger(botId, source, input))),
         getRun: (runId) => runPromise(runs.get(runId)),
-        readCeoActivity: (botId) => runPromise(evidence.readCeoActivity(botId)),
+        readBotActivity: (botId) => runPromise(evidence.readBotActivity(botId)),
+        readBotFollowUp: (botId, subjectId, openedAt) =>
+          runPromise(evidence.readBotFollowUp(botId, subjectId, openedAt)),
+        readTaskChain: (rootTaskIdOrTaskId) =>
+          runPromise(readDelegatedTaskChain(botSql, rootTaskIdOrTaskId)),
+        listDelegatedTasks: (filter) => runPromise(listDelegatedTasks(botSql, filter)),
+        readCeoActivity: (botId) => runPromise(evidence.readBotActivity(botId)),
         readCeoFollowUp: (botId, subjectId, openedAt) =>
-          runPromise(evidence.readCeoFollowUp(botId, subjectId, openedAt)),
+          runPromise(evidence.readBotFollowUp(botId, subjectId, openedAt)),
       },
     };
   }) satisfies Factory;
@@ -240,6 +262,10 @@ export const offline: Factory = () => ({
     setEnabled: unavailable,
     runNow: unavailable,
     getRun: unavailable,
+    readBotActivity: unavailable,
+    readBotFollowUp: unavailable,
+    readTaskChain: unavailable,
+    listDelegatedTasks: unavailable,
     readCeoActivity: unavailable,
     readCeoFollowUp: unavailable,
   },

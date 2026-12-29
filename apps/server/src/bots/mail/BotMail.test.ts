@@ -15,7 +15,13 @@ import {
   type MessageSource,
   type TopicEmitResult,
 } from "@t3tools/contracts/bots";
-import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  IsoDateTime,
+  ThreadId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,7 +41,13 @@ import {
   OrchestratorDispatchError,
 } from "../../orchestration-v2/Orchestrator.ts";
 import * as BotDatabase from "../BotDatabase.ts";
-import { followThroughKey, followThroughMailInboxKey } from "../commitments/followThrough.ts";
+import {
+  followThroughInboxKey,
+  followThroughKey,
+  followThroughMailInboxKey,
+  legacyFollowThroughInboxKey,
+} from "../commitments/followThrough.ts";
+import { makeBotEvidence } from "../groups/botEvidence.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
   DELEGATED_TASK_TOOLS,
@@ -51,7 +63,11 @@ import {
   type DelegatedTaskRuns,
 } from "./BotMail.ts";
 import * as Wakes from "../run/wakeQueue.ts";
-import { formatTaskReport, makeThreadDelivery } from "./threadDelivery.ts";
+import {
+  formatTaskReport,
+  makeThreadDelivery,
+  TASK_REPORT_SUMMARY_MAX_CHARS,
+} from "./threadDelivery.ts";
 
 const encodeTrigger = Schema.encodeSync(Schema.fromJsonString(BotRunTrigger));
 const decodeTaskReport = Schema.decodeEffect(Schema.fromJsonString(TaskReport));
@@ -565,7 +581,7 @@ it.effect("pause holds the receipt and resume delivers it exactly once", () =>
   ),
 );
 
-it.effect("a timed out run trips the breaker and stops further sends", () =>
+it.effect("a timed out run delivers a failed report without locking out the sender", () =>
   withBotDb(
     Effect.gen(function* () {
       const { sql, mail, deliveries } = yield* setup;
@@ -580,13 +596,17 @@ it.effect("a timed out run trips the breaker and stops further sends", () =>
       yield* mail.onRunEnded(sent.runId);
 
       const state = yield* mail.status(caller);
-      expect(state.sender.tripped).toBe(true);
+      expect(state.sender.tripped).toBe(false);
       expect(state.mails[0]).toMatchObject({ state: "delivered", receiptStatus: "timed_out" });
       expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]!.report).toMatchObject({
+        status: "failed",
+        summary: "Timed out without a reply.",
+      });
 
-      const tripped = yield* Effect.flip(mail.send(caller, { toBotId: target, text: "more" }));
-      expect(tripped._tag).toBe("BotValidationError");
-      expect(tripped.message).toContain("tripped");
+      const retried = yield* mail.send(caller, { toBotId: target, text: "retry or reassign" });
+      expect(retried.deduped).toBe(false);
+      expect(retried.taskId).not.toBe(sent.taskId);
     }),
   ),
 );
@@ -1872,7 +1892,7 @@ it.effect(
           commandId: `bot-mail-receipt:${sent.taskId}`,
           messageId: `bot-mail:${sent.taskId}`,
           threadId: caller,
-          text: "**Task Report** from Researcher · Completed\n\nFound the answer.",
+          text: `**Task Report** from Researcher · Completed\nTask \`${sent.taskId}\`\n\nFound the answer.`,
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "system",
@@ -2003,7 +2023,7 @@ it.effect("DD-1013 a needs_input report carries the executor thread, run and que
         synthesized: false,
       });
       expect(formatTaskReport(report, "Analyst")).toBe(
-        `**Task Report** from Analyst · Needs input\n\nNeed a decision.\n\n**Questions**\n- Which dataset should I use?\n\n- [Spec](https://example.com/spec)\n\nAnswer with a new delegated task and inReplyTo \`${sent.taskId}\`.`,
+        `**Task Report** from Analyst · Needs input\nTask \`${sent.taskId}\` · thread \`${executorThread}\`\n\nNeed a decision.\n\n**Questions**\n- Which dataset should I use?\n\n- [Spec](https://example.com/spec)\n\nAnswer with a new delegated task and inReplyTo \`${sent.taskId}\`.`,
       );
     }),
   ),
@@ -2041,7 +2061,7 @@ it.effect("DD-1013 redelivery after a crash posts the report once", () =>
       expect(yield* deliver(deliveries[1]!)).toEqual(deliveryOk);
       expect(posted.size).toBe(1);
       expect(posted.get(`bot-mail-receipt:${sent.taskId}`)).toMatchObject({
-        text: "**Task Report** from Bot bot-target · Completed\n\ndurable result",
+        text: `**Task Report** from Bot bot-target · Completed\nTask \`${sent.taskId}\`\n\ndurable result`,
         dispatchMode: { type: "queue_after_active" },
       });
     }),
@@ -2568,7 +2588,7 @@ it.effect(
           questions: [],
         });
         const status = yield* mail.status(caller);
-        expect(status.sender.tripped).toBe(true);
+        expect(status.sender.tripped).toBe(false);
       }),
     ),
 );
@@ -2606,4 +2626,202 @@ it.effect("DD-1013 failed deliveries count as undelivered until reset", () =>
       expect("lastUndeliveredReason" in reset.sender).toBe(false);
     }),
   ),
+);
+
+it.effect(
+  "ADR 0011 preserves multi-hop task chain across run receipt wake and queries cross-Bot chains",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail } = yield* setup;
+        const a = botId("a");
+        const b = botId("b");
+        const c = botId("c");
+        const d = botId("d");
+        const observer = botId("observer");
+        const aChat = threadId("a-chat");
+        const bRun1Thread = threadId("b-run-1");
+        const bRun2Thread = threadId("b-run-2");
+        const observerChat = threadId("observer-chat");
+        for (const [id, conv] of [
+          [a, aChat],
+          [b, undefined],
+          [c, undefined],
+          [d, undefined],
+          [observer, observerChat],
+        ] as const) {
+          yield* insertBot(sql, id, conv ? { conversationThreadId: conv } : undefined);
+        }
+
+        const hop1 = yield* mail.send(aChat, { toBotId: b, text: "Coordinate rollout" });
+        yield* sql`UPDATE bot_runs SET thread_id = ${bRun1Thread} WHERE id = ${hop1.runId}`.pipe(
+          Effect.orDie,
+        );
+
+        const hop2 = yield* mail.send(bRun1Thread, { toBotId: c, text: "Check site health" });
+        expect(hop2.rootTaskId).toBe(hop1.taskId);
+        yield* endRun(sql, hop1.runId, "succeeded", { summary: "Waiting on C" });
+        yield* endRun(sql, hop2.runId, "errored", { reason: "DNS lookup failed" });
+        yield* mail.onRunEnded(hop2.runId);
+
+        // Simulate Bot B waking in a new run carrying the receipt wake lineage fields.
+        const bRun2 = BotRunId.make("run-b-receipt-wake");
+        const wakeTrigger = {
+          kind: "agent" as const,
+          threadId: bRun1Thread,
+          rootTaskId: hop1.taskId,
+          parentTaskId: hop1.taskId,
+          replyMailId: hop2.taskId,
+        };
+        const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
+          VALUES (${bRun2}, ${b}, ${JSON.stringify(wakeTrigger)}, ${bRun2Thread}, ${now}, 'running')
+        `.pipe(Effect.orDie);
+
+        // Bot B reassigns to Bot D from the receipt-woken run without explicit inReplyTo.
+        const hop3 = yield* mail.send(bRun2Thread, { toBotId: d, text: "Fallback health check" });
+        expect(hop3.rootTaskId).toBe(hop1.taskId);
+
+        const chainByRoot = yield* mail.readChain(hop1.taskId);
+        expect(chainByRoot?.rootTaskId).toBe(hop1.taskId);
+        expect(
+          chainByRoot?.tasks.map((task) => ({
+            id: task.id,
+            rootTaskId: task.rootTaskId,
+            parentTaskId: task.parentTaskId,
+            fromBotId: task.fromBotId,
+            toBotId: task.toBotId,
+          })),
+        ).toEqual([
+          {
+            id: hop1.taskId,
+            rootTaskId: hop1.taskId,
+            parentTaskId: null,
+            fromBotId: a,
+            toBotId: b,
+          },
+          {
+            id: hop2.taskId,
+            rootTaskId: hop1.taskId,
+            parentTaskId: hop1.taskId,
+            fromBotId: b,
+            toBotId: c,
+          },
+          {
+            id: hop3.taskId,
+            rootTaskId: hop1.taskId,
+            parentTaskId: hop1.taskId,
+            fromBotId: b,
+            toBotId: d,
+          },
+        ]);
+
+        // Any Bot (such as a reporting Bot) can query the full cross-Bot chain via status.
+        const observerStatus = yield* mail.status(observerChat, {
+          rootTaskId: hop3.taskId,
+          includeChain: true,
+        });
+        expect(observerStatus.chain?.rootTaskId).toBe(hop1.taskId);
+        expect(observerStatus.chain?.tasks.map((task) => task.id)).toEqual([
+          hop1.taskId,
+          hop2.taskId,
+          hop3.taskId,
+        ]);
+
+        const filtered = yield* mail.listTasks({ rootTaskId: hop1.taskId, toBotId: d });
+        expect(filtered.map((task) => task.id)).toEqual([hop3.taskId]);
+      }),
+    ),
+);
+
+it.effect(
+  "ADR 0011 formats task report with clickable thread link and bounds oversized summaries with a pointer",
+  () =>
+    Effect.sync(() => {
+      const executorThread = threadId("exec-1");
+      const envId = EnvironmentId.make("env-1");
+      const longSummary = "A".repeat(TASK_REPORT_SUMMARY_MAX_CHARS + 250);
+      const report: TaskReport = {
+        taskId: "task-child",
+        rootTaskId: "task-root",
+        parentTaskId: "task-root",
+        requesterBotId: botId("requester"),
+        executorBotId: botId("executor"),
+        executorThreadId: executorThread,
+        executorRunId: BotRunId.make("run-1"),
+        status: "completed",
+        summary: longSummary,
+        artifacts: [],
+        questions: [],
+        synthesized: false,
+      };
+      const formatted = formatTaskReport(report, "Worker", { environmentId: envId });
+      expect(formatted).toContain("Task `task-child` · root `task-root`");
+      expect(formatted).toContain("[Worker run](t3-thread://v2/env-1/thread-exec-1)");
+      expect(formatted).toContain(`t3_thread_read({ threadId: "${executorThread}" })`);
+      expect(formatted.length).toBeLessThan(longSummary.length);
+    }),
+);
+
+it.effect(
+  "ADR 0011 makeBotEvidence allows same-template peer Bots and dual-reads follow-up-stall and legacy ceo-stall keys",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql } = yield* setup;
+        const first = botId("chief-1");
+        const second = botId("chief-2");
+        const worker = botId("worker");
+        yield* insertBot(sql, first);
+        yield* insertBot(sql, second);
+        yield* insertBot(sql, worker);
+        yield* sql`
+          UPDATE bots SET source_json = '{"kind":"template","templateId":"shared-template"}'
+          WHERE id IN (${first}, ${second})
+        `.pipe(Effect.orDie);
+        const projections = {
+          latestAssistantMessageAt: () => Effect.succeed(null),
+          latestAssistantMessageAtForThreads: () => Effect.succeed(null),
+        } as never;
+        const evidence = makeBotEvidence(sql, projections, () => Effect.succeed(true));
+
+        // Same-template live peer Bots are both readable without fail-closed twin rejection.
+        expect(yield* evidence.readBotActivity(first)).toEqual({ lastActiveAt: null });
+        expect(yield* evidence.readBotActivity(second)).toEqual({ lastActiveAt: null });
+
+        // New follow-up keys use neutral "follow-up-stall"; legacy "ceo-stall" rows still read back.
+        const openedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+        expect(JSON.parse(followThroughInboxKey("group-1", "sub-1", openedAt))[0]).toBe(
+          "follow-up-stall",
+        );
+        expect(JSON.parse(followThroughMailInboxKey(first, "sub-1", openedAt))[0]).toBe(
+          "follow-up-stall",
+        );
+        expect(JSON.parse(legacyFollowThroughInboxKey("group-1", "sub-1", openedAt))[0]).toBe(
+          "ceo-stall",
+        );
+
+        yield* sql`
+          INSERT INTO delegated_task_follow_up_work (sender_bot_id, subject_id, opened_at, target, inbox_id, created_at)
+          VALUES (${first}, 'legacy-sub', ${openedAt}, ${worker}, NULL, ${openedAt})
+        `.pipe(Effect.orDie);
+        yield* sql`
+          INSERT INTO topic_messages (id, topic, source_key, source_json, dedupe_key, payload_json, created_at)
+          VALUES (
+            'inbox-legacy-1',
+            'refresh.inbox',
+            ${`bot:${first}`},
+            ${JSON.stringify({ kind: "bot_run", botId: first, botRunId: "run-old" })},
+            ${JSON.stringify(["ceo-stall", first, "legacy-sub", openedAt])},
+            '{}',
+            ${openedAt}
+          )
+        `.pipe(Effect.orDie);
+        expect(yield* evidence.readBotFollowUp(first, "legacy-sub", openedAt)).toEqual({
+          status: "escalated",
+          inboxItemId: "inbox-legacy-1",
+        });
+      }),
+    ),
 );

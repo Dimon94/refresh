@@ -2231,14 +2231,16 @@ it.effect(
           blocked: false,
         });
 
-        // A live twin from the same template keeps the fail-closed ambiguity guard.
+        // A live peer from the same template does not make Bot activity ambiguous.
         const peer = yield* registry.create(
           { name: "Peer", from: { kind: "manual", prompt: "peer" } },
           { kind: "user" },
         );
         yield* registry.setEnabled(peer.id, true);
         yield* sql`UPDATE bots SET source_json=json_set(source_json,'$.templateId','chief') WHERE id IN (${chief.id},${peer.id})`;
-        expect(yield* evidence.readCeoActivity(chief.id)).toBeUndefined();
+        expect(yield* evidence.readCeoActivity(chief.id)).toEqual({
+          lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(sentAt))),
+        });
 
         // With delegated tasks unmounted and no legacy groups the same bot has no evidence
         // authority at all: both reads fail closed to undefined.

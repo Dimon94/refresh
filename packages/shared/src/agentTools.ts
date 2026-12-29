@@ -1,6 +1,6 @@
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DELEGATED_TASK_MOUNT_ID } from "@t3tools/contracts/bots";
+import { DELEGATED_TASK_MOUNT_ID, isBotHomeProject } from "@t3tools/contracts/bots";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
@@ -94,8 +94,11 @@ export function resolveMountedPlugins(
       id !== DELEGATED_TASK_MOUNT_ID &&
       (overrides?.plugins?.[id] ?? project?.plugins?.[id] ?? true) === true,
   );
+  const defaultDelegatedTasks = projectId !== null && isBotHomeProject(projectId);
   const delegatedTasks =
-    overrides?.plugins?.[DELEGATED_TASK_MOUNT_ID] ?? project?.plugins?.[DELEGATED_TASK_MOUNT_ID];
+    overrides?.plugins?.[DELEGATED_TASK_MOUNT_ID] ??
+    project?.plugins?.[DELEGATED_TASK_MOUNT_ID] ??
+    defaultDelegatedTasks;
   return delegatedTasks === true ? [...mounted, DELEGATED_TASK_MOUNT_ID] : mounted;
 }
 

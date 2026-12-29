@@ -1,7 +1,9 @@
 import {
   BotProbeReport,
   REFRESH_BOTS_MCP_TOOL,
+  TaskReportStatus,
   type RefreshBotsRequest,
+  type TaskReportArtifact,
 } from "@t3tools/contracts/bots";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
@@ -142,16 +144,83 @@ const runStartCommand = Command.make("start", {
   ),
 );
 
+const parseArtifactFlag = (raw: string): TaskReportArtifact => {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        "url" in parsed &&
+        typeof parsed.url === "string" &&
+        parsed.url.trim().length > 0
+      ) {
+        const title =
+          "title" in parsed && typeof parsed.title === "string" && parsed.title.trim().length > 0
+            ? parsed.title.trim()
+            : undefined;
+        return title === undefined ? { url: parsed.url.trim() } : { url: parsed.url.trim(), title };
+      }
+    } catch {
+      // Fall through to plain URL / title=url parsing.
+    }
+  }
+  const titled = /^([^=]+)=(https?:\/\/.+|t3:\/\/.+|\/.+)$/.exec(trimmed);
+  if (titled !== null) {
+    const title = titled[1]!.trim();
+    const url = titled[2]!.trim();
+    return title.length > 0 ? { url, title } : { url };
+  }
+  return { url: trimmed };
+};
+
 const runFinishCommand = Command.make("finish", {
   baseDir: baseDirFlag,
   run: runFlag,
   summary: Flag.String("summary"),
+  status: Flag.Literals("status", TaskReportStatus.literals).pipe(
+    Flag.optional,
+    Flag.withDescription("Task report status: completed, failed, or needs_input."),
+  ),
+  artifact: Flag.String("artifact").pipe(
+    Flag.atLeast(0),
+    Flag.withDescription("Artifact URL, 'title=url', or JSON object (repeatable)."),
+  ),
+  question: Flag.String("question").pipe(
+    Flag.atLeast(0),
+    Flag.withDescription("Open question for the requester (repeatable)."),
+  ),
+  quiet: Flag.Boolean("quiet").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Suppress the finish notification when nothing needs attention."),
+  ),
 }).pipe(
   Command.withDescription("Submit a Bot Run's finish receipt."),
-  Command.withHandler(({ baseDir, run, summary }) =>
+  Command.withHandler(({ baseDir, run, summary, status, artifact, question, quiet }) =>
     Effect.gen(function* () {
       const runId = runIdentity(run, yield* HostProcess.Environment);
-      yield* callBot(baseDir, { action: "runFinish", summary, ...(runId ? { runId } : {}) });
+      const artifacts = artifact
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0)
+        .map(parseArtifactFlag);
+      const questions = question.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+      const resolvedStatus = Option.isSome(status)
+        ? status.value
+        : questions.length > 0
+          ? ("needs_input" as const)
+          : artifacts.length > 0
+            ? ("completed" as const)
+            : undefined;
+      yield* callBot(baseDir, {
+        action: "runFinish",
+        summary,
+        ...(runId ? { runId } : {}),
+        ...(quiet ? { quiet: true } : {}),
+        ...(resolvedStatus === undefined ? {} : { status: resolvedStatus }),
+        ...(artifacts.length > 0 ? { artifacts } : {}),
+        ...(questions.length > 0 ? { questions } : {}),
+      });
     }).pipe(reportThreadErrors),
   ),
 );

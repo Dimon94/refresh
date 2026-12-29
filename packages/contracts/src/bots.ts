@@ -222,6 +222,49 @@ export const DelegatedTaskSendResult = Schema.Struct({
   deduped: Schema.Boolean,
 });
 export type DelegatedTaskSendResult = typeof DelegatedTaskSendResult.Type;
+export const DelegatedTaskState = Schema.Literals([
+  "running",
+  "pending",
+  "delivered",
+  "failed",
+  "closed",
+]);
+export type DelegatedTaskState = typeof DelegatedTaskState.Type;
+export const DelegatedTaskChainNode = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  rootTaskId: TrimmedNonEmptyString,
+  parentTaskId: Schema.NullOr(TrimmedNonEmptyString),
+  fromBotId: BotId,
+  toBotId: BotId,
+  runId: BotRunId,
+  executorThreadId: Schema.NullOr(ThreadId),
+  dispatchKey: Schema.NullOr(Schema.String),
+  metadata: Schema.NullOr(Schema.String),
+  replyTo: DelegatedTaskReplyTo,
+  text: Schema.String,
+  state: DelegatedTaskState,
+  receiptStatus: Schema.NullOr(Schema.String),
+  receiptSummary: Schema.NullOr(Schema.String),
+  report: Schema.NullOr(TaskReport),
+  createdAt: IsoDateTime,
+  completedAt: Schema.NullOr(IsoDateTime),
+  failureReason: Schema.NullOr(Schema.String),
+  attempts: NonNegativeInt,
+});
+export type DelegatedTaskChainNode = typeof DelegatedTaskChainNode.Type;
+export const DelegatedTaskChain = Schema.Struct({
+  rootTaskId: TrimmedNonEmptyString,
+  tasks: Schema.Array(DelegatedTaskChainNode),
+});
+export type DelegatedTaskChain = typeof DelegatedTaskChain.Type;
+export const DelegatedTaskListFilter = Schema.Struct({
+  rootTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+  fromBotId: Schema.optionalKey(BotId),
+  toBotId: Schema.optionalKey(BotId),
+  state: Schema.optionalKey(DelegatedTaskState),
+  limit: Schema.optionalKey(PositiveInt),
+});
+export type DelegatedTaskListFilter = typeof DelegatedTaskListFilter.Type;
 export const BOT_DEFAULT_MAX_RUNS_PER_HOUR = 20;
 export const BOT_MAX_RUNS_PER_HOUR_LIMIT = 200;
 export const BotMaxRunsPerHour = PositiveInt.check(
@@ -352,6 +395,9 @@ export const BotRunTrigger = Schema.Union([
     dispatchGroupId: Schema.optionalKey(TrimmedNonEmptyString),
     commitmentId: Schema.optionalKey(TrimmedNonEmptyString),
     mailId: Schema.optionalKey(TrimmedNonEmptyString),
+    rootTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+    parentTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+    replyMailId: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 ]);
 export type BotRunTrigger = typeof BotRunTrigger.Type;
@@ -649,11 +695,14 @@ export type BotScheduleProbe = (
   | { hasWork: true; signal: string }
   | { exitCode: number; stdout: string }
 >;
-export type CeoFollowUpEvidence =
+export type BotFollowUpEvidence =
   | { readonly status: "open" | "not_adopted"; nextEligibleAt: string; blocked: boolean }
   | { readonly status: "fulfilled" | "cancelled" }
   | { readonly status: "escalated"; inboxItemId: string }
   | { readonly status: "failed"; reason: string };
+
+/** @deprecated Use BotFollowUpEvidence. */
+export type CeoFollowUpEvidence = BotFollowUpEvidence;
 
 export interface PluginBots {
   registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
@@ -664,7 +713,17 @@ export interface PluginBots {
   setEnabled(botId: BotId, enabled: boolean): Promise<Bot>;
   runNow(botId: BotId, input?: string): Promise<BotRun>;
   getRun(runId: BotRunId): Promise<BotRun>;
+  readBotActivity?(botId: string): Promise<{ lastActiveAt: string | null } | undefined>;
+  readBotFollowUp?(
+    botId: string,
+    subjectId: string,
+    openedAt: string,
+  ): Promise<BotFollowUpEvidence | undefined>;
+  readTaskChain?(rootTaskIdOrTaskId: string): Promise<DelegatedTaskChain | null>;
+  listDelegatedTasks?(filter?: DelegatedTaskListFilter): Promise<readonly DelegatedTaskChainNode[]>;
+  /** @deprecated Use readBotActivity. */
   readCeoActivity?(botId: string): Promise<{ lastActiveAt: string | null } | undefined>;
+  /** @deprecated Use readBotFollowUp. */
   readCeoFollowUp?(
     botId: string,
     subjectId: string,
@@ -845,6 +904,11 @@ export const RefreshBotsRequest = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("commitments"),
     input: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("task_chain"),
+    taskId: Schema.optionalKey(TrimmedNonEmptyString),
+    rootTaskId: Schema.optionalKey(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     action: Schema.Literal("emit"),

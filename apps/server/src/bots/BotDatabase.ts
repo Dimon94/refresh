@@ -448,6 +448,18 @@ const make = Effect.gen(function* () {
         CREATE INDEX IF NOT EXISTS delegated_tasks_by_from ON delegated_tasks (from_bot_id, created_at DESC)
       `;
       yield* sql`CREATE INDEX IF NOT EXISTS delegated_tasks_by_run ON delegated_tasks (run_id)`;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS delegated_tasks_by_root
+          ON delegated_tasks (root_task_id, created_at ASC)
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS delegated_tasks_by_parent
+          ON delegated_tasks (parent_task_id)
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS delegated_tasks_by_to
+          ON delegated_tasks (to_bot_id, created_at DESC)
+      `;
       yield* sql`DROP INDEX IF EXISTS bot_mail_dedupe`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_by_from`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_by_run`;

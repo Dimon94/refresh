@@ -2843,7 +2843,7 @@
   "201d23b39a70d0df": "Resume",
   "434e56cd74e98446": "Pause",
   "d7e791da6f984cc2": "Off. This Bot can't hand tasks to other Bots.",
-  "5af002b19b7e3c13": "A task this Bot handed off timed out, so it stopped delegating. Reset to let it delegate again.",
+  "34efdd20737496d4": "Delegation is stopped for this Bot. Reset to let it delegate again.",
   "a617450c75586426": "Paused. No new tasks go out, and reports from tasks already handed off wait until you resume.",
   "0d74ebfa6d79c584": "Couldn't save. Check the connection and try again.",
   "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " Task Report couldn't reach its conversation."], "other": [["count"], " Task Reports couldn't reach their conversations."] }]],
