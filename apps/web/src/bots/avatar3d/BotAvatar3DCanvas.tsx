@@ -1,0 +1,423 @@
+import { useEffect, useRef, useSyncExternalStore, type PointerEvent } from "react";
+
+import {
+  DEFAULT_AVATAR_ACCESSORY,
+  DEFAULT_AVATAR_EYES,
+  createBotAvatarMotionClock,
+  createBotAvatarMotionState,
+  expressionForActivityState,
+  isAvatarAccessoryStyle,
+  isAvatarEyeStyle,
+  resolveEffectiveAvatar,
+  setBotAvatarDragTilt,
+  setBotAvatarExplicitGaze,
+  setBotAvatarPointerGaze,
+  stepBotAvatarMotion,
+  transitionBotAvatarMotion,
+  triggerBotAvatarBounce,
+  type Avatar3DShape,
+  type AvatarAccessoryStyle,
+  type AvatarAppearanceMode,
+  type AvatarEyeStyle,
+  type AvatarMaterial,
+  type BotAvatarActivityState,
+  type BotAvatarMotionOutput,
+  type BotAvatarMotionState,
+  type AvatarClockHandle,
+} from "../../../../../packages/client-runtime/src/botAvatarMotion";
+import { pointerGaze } from "./avatarFaceLayer";
+import { cn } from "../../lib/utils";
+import { getSharedAvatar3DRenderPool, type Avatar3DRenderPool } from "./Avatar3DRenderPool";
+import { BotAvatar25DSvg } from "./BotAvatar25DSvg";
+
+export type BotAvatar3DSize = "sm" | "md" | "lg" | "hero" | "stage" | number;
+
+const SIZE_PIXELS: Readonly<Record<Exclude<BotAvatar3DSize, number>, number>> = {
+  sm: 20,
+  md: 28,
+  hero: 48,
+  lg: 56,
+  stage: 148,
+};
+
+export function resolveAvatar3DPixelSize(size: BotAvatar3DSize | undefined): number {
+  if (typeof size === "number") return Math.max(16, Math.round(size));
+  return SIZE_PIXELS[size ?? "md"];
+}
+
+function readReducedMotionPreference(ownerWindow: Window | null): boolean {
+  const win = ownerWindow ?? (typeof window !== "undefined" ? window : null);
+  if (!win || typeof win.matchMedia !== "function") return false;
+  return win.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+const sharedMotionClock = createBotAvatarMotionClock({
+  requestFrame: (cb) => globalThis.requestAnimationFrame(cb),
+  cancelFrame: (id) => globalThis.cancelAnimationFrame(id),
+});
+
+export function getActiveAvatar3DRafCount(): number {
+  return sharedMotionClock.activeRafCount();
+}
+
+export interface BotAvatar3DCanvasProps {
+  readonly shape: Avatar3DShape | string;
+  readonly material?: AvatarMaterial | string;
+  readonly color: string;
+  readonly customColor?: string;
+  readonly eyes?: AvatarEyeStyle | string;
+  readonly accessory?: AvatarAccessoryStyle | string;
+  readonly gaze?: { readonly x: number; readonly y: number };
+  readonly appearanceMode?: AvatarAppearanceMode;
+  readonly seed?: string;
+  readonly activityState?: BotAvatarActivityState;
+  readonly size?: BotAvatar3DSize;
+  readonly showShadow?: boolean;
+  readonly interactive?: boolean;
+  readonly reducedMotion?: boolean;
+  readonly force25D?: boolean;
+  readonly pool?: Avatar3DRenderPool;
+  readonly onClick?: () => void;
+  readonly className?: string;
+}
+
+export function BotAvatar3DCanvas({
+  shape,
+  material = "plush",
+  color,
+  customColor,
+  eyes = DEFAULT_AVATAR_EYES,
+  accessory = DEFAULT_AVATAR_ACCESSORY,
+  gaze,
+  appearanceMode = "fixed",
+  seed,
+  activityState = "idle",
+  size = "md",
+  showShadow,
+  interactive = false,
+  reducedMotion,
+  force25D = false,
+  pool,
+  onClick,
+  className,
+}: BotAvatar3DCanvasProps) {
+  const activePool = pool ?? getSharedAvatar3DRenderPool();
+  const tier = useSyncExternalStore(
+    activePool.subscribeTier,
+    force25D ? activePool.getServerTier : activePool.getTier,
+    activePool.getServerTier,
+  );
+
+  const pixelSize = resolveAvatar3DPixelSize(size);
+  const resolvedShowShadow = showShadow ?? pixelSize >= 40;
+  const resolvedEyes: AvatarEyeStyle = isAvatarEyeStyle(eyes) ? eyes : DEFAULT_AVATAR_EYES;
+  const resolvedAccessory: AvatarAccessoryStyle = isAvatarAccessoryStyle(accessory)
+    ? accessory
+    : DEFAULT_AVATAR_ACCESSORY;
+  const resolvedExpression = expressionForActivityState(activityState);
+  const gazeXProp = gaze?.x;
+  const gazeYProp = gaze?.y;
+  const effective = resolveEffectiveAvatar(
+    { shape, material, color, customColor, appearanceMode },
+    { activityState, seed },
+  );
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const clockRef = useRef<AvatarClockHandle | null>(null);
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const motionRef = useRef<BotAvatarMotionState | null>(null);
+  const reducedMotionRef = useRef<boolean>(reducedMotion ?? false);
+  const isVisibleRef = useRef<boolean>(true);
+  const dragOriginRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+
+  const useWebGL = !force25D && tier === "webgl2";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives offscreen WebGL2 canvas draws via shared rAF clock, IntersectionObserver, and visibilitychange
+  useEffect(() => {
+    if (!useWebGL) return;
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const ownerDoc = canvas.ownerDocument;
+    const ownerWin = ownerDoc.defaultView;
+    const resolveReduced = () => reducedMotion ?? readReducedMotionPreference(ownerWin);
+    reducedMotionRef.current = resolveReduced();
+
+    const renderPixels = () =>
+      Math.round(pixelSize * Math.min(2, Math.max(1, ownerWin?.devicePixelRatio ?? 1)));
+
+    const explicitGaze =
+      gazeXProp !== undefined && gazeYProp !== undefined ? { x: gazeXProp, y: gazeYProp } : null;
+
+    const prev = motionRef.current;
+    const nextState =
+      prev === null
+        ? createBotAvatarMotionState({
+            activityState,
+            shape: effective.shape,
+            material: effective.material,
+            reducedMotion: reducedMotionRef.current,
+            seed,
+            initialGaze: explicitGaze ?? undefined,
+          })
+        : transitionBotAvatarMotion(
+            prev,
+            {
+              activityState,
+              shape: effective.shape,
+              material: effective.material,
+            },
+            reducedMotionRef.current,
+          );
+    motionRef.current = setBotAvatarExplicitGaze(nextState, explicitGaze, reducedMotionRef.current);
+
+    const drawOutput = (output: BotAvatarMotionOutput) => {
+      const canUseStaticCache =
+        output.settled &&
+        output.morphT === 0 &&
+        output.tiltX === 0 &&
+        output.tiltY === 0 &&
+        output.spinY === 0 &&
+        output.rollZ === 0 &&
+        output.bobY === 0 &&
+        output.gazeX === 0 &&
+        output.gazeY === 0 &&
+        output.blinkPhase === 0;
+
+      activePool.renderToCanvas(
+        canvas,
+        renderPixels(),
+        {
+          shapeA: output.fromShape,
+          shapeB: output.shape,
+          materialA: output.fromMaterial,
+          materialB: output.material,
+          morphT: output.morphT,
+          colorHex: effective.colorHex,
+          eyes: resolvedEyes,
+          accessory: resolvedAccessory,
+          expression: output.expression,
+          gazeX: output.gazeX,
+          gazeY: output.gazeY,
+          blinkPhase: output.blinkPhase,
+          eyeScaleX: output.eyeScaleX,
+          eyeScaleY: output.eyeScaleY,
+          bobY: output.bobY,
+          tiltX: output.tiltX,
+          tiltY: output.tiltY,
+          rollZ: output.rollZ,
+          scaleX: output.scaleX,
+          scaleY: output.scaleY,
+          spinY: output.spinY,
+          lightX: output.lightX,
+          lightY: output.lightY,
+          energy: output.energy,
+          phase: output.phase,
+          shadowScale: output.shadowScale,
+          shadowOpacity: output.shadowOpacity,
+          shadowOffsetX: output.shadowOffsetX,
+          showShadow: resolvedShowShadow,
+        },
+        canUseStaticCache ? { activityState } : undefined,
+      );
+    };
+
+    const visible = () => isVisibleRef.current && !ownerDoc.hidden;
+    const clock = sharedMotionClock.subscribe((dt) => {
+      if (!visible() || !motionRef.current) return { active: false, desiredFps: 0 };
+      const pointer = pointerRef.current;
+      if (pointer) {
+        pointerRef.current = null;
+        const rect = container.getBoundingClientRect();
+        const drag = dragOriginRef.current;
+        if (drag) {
+          motionRef.current = setBotAvatarDragTilt(
+            motionRef.current,
+            true,
+            (pointer.x - drag.x) / Math.max(40, rect.width * 0.65),
+            (pointer.y - drag.y) / Math.max(40, rect.height * 0.65),
+          );
+        } else {
+          const pos = pointerGaze(
+            effective.shape,
+            resolvedShowShadow,
+            pointer.x - rect.left,
+            pointer.y - rect.top,
+            rect.width,
+            rect.height,
+          );
+          motionRef.current = setBotAvatarPointerGaze(motionRef.current, true, pos.x, pos.y);
+        }
+      }
+      const stepped = stepBotAvatarMotion(motionRef.current, dt, reducedMotionRef.current);
+      motionRef.current = stepped.state;
+      drawOutput(stepped.output);
+      return { active: !stepped.output.settled, desiredFps: stepped.output.desiredFps };
+    });
+    clockRef.current = clock;
+    const refresh = () => {
+      if (!visible() || !motionRef.current) {
+        clock.park();
+        return;
+      }
+      const result = stepBotAvatarMotion(motionRef.current, 0, reducedMotionRef.current);
+      motionRef.current = result.state;
+      drawOutput(result.output);
+      if (result.output.desiredFps) clock.wake(result.output.desiredFps);
+      else clock.park();
+    };
+    refresh();
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver((entries) => {
+            const entry = entries.at(-1);
+            if (!entry || entry.isIntersecting === isVisibleRef.current) return;
+            isVisibleRef.current = entry.isIntersecting;
+            refresh();
+          });
+    observer?.observe(container);
+    ownerDoc.addEventListener("visibilitychange", refresh);
+    let resolution: MediaQueryList | undefined;
+    function observeResolution() {
+      resolution = ownerWin?.matchMedia?.(`(resolution: ${ownerWin.devicePixelRatio}dppx)`);
+      resolution?.addEventListener("change", handleResolution, { once: true });
+    }
+    function handleResolution() {
+      observeResolution();
+      refresh();
+    }
+    observeResolution();
+    let mediaQuery: MediaQueryList | null = null;
+    const handleMediaChange = () => {
+      reducedMotionRef.current = resolveReduced();
+      pointerRef.current = null;
+      dragOriginRef.current = null;
+      refresh();
+    };
+    if (reducedMotion === undefined && ownerWin && typeof ownerWin.matchMedia === "function") {
+      mediaQuery = ownerWin.matchMedia("(prefers-reduced-motion: reduce)");
+      mediaQuery.addEventListener("change", handleMediaChange);
+    }
+
+    return () => {
+      clock.dispose();
+      clockRef.current = null;
+      resolution?.removeEventListener("change", handleResolution);
+      observer?.disconnect();
+      ownerDoc.removeEventListener("visibilitychange", refresh);
+      mediaQuery?.removeEventListener("change", handleMediaChange);
+    };
+  }, [
+    useWebGL,
+    activePool,
+    activityState,
+    effective.shape,
+    effective.material,
+    effective.colorHex,
+    resolvedEyes,
+    resolvedAccessory,
+    seed,
+    gazeXProp,
+    gazeYProp,
+    pixelSize,
+    resolvedShowShadow,
+    reducedMotion,
+  ]);
+
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!interactive || !motionRef.current || reducedMotionRef.current || !isVisibleRef.current)
+      return;
+    pointerRef.current = { x: event.clientX, y: event.clientY };
+    clockRef.current?.wake();
+  };
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (!interactive || !motionRef.current || reducedMotionRef.current) return;
+    dragOriginRef.current = { x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    motionRef.current = triggerBotAvatarBounce(motionRef.current, false);
+    clockRef.current?.wake();
+  };
+
+  const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (!interactive || !motionRef.current) return;
+    if (dragOriginRef.current) {
+      dragOriginRef.current = null;
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+      motionRef.current = setBotAvatarDragTilt(
+        motionRef.current,
+        false,
+        0,
+        0,
+        reducedMotionRef.current,
+      );
+      if (!reducedMotionRef.current) {
+        clockRef.current?.wake();
+      }
+    }
+  };
+
+  const handlePointerLeave = () => {
+    if (!interactive || !motionRef.current || reducedMotionRef.current) return;
+    pointerRef.current = null;
+    dragOriginRef.current = null;
+    motionRef.current = setBotAvatarDragTilt(motionRef.current, false, 0, 0, false);
+    motionRef.current = setBotAvatarPointerGaze(motionRef.current, false, 0, 0, false);
+    clockRef.current?.wake();
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      data-bot-avatar-3d
+      data-bot-avatar-tier={useWebGL ? "webgl2" : "2.5d"}
+      data-bot-avatar-shape={effective.shape}
+      data-bot-avatar-material={effective.material}
+      data-bot-avatar-state={activityState}
+      data-bot-avatar-eyes={resolvedEyes}
+      data-bot-avatar-accessory={resolvedAccessory}
+      data-bot-avatar-expression={resolvedExpression}
+      style={{ width: pixelSize, height: pixelSize }}
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center select-none",
+        interactive && "cursor-grab active:cursor-grabbing",
+        className,
+      )}
+      onPointerEnter={interactive ? handlePointerMove : undefined}
+      onPointerMove={interactive ? handlePointerMove : undefined}
+      onPointerDown={interactive ? handlePointerDown : undefined}
+      onPointerUp={interactive ? handlePointerUp : undefined}
+      onPointerCancel={interactive ? handlePointerLeave : undefined}
+      onLostPointerCapture={interactive ? handlePointerLeave : undefined}
+      onPointerLeave={interactive ? handlePointerLeave : undefined}
+      onClick={onClick}
+    >
+      {useWebGL ? (
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          style={{ width: "100%", height: "100%" }}
+          className="block size-full"
+        />
+      ) : (
+        <BotAvatar25DSvg
+          shape={effective.shape}
+          material={effective.material}
+          color={color}
+          customColor={customColor}
+          eyes={resolvedEyes}
+          accessory={resolvedAccessory}
+          expression={resolvedExpression}
+          activityState={activityState}
+          gazeX={gazeXProp ?? 0}
+          gazeY={gazeYProp ?? 0}
+          pixelSize={pixelSize}
+          showShadow={resolvedShowShadow}
+        />
+      )}
+    </div>
+  );
+}
