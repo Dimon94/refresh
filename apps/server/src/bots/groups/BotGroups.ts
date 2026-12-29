@@ -853,7 +853,13 @@ export const make = Effect.fn("BotGroups.make")(function* (
       // A fresh text-only request cannot repeat the original turn's tools or relay assignments.
       const revised = yield* Effect.gen(function* () {
         if (Option.isNone(generator)) return Option.none();
-        const initial = yield* conversationPrompt(threadId, 1);
+        const initial = yield* conversationPrompt({
+          threadId,
+          ordinal: 1,
+          providerThreadId: null,
+          latestCompactionItemId: null,
+          mode: "inline",
+        });
         if (!initial) return Option.none();
         // The provider thread may contain drafts that never reached the room.
         const history = yield* sql<MessageRow>`

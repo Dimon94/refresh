@@ -65,6 +65,7 @@ import * as Mentions from "../mentions/BotMentions.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
+import * as BotAwarenessService from "../awareness/BotAwarenessService.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
@@ -316,8 +317,12 @@ export const botManagementLayer = botRegistryLayer.pipe(
   Layer.provide(BotDatabase.layer),
 );
 
+const botAwarenessLayer = BotAwarenessService.layer.pipe(Layer.provide(BotDatabase.layer));
+
 export const botRunLayer = Layer.effect(BotRunService, Runs.make).pipe(
-  Layer.provide(Layer.mergeAll(botManagementLayer, topicBusLayer, botConversationsLayer)),
+  Layer.provide(
+    Layer.mergeAll(botManagementLayer, topicBusLayer, botConversationsLayer, botAwarenessLayer),
+  ),
 );
 
 export const botGroupsLayer = Layer.effect(
@@ -325,7 +330,15 @@ export const botGroupsLayer = Layer.effect(
   Effect.gen(function* () {
     return yield* Groups.make(yield* BotRunService, yield* TopicBus);
   }),
-).pipe(Layer.provide(Layer.mergeAll(botRunLayer, topicBusLayer, ConversationPrompt.layer)));
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      botRunLayer,
+      topicBusLayer,
+      ConversationPrompt.layer.pipe(Layer.provide(botAwarenessLayer)),
+    ),
+  ),
+);
 
 export const botMentionsLayer = Layer.effect(
   BotMentions,
