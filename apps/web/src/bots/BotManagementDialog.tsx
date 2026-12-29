@@ -11,12 +11,14 @@ import {
   BotIcon,
   CalendarClockIcon,
   ArrowLeftIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   CpuIcon,
   InfoIcon,
   BookOpenIcon,
   BrainIcon,
   UserIcon,
+  UsersIcon,
   PinIcon,
   PinOffIcon,
   PaletteIcon,
@@ -58,14 +60,29 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/ui/empty";
+import {
+  Menu,
+  MenuGroup,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+  MenuTrigger,
+} from "../components/ui/menu";
+import { MiddleTruncate } from "../components/ui/middle-truncate";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { BotActivityView } from "./BotActivityView";
 import { BotAvatar } from "./BotAvatar";
 import { BotHome, BotConversationMemory } from "./BotHome";
 import { DelegatedTaskStrip } from "./DelegatedTaskStrip";
 import { BotWakeBreakerStrip } from "./BotWakeBreakerStrip";
-import { BotModelSummary } from "./BotModelField";
+import { BotModelSummary, useBotModelDisplay } from "./BotModelField";
 import { BotRunList } from "./BotRunList";
 import { BotSchedules } from "./BotSchedules";
 import { BotSettingsForm } from "./BotSettingsForm";
@@ -76,6 +93,7 @@ import {
   botEnvironment,
   closeBotDialog,
   openBotDialog,
+  openBotGroupDialog,
   useOpenBotConversation,
   type BotDialogTab,
 } from "./state";
@@ -83,6 +101,23 @@ import {
 export { openBotDialog } from "./state";
 
 const emptyBots: readonly Bot[] = [];
+
+function compactWorkspacePath(path: string, homeDirectory?: string): string {
+  const normalizedHome = homeDirectory?.replace(/[\\/]+$/, "");
+  if (
+    normalizedHome &&
+    (path === normalizedHome ||
+      path.startsWith(`${normalizedHome}/`) ||
+      path.startsWith(`${normalizedHome}\\`))
+  ) {
+    return `~${path.slice(normalizedHome.length)}`;
+  }
+  const unixHome = /^\/(?:Users|home)\/[^/]+(?=\/|$)/.exec(path);
+  if (unixHome) {
+    return `~${path.slice(unixHome[0].length)}`;
+  }
+  return path;
+}
 
 export function BotManagementDialog() {
   const m = useMessages();
@@ -106,6 +141,10 @@ export function BotManagementDialog() {
         : view === "new"
           ? "sm:max-w-2xl"
           : undefined;
+  const isManageView =
+    environmentId !== null &&
+    state !== null &&
+    (state.view === "manage" || state.view === "conversation");
   return (
     <Dialog
       open={state !== null}
@@ -114,22 +153,22 @@ export function BotManagementDialog() {
       }}
     >
       <DialogPopup className={popupClassName}>
-        <DialogHeader>
-          <DialogTitle>{m(title)}</DialogTitle>
-          {view === "activity" ? (
-            <DialogDescription>{m(botsMessages.activityDescription)}</DialogDescription>
-          ) : null}
-        </DialogHeader>
-        {environmentId && state && (state.view === "manage" || state.view === "conversation") ? (
-          <DialogPanel className="min-h-0">
-            <ManageBots
-              key={`${state.botId}:${state.tab}:${environmentId}`}
-              environmentId={environmentId}
-              initialBotId={state.botId}
-              initialTab={state.tab}
-            />
-          </DialogPanel>
-        ) : null}
+        {isManageView ? (
+          <ManageBots
+            key={`${state.botId}:${state.tab}:${environmentId}`}
+            environmentId={environmentId}
+            initialBotId={state.botId}
+            initialTab={state.tab}
+            title={m(title)}
+          />
+        ) : (
+          <DialogHeader>
+            <DialogTitle>{m(title)}</DialogTitle>
+            {view === "activity" ? (
+              <DialogDescription>{m(botsMessages.activityDescription)}</DialogDescription>
+            ) : null}
+          </DialogHeader>
+        )}
         {environmentId && state?.view === "new" ? (
           <NewBotForm
             key={state.templateId}
@@ -155,10 +194,12 @@ function ManageBots({
   environmentId,
   initialBotId,
   initialTab,
+  title,
 }: {
   environmentId: EnvironmentId;
   initialBotId: BotId | undefined;
   initialTab: BotDialogTab | undefined;
+  title: string;
 }) {
   const m = useMessages();
   const query = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
@@ -167,82 +208,139 @@ function ManageBots({
   const selected = bots.find((bot) => bot.id === botId) ?? bots[0];
   const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   return (
-    <div className="grid min-w-0 gap-2">
-      <div className="flex min-w-0 items-center gap-1">
-        <div
-          role="group"
-          aria-label={m(botsMessages.manageBot)}
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-        >
-          {bots.length > 1 &&
-            bots.map((bot) => (
-              <button
-                type="button"
-                key={bot.id}
-                onClick={() => setBotId(bot.id)}
-                aria-pressed={selected?.id === bot.id}
-                className="flex max-w-36 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent aria-pressed:bg-foreground/10 aria-pressed:text-foreground"
+    <>
+      <DialogHeader>
+        <div className="flex min-w-0 items-center gap-2.5 pe-8">
+          <DialogTitle className="shrink-0">{title}</DialogTitle>
+          {selected ? (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <button
+                    type="button"
+                    data-bot-switcher-trigger
+                    aria-label={`${selected.name} · ${m(botsMessages.manageBot)}`}
+                    className="group inline-flex h-7 min-w-0 max-w-52 cursor-pointer items-center gap-1.5 rounded-full border border-foreground/12 bg-foreground/[0.05] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
               >
-                <BotAvatar avatar={bot.avatar} small />
-                <bdi className="truncate">{bot.name}</bdi>
-              </button>
-            ))}
+                <BotAvatar avatar={selected.avatar} small />
+                <bdi className="min-w-0 truncate">{selected.name}</bdi>
+                <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground opacity-70 transition-opacity group-hover:opacity-100" />
+              </MenuTrigger>
+              <MenuPopup align="start" className="w-64">
+                <MenuGroup>
+                  <MenuRadioGroup
+                    value={selected.id}
+                    onValueChange={(value) => {
+                      if (typeof value === "string") setBotId(value as BotId);
+                    }}
+                  >
+                    {bots.map((bot) => (
+                      <MenuRadioItem key={bot.id} value={bot.id} closeOnClick>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <BotAvatar avatar={bot.avatar} small />
+                          <bdi className="min-w-0 flex-1 truncate">{bot.name}</bdi>
+                          {bot.status === "disabled" ? (
+                            <span className="shrink-0 text-2xs text-muted-foreground">
+                              {m(botsMessages.disabled)}
+                            </span>
+                          ) : null}
+                          <MenuRadioItemIndicator />
+                        </span>
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuGroup>
+                <MenuSeparator />
+                <MenuItem
+                  disabled={!canCreate}
+                  onClick={() => openBotDialog("new", { environmentId })}
+                >
+                  <PlusIcon />
+                  <MenuItemLabel>{m(botsMessages.newBot)}</MenuItemLabel>
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    closeBotDialog();
+                    openBotGroupDialog({ mode: "create", environmentId });
+                  }}
+                >
+                  <UsersIcon />
+                  <MenuItemLabel>{m(botsMessages.newGroup)}</MenuItemLabel>
+                </MenuItem>
+                <MenuItem render={<Link to="/settings/bots" onClick={closeBotDialog} />}>
+                  <LayoutTemplateIcon />
+                  <MenuItemLabel>{m(botsMessages.templates)}</MenuItemLabel>
+                </MenuItem>
+                <MenuItem onClick={() => openBotDialog("activity", { environmentId })}>
+                  <ActivityIcon />
+                  <MenuItemLabel>{m(botsMessages.activity)}</MenuItemLabel>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : (
+            <div className="ms-auto flex shrink-0 items-center gap-1">
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                title={m(botsMessages.newBot)}
+                aria-label={m(botsMessages.newBot)}
+                disabled={!canCreate}
+                onClick={() => openBotDialog("new", { environmentId })}
+              >
+                <PlusIcon />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                title={m(botsMessages.templates)}
+                aria-label={m(botsMessages.templates)}
+                render={<Link to="/settings/bots" onClick={closeBotDialog} />}
+              >
+                <LayoutTemplateIcon />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                title={m(botsMessages.activity)}
+                aria-label={m(botsMessages.activity)}
+                onClick={() => openBotDialog("activity", { environmentId })}
+              >
+                <ActivityIcon />
+              </Button>
+            </div>
+          )}
         </div>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          title={m(botsMessages.newBot)}
-          aria-label={m(botsMessages.newBot)}
-          disabled={!canCreate}
-          onClick={() => openBotDialog("new", { environmentId })}
-        >
-          <PlusIcon />
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          title={m(botsMessages.templates)}
-          aria-label={m(botsMessages.templates)}
-          render={<Link to="/settings/bots" onClick={closeBotDialog} />}
-        >
-          <LayoutTemplateIcon />
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          title={m(botsMessages.activity)}
-          aria-label={m(botsMessages.activity)}
-          onClick={() => openBotDialog("activity", { environmentId })}
-        >
-          <ActivityIcon />
-        </Button>
-      </div>
-      {selected ? (
-        <BotDetails
-          key={selected.id}
-          bot={selected}
-          environmentId={environmentId}
-          initialTab={initialTab}
-        />
-      ) : (
-        <Empty size="compact">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <BotIcon />
-            </EmptyMedia>
-            <EmptyTitle>
-              {m(
-                query._tag === "Failure"
-                  ? botsMessages.loadFailed
-                  : query._tag === "Initial"
-                    ? botsMessages.loading
-                    : botsMessages.empty,
-              )}
-            </EmptyTitle>
-          </EmptyHeader>
-        </Empty>
-      )}
-    </div>
+      </DialogHeader>
+      <DialogPanel className="min-h-0 w-full min-w-0 max-w-full overflow-x-hidden">
+        {selected ? (
+          <BotDetails
+            key={selected.id}
+            bot={selected}
+            environmentId={environmentId}
+            initialTab={initialTab}
+          />
+        ) : (
+          <Empty size="compact">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <BotIcon />
+              </EmptyMedia>
+              <EmptyTitle>
+                {m(
+                  query._tag === "Failure"
+                    ? botsMessages.loadFailed
+                    : query._tag === "Initial"
+                      ? botsMessages.loading
+                      : botsMessages.empty,
+                )}
+              </EmptyTitle>
+            </EmptyHeader>
+          </Empty>
+        )}
+      </DialogPanel>
+    </>
   );
 }
 
@@ -265,6 +363,8 @@ function BotDetails({
   const gt = useGT();
   const pin = useBotPin(bot, environmentId);
   const project = useProject(scopeProjectRef(environmentId, bot.homeProjectId));
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const modelDisplay = useBotModelDisplay(bot, environmentId);
   const [tab, setTab] = useState<
     BotDialogTab | "identity" | "models" | "advanced" | "memory" | "about" | "instructions"
   >(initialTab ?? "settings");
@@ -289,6 +389,13 @@ function BotDetails({
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<"enabled" | "failed" | null>(null);
   const enabled = bot.status === "enabled";
+  const workspaceRoot = project?.workspaceRoot;
+  const compactPath = workspaceRoot
+    ? compactWorkspacePath(workspaceRoot, serverConfig?.homeDirectory)
+    : null;
+  const modelShortcutTitle = modelDisplay.fullLabel
+    ? `${titles.models} · ${modelDisplay.fullLabel}`
+    : titles.models;
 
   const toggle = async (next: boolean) => {
     setBusy(true);
@@ -316,21 +423,21 @@ function BotDetails({
       type="button"
       data-bot-tab={id}
       onClick={() => setTab(id)}
-      className="flex min-h-9 w-full cursor-pointer items-center gap-2.5 first:rounded-t-2xl last:rounded-b-2xl px-3 py-2 text-start text-sm hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:size-4 [&>svg]:shrink-0"
+      className="flex min-h-9 w-full min-w-0 max-w-full cursor-pointer items-center gap-2.5 overflow-hidden px-3 py-2 text-start text-sm hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring first:rounded-t-2xl last:rounded-b-2xl [&>svg]:size-4 [&>svg]:shrink-0"
     >
       {icon}
       <span className="shrink-0 font-medium">{titles[id]}</span>
-      <span className="min-w-0 flex-1 truncate text-end text-xs text-muted-foreground">
+      <span className="flex min-w-0 flex-1 items-center justify-end overflow-hidden text-end text-xs text-muted-foreground">
         {detail}
       </span>
       <ChevronRightIcon className="text-muted-foreground/70" />
     </button>
   );
   return (
-    <section className="grid min-w-0 content-start gap-3" data-bot-management-tabs>
+    <section className="flex w-full min-w-0 max-w-full flex-col gap-3" data-bot-management-tabs>
       {tab === "settings" ? (
         <>
-          <div className="grid justify-items-center">
+          <div className="flex w-full min-w-0 flex-col items-center">
             <BotAvatar3DCanvas
               {...bot.avatar}
               seed={bot.id}
@@ -345,14 +452,25 @@ function BotDetails({
             >
               {bot.name}
             </button>
+            <div
+              data-bot-model-subtitle
+              className="mt-1.5 flex max-w-[85%] min-w-0 items-center justify-center text-xs text-muted-foreground"
+            >
+              <BotModelSummary bot={bot} environmentId={environmentId} />
+            </div>
           </div>
-          <div className="mx-auto grid w-full max-w-[360px] grid-cols-5 gap-1 pb-1">
+          <div className="mx-auto grid w-full max-w-[360px] min-w-0 grid-cols-5 gap-1 pb-1">
             <Shortcut
               icon={<PaletteIcon />}
               label={titles.appearance}
               action={() => setTab("appearance")}
             />
-            <Shortcut icon={<CpuIcon />} label={titles.models} action={() => setTab("models")} />
+            <Shortcut
+              icon={<CpuIcon />}
+              label={titles.models}
+              tooltip={modelShortcutTitle}
+              action={() => setTab("models")}
+            />
             <Shortcut
               icon={<PlayIcon />}
               label={m(botsMessages.runNow)}
@@ -375,24 +493,45 @@ function BotDetails({
           </div>
 
           <BotWakeBreakerStrip environmentId={environmentId} bot={bot} />
-          <SettingsGroup className="rounded-2xl border-transparent bg-foreground/[0.065]">
-            {row("identity", <UserIcon />, bot.name)}
+          <SettingsGroup className="w-full min-w-0 max-w-full overflow-hidden rounded-2xl border-transparent bg-foreground/[0.065]">
+            {row(
+              "identity",
+              <UserIcon />,
+              <span className="min-w-0 max-w-full truncate" dir="auto">
+                {bot.name}
+              </span>,
+            )}
             {row("about", <InfoIcon />)}
             {row("instructions", <BookOpenIcon />)}
             {row(
               "home",
               <FolderIcon />,
-              <bdi dir="ltr">{project?.workspaceRoot ?? m(botsMessages.none)}</bdi>,
+              compactPath && workspaceRoot ? (
+                <SharedTooltipTrigger
+                  label={workspaceRoot}
+                  render={
+                    <span className="inline-flex min-w-0 max-w-full items-center overflow-hidden" />
+                  }
+                >
+                  <MiddleTruncate
+                    value={compactPath}
+                    showTitle={false}
+                    dir="ltr"
+                    className="max-w-full"
+                  />
+                </SharedTooltipTrigger>
+              ) : (
+                <span className="min-w-0 max-w-full truncate">{m(botsMessages.none)}</span>
+              ),
             )}
           </SettingsGroup>
-          <SettingsGroup className="rounded-2xl border-transparent bg-foreground/[0.065]">
+          <SettingsGroup className="w-full min-w-0 max-w-full overflow-hidden rounded-2xl border-transparent bg-foreground/[0.065]">
             {row("memory", <BrainIcon />)}
             {row(
-              "models",
-              <CpuIcon />,
-              <BotModelSummary bot={bot} environmentId={environmentId} />,
+              "schedule",
+              <CalendarClockIcon />,
+              <span className="tabular-nums">{bot.schedules.length}</span>,
             )}
-            {row("schedule", <CalendarClockIcon />, bot.schedules.length)}
             {row("runs", <HistoryIcon />)}
             {row("advanced", <Settings2Icon />)}
           </SettingsGroup>
@@ -519,17 +658,19 @@ function BotDetails({
 function Shortcut({
   icon,
   label,
+  tooltip,
   action,
   checked,
   disabled,
 }: {
   icon: ReactNode;
   label: string;
+  tooltip?: string;
   action: () => void;
   checked?: boolean;
   disabled?: boolean;
 }) {
-  return (
+  const button = (
     <button
       type="button"
       role={checked === undefined ? undefined : "switch"}
@@ -544,4 +685,5 @@ function Shortcut({
       <span className="max-w-full truncate">{label}</span>
     </button>
   );
+  return tooltip ? <SharedTooltipTrigger label={tooltip} render={button} /> : button;
 }
