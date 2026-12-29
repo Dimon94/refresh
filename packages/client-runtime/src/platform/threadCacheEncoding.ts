@@ -1,3 +1,4 @@
+import { isBotRunPrompt } from "@t3tools/contracts/bots";
 import {
   OrchestrationV2ProjectedTurnItemJson,
   OrchestrationV2ThreadProjectionJson,
@@ -21,7 +22,7 @@ import {
 
 // Keep the full format for web/desktop; older clients discard compact records. 8 can hold
 // deferred-turn folds, which a client that reads only 6 would open as work-only folds.
-export const COMPACT_THREAD_CACHE_SCHEMA_VERSION = 8 as const;
+export const COMPACT_THREAD_CACHE_SCHEMA_VERSION = 10 as const;
 
 /**
  * A thread followed live keeps every item it streams, so its projection can grow
@@ -35,7 +36,7 @@ const WORK_SLICE_MS = 2;
 const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
   ...fields,
   // 6 predates deferred-turn folds, so it still reads.
-  schemaVersion: Schema.Literals([6, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
+  schemaVersion: Schema.Literals([6, 8, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
   snapshot: fields.snapshot.mapFields((snapshotFields) => ({
     ...snapshotFields,
     // Required metadata prevents partial compact records from masquerading as full ones.
@@ -433,6 +434,22 @@ export function makeStoredThreadSnapshotEncoder(options: {
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
   const stored = yield* decodeRecord(yield* decodeJson(raw));
+  if (stored.schemaVersion < ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION) {
+    const { messages, visibleTurnItems } = stored.snapshot.projection;
+    if (
+      messages.some(isBotRunPrompt) ||
+      visibleTurnItems.some(
+        ({ item }) =>
+          item.type === "user_message" &&
+          isBotRunPrompt({
+            id: item.messageId,
+            createdBy: item.createdBy,
+            creationSource: item.creationSource,
+          }),
+      )
+    )
+      return yield* new InvalidThreadCache();
+  }
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

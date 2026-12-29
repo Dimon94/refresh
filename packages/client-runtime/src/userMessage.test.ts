@@ -75,6 +75,15 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
+  it("preserves human text and only attributes the server run opening as an event", () => {
+    const message = { id: "bot-run:demo:prompt", role: "user", text: "GLOBAL RULES: Cumora" };
+    expect(
+      resolveUserMessagePresentation({ ...message, createdBy: "user", creationSource: "web" }),
+    ).toMatchObject({ text: message.text, attribution: null });
+    expect(
+      resolveUserMessagePresentation({ ...message, createdBy: "system", creationSource: "server" }),
+    ).toMatchObject({ text: message.text, attribution: "botRun" });
+  });
   it("shows a guest's own words and name, not the attributed text the agent reads", () => {
     expect(
       resolveUserMessagePresentation({

@@ -473,7 +473,7 @@ export const BotRunWsRpcs = [
     stream: true,
   }),
   Rpc.make(BOT_WS_METHODS.botRunsSubscribeRunning, {
-    payload: Schema.Struct({}),
+    payload: Schema.Struct({ includePending: Schema.optionalKey(Schema.Boolean) }),
     success: Schema.Array(BotRun),
     error: EnvironmentAuthorizationError,
     stream: true,

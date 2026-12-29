@@ -1,3 +1,4 @@
+import { publicTurnItem } from "../bots/run/BotRunPresentation.ts";
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2TurnItemJson,
@@ -674,7 +675,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = card;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const key = textKey(publicTurnItem(decoded.item), cwd, input.skills ?? [], input.theme);
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&

@@ -55,6 +55,7 @@ import {
 import { claimLoopback, needsLoopbackClaim } from "./loopbackClaim.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
+import { botRunPresentationLayer } from "./bots/run/BotRunPresentation.ts";
 import { botToolApprovalPolicyLayer } from "./bots/run/botRunEnv.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
@@ -1536,6 +1537,7 @@ export const layerApplication = Layer.unwrap(
           Layer.provide(Layer.mergeAll(RefreshHostVersion.layerDefault, PluginThreads.layer)),
         ),
       ),
+      Layer.provide(botRunPresentationLayer.pipe(Layer.provide(layerPersistence))),
       Layer.provideMerge(Layer.mergeAll(BotDatabase.layer, BotServices.layer)),
       // Bot Runs report to their Bot's conversation, from here and from the WebSocket routes.
       Layer.provideMerge(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),

@@ -151,6 +151,8 @@ export interface BotPresenceSlice<T> {
 export interface BotPinnedPresence {
   readonly entry: BotPresenceEntry;
   readonly runningCount: number;
+  readonly pendingRun?: Pick<BotRun, "id" | "startedAt" | "outcome">;
+  readonly healthError?: string;
 }
 
 export interface BotPresenceProjection {
@@ -253,7 +255,7 @@ export function projectBotPresence(input: {
   readonly bots: ReadonlyArray<Bot>;
   readonly shells: ReadonlyArray<BotPresenceThreadShell>;
   readonly runningRuns?: ReadonlyArray<
-    Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">
+    Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome"> & Partial<Pick<BotRun, "id">>
   >;
   readonly options?: ProjectBotPresenceOptions;
   readonly resolveMessage?: M;
@@ -282,7 +284,17 @@ export function projectBotPresence(input: {
     BotId,
     Array<Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">>
   >();
+  const pendingByBot = new Map<BotId, NonNullable<BotPinnedPresence["pendingRun"]>>();
   for (const run of input.runningRuns ?? []) {
+    if (
+      run.id &&
+      run.threadId === null &&
+      (run.outcome.status === "errored" ||
+        run.outcome.status === "silent_failure" ||
+        run.outcome.status === "timed_out")
+    ) {
+      pendingByBot.set(run.botId, { id: run.id, startedAt: run.startedAt, outcome: run.outcome });
+    }
     if (run.outcome.status !== "running") continue;
     const list = activeRunsByBotId.get(run.botId);
     if (list) list.push(run);
@@ -420,7 +432,13 @@ export function projectBotPresence(input: {
     }
 
     if (isPinned) {
-      pinned.push({ entry, runningCount });
+      const pendingRun = pendingByBot.get(bot.id);
+      pinned.push({
+        entry,
+        runningCount,
+        ...(pendingRun ? { pendingRun } : {}),
+        ...(botHealthError ? { healthError: botHealthError.reason } : {}),
+      });
     }
     byBotId.set(bot.id, entry);
   }
@@ -621,6 +639,10 @@ export function createBotEnvironmentAtoms<R, E>(
     clearConversation,
     listThreads,
     runs,
+    run: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:bots:run",
+      tag: WS_METHODS.botRunsGet,
+    }),
     runningRuns,
     runNow,
     activityList,

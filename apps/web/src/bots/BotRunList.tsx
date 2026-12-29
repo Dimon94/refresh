@@ -1,10 +1,11 @@
+import type * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
 import type { Bot, BotRun, BotRunOutcome } from "@t3tools/contracts/bots";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Link } from "@tanstack/react-router";
-import { useLocale, useMessages } from "gt-react";
-import { HistoryIcon } from "lucide-react";
+import { useGT, useLocale, useMessages } from "gt-react";
+import { ChevronLeftIcon, HistoryIcon } from "lucide-react";
 import { useState } from "react";
 
 import { SettingsGroup } from "../components/settings/SettingsGroup";
@@ -22,7 +23,7 @@ import {
 } from "../components/ui/table";
 import { useQuietThreadShell } from "../state/entities";
 import { botsMessages, runStatusMessages } from "./messages";
-import { botEnvironment, closeBotDialog } from "./state";
+import { botDialog, botEnvironment, closeBotDialog, openBotDialog } from "./state";
 
 function outcomeBadgeVariant(status: BotRunOutcome["status"]) {
   if (status === "succeeded") return "success" as const;
@@ -41,11 +42,24 @@ export function BotRunList({
 }) {
   const m = useMessages();
   const locale = useLocale();
+  const gt = useGT();
   const [hideQuiet, setHideQuiet] = useState(false);
-  const runs = useAtomValue(
-    botEnvironment.runs({ environmentId, input: { botId: bot.id, page: { limit: 50 } } }),
-  );
-  if (runs._tag !== "Success" || runs.value.length === 0) {
+  const dialog = useAtomValue(botDialog);
+  const focus =
+    dialog?.botId === bot.id && dialog.environmentId === environmentId ? dialog.runId : undefined;
+  const source = focus
+    ? botEnvironment.run({ environmentId, input: { runId: focus } })
+    : botEnvironment.runs({ environmentId, input: { botId: bot.id, page: { limit: 50 } } });
+  const runs = useAtomValue<Atom.Type<typeof source>>(source);
+  const rows =
+    runs._tag !== "Success"
+      ? []
+      : "botId" in runs.value
+        ? runs.value.botId === bot.id
+          ? [runs.value]
+          : []
+        : runs.value;
+  if (rows.length === 0) {
     return (
       <Empty size="compact">
         <EmptyHeader>
@@ -66,15 +80,26 @@ export function BotRunList({
     );
   }
   const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
-  const quietCount = runs.value.filter(
+  const quietCount = rows.filter(
     (run) => run.quiet === true || run.notificationDisposition === "quiet",
   ).length;
-  const visibleRuns = hideQuiet
-    ? runs.value.filter((run) => run.quiet !== true && run.notificationDisposition !== "quiet")
-    : runs.value;
+  const visibleRuns =
+    !focus && hideQuiet
+      ? rows.filter((run) => run.quiet !== true && run.notificationDisposition !== "quiet")
+      : rows;
   return (
     <div className="grid gap-2">
-      {quietCount > 0 ? (
+      {focus ? (
+        <Button
+          className="justify-self-start"
+          variant="ghost"
+          size="sm"
+          onClick={() => openBotDialog("manage", { environmentId, botId: bot.id, tab: "runs" })}
+        >
+          <ChevronLeftIcon />
+          {gt`Run history`}
+        </Button>
+      ) : quietCount > 0 ? (
         <div className="flex items-center justify-end gap-2 px-1">
           <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
             <span>{m(botsMessages.hideQuietRuns)}</span>

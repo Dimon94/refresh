@@ -441,7 +441,9 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
   const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
   const specialRow =
-    ctx.workflowOpening?.messageId === row.message.id ? (
+    resolveUserMessagePresentation(row.message).attribution === "botRun" ? (
+      <TimelineSystemDivider label={row.message.text} />
+    ) : ctx.workflowOpening?.messageId === row.message.id ? (
       <WorkflowOpeningBlock
         opening={ctx.workflowOpening}
         environmentId={ctx.activeThreadEnvironmentId}

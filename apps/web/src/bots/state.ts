@@ -16,7 +16,12 @@ import {
   reduceOptimisticLedger,
 } from "./OptimisticDeskLedger";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { parseBotConversationThreadId, type BotGroupId, type BotId } from "@t3tools/contracts/bots";
+import {
+  parseBotConversationThreadId,
+  type BotGroupId,
+  type BotRunId,
+  type BotId,
+} from "@t3tools/contracts/bots";
 import {
   type EnvironmentId,
   type ThreadId,
@@ -42,7 +47,9 @@ export const primaryBotsAtom = Atom.make((get) => {
 
 export const primaryRunningBotRunsAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);
-  return environmentId ? get(botEnvironment.runningRuns({ environmentId, input: {} })) : null;
+  return environmentId
+    ? get(botEnvironment.runningRuns({ environmentId, input: { includePending: true } }))
+    : null;
 });
 
 export const primaryBotGroupsAtom = Atom.make((get) => {
@@ -78,13 +85,14 @@ const primaryInboxPendingCountAtom = Atom.make((get) => {
 });
 
 type DialogView = "manage" | "activity" | "conversation" | "new";
-export type BotDialogTab = "runs" | "schedule" | "home" | "settings" | "appearance";
+export type BotDialogTab = "advanced" | "runs" | "schedule" | "home" | "settings" | "appearance";
 export const botDialog = Atom.make<{
   view: DialogView;
   botId: BotId | undefined;
   templateId: string | undefined;
   environmentId?: EnvironmentId;
   tab?: BotDialogTab;
+  runId?: BotRunId | undefined;
 } | null>(null).pipe(Atom.keepAlive, Atom.withLabel("bots:dialog"));
 
 export function openBotDialog(
@@ -94,6 +102,7 @@ export function openBotDialog(
     templateId?: string;
     environmentId?: EnvironmentId;
     tab?: BotDialogTab;
+    runId?: BotRunId | undefined;
   },
 ) {
   appAtomRegistry.set(botDialog, {

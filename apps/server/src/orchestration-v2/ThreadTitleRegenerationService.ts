@@ -1,3 +1,4 @@
+import { isBotRunPrompt } from "@t3tools/contracts/bots";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -118,6 +119,7 @@ const make = Effect.gen(function* () {
       const forkOrdinal = ordinals.get(runId);
       if (forkOrdinal === undefined) return undefined;
       const messages = source.messages.filter((message) => {
+        if (isBotRunPrompt(message)) return false;
         if (message.streaming) return false;
         if (message.runId === null) return source.thread.historyOrigin === "v1_import";
         return (ordinals.get(message.runId) ?? Infinity) <= forkOrdinal;
@@ -168,6 +170,16 @@ const make = Effect.gen(function* () {
         return { status: "stale" as const };
       }
 
+      const botOpening = projection.messages.find(isBotRunPrompt);
+      if (
+        botOpening &&
+        !projection.messages.some(
+          (message) =>
+            message.role === "user" && message.createdBy === "user" && !message.scheduledTaskId,
+        )
+      ) {
+        return { status: "unchanged" as const };
+      }
       const project = yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
@@ -191,7 +203,7 @@ const make = Effect.gen(function* () {
               };
       } else {
         context = formatThreadTitleContext(
-          projection.messages.filter((message) => !message.streaming),
+          projection.messages.filter((message) => !message.streaming && !isBotRunPrompt(message)),
         );
       }
       // A deleted source should not cost the fork its title.

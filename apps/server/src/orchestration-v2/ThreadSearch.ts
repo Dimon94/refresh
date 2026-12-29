@@ -1,3 +1,4 @@
+import { publicThreadTitle, publicMessageText } from "../bots/run/BotRunPresentation.ts";
 import { graphemeBounds } from "@t3tools/shared/graphemes";
 
 import { IsoDateTime, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -1026,7 +1027,8 @@ export const make = Effect.gen(function* () {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
       // search_text is already the readable text; streaming rows have none yet.
-      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
+      const body = publicMessageText(row.threadId, row.messageId, row.text);
+      const readable = row.hasSearchText === 1 ? body : plainSearchText(body);
       const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
@@ -1152,7 +1154,7 @@ export const make = Effect.gen(function* () {
         ([
           id,
           projectId,
-          title,
+          storedTitle,
           branch,
           pullRequests,
           linkedPullRequest,
@@ -1166,6 +1168,7 @@ export const make = Effect.gen(function* () {
         ]): TitleCandidateSubject => {
           const opens = decodeOpens(rawOpens);
           const createdAtIso = DateTime.formatIso(createdAt);
+          const title = publicThreadTitle(id, storedTitle);
           return {
             fields: row.fields,
             projectTitle: row.projectTitle,
@@ -1291,7 +1294,7 @@ export const make = Effect.gen(function* () {
             createdBy,
             base: {
               id: row.id,
-              title,
+              title: publicThreadTitle(row.id, title),
               branch,
               projectTitle: row.projectTitle,
               environmentLabel,

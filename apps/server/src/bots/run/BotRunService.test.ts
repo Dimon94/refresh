@@ -109,6 +109,8 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false, wakeWindowMs 
   const projects = new Map<ProjectId, string>();
   const threads = new Map<ThreadId, FixtureThread>();
   const launches: Array<{
+    threadId: ThreadId;
+    messageId: MessageId;
     title: string;
     generateTitle: boolean | undefined;
     text: string | undefined;
@@ -141,6 +143,8 @@ const fixture = Effect.fnUntraced(function* (allowClaimed = false, wakeWindowMs 
         if (!allowClaimed) expect(input.runtimeMode).toBe("auto");
         runtimeModes.set(threadId, input.runtimeMode);
         launches.push({
+          threadId,
+          messageId: input.initialMessage!.messageId!,
           title: input.title,
           generateTitle: input.generateTitle,
           text: input.initialMessage?.text,
@@ -389,6 +393,20 @@ const withFixture = <A, E, R>(
     ),
   );
 
+const providerPrompt = Effect.fnUntraced(function* (
+  launch: Effect.Success<ReturnType<typeof fixture>>["launches"][number],
+) {
+  const prompt = yield* ConversationPrompt.BotConversationPrompt;
+  return yield* prompt({
+    threadId: launch.threadId,
+    ordinal: 1,
+    providerThreadId: null,
+    latestCompactionItemId: null,
+    driverKind: "codex",
+    turn: { text: launch.text!, owner: false, messageId: launch.messageId },
+  });
+});
+
 const terminal = (runs: BotRunService["Service"], id: BotRunId) =>
   runs.subscribe().pipe(
     Stream.filter((run) => run.id === id && run.outcome.status !== "running"),
@@ -427,7 +445,7 @@ const beforeDue = () => TestClock.setTime(Date.parse(scheduleDay(9, 2)));
 it.effect("S7 restores the original 60-minute timeout after a restart at minute 59", () =>
   beforeDue().pipe(
     Effect.andThen(
-      withFixture(({ open, stop, interrupted }) =>
+      withFixture(({ open, stop, interrupted, launches }) =>
         Effect.gen(function* () {
           const registry = yield* BotRegistry;
           const runs = yield* BotRunService;
@@ -436,6 +454,8 @@ it.effect("S7 restores the original 60-minute timeout after a restart at minute 
             { kind: "user" },
           );
           const run = yield* runs.trigger(bot.id, manual);
+          expect(launches[0]?.text).not.toContain(voice.run);
+          expect(launches[0]?.generateTitle).toBe(false);
           yield* TestClock.adjust("59 minutes");
           expect((yield* runs.get(run.id)).outcome.status).toBe("running");
           expect(interrupted).toEqual([]);
@@ -444,11 +464,16 @@ it.effect("S7 restores the original 60-minute timeout after a restart at minute 
           const restarted = yield* open();
           yield* Effect.gen(function* () {
             const recovered = yield* BotRunService;
+            const rebuilt = yield* providerPrompt(launches[0]!);
+            expect(rebuilt).toContain(voice.run);
+            expect(rebuilt).not.toContain(launches[0]!.text!);
             expect((yield* recovered.get(run.id)).startedAt).toBe(run.startedAt);
             yield* TestClock.adjust("59 seconds");
             expect((yield* recovered.get(run.id)).outcome.status).toBe("running");
             expect(interrupted).toEqual([]);
+            const timedOut = yield* terminal(recovered, run.id);
             yield* TestClock.adjust("1 second");
+            yield* Fiber.join(timedOut);
             expect(yield* recovered.get(run.id)).toMatchObject({
               endedAt: DateTime.formatIso(
                 DateTime.add(DateTime.makeUnsafe(run.startedAt), { minutes: 60 }),
@@ -741,14 +766,19 @@ it.effect(
         const threadId = first.threadId!;
         const promptFile = path.join(template.dir, "prompt.md");
         expect(launches[0]).toMatchObject({
-          title: "Probe",
-          generateTitle: true,
+          title: expect.stringMatching(/^Manual run · /),
+          generateTitle: false,
           env: { REFRESH_BOT_RUN_ID: first.id },
         });
-        expect(launches[0]?.text).toContain(voice.run);
-        expect(launches[0]?.text).toContain("Run input");
-        expect(launches[0]?.text).not.toContain(template.soul);
-        expect(launches[0]?.text).not.toContain(template.prompt);
+        const firstPrompt = yield* providerPrompt(launches[0]!);
+        expect(firstPrompt).toContain(voice.run);
+        expect(firstPrompt?.split("Run input")).toHaveLength(2);
+        expect(launches[0]?.text).not.toContain("Run input");
+        expect(
+          yield* providerPrompt({ ...launches[0]!, messageId: MessageId.make("other") }),
+        ).toBeUndefined();
+        expect(firstPrompt).not.toContain(template.soul);
+        expect(firstPrompt).not.toContain(template.prompt);
         expect(yield* Effect.flip(runs.trigger(bot.id, manual))).toMatchObject({
           _tag: "BotBusyError",
         });
@@ -817,11 +847,17 @@ it.effect(
         const updated = yield* templates.load("probe");
         expect(updated.version).not.toEqual(template.version);
         expect(second.templateVersion).toEqual(updated.version);
-        expect(launches[1]?.text).toContain(voice.run);
-        expect(launches[1]?.text).toContain("Use the UTC clock");
-        expect(launches[1]?.text).toContain("MEMORY.md index:");
-        expect(launches[1]?.text).toContain(bot.schedules[0]!.prompt);
-        expect(launches[1]?.text).not.toContain("Updated template prompt.");
+        expect(launches[1]?.text).not.toContain(voice.run);
+        expect(launches[1]?.text).not.toContain(bot.schedules[0]!.prompt);
+        expect(launches[1]?.generateTitle).toBe(false);
+        expect(launches[1]?.title).toEqual(launches[1]?.text);
+        expect(launches[1]?.title).toMatch(/^Scheduled run · /);
+        const scheduledPrompt = yield* providerPrompt(launches[1]!);
+        expect(scheduledPrompt).toContain(voice.run);
+        expect(scheduledPrompt).toContain("Use the UTC clock");
+        expect(scheduledPrompt).toContain("MEMORY.md index:");
+        expect(scheduledPrompt).toContain(bot.schedules[0]!.prompt);
+        expect(scheduledPrompt).not.toContain("Updated template prompt.");
         expect(yield* fs.readFileString(path.join(receipt.homeDir, "AGENTS.md"))).toContain(
           "Updated template prompt.",
         );
@@ -1601,9 +1637,10 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
           yield* tick(11);
           yield* Queue.take(opened);
           expect(launches).toHaveLength(1);
-          expect(launches[0]?.text).toContain(voice.run);
-          expect(launches[0]?.text).toContain("Daily check\n\nReview #17");
-          expect(launches[0]?.text).not.toContain("Check status");
+          const runPrompt = yield* providerPrompt(launches[0]!);
+          expect(runPrompt).toContain(voice.run);
+          expect(runPrompt).toContain("Daily check\n\nReview #17");
+          expect(runPrompt).not.toContain("Check status");
           expect((yield* registry.list())[0]!.schedules[0]?.id).toBe(schedule.id);
         }),
       ),
@@ -1672,8 +1709,9 @@ it.effect("DD-921 aborts a slow probe, never launches late and keeps manual runs
           expect(launches).toHaveLength(0);
           yield* runs.trigger(bot.id, manual);
           expect(launches).toHaveLength(1);
-          expect(launches[0]?.text).toContain(voice.run);
-          expect(launches[0]?.text).not.toContain("Check status");
+          const runPrompt = yield* providerPrompt(launches[0]!);
+          expect(runPrompt).toContain(voice.run);
+          expect(runPrompt).not.toContain("Check status");
           expect(gate.calls).toEqual([]);
         }),
       ),
@@ -2056,9 +2094,10 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           ).toMatchObject({ status: "fulfilled", detail: "Acknowledgement 12" });
           const foreign = yield* runs.trigger(peer.id, manual);
           yield* Queue.take(opened);
-          expect(launches.at(-1)?.text).not.toContain(promise.criteria);
-          expect(launches.at(-1)?.text).not.toContain(fact);
-          expect(launches.at(-1)?.text).not.toContain(privateFact);
+          const wakePrompt = yield* providerPrompt(launches.at(-1)!);
+          expect(wakePrompt).not.toContain(promise.criteria);
+          expect(wakePrompt).not.toContain(fact);
+          expect(wakePrompt).not.toContain(privateFact);
           expect(yield* runs.listCommitments(foreign.threadId!, promise.id)).toEqual([]);
           expect(
             yield* Effect.flip(
@@ -2086,7 +2125,7 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
               input: fulfilled.id,
             }),
           ).toBe(false);
-          const prompt = launches.at(-1)!.text!;
+          const prompt = (yield* providerPrompt(launches.at(-1)!))!;
           expect(prompt).toContain("openCommitments=1");
           expect(prompt).toContain(fact);
           expect(prompt).not.toContain(privateFact);
@@ -2127,8 +2166,9 @@ it.effect("DD-928 rejects unusable wakes and publishes one terminal Inbox across
           expect(rows).toMatchObject([{ payload: { basis: pending.promise.id } }]);
           const inspect = yield* runs.trigger(pending.owner.id, manual);
           yield* Queue.take(opened);
-          expect(launches.at(-1)?.text).toContain("pendingInbox=1");
-          expect(launches.at(-1)?.text).not.toContain(pending.promise.criteria);
+          const wakePrompt = yield* providerPrompt(launches.at(-1)!);
+          expect(wakePrompt).toContain("pendingInbox=1");
+          expect(wakePrompt).not.toContain(pending.promise.criteria);
           yield* finishCommitmentFixtureRun(endThread, inspect);
           yield* desk.decide(rows[0]!.id, { kind: "rejected", reason: "Handle manually" });
           yield* TestClock.adjust("7 days");
@@ -2174,8 +2214,9 @@ it.effect(
           const [run] = yield* runs.listRunning();
           expect(run?.threadId).toBe(wake);
           expect(run?.trigger.kind).toBe("topic");
-          expect(launches.at(-1)?.text).toContain("openCommitments=1");
-          expect(launches.at(-1)?.text).toContain('{"delivered":true}');
+          const wakePrompt = yield* providerPrompt(launches.at(-1)!);
+          expect(wakePrompt).toContain("openCommitments=1");
+          expect(wakePrompt).toContain('{"delivered":true}');
           yield* finishCommitmentFixtureRun(endThread, run!);
           yield* registry.setEnabled(bot.id, false);
           yield* TestClock.adjust("1 day");
@@ -3322,10 +3363,11 @@ it.effect("forwards precheck signal as focused brief when schedule has no gate",
           yield* Queue.take(opened);
           expect(gate.calls).toHaveLength(0);
           expect(launches).toHaveLength(1);
-          expect(launches[0]?.text).toContain(voice.run);
-          expect(launches[0]?.text).toContain("Daily check");
-          expect(launches[0]?.text).toContain('{"kind":"follow_up","findingId":"f-1"}');
-          expect(launches[0]?.text).not.toContain("Check status");
+          const runPrompt = yield* providerPrompt(launches[0]!);
+          expect(runPrompt).toContain(voice.run);
+          expect(runPrompt).toContain("Daily check");
+          expect(runPrompt).toContain('{"kind":"follow_up","findingId":"f-1"}');
+          expect(runPrompt).not.toContain("Check status");
         }),
       ),
     ),
@@ -3367,8 +3409,16 @@ it.effect(
                 );
 
             yield* tick(9);
+            const [failed] = yield* runs.listRunning(true);
+            expect(failed).toMatchObject({
+              botId: bot.id,
+              threadId: null,
+              outcome: { status: "errored" },
+            });
+            expect(yield* runs.listRunning()).toEqual([]);
             mode = "skip";
             yield* tick(10);
+            expect(yield* runs.listRunning(true)).toEqual([failed]);
             expect(yield* readAlerts()).toHaveLength(0);
 
             mode = "fail";
@@ -3376,6 +3426,8 @@ it.effect(
             expect(yield* readAlerts()).toHaveLength(1);
 
             yield* tick(12);
+            const [latest] = yield* runs.listRunning(true);
+            expect(latest?.id).not.toBe(failed!.id);
             expect(yield* readAlerts()).toHaveLength(1);
 
             mode = "wake";
@@ -3385,6 +3437,20 @@ it.effect(
             yield* runs.finish(running!.id, "recovered");
             yield* endThread(threadId, "completed");
             yield* runs.awaitOutcome(running!.id);
+            expect(yield* runs.listRunning(true)).toEqual([latest]);
+            const manualRun = yield* runs.trigger(bot.id, manual);
+            yield* runs.finish(manualRun.id, "unrelated");
+            yield* endThread(manualRun.threadId!, "completed");
+            yield* runs.awaitOutcome(manualRun.id);
+            expect(yield* runs.listRunning(true)).toEqual([latest]);
+            const retry = yield* runs.trigger(bot.id, latest!.trigger);
+            yield* runs.finish(retry.id, "recovered this occurrence");
+            yield* endThread(retry.threadId!, "completed");
+            yield* runs.awaitOutcome(retry.id);
+            const [stillPending] = yield* runs.listRunning(true);
+            expect(stillPending?.id).toBeDefined();
+            expect(stillPending?.id).not.toBe(latest!.id);
+            expect((yield* runs.get(latest!.id)).outcome.status).toBe("errored");
 
             mode = "fail";
             yield* tick(14);
@@ -3465,7 +3531,8 @@ it.effect(
           yield* TestClock.adjust(0);
 
           yield* Queue.take(opened);
-          expect(launches.at(-1)?.text).toContain(
+          const wakePrompt = yield* providerPrompt(launches.at(-1)!);
+          expect(wakePrompt).toContain(
             `Review commitment ${created.id} (executionThreadId=${executionThreadId})`,
           );
         }),
@@ -3536,7 +3603,8 @@ it.effect("clearScheduleGate removes the wake gate while preserving precheck", (
           yield* TestClock.adjust(0);
           yield* Queue.take(opened);
           expect(gate.calls).toHaveLength(0);
-          expect(launches.at(-1)?.text).toContain('{"findingId":"f-keep"}');
+          const wakePrompt = yield* providerPrompt(launches.at(-1)!);
+          expect(wakePrompt).toContain('{"findingId":"f-keep"}');
         }),
       ),
     ),

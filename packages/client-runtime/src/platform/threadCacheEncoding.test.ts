@@ -329,6 +329,33 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
+  it.effect("reloads server Bot openings cached before public run labels", () =>
+    Effect.gen(function* () {
+      const projection = {
+        ...projectionWith(1),
+        messages: [
+          {
+            ...everydayMessages(1)[0]!,
+            id: MessageId.make("bot-run:demo:prompt"),
+            createdBy: "system" as const,
+            creationSource: "server" as const,
+          },
+        ],
+      };
+      for (const format of ["full", "compact"] as const) {
+        const payload = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format })(stored(projection)),
+        );
+        const record = JSON.parse(payload);
+        const old = JSON.stringify({ ...record, schemaVersion: format === "full" ? 7 : 8 });
+        expect(yield* Effect.isFailure(decodeStoredThreadSnapshot(old))).toBe(true);
+        expect((yield* decodeStoredThreadSnapshot(payload)).snapshot.projection).toEqual(
+          projection,
+        );
+      }
+    }),
+  );
+
   it.effect("drops cached items of unknown types but discards malformed known ones", () =>
     Effect.gen(function* () {
       const projection = withHiddenLocalItem(projectionWith(6));

@@ -1,3 +1,9 @@
+import {
+  hasHistoricalBotOpening,
+  publicMessage,
+  publicThread,
+  publicTurnItem,
+} from "../bots/run/BotRunPresentation.ts";
 import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
 import {
   isIntermediateCheckpointBaseline,
@@ -525,7 +531,7 @@ export function projectTurnItemForWire(
   item: OrchestrationV2TurnItem,
   options?: WireProjectionOptions,
 ): OrchestrationV2TurnItem {
-  const projected = projectTurnItemForWireBase(item);
+  const projected = projectTurnItemForWireBase(publicTurnItem(item));
   return options?.compactItemBodies === true ? compactTurnItemBodyForWire(projected) : projected;
 }
 
@@ -633,6 +639,8 @@ export const isToolOutputExpired = (item: OrchestrationV2TurnItem): boolean =>
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
+    case "user_message":
+      return publicTurnItem(item);
     case "notification":
       return item.source.kind === "command" && item.detail !== undefined
         ? { ...item, detail: truncateDetail(item.detail, MAX_ON_DEMAND_BYTES) ?? "" }
@@ -724,6 +732,10 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
+    thread: publicThread(projection.thread),
+    messages: hasHistoricalBotOpening(projection.thread.id)
+      ? projection.messages.map(publicMessage)
+      : projection.messages,
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
@@ -740,6 +752,14 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (event.type === "message.updated") {
+    const payload = publicMessage(event.payload);
+    return payload === event.payload ? event : { ...event, payload };
+  }
+  if ("lineage" in event.payload && "titleRenamed" in event.payload) {
+    const payload = publicThread(event.payload);
+    if (payload !== event.payload) return { ...event, payload } as OrchestrationV2DomainEvent;
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"

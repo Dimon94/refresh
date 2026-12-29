@@ -36,6 +36,19 @@ export const ScheduleId = TrimmedNonEmptyString.pipe(Schema.brand("ScheduleId"))
 export type ScheduleId = typeof ScheduleId.Type;
 export const BotRunId = TrimmedNonEmptyString.pipe(Schema.brand("BotRunId"));
 export type BotRunId = typeof BotRunId.Type;
+export const runMessageId = (id: BotRunId) => MessageId.make(`bot-run:${id}:prompt`);
+
+export function isBotRunPrompt(message: {
+  readonly id?: string;
+  readonly createdBy?: string;
+  readonly creationSource?: string;
+}) {
+  return (
+    message.createdBy === "system" &&
+    message.creationSource === "server" &&
+    /^bot-run:[^:]+:prompt$/.test(message.id ?? "")
+  );
+}
 export const CredentialRef = Schema.String.pipe(Schema.brand("CredentialRef"));
 export type CredentialRef = typeof CredentialRef.Type;
 

@@ -1,4 +1,10 @@
 import {
+  hasHistoricalBotOpening,
+  publicMessage,
+  publicThread,
+  publicTurnItem,
+} from "../bots/run/BotRunPresentation.ts";
+import {
   CommandId,
   MessageId,
   ProjectId,
@@ -788,7 +794,7 @@ const make = Effect.gen(function* () {
   const withLiveRows = (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) =>
     Effect.forEach(rows, (row) =>
       commandOutput
-        .withLiveOutput(row.item)
+        .withLiveOutput(publicTurnItem(row.item))
         .pipe(Effect.map((item) => (item === row.item ? row : { ...row, item }))),
     );
   const layerScope = yield* Effect.scope;
@@ -919,7 +925,7 @@ const make = Effect.gen(function* () {
       const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
       const transcript = {
         threadId: projection.thread.id,
-        title: projection.thread.title,
+        title: publicThread(projection.thread).title,
         updatedAt: projection.updatedAt,
         items: yield* withLiveRows(projection.visibleTurnItems),
       };
@@ -2928,6 +2934,16 @@ const make = Effect.gen(function* () {
       function (threadId, fields, filter) {
         return ensureProjectionTranscript(threadId).pipe(
           Effect.andThen(orchestrator.getThreadRecords(threadId, fields, filter)),
+          Effect.map((records) => {
+            if (!hasHistoricalBotOpening(threadId)) return records;
+            const data: Partial<OrchestrationV2ThreadProjection> = records;
+            return {
+              ...records,
+              thread: publicThread(records.thread),
+              ...(data.messages ? { messages: data.messages.map(publicMessage) } : {}),
+              ...(data.turnItems ? { turnItems: data.turnItems.map(publicTurnItem) } : {}),
+            };
+          }),
         );
       },
     ),

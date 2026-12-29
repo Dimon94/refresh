@@ -814,6 +814,8 @@ const UserMessage = memo(function UserMessage(props: {
     );
   }
   const presentation = resolveUserMessagePresentation(message);
+  if (presentation.attribution === "botRun")
+    return <ContextDivider label={presentation.text} active={false} failed={false} />;
   const body = splitUserMessageFileQuotes(
     withSecretNames(
       withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),

@@ -20,6 +20,7 @@ import {
   type BotRunEndedError,
   type BotRunEndedNotification,
   type BotRunId,
+  runMessageId,
   type BotRunNotFoundError,
   type BotRunPage,
   type BotRunTrigger,
@@ -53,7 +54,7 @@ import {
   type TopicNotAllowedError,
   type TopicPage,
 } from "@t3tools/contracts/bots";
-import { MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -206,7 +207,7 @@ export class BotRunService extends Context.Service<
     ) => Effect.Effect<void, BotRunNotFoundError | BotRunEndedError>;
     readonly get: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
     readonly listForBot: (botId: BotId, page: BotRunPage) => Effect.Effect<readonly BotRun[]>;
-    readonly listRunning: () => Effect.Effect<readonly BotRun[]>;
+    readonly listRunning: Effect.Success<typeof Runs.make>["listRunning"];
     readonly getWakeQueueStatus: Effect.Success<typeof Runs.make>["getWakeQueueStatus"];
     readonly subscribe: (botId?: BotId) => Stream.Stream<BotRun>;
     // DD-786
@@ -364,7 +365,7 @@ export const lastAssistantTextFor = (
   runId: BotRunId,
 ): string | undefined => {
   // Messages carry the orchestration run id; the Bot run is linked through its prompt message.
-  const promptId = MessageId.make(`bot-run:${runId}:prompt`);
+  const promptId = runMessageId(runId);
   const orchestrationRun = projection.runs.find(({ userMessageId }) => userMessageId === promptId);
   if (orchestrationRun === undefined) return undefined;
   const message = projection.messages.findLast(

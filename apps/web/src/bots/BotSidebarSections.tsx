@@ -27,7 +27,7 @@ import {
 import type { Bot, BotGroup, BotId, BotRun } from "@t3tools/contracts/bots";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, useLocale, Var } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -993,6 +993,7 @@ export function SidebarPinnedBots({
   activeBotId: string | null;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const conversation = useOpenBotConversation(environmentId);
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -1007,15 +1008,31 @@ export function SidebarPinnedBots({
       data-sidebar-pinned-bots
       className="mt-1 grid max-h-[28dvh] min-w-0 gap-1 overflow-y-auto px-1"
     >
-      {pinned.map(({ entry, runningCount }) => {
+      {pinned.map(({ entry, runningCount, pendingRun, healthError }) => {
         const bot = entry.bot;
-        const status =
-          entry.bucket === "todo"
+        const focusRun = pendingRun && entry.bucket === "idle";
+        const review =
+          pendingRun &&
+          `${m(botsMessages.homeTabTriage)} · ${new Date(pendingRun.startedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}`;
+        const openRuns = () => {
+          closeMobile();
+          openBotDialog("manage", {
+            environmentId,
+            botId: bot.id,
+            tab: "runs",
+            runId: pendingRun?.id,
+          });
+        };
+        const status = focusRun
+          ? review
+          : entry.bucket === "todo"
             ? m(
                 entry.todoKind === "waiting"
                   ? botsMessages.triageWaitingLabel
                   : entry.todoKind === "error"
-                    ? botsMessages.triageErrorLabel
+                    ? healthError
+                      ? botsMessages.homeTabTriage
+                      : botsMessages.triageErrorLabel
                     : botsMessages.triageUnseenLabel,
               )
             : runningCount
@@ -1037,13 +1054,15 @@ export function SidebarPinnedBots({
               event.preventDefault();
               setMenu(bot.id);
             }}
-            className="group/hero relative flex min-w-0 items-center rounded-2xl bg-sidebar-foreground/[0.13] transition-colors hover:bg-sidebar-foreground/[0.18] has-[button[aria-current]]:bg-sidebar-row-hover"
+            className="group/hero relative flex min-w-0 flex-col items-stretch rounded-2xl bg-sidebar-foreground/[0.13] transition-colors hover:bg-sidebar-foreground/[0.18] has-[button[aria-current]]:bg-sidebar-row-hover"
           >
             <button
               type="button"
-              disabled={!conversation.canOpen}
+              data-pending-run={focusRun ? pendingRun.id : undefined}
+              disabled={!focusRun && !conversation.canOpen}
               aria-current={activeBotId === bot.id ? "page" : undefined}
               onClick={() => {
+                if (focusRun) return openRuns();
                 if (target && target !== bot.conversationThreadId)
                   void conversation.openThread(bot.id, target, closeMobile);
                 else void conversation.open(bot.id, closeMobile);
@@ -1059,15 +1078,57 @@ export function SidebarPinnedBots({
               />
               <span className="grid min-w-0 flex-1 gap-0.5">
                 <span className="flex min-w-0 items-center gap-1 pe-1">
-                  {entry.bucket === "todo" ? renderTodoStatusIcon(entry.todoKind) : null}
+                  {focusRun
+                    ? renderTodoStatusIcon("error")
+                    : entry.bucket === "todo"
+                      ? renderTodoStatusIcon(entry.todoKind)
+                      : null}
                   <bdi className="min-w-0 flex-1 truncate text-sm font-semibold">{bot.name}</bdi>
                   {runningCount > 0 ? (
                     <span className="max-w-1/2 truncate text-2xs tabular-nums text-sidebar-muted-foreground group-focus-within/hero:invisible group-hover/hero:invisible">{gt`${{ count: runningCount }} running`}</span>
                   ) : null}
                 </span>
-                <span className="truncate text-xs text-sidebar-muted-foreground">{status}</span>
+                <span
+                  className={cn(
+                    "truncate text-xs",
+                    focusRun
+                      ? "font-medium text-sidebar-foreground"
+                      : "text-sidebar-muted-foreground",
+                  )}
+                >
+                  {status}
+                </span>
               </span>
             </button>
+            {healthError || (pendingRun && !focusRun) ? (
+              <div className="flex min-w-0 gap-2 px-3 pb-1.5 text-2xs">
+                {healthError ? (
+                  <button
+                    type="button"
+                    className="min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
+                    onClick={() => {
+                      if (bot.wakeBreaker?.trippedAt) void conversation.open(bot.id, closeMobile);
+                      else {
+                        closeMobile();
+                        openBotDialog("manage", { environmentId, botId: bot.id, tab: "advanced" });
+                      }
+                    }}
+                  >
+                    {healthError}
+                  </button>
+                ) : null}
+                {pendingRun && !focusRun ? (
+                  <button
+                    type="button"
+                    data-pending-run={pendingRun.id}
+                    className="min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
+                    onClick={openRuns}
+                  >
+                    {review}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <div className="absolute end-1 top-1 opacity-0 group-focus-within/hero:opacity-100 group-hover/hero:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
               <Menu open={menu === bot.id} onOpenChange={(open) => setMenu(open ? bot.id : null)}>
                 <MenuTrigger

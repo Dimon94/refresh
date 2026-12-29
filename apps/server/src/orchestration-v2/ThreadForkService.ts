@@ -1,3 +1,4 @@
+import { publicThread } from "../bots/run/BotRunPresentation.ts";
 import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2Actor,
@@ -128,7 +129,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,
-        title: input.title ?? `${input.sourceProjection.thread.title} fork`,
+        title: input.title ?? `${publicThread(input.sourceProjection.thread).title} fork`,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
         lastTitleRegeneration: null,

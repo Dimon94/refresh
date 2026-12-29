@@ -2790,6 +2790,10 @@ function renderFeedEntry(
         </>
       );
     }
+    if (presentation.attribution === "botRun")
+      return (
+        <ThreadContextDivider label={presentation.text} icon="clock" iconColor={iconSubtleColor} />
+      );
     if (isUser && isThreadMoveMessage(message)) {
       return (
         <>

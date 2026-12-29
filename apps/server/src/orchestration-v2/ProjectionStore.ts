@@ -1,3 +1,4 @@
+import { publicThread, publicThreadTitle } from "../bots/run/BotRunPresentation.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
@@ -2722,7 +2723,7 @@ export function threadShellFromProjection(
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
     projectId: projection.thread.projectId,
-    title: projection.thread.title,
+    title: publicThread(projection.thread).title,
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
@@ -3044,7 +3045,7 @@ function shellFromState(input: {
     creationSource: input.state.thread.creationSource,
     id: input.state.thread.id,
     projectId: input.state.thread.projectId,
-    title: input.state.thread.title,
+    title: publicThread(input.state.thread).title,
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,
@@ -14938,7 +14939,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
               hasActionableProposedPlan: state.hasActionableProposedPlan,
-              title: state.thread.title,
+              title: publicThread(state.thread).title,
               lineage: state.thread.lineage,
               ...(state.thread.delegatedFrom == null
                 ? {}
@@ -15287,7 +15288,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows.map((row): ActiveThreadListEntry => ({
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
-        title: row.title,
+        title: publicThreadTitle(row.thread_id, row.title),
         lineage: shellIndexLineage(row),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
@@ -15327,7 +15328,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE deleted_at IS NULL AND thread_id IN ${sql.in(threadIds)}
       `;
       return Object.fromEntries(
-        rows.map((row) => [row.thread_id, { title: row.title, projectId: row.project_id }]),
+        rows.map((row) => [
+          row.thread_id,
+          { title: publicThreadTitle(row.thread_id, row.title), projectId: row.project_id },
+        ]),
       );
     }, Effect.mapError(shellSnapshotReadError));
 
@@ -15340,7 +15344,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL AND thread_id IN ${sql.in(threadIds)}
       `;
-      return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
+      return Object.fromEntries(
+        rows.map((row) => [row.thread_id, publicThreadTitle(row.thread_id, row.title)]),
+      );
     }, Effect.mapError(shellSnapshotReadError));
 
     const findGuestShareThreadId = Effect.fn("ProjectionStore.findGuestShareThreadId")(function* (
@@ -15378,7 +15384,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows.map((row) => ({
         threadId: ThreadId.make(row.thread_id),
         shareId: GuestShareId.make(row.share_id),
-        title: row.title,
+        title: publicThreadTitle(row.thread_id, row.title),
         guestName: row.guest_name,
       }));
     }, Effect.mapError(shellSnapshotReadError));

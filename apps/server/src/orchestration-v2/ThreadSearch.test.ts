@@ -1,3 +1,7 @@
+import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
+import { restoreBotRunOpenings } from "../bots/run/BotRunPresentation.ts";
+import { BotRunId } from "@t3tools/contracts/bots";
+import { projectDomainEventForWire } from "./WireProjection.ts";
 import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -192,6 +196,84 @@ const message = (
 });
 
 it.layer(layerTest)("ThreadSearch", (it) => {
+  it.effect(
+    "projects only the bound first Bot prompt and generated title across search and replay",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("bot-home:demo");
+        const threadId = ThreadId.make("old-bot-launch");
+        const runId = RunId.make("old-run");
+        const userMessageId = MessageId.make("bot-run:demo:prompt");
+        yield* createProject(project);
+        const opening = thread(threadId, project, {
+          createdBy: "system",
+          title: "Cumora 标题污染",
+        });
+        const prompt = message(threadId, userMessageId, "user", "Cumora 私有载荷", { runId });
+        if (opening.type !== "thread.created" || prompt.type !== "message.updated")
+          return assert.fail();
+        const created = {
+          ...opening,
+          payload: { ...opening.payload, creationSource: "server" as const, titleRenamed: false },
+        };
+        const event = {
+          ...prompt,
+          payload: {
+            ...prompt.payload,
+            createdBy: "system" as const,
+            creationSource: "server" as const,
+          },
+        };
+        yield* store.apply(created);
+        yield* store.apply(
+          runEvent(
+            "old-run-event",
+            "run.created",
+            makeRun(threadId, runId, at(1), { userMessageId }),
+          ),
+        );
+        yield* store.apply(event);
+        yield* store.apply(
+          message(threadId, "follow-up", "user", "Cumora 真用户保留", { minute: 3 }),
+        );
+        assert.strictEqual(projectDomainEventForWire(event), event);
+        yield* restoreBotRunOpenings([
+          {
+            id: BotRunId.make("demo"),
+            thread_id: threadId,
+            kind: "schedule",
+            started_at: DateTime.formatIso(at(1)),
+            coalesced_count: 1,
+          },
+        ]);
+        const visible = projectDomainEventForWire(event);
+        assert.isTrue(
+          visible.type === "message.updated" && visible.payload.text.startsWith("Scheduled run"),
+        );
+        assert.strictEqual(event.payload.text, "Cumora 私有载荷");
+        const renamed = { ...created, payload: { ...created.payload, titleRenamed: true } };
+        assert.deepEqual(projectDomainEventForWire(renamed), renamed);
+        for (const query of ["私有载荷", "标题污染"]) {
+          assert.deepEqual(
+            (yield* search.searchThreads({ query, projectId: project })).matches,
+            [],
+          );
+        }
+        const results = (yield* search.searchThreads({ query: "Cumora", projectId: project }))
+          .matches;
+        assert.lengthOf(results, 1);
+        assert.strictEqual(results[0]?.source, "user");
+        assert.isTrue(results[0]?.title.startsWith("Scheduled run"));
+        assert.isTrue((yield* store.getThreadShell(threadId))?.title.startsWith("Scheduled run"));
+        assert.strictEqual(
+          (yield* store.getThreadRecords(threadId, ["messages"])).messages[0]?.text,
+          "Cumora 私有载荷",
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

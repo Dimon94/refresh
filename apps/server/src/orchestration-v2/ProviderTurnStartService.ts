@@ -1,4 +1,4 @@
-import { isBotConversationThread, isBotGroupThread } from "@t3tools/contracts/bots";
+import { isBotRunPrompt, isBotConversationThread, isBotGroupThread } from "@t3tools/contracts/bots";
 import { BotConversationPrompt } from "../bots/conversations/BotConversationPrompt.ts";
 import {
   CommandId,
@@ -1386,22 +1386,28 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const runOpening =
+        (resumeSource ?? run).ordinal === 1 &&
+        isBotRunPrompt(providerMessage) &&
+        (resumeSource ?? run).userMessageId === providerMessage.id;
       const botPrompt = yield* Option.match(botConversationPrompt, {
         onNone: () => Effect.undefined,
         onSome: (prompt) => {
-          if (!isBotConversationThread(threadId) && !isBotGroupThread(threadId)) {
+          if (!runOpening && !isBotConversationThread(threadId) && !isBotGroupThread(threadId)) {
             return Effect.undefined;
           }
           return Effect.gen(function* () {
-            const compactions = yield* projectionStore
-              .getThreadRecords(threadId, ["turnItems"], {
-                turnItemTypes: ["compaction"],
-                turnItemStatuses: ["completed"],
-              })
-              .pipe(
-                Effect.map((records) => records.turnItems),
-                Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
-              );
+            const compactions = runOpening
+              ? []
+              : yield* projectionStore
+                  .getThreadRecords(threadId, ["turnItems"], {
+                    turnItemTypes: ["compaction"],
+                    turnItemStatuses: ["completed"],
+                  })
+                  .pipe(
+                    Effect.map((records) => records.turnItems),
+                    Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
+                  );
             const latestCompactionItemId =
               compactions.reduce<OrchestrationV2TurnItem | undefined>((latest, item) => {
                 if (latest === undefined) return item;
@@ -1412,7 +1418,7 @@ export const layer: Layer.Layer<
               }, undefined)?.id ?? null;
             return yield* prompt({
               threadId,
-              ordinal: run.ordinal,
+              ordinal: runOpening ? 1 : run.ordinal,
               providerThreadId: providerThread.id,
               latestCompactionItemId,
               driverKind: providerThread.driver,
@@ -2130,7 +2136,13 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const promptMessage = withMessageReferences(
+        runOpening && botPrompt.success !== undefined
+          ? { ...providerMessage, text: "" }
+          : providerMessage,
+        session,
+        opensThread,
+      );
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
@@ -2158,7 +2170,7 @@ export const layer: Layer.Layer<
       const promptText =
         botPrompt.success === undefined
           ? senderMessage
-          : `${botPrompt.success}\n\n${senderMessage}`;
+          : [botPrompt.success, senderMessage].filter(Boolean).join("\n\n");
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)

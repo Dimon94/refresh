@@ -4,6 +4,7 @@ import {
   BotGroupMessageId,
   BotGroupTurnId,
   BotId,
+  BotRunId,
   botConversationThreadId,
   botGroupThreadId,
   botHomeProjectId,
@@ -36,7 +37,7 @@ import {
   type BotConversationShellSummary,
   type BotPresenceThreadShell,
 } from "./bots.ts";
-import { hasUnseenCompletion } from "./threadStatus.ts";
+import { resolveThreadListRowStatus, hasUnseenCompletion } from "./threadStatus.ts";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "./models.ts";
 
 const botId = BotId.make("weekly-bot");
@@ -173,6 +174,21 @@ function makeRunSummary(
 }
 
 describe("projectBotPresence", () => {
+  it("keeps the failed result but clears the dated quota notification on visit", () => {
+    const bot = makeBot("limited");
+    const shell = makePresenceShell(bot, {
+      runtime: { ...makeRuntime("failed", null), lastErrorClass: "usage_limit" },
+      latestRun: makeRunSummary("limited", "failed", "2026-12-29T06:04:52.000Z"),
+      lastVisitedAt: "2026-12-29T14:04:30.000Z",
+    });
+    expect(resolveThreadListRowStatus({ ...shell, lastVisitedAt: null })).toBe("limited");
+    expect(resolveThreadListRowStatus(shell)).toBe("ready");
+    expect(projectBotPresence({ bots: [bot], shells: [shell] }).byBotId.get(bot.id)?.bucket).toBe(
+      "idle",
+    );
+    expect(shell.latestRun?.status).toBe("failed");
+  });
+
   it("classifies bots into mutually exclusive running, todo (waiting > error > unseen), and idle with 3/3/3 caps", () => {
     const bots = Array.from({ length: 12 }, (_, idx) => makeBot(`bot-${idx}`));
     const shells: Array<BotPresenceThreadShell> = [
@@ -473,6 +489,12 @@ describe("projectBotPresence", () => {
     const firstPinned: Bot = {
       ...makeBot("pin-first"),
       pinnedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+      mail: {
+        mounted: true,
+        paused: false,
+        tripped: false,
+        undeliveredReports: NonNegativeInt.make(1),
+      },
     };
     const secondPinned: Bot = {
       ...makeBot("pin-second"),
@@ -501,6 +523,13 @@ describe("projectBotPresence", () => {
       runningRuns: [
         {
           botId: firstPinned.id,
+          id: BotRunId.make("missing-precheck"),
+          threadId: null,
+          startedAt: IsoDateTime.make("2026-12-16T02:04:00.000Z"),
+          outcome: { status: "errored", reason: "Precheck unavailable" },
+        },
+        {
+          botId: firstPinned.id,
           threadId: bgRunThreadId,
           startedAt: IsoDateTime.make("2026-12-16T02:05:00.000Z"),
           outcome: { status: "running" },
@@ -521,6 +550,8 @@ describe("projectBotPresence", () => {
     ]);
     expect(projection.pinned[0]?.entry.bucket).toBe("running");
     expect(projection.pinned[0]?.runningCount).toBe(3);
+    expect(projection.pinned[0]?.pendingRun?.id).toBe("missing-precheck");
+    expect(projection.pinned[0]?.healthError).toContain("undelivered");
     expect(projection.pinned[1]?.entry).toMatchObject({
       bucket: "todo",
       todoKind: "waiting",

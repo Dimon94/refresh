@@ -103,11 +103,11 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
           runs.subscribe(botId).pipe(Stream.map(() => undefined)),
           Stream.succeed(undefined),
         ).pipe(Stream.mapEffect(() => runs.listForBot(botId, page))),
-      [WS_METHODS.botRunsSubscribeRunning]: () =>
+      [WS_METHODS.botRunsSubscribeRunning]: ({ includePending }) =>
         Stream.merge(
           runs.subscribe().pipe(Stream.map(() => undefined)),
           Stream.succeed(undefined),
-        ).pipe(Stream.mapEffect(() => runs.listRunning())),
+        ).pipe(Stream.mapEffect(() => runs.listRunning(includePending))),
       [WS_METHODS.botsCreate]: (input) => bots.create(input, { kind: "user" }),
       [WS_METHODS.botsUpdate]: ({ botId, patch }) => bots.update(botId, patch),
       [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) => bots.setEnabled(botId, enabled),
