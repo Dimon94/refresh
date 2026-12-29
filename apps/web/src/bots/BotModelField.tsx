@@ -22,6 +22,7 @@ import { SettingsGroup } from "../components/settings/SettingsGroup";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Switch } from "../components/ui/switch";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useEnvironmentSettings } from "../hooks/useSettings";
@@ -95,13 +96,10 @@ export function useDefaultBotModelSelection(environmentId: EnvironmentId): Model
   );
 }
 
-export function BotModelSummary({
-  bot,
-  environmentId,
-}: {
-  bot: Pick<Bot, "modelSelection" | "modelPools">;
-  environmentId: EnvironmentId;
-}) {
+export function useBotModelDisplay(
+  bot: Pick<Bot, "modelSelection" | "modelPools">,
+  environmentId: EnvironmentId,
+) {
   const settings = useEnvironmentSettings(environmentId);
   const providers = useBotProviders(environmentId);
   const entries = providerInstanceEntriesFor(providers, settings, null);
@@ -118,9 +116,26 @@ export function BotModelSummary({
   const label = matchedModel
     ? getTriggerDisplayModelName(matchedModel, entry?.driverKind)
     : primary.model;
+  const fullLabel = extraCount > 0 ? `${label} +${extraCount}` : label;
+  return { entry, label, extraCount, fullLabel };
+}
+
+export function BotModelSummary({
+  bot,
+  environmentId,
+}: {
+  bot: Pick<Bot, "modelSelection" | "modelPools">;
+  environmentId: EnvironmentId;
+}) {
+  const { entry, label, extraCount, fullLabel } = useBotModelDisplay(bot, environmentId);
 
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
+    <SharedTooltipTrigger
+      label={fullLabel}
+      render={
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden" />
+      }
+    >
       {entry ? (
         <ProviderInstanceIcon
           driverKind={entry.driverKind}
@@ -131,11 +146,11 @@ export function BotModelSummary({
           size="compact"
         />
       ) : null}
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 truncate">{label}</span>
       {extraCount > 0 ? (
         <span className="shrink-0 text-muted-foreground tabular-nums">+{extraCount}</span>
       ) : null}
-    </span>
+    </SharedTooltipTrigger>
   );
 }
 

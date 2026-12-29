@@ -11390,7 +11390,7 @@
   "c231871b1d02bcb7": "Bot",
   "4082eaf4fdfb8806": [["label"], " 运行的是 Refresh ", ["serverVersion"], "，但此桌面应用为 ", ["appVersion"], "，该服务器无法接受其配对。请重启 ", ["label"], " 上的 Refresh 服务器使其运行 ", ["appVersion"], "，然后重试。"],
   "66eec10f659072c6": ["在 Refresh 中为智能体停用 ", ["server"]],
-  "c2cb29128044e0d2": "New group",
+  "c2cb29128044e0d2": "新建群组",
   "ba9987097b38295a": "Create Bot group",
   "09a717996f9fe164": "Choose enabled Bots for this room. Each keeps its own isolated session and personal MEMORY.md.",
   "ae951ab0739a027b": "Manage Bot group",

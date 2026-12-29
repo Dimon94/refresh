@@ -1739,7 +1739,17 @@ it("BotManagementDialog status switch announces Enabled or Disabled matching vis
   await expect.element(enabledSwitch).toBeVisible();
   await expect.element(enabledSwitch).toHaveAttribute("aria-checked", "true");
 
-  await page.getByRole("button", { name: "Beta Bot" }).click();
+  const dialogPopup = document.querySelector<HTMLElement>('[data-slot="dialog-popup"]')!;
+  const dialogPanel = dialogPopup.querySelector<HTMLElement>('[data-slot="dialog-panel"]')!;
+  expect(dialogPanel.scrollWidth).toBeLessThanOrEqual(dialogPanel.clientWidth);
+  for (const card of dialogPopup.querySelectorAll<HTMLElement>('[data-slot="settings-group"]')) {
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+  }
+  expect(dialogPopup.querySelector('[data-bot-tab="models"]')).toBeNull();
+  await expect.element(page.getByRole("button", { name: "Models" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Alpha Bot · Manage Bot" }).click();
+  await page.getByRole("menuitemradio", { name: /Beta Bot/ }).click();
   const disabledSwitch = page.getByRole("switch", { name: "Disabled" });
   await expect.element(disabledSwitch).toBeVisible();
   await expect.element(disabledSwitch).toHaveAttribute("aria-checked", "false");
