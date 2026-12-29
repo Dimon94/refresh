@@ -8,6 +8,7 @@ import type {
   ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type {
+  BotRunSummary,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2IdleCompaction,
@@ -24,7 +25,7 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-i18n";
+import { msg, type M } from "gt-i18n";
 
 /** The working row while Refresh's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
@@ -138,15 +139,35 @@ export function resolveUserMessageFileCards(message: {
   return remaining.trim() === "" ? files : null;
 }
 
-export function resolveUserMessagePresentation(message: {
-  readonly id?: string;
-  readonly role: string;
-  readonly text: string;
-  readonly createdBy?: OrchestrationV2Actor;
-  readonly creationSource?: OrchestrationV2CreationSource;
-  readonly scheduledTaskId?: ScheduledTaskId | undefined;
-  readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
-}): {
+const runNames = {
+  manual: msg("Manual run"),
+  schedule: msg("Scheduled run"),
+  background: msg("Background run"),
+};
+
+export function formatBotRunLabel(
+  run: BotRunSummary,
+  resolve: M,
+  formatTime: (time: string) => string,
+) {
+  const count = run.count > 1 ? ` (×${run.count})` : "";
+  return `${resolve(runNames[run.kind])}${count} · ${formatTime(run.startedAt)}`;
+}
+
+export function resolveUserMessagePresentation(
+  message: {
+    readonly id?: string;
+    readonly role: string;
+    readonly text: string;
+    readonly createdBy?: OrchestrationV2Actor;
+    readonly creationSource?: OrchestrationV2CreationSource;
+    readonly scheduledTaskId?: ScheduledTaskId | undefined;
+    readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
+    readonly projectedItem?: { readonly item: OrchestrationV2TurnItem } | undefined;
+  },
+  resolve?: M,
+  formatTime?: (time: string) => string,
+): {
   readonly text: string;
   readonly attribution: "botRun" | "automation" | "agent" | "t3code" | "guest" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
@@ -156,8 +177,14 @@ export function resolveUserMessagePresentation(message: {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
   }
-  if (isBotRunPrompt(message))
-    return { text: message.text, attribution: "botRun", scheduledTaskId: undefined };
+  if (isBotRunPrompt(message)) {
+    const item = message.projectedItem?.item;
+    const text =
+      item?.type === "user_message" && item.botRun && resolve && formatTime
+        ? formatBotRunLabel(item.botRun, resolve, formatTime)
+        : message.text;
+    return { text, attribution: "botRun", scheduledTaskId: undefined };
+  }
   // The stored text names the guest for the agent; people see the guest's own words.
   const guest = message.context?.guest;
   if (guest !== undefined) {

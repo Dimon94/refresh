@@ -1379,8 +1379,8 @@ function threadDetail(
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
-    title: projection.thread.title,
-    link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
+    title: shell.title,
+    link: threadLinkFor(scope, projection.thread.id, shell.title),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),

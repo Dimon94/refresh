@@ -1,5 +1,5 @@
 import { runPool, decodeAttempts } from "./modelPools.ts";
-import { botRunLabel } from "./BotRunPresentation.ts";
+import { registerBotRunOpening } from "./BotRunPresentation.ts";
 import {
   Bot,
   BotModelPools,
@@ -973,7 +973,14 @@ export const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fs.value),
           Effect.provideService(Path.Path, path),
         );
-      const text = botRunLabel(by, request.row.started_at, request.row.coalesced_count);
+      const text = yield* registerBotRunOpening(
+        scope,
+        allocated,
+        messageId,
+        by.kind,
+        request.row.started_at,
+        request.row.coalesced_count,
+      );
       const launched = yield* launch
         .launch({
           commandId: CommandId.make(`bot-run:${id}`),

@@ -440,9 +440,15 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
   const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
+  const m = useMessages();
+  const presentation = resolveUserMessagePresentation(
+    { ...row.message, projectedItem: row.projectedItem },
+    m,
+    (time) => formatDayAwareTimestamp(time, ctx.timestampFormat, undefined, undefined, m),
+  );
   const specialRow =
-    resolveUserMessagePresentation(row.message).attribution === "botRun" ? (
-      <TimelineSystemDivider label={row.message.text} />
+    presentation.attribution === "botRun" ? (
+      <TimelineSystemDivider label={presentation.text} />
     ) : ctx.workflowOpening?.messageId === row.message.id ? (
       <WorkflowOpeningBlock
         opening={ctx.workflowOpening}
@@ -466,7 +472,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
           {specialRow}
           {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
         </>
-      ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
+      ) : presentation.attribution === "automation" ? (
         <AutomationMessageRow row={row} note={note} />
       ) : (
         <UserTimelineRow row={row} note={note} />

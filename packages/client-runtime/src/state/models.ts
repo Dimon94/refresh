@@ -1,3 +1,4 @@
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -22,8 +23,8 @@ import type {
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
-import { mSource, msg, type Msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { m, mSource, msg, type M, type Msg } from "gt-i18n";
+import { formatBotRunLabel } from "../userMessage.ts";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
@@ -402,7 +403,9 @@ export function presentThreadShell(
     title:
       thread.lineage.relationshipToParent === "subagent"
         ? formatSubagentDisplayTitle(thread.title)
-        : thread.title,
+        : thread.botRunTitle
+          ? formatBotRunLabel(thread.botRunTitle, m, formatMessageTimestamp)
+          : thread.title,
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,
     runtimeMode: thread.runtimeMode,

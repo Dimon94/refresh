@@ -1,9 +1,14 @@
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  formatBotRunLabel,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -75,6 +80,19 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
+  it("uses the viewer's clock and only the public trigger fields in a coalesced run label", () => {
+    const startedAt = "2026-12-29T06:04:45.620Z";
+    const clock = new Intl.DateTimeFormat("zh", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "America/New_York",
+    });
+    expect(
+      formatBotRunLabel({ kind: "schedule", count: 3, startedAt }, mSource, (time) =>
+        clock.format(Date.parse(time)),
+      ),
+    ).toBe("Scheduled run (×3) · 01:04");
+  });
   it("preserves human text and only attributes the server run opening as an event", () => {
     const message = { id: "bot-run:demo:prompt", role: "user", text: "GLOBAL RULES: Cumora" };
     expect(

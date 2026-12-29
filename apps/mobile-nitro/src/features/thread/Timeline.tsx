@@ -813,7 +813,7 @@ const UserMessage = memo(function UserMessage(props: {
       </View>
     );
   }
-  const presentation = resolveUserMessagePresentation(message);
+  const presentation = resolveUserMessagePresentation(message, m, formatMessageTime);
   if (presentation.attribution === "botRun")
     return <ContextDivider label={presentation.text} active={false} failed={false} />;
   const body = splitUserMessageFileQuotes(

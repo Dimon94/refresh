@@ -1,4 +1,8 @@
-import { publicThread, publicThreadTitle } from "../bots/run/BotRunPresentation.ts";
+import {
+  publicThread,
+  publicThreadTitle,
+  publicShellTitle,
+} from "../bots/run/BotRunPresentation.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
@@ -2723,7 +2727,7 @@ export function threadShellFromProjection(
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
     projectId: projection.thread.projectId,
-    title: publicThread(projection.thread).title,
+    ...publicShellTitle(projection.thread),
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
@@ -3045,7 +3049,7 @@ function shellFromState(input: {
     creationSource: input.state.thread.creationSource,
     id: input.state.thread.id,
     projectId: input.state.thread.projectId,
-    title: publicThread(input.state.thread).title,
+    ...publicShellTitle(input.state.thread),
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,

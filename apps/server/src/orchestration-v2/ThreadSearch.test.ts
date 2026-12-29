@@ -216,7 +216,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           return assert.fail();
         const created = {
           ...opening,
-          payload: { ...opening.payload, creationSource: "server" as const, titleRenamed: false },
+          payload: { ...opening.payload, creationSource: "server" as const },
         };
         const event = {
           ...prompt,
@@ -253,6 +253,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           visible.type === "message.updated" && visible.payload.text.startsWith("Scheduled run"),
         );
         assert.strictEqual(event.payload.text, "Cumora 私有载荷");
+        const replayed = projectDomainEventForWire(created);
+        assert.isTrue(
+          replayed.type === "thread.created" && replayed.payload.title.startsWith("Scheduled run"),
+        );
         const renamed = { ...created, payload: { ...created.payload, titleRenamed: true } };
         assert.deepEqual(projectDomainEventForWire(renamed), renamed);
         for (const query of ["私有载荷", "标题污染"]) {
@@ -266,7 +270,13 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         assert.lengthOf(results, 1);
         assert.strictEqual(results[0]?.source, "user");
         assert.isTrue(results[0]?.title.startsWith("Scheduled run"));
-        assert.isTrue((yield* store.getThreadShell(threadId))?.title.startsWith("Scheduled run"));
+        const shell = yield* store.getThreadShell(threadId);
+        assert.strictEqual(shell?.title, results[0]?.title);
+        assert.deepEqual(shell?.botRunTitle, {
+          kind: "schedule",
+          startedAt: DateTime.formatIso(at(1)),
+          count: 1,
+        });
         assert.strictEqual(
           (yield* store.getThreadRecords(threadId, ["messages"])).messages[0]?.text,
           "Cumora 私有载荷",

@@ -756,7 +756,7 @@ export function projectDomainEventForWire(
     const payload = publicMessage(event.payload);
     return payload === event.payload ? event : { ...event, payload };
   }
-  if ("lineage" in event.payload && "titleRenamed" in event.payload) {
+  if ("lineage" in event.payload) {
     const payload = publicThread(event.payload);
     if (payload !== event.payload) return { ...event, payload } as OrchestrationV2DomainEvent;
   }

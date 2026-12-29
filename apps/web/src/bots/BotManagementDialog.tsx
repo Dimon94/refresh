@@ -134,10 +134,10 @@ export function BotManagementDialog() {
           ? botsMessages.newBot
           : botsMessages.botSettings;
   const popupClassName =
-    view === "manage" || view === "conversation"
-      ? "sm:max-w-[480px]"
-      : view === "activity"
-        ? "sm:max-w-3xl"
+    (view === "manage" && state?.tab === "runs") || view === "activity"
+      ? "sm:max-w-3xl"
+      : view === "manage" || view === "conversation"
+        ? "sm:max-w-[480px]"
         : view === "new"
           ? "sm:max-w-2xl"
           : undefined;

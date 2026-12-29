@@ -2320,6 +2320,13 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+export const BotRunSummary = Schema.Struct({
+  kind: Schema.Literals(["manual", "schedule", "background"]),
+  startedAt: IsoDateTime,
+  count: Schema.Int,
+});
+export type BotRunSummary = typeof BotRunSummary.Type;
+
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
   const base = {
@@ -2339,6 +2346,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       ...OrchestrationV2CreationFields,
       type: Schema.Literal("user_message"),
+      botRun: Schema.optional(BotRunSummary),
       messageId: MessageId,
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
@@ -2884,6 +2892,7 @@ export const ActivityPhase = Schema.Literals(["thinking", "tool"]);
 export type ActivityPhase = typeof ActivityPhase.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  botRunTitle: Schema.optional(Schema.NullOr(BotRunSummary)),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -3003,6 +3012,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
   projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),
   title: Schema.optionalKey(OrchestrationV2ThreadShell.fields.title),
+  botRunTitle: OrchestrationV2ThreadShell.fields.botRunTitle,
   providerInstanceId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.providerInstanceId),
   modelSelection: Schema.optionalKey(OrchestrationV2ThreadShell.fields.modelSelection),
   runtimeMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.runtimeMode),

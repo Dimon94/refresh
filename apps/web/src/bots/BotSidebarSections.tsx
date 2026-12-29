@@ -1056,19 +1056,7 @@ export function SidebarPinnedBots({
             }}
             className="group/hero relative flex min-w-0 flex-col items-stretch rounded-2xl bg-sidebar-foreground/[0.13] transition-colors hover:bg-sidebar-foreground/[0.18] has-[button[aria-current]]:bg-sidebar-row-hover"
           >
-            <button
-              type="button"
-              data-pending-run={focusRun ? pendingRun.id : undefined}
-              disabled={!focusRun && !conversation.canOpen}
-              aria-current={activeBotId === bot.id ? "page" : undefined}
-              onClick={() => {
-                if (focusRun) return openRuns();
-                if (target && target !== bot.conversationThreadId)
-                  void conversation.openThread(bot.id, target, closeMobile);
-                else void conversation.open(bot.id, closeMobile);
-              }}
-              className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl px-2 py-1.5 text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
+            <div className="relative flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5">
               <BotAvatar3DCanvas
                 {...bot.avatar}
                 seed={bot.id}
@@ -1076,8 +1064,18 @@ export function SidebarPinnedBots({
                 activityState={presenceToAvatarState(entry)}
                 interactive
               />
-              <span className="grid min-w-0 flex-1 gap-0.5">
-                <span className="flex min-w-0 items-center gap-1 pe-1">
+              <div className="grid min-w-0 flex-1 gap-0.5">
+                <button
+                  type="button"
+                  disabled={!conversation.canOpen}
+                  aria-current={activeBotId === bot.id ? "page" : undefined}
+                  onClick={() => {
+                    if (target && target !== bot.conversationThreadId)
+                      void conversation.openThread(bot.id, target, closeMobile);
+                    else void conversation.open(bot.id, closeMobile);
+                  }}
+                  className="flex min-w-0 items-center gap-1 pe-1 text-start after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+                >
                   {focusRun
                     ? renderTodoStatusIcon("error")
                     : entry.bucket === "todo"
@@ -1087,19 +1085,21 @@ export function SidebarPinnedBots({
                   {runningCount > 0 ? (
                     <span className="max-w-1/2 truncate text-2xs tabular-nums text-sidebar-muted-foreground group-focus-within/hero:invisible group-hover/hero:invisible">{gt`${{ count: runningCount }} running`}</span>
                   ) : null}
-                </span>
-                <span
-                  className={cn(
-                    "truncate text-xs",
-                    focusRun
-                      ? "font-medium text-sidebar-foreground"
-                      : "text-sidebar-muted-foreground",
-                  )}
-                >
-                  {status}
-                </span>
-              </span>
-            </button>
+                </button>
+                {focusRun ? (
+                  <button
+                    type="button"
+                    data-pending-run={pendingRun.id}
+                    className="relative truncate text-start text-xs font-medium text-sidebar-foreground underline-offset-2 hover:underline"
+                    onClick={openRuns}
+                  >
+                    {status}
+                  </button>
+                ) : (
+                  <span className="truncate text-xs text-sidebar-muted-foreground">{status}</span>
+                )}
+              </div>
+            </div>
             {healthError || (pendingRun && !focusRun) ? (
               <div className="flex min-w-0 gap-2 px-3 pb-1.5 text-2xs">
                 {healthError ? (
