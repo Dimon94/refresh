@@ -1,0 +1,7 @@
+{
+  "id": "bot-run-closeout-turn-item-position-test",
+  "upstreamPath": "apps/server/src/orchestration-v2/TurnItemPositionStore.test.ts",
+  "summary": "Cover the position of an assistant message that belongs to no run.",
+  "reason": "Bot Run reports depend on this position to be visible.",
+  "exitCondition": "Remove together with bot-run-closeout-turn-item-position."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "bot-run-closeout-thread-settlement",
+  "upstreamPath": "apps/server/src/orchestration-v2/ThreadSettlementService.ts",
+  "summary": "Settle the threads of finished Bot Runs without the inactivity timer.",
+  "reason": "A finished Bot Run has reported its result, and its thread would otherwise stay open forever.",
+  "exitCondition": "Remove when upstream settlement accepts an extension that marks a thread as finished."
+}

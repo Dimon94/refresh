@@ -1,0 +1,7 @@
+{
+  "id": "bot-run-closeout-thread-settlement-test",
+  "upstreamPath": "apps/server/src/orchestration-v2/ProjectionSettlement.test.ts",
+  "summary": "Cover that threads of ended Bot Runs close with automatic settlement off, unless someone replied.",
+  "reason": "Bot Run threads close through the upstream settlement sweep, which these fixtures drive.",
+  "exitCondition": "Remove together with bot-run-closeout-thread-settlement."
+}

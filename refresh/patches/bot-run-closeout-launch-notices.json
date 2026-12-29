@@ -1,0 +1,7 @@
+{
+  "id": "bot-run-closeout-launch-notices",
+  "upstreamPath": "apps/server/src/mcp/LaunchNotices.ts",
+  "summary": "Build launch notice message ids from a shared prefix constant.",
+  "reason": "Bot Runs recognise a turn woken by a launch notice by this prefix, so its result reaches the Bot's conversation.",
+  "exitCondition": "Remove when upstream exports the launch notice message id prefix or marks such turns on the run."
+}

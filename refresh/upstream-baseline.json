@@ -3,5 +3,5 @@
   "upstreamCommit": "73032aa3b60bafd3d9641ecb8aecee6cb671242c",
   "syncedAt": "2026-12-28T07:46:49Z",
   "patchesDir": "refresh/patches",
-  "maxBehaviorPatches": 321
+  "maxBehaviorPatches": 326
 }

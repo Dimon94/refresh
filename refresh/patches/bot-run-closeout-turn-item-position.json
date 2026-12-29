@@ -1,0 +1,7 @@
+{
+  "id": "bot-run-closeout-turn-item-position",
+  "upstreamPath": "apps/server/src/orchestration-v2/TurnItemPositionStore.ts",
+  "summary": "Place an assistant message that belongs to no run after the newest run.",
+  "reason": "Clients drop a Bot Run report placed ahead of the first run as history they have not loaded.",
+  "exitCondition": "Remove when upstream positions assistant messages posted from another thread at the newest run."
+}
