@@ -1,0 +1,307 @@
+import { useState } from "react";
+import type { AvatarEyeStyle } from "../../../../../packages/client-runtime/src/botAvatarMotion";
+import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import {
+  AVATAR_SDF_VERTEX_SHADER,
+  BotAvatar25DSvg,
+  BotAvatarEyePicker,
+  BotAvatar3DCanvas,
+  createAvatar3DRenderPool,
+  getActiveAvatar3DRafCount,
+} from "./index";
+
+describe("BotAvatar3DCanvas", () => {
+  it("renders a 3D plush donut cleanly in Chromium with 0 active rAF when idle or reduced-motion", async () => {
+    const pool = createAvatar3DRenderPool({ allowSoftwareRenderer: true });
+    try {
+      await using screen = await render(
+        <BotAvatar3DCanvas
+          shape="donut"
+          material="plush"
+          color="blue"
+          activityState="idle"
+          size="stage"
+          pool={pool}
+        />,
+        // Isolated canvas unit fixture; no router needed.
+        { router: false },
+      );
+
+      const root = screen.container.querySelector("[data-bot-avatar-3d]");
+      expect(root).not.toBeNull();
+      expect(root?.getAttribute("data-bot-avatar-shape")).toBe("donut");
+      expect(root?.getAttribute("data-bot-avatar-material")).toBe("plush");
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+
+      expect(root?.getAttribute("data-bot-avatar-tier")).toBe("webgl2");
+      {
+        const canvas = root!.querySelector("canvas");
+        expect(canvas).not.toBeNull();
+        expect(canvas!.width).toBeGreaterThanOrEqual(148);
+        const ctx = canvas!.getContext("2d");
+        const pixels = ctx!.getImageData(0, 0, canvas!.width, canvas!.height).data;
+        let nonZeroAlpha = 0;
+        for (let i = 3; i < pixels.length; i += 4) {
+          if (pixels[i]! > 20) nonZeroAlpha += 1;
+        }
+        expect(nonZeroAlpha).toBeGreaterThan(200);
+        expect(pool.getCacheStats().size).toBeGreaterThanOrEqual(1);
+      }
+
+      await screen.rerender(
+        <BotAvatar3DCanvas
+          shape="star"
+          material="crystal"
+          color="violet"
+          activityState="working"
+          size="hero"
+          reducedMotion
+          pool={pool}
+        />,
+      );
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it("falls back seamlessly to BotAvatar25DSvg when software GL is detected or force25D is set", async () => {
+    const swPool = createAvatar3DRenderPool({
+      rendererOverride: "ANGLE (Google, SwiftShader)",
+    });
+    try {
+      await using screen = await render(
+        <BotAvatar3DCanvas
+          shape="donut"
+          material="plush"
+          color="blue"
+          activityState="idle"
+          size="hero"
+          pool={swPool}
+        />,
+        // Isolated fallback fixture; no router needed.
+        { router: false },
+      );
+
+      const root = screen.container.querySelector("[data-bot-avatar-3d]");
+      expect(root?.getAttribute("data-bot-avatar-tier")).toBe("2.5d");
+      const svg = root?.querySelector("[data-bot-avatar-3d-fallback='2.5d']");
+      expect(svg).not.toBeNull();
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+
+      await screen.rerender(
+        <BotAvatar3DCanvas
+          shape="cube"
+          material="wireframe"
+          color="teal"
+          activityState="thinking"
+          size="hero"
+          force25D
+          interactive
+        />,
+      );
+      await page.elementLocator(screen.container.querySelector("[data-bot-avatar-3d]")!).click();
+      expect(
+        screen.container
+          .querySelector("[data-bot-avatar-3d-fallback='2.5d']")
+          ?.getAttribute("data-bot-avatar-material"),
+      ).toBe("wireframe");
+
+      await screen.rerender(
+        <BotAvatar25DSvg
+          shape="donut"
+          material="glazed"
+          color="blue"
+          eyes="oval"
+          accessory="visor"
+          activityState="done"
+          gazeX={0.5}
+          gazeY={-0.3}
+          pixelSize={64}
+        />,
+      );
+      const fallbackSvg = screen.container.querySelector("[data-bot-avatar-3d-fallback='2.5d']");
+      expect(fallbackSvg?.getAttribute("data-bot-avatar-material")).toBe("glazed");
+      expect(fallbackSvg?.getAttribute("data-bot-avatar-eyes")).toBe("oval");
+      expect(fallbackSvg?.getAttribute("data-bot-avatar-accessory")).toBe("visor");
+      expect(fallbackSvg?.getAttribute("data-bot-avatar-expression")).toBe("happy");
+      expect(fallbackSvg?.querySelector("[data-bot-avatar-25d-eyes='oval']")).not.toBeNull();
+      expect(fallbackSvg?.querySelector("[data-bot-avatar-25d-accessory='visor']")).not.toBeNull();
+    } finally {
+      swPool.dispose();
+    }
+  });
+
+  it("renders material-native eyes, glasses, and controlled gaze poses with 0 idle rAF", async () => {
+    const pool = createAvatar3DRenderPool({ allowSoftwareRenderer: true });
+    try {
+      await using screen = await render(
+        <BotAvatar3DCanvas
+          shape="circle"
+          material="plush"
+          color="blue"
+          eyes="oval"
+          accessory="visor"
+          gaze={{ x: 0.85, y: -0.35 }}
+          activityState="idle"
+          size="stage"
+          pool={pool}
+        />,
+        { router: false },
+      );
+
+      const root = screen.container.querySelector("[data-bot-avatar-3d]");
+      expect(root?.getAttribute("data-bot-avatar-tier")).toBe("webgl2");
+      expect(root?.getAttribute("data-bot-avatar-eyes")).toBe("oval");
+      expect(root?.getAttribute("data-bot-avatar-accessory")).toBe("visor");
+      expect(root?.getAttribute("data-bot-avatar-expression")).toBe("normal");
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it("solves separate donut surface depths and outward normals in the production vertex shader", () => {
+    const gl = document.createElement("canvas").getContext("webgl2")!;
+    const program = gl.createProgram()!;
+    const buffer = gl.createBuffer()!;
+    try {
+      for (const [kind, source] of [
+        [gl.VERTEX_SHADER, AVATAR_SDF_VERTEX_SHADER],
+        [
+          gl.FRAGMENT_SHADER,
+          "#version 300 es\nprecision highp float; out vec4 color; void main(){color=vec4(0.);}",
+        ],
+      ] as const) {
+        const shader = gl.createShader(kind)!;
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(program, shader);
+        gl.deleteShader(shader);
+      }
+      gl.transformFeedbackVaryings(
+        program,
+        ["leftSeat", "rightSeat", "leftNormal", "rightNormal"],
+        gl.INTERLEAVED_ATTRIBS,
+      );
+      gl.linkProgram(program);
+      expect(gl.getProgramParameter(program, gl.LINK_STATUS)).toBe(true);
+      gl.useProgram(program);
+      gl.uniform1i(gl.getUniformLocation(program, "uShapeA"), 2);
+      gl.uniform4f(gl.getUniformLocation(program, "uFace"), -0.012, 0.298, 0.112, 0.74);
+      gl.uniform2f(gl.getUniformLocation(program, "uScale"), 1, 1);
+      const data = new Float32Array(14);
+      gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, buffer);
+      gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, data.byteLength, gl.STREAM_READ);
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+      gl.enable(gl.RASTERIZER_DISCARD);
+      gl.beginTransformFeedback(gl.POINTS);
+      gl.drawArrays(gl.POINTS, 0, 1);
+      gl.endTransformFeedback();
+      gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, data);
+      expect(data[2]).toBeCloseTo(0.10192, 3);
+      expect(data[6]).toBeCloseTo(0.14444, 3);
+      expect([data[3], data[7]]).toEqual([1, 1]);
+      for (const i of [8, 11]) {
+        expect(Math.hypot(...data.slice(i, i + 3))).toBeCloseTo(1, 4);
+        expect(data[i + 2]).toBeGreaterThan(0.8);
+      }
+    } finally {
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  });
+
+  it("keeps dark inset eyes and luminous internal eyes visible through the visor", async () => {
+    const pool = createAvatar3DRenderPool({
+      allowSoftwareRenderer: true,
+      slowFrameThresholdMs: Infinity,
+    });
+    try {
+      await using screen = await render(
+        <>
+          {(["plush", "ceramic", "glass", "crystal", "wireframe", "holographic"] as const).map(
+            (material) => (
+              <BotAvatar3DCanvas
+                key={material}
+                shape="circle"
+                material={material}
+                color="blue"
+                eyes="marks"
+                accessory="visor"
+                size={148}
+                pool={pool}
+              />
+            ),
+          )}
+        </>,
+        // Isolated material probes need no route context.
+        { router: false },
+      );
+      const canvases = screen.container.querySelectorAll("canvas");
+      expect(canvases).toHaveLength(6);
+      canvases.forEach((canvas, index) => {
+        const w = canvas.width;
+        const ctx = canvas.getContext("2d")!;
+        for (const x of [0.39, 0.61]) {
+          const pixel = ctx.getImageData(Math.round(x * w), Math.round(0.43 * w), 1, 1).data;
+          if (index < 2) expect(pixel[1]).toBeLessThan(110);
+          else expect(pixel[1]).toBeGreaterThan(170);
+          expect(pixel[3]).toBeGreaterThan(200);
+        }
+      });
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it("selects sleepy, squint and tired independently and can remove the face", async () => {
+    function Editor() {
+      const [value, setValue] = useState<AvatarEyeStyle>("dot");
+      return (
+        <>
+          <BotAvatarEyePicker
+            label="Eyes"
+            labels={{
+              marks: "Marks",
+              dot: "Dot",
+              oval: "Oval",
+              pixel: "Pixel",
+              sleepy: "Sleepy",
+              squint: "Squint",
+              smile: "Smile",
+              wink: "Wink",
+              tired: "Tired",
+              none: "None",
+            }}
+            value={value}
+            onChange={setValue}
+            preview={{ shape: "circle", color: "blue", force25D: true }}
+          />
+          <BotAvatar3DCanvas shape="donut" color="blue" eyes={value} force25D />
+        </>
+      );
+    }
+    await using screen = await render(
+      <Editor />,
+      // Local selection has no router state.
+      { router: false },
+    );
+    for (const style of ["sleepy", "squint", "tired", "none"]) {
+      const label = screen.container.querySelector(`label:has(input[value="${style}"])`)!;
+      await page.elementLocator(label).click();
+      expect(screen.container.querySelector("input:checked")?.getAttribute("value")).toBe(style);
+      const avatar = screen.container.querySelector('[data-bot-avatar-shape="donut"]')!;
+      expect(avatar.getAttribute("data-bot-avatar-eyes")).toBe(style);
+      expect(
+        avatar
+          .querySelector("[data-bot-avatar-25d-eyes]")
+          ?.getAttribute("data-bot-avatar-25d-eyes") ?? "none",
+      ).toBe(style);
+    }
+  });
+});
