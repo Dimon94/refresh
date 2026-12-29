@@ -29,7 +29,7 @@ import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ScheduleChecks } from "@t3tools/contracts/scheduledTask";
-import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { resolveSelectableModel, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -47,7 +47,12 @@ import * as ServerConfig from "../../config.ts";
 import { botHomeDirectory, ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { BotDatabase, DelegatedTaskWake, BotScheduleResults } from "../BotDatabase.ts";
+import {
+  BotDatabase,
+  BotMailChanges,
+  DelegatedTaskWake,
+  BotScheduleResults,
+} from "../BotDatabase.ts";
 import { syncBotHome } from "../home/BotHomeFiles.ts";
 import { applyLegacyMailMounts, applyMailSenderAction, readMailSender } from "../mail/BotMail.ts";
 import { isTopicName } from "../bus/TopicBus.ts";
@@ -102,6 +107,7 @@ const decodeRow = Schema.decodeUnknownSync(
     source_json: sourceCodec,
     status: Bot.fields.status,
     runtime_mode: Schema.NullOr(RuntimeMode),
+    pinned_at: Schema.NullOr(IsoDateTime),
     created_by_json: creatorCodec,
   }),
 );
@@ -117,6 +123,7 @@ const avatars = AvatarEyes.literals.flatMap((eyes) =>
 
 interface BotRow {
   runtime_mode: RuntimeMode | null;
+  pinned_at: string | null;
   id: string;
   name: string;
   avatar_json: string;
@@ -151,6 +158,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const path = yield* Effect.serviceOption(Path.Path);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
   const mailWake = yield* Effect.serviceOption(DelegatedTaskWake);
+  const mailChanges = yield* Effect.serviceOption(BotMailChanges);
 
   const syncHomeFiles = Effect.fn("BotRegistry.syncHomeFiles")(function* (input: {
     readonly botId: BotId;
@@ -656,10 +664,14 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           from.kind === "template"
             ? ({ kind: "template", templateId: from.templateId } as const)
             : ({ kind: "manual" } as const);
+        const pinnedAt =
+          template?.defaultPinned === true
+            ? DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis))
+            : null;
         yield* sql`
-        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, runtime_mode, auto_approved_tools_json,
+        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, runtime_mode, pinned_at, auto_approved_tools_json,
           credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json)
-        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${template?.runtimeMode ?? null}, ${encodeTools(template?.autoApprovedTools ?? [])},
+        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${template?.runtimeMode ?? null}, ${pinnedAt}, ${encodeTools(template?.autoApprovedTools ?? [])},
           ${encodeCredentials(credentialRefs)}, ${encodeTopics(allowedTopics)}, ${encodeSource(source)},
           ${from.kind === "manual" ? from.prompt : null}, 'disabled', ${encodeCreator(by)})
       `.pipe(Effect.orDie);
@@ -690,8 +702,16 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           pools && (patch.modelPools || plan)
             ? yield* projectPool(pools, plan?.schedules ?? bot.schedules)
             : (patch.modelSelection ?? bot.modelSelection);
+        const nextPinnedAt =
+          patch.pinned === undefined
+            ? (bot.pinnedAt ?? null)
+            : patch.pinned
+              ? (bot.pinnedAt ??
+                DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis)))
+              : null;
         yield* sql`
         UPDATE bots SET runtime_mode = COALESCE(${patch.runtimeMode ?? null}, runtime_mode),
+          pinned_at = ${nextPinnedAt},
           name = ${patch.name?.trim() ?? bot.name},
           avatar_json = ${encodeAvatar(patch.avatar ?? bot.avatar)},
           model_selection_json = ${encodeModel(selection)},model_pools_json=${pools ? encodePools(pools) : null},
@@ -727,7 +747,12 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           })
           .pipe(Effect.mapError((error) => invalid(error.message)));
       } else {
-        yield* applyMailSenderAction(sql, id, patch.mail);
+        yield* applyMailSenderAction(
+          sql,
+          id,
+          patch.mail,
+          mailChanges._tag === "Some" ? mailChanges.value : undefined,
+        );
         if (patch.mail.action === "resume" && mailWake._tag === "Some") {
           yield* PubSub.publish(mailWake.value, id);
         }
@@ -1136,13 +1161,20 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);
         const results = yield* PubSub.subscribe(scheduleResults);
-        return Stream.concat(
-          Stream.fromEffect(list()),
-          Stream.merge(
-            Stream.fromSubscription(subscription),
-            Stream.fromSubscription(results),
-          ).pipe(Stream.mapEffect(list)),
-        );
+        const mailSub =
+          mailChanges._tag === "Some" ? yield* PubSub.subscribe(mailChanges.value) : undefined;
+        const updates =
+          mailSub === undefined
+            ? Stream.merge(Stream.fromSubscription(subscription), Stream.fromSubscription(results))
+            : Stream.mergeAll(
+                [
+                  Stream.fromSubscription(subscription),
+                  Stream.fromSubscription(results),
+                  Stream.fromSubscription(mailSub),
+                ],
+                { concurrency: "unbounded" },
+              );
+        return Stream.concat(Stream.fromEffect(list()), updates.pipe(Stream.mapEffect(list)));
       }),
     );
 
@@ -1177,6 +1209,7 @@ function botFromRow(row: BotRow): Bot {
     ...(decoded.model_pools_json ? { modelPools: decoded.model_pools_json } : {}),
     credentialRefs: decoded.credential_refs_json,
     runtimeMode: decoded.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE,
+    pinnedAt: decoded.pinned_at,
     allowedTopics: decoded.allowed_topics_json,
     topicSubscriptions: decodeSubscriptions(row.subscriptions),
     // Composed from the unified task store in list/get, never read from this row.

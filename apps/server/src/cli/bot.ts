@@ -1,6 +1,8 @@
 import {
   BotProbeReport,
   REFRESH_BOTS_MCP_TOOL,
+  StructuredMemoryKind,
+  StructuredMemoryStatus,
   TaskReportStatus,
   type RefreshBotsRequest,
   type TaskReportArtifact,
@@ -321,6 +323,149 @@ const probeCommand = Command.make("probe", {
   ),
 );
 
+const memoryConfirmCommand = Command.make("confirm", {
+  baseDir: baseDirFlag,
+  scope: Flag.String("scope").pipe(
+    Flag.withDefault("global"),
+    Flag.withDescription('Memory scope: "global" or "bot:<id>".'),
+  ),
+  kind: Flag.Literals("kind", StructuredMemoryKind.literals).pipe(
+    Flag.withDescription("Memory kind: preference, decision, fact, or episode."),
+  ),
+  key: Flag.String("key").pipe(Flag.withDescription("Stable memory key within the scope.")),
+  content: Flag.String("content").pipe(Flag.withDescription("Confirmed memory content.")),
+  source: Flag.String("source").pipe(
+    Flag.optional,
+    Flag.withDescription("Optional provenance source label."),
+  ),
+}).pipe(
+  Command.withDescription("Confirm a structured hot memory entry."),
+  Command.withHandler(({ baseDir, scope, kind, key, content, source }) =>
+    callBot(baseDir, {
+      action: "memory_confirm",
+      scope,
+      kind,
+      key,
+      content,
+      ...(Option.isSome(source) ? { source: source.value } : {}),
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const memorySupersedeCommand = Command.make("supersede", {
+  baseDir: baseDirFlag,
+  scope: Flag.String("scope").pipe(
+    Flag.withDefault("global"),
+    Flag.withDescription('Memory scope: "global" or "bot:<id>".'),
+  ),
+  key: Flag.String("key").pipe(Flag.withDescription("Existing confirmed memory key to replace.")),
+  content: Flag.String("content").pipe(Flag.withDescription("Replacement confirmed content.")),
+  kind: Flag.Literals("kind", StructuredMemoryKind.literals).pipe(
+    Flag.optional,
+    Flag.withDescription("Optional new kind (defaults to existing kind)."),
+  ),
+  source: Flag.String("source").pipe(
+    Flag.optional,
+    Flag.withDescription("Optional provenance source label."),
+  ),
+}).pipe(
+  Command.withDescription("Supersede an existing confirmed memory entry."),
+  Command.withHandler(({ baseDir, scope, key, content, kind, source }) =>
+    callBot(baseDir, {
+      action: "memory_supersede",
+      scope,
+      key,
+      content,
+      ...(Option.isSome(kind) ? { kind: kind.value } : {}),
+      ...(Option.isSome(source) ? { source: source.value } : {}),
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const memoryRevokeCommand = Command.make("revoke", {
+  baseDir: baseDirFlag,
+  scope: Flag.String("scope").pipe(
+    Flag.withDefault("global"),
+    Flag.withDescription('Memory scope: "global" or "bot:<id>".'),
+  ),
+  key: Flag.String("key").pipe(Flag.withDescription("Memory key to revoke.")),
+  source: Flag.String("source").pipe(
+    Flag.optional,
+    Flag.withDescription("Optional provenance source label."),
+  ),
+}).pipe(
+  Command.withDescription("Revoke a structured memory entry and record it in retracted_keys."),
+  Command.withHandler(({ baseDir, scope, key, source }) =>
+    callBot(baseDir, {
+      action: "memory_revoke",
+      scope,
+      key,
+      ...(Option.isSome(source) ? { source: source.value } : {}),
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const memoryListCommand = Command.make("list", {
+  baseDir: baseDirFlag,
+  scope: Flag.String("scope").pipe(
+    Flag.optional,
+    Flag.withDescription('Filter by exact scope ("global" or "bot:<id>").'),
+  ),
+  bot: Flag.String("bot").pipe(
+    Flag.optional,
+    Flag.withDescription("Filter by Bot ID (includes global unless --no-global)."),
+  ),
+  kind: Flag.Literals("kind", StructuredMemoryKind.literals).pipe(Flag.optional),
+  status: Flag.Literals("status", StructuredMemoryStatus.literals).pipe(Flag.optional),
+  limit: Flag.Int("limit").pipe(Flag.optional),
+}).pipe(
+  Command.withDescription("List structured hot memories."),
+  Command.withHandler(({ baseDir, scope, bot, kind, status, limit }) =>
+    callBot(baseDir, {
+      action: "memory_list",
+      ...(Option.isSome(scope) ? { scope: scope.value } : {}),
+      ...(Option.isSome(bot) ? { botId: bot.value } : {}),
+      ...(Option.isSome(kind) ? { kind: kind.value } : {}),
+      ...(Option.isSome(status) ? { status: status.value } : {}),
+      ...(Option.isSome(limit) ? { limit: limit.value } : {}),
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const memorySearchCommand = Command.make("search", {
+  baseDir: baseDirFlag,
+  query: Argument.String("query"),
+  scope: Flag.String("scope").pipe(Flag.optional),
+  bot: Flag.String("bot").pipe(Flag.optional),
+  kind: Flag.Literals("kind", StructuredMemoryKind.literals).pipe(Flag.optional),
+  status: Flag.Literals("status", StructuredMemoryStatus.literals).pipe(Flag.optional),
+  limit: Flag.Int("limit").pipe(Flag.optional),
+}).pipe(
+  Command.withDescription("Search structured hot memories by keyword."),
+  Command.withHandler(({ baseDir, query, scope, bot, kind, status, limit }) =>
+    callBot(baseDir, {
+      action: "memory_search",
+      query,
+      ...(Option.isSome(scope) ? { scope: scope.value } : {}),
+      ...(Option.isSome(bot) ? { botId: bot.value } : {}),
+      ...(Option.isSome(kind) ? { kind: kind.value } : {}),
+      ...(Option.isSome(status) ? { status: status.value } : {}),
+      ...(Option.isSome(limit) ? { limit: limit.value } : {}),
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const memoryCommand = Command.make("memory").pipe(
+  Command.withDescription("Manage global and per-Bot structured hot memories."),
+  Command.withSubcommands([
+    memoryConfirmCommand,
+    memorySupersedeCommand,
+    memoryRevokeCommand,
+    memoryListCommand,
+    memorySearchCommand,
+  ]),
+);
+
 export const botCommand = Command.make("bot").pipe(
   Command.withDescription("Manage Refresh Bots."),
   Command.withSubcommands([
@@ -330,5 +475,6 @@ export const botCommand = Command.make("bot").pipe(
     triggerCommand,
     probeCommand,
     scheduleCommand,
+    memoryCommand,
   ]),
 );

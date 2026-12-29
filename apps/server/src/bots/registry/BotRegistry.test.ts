@@ -5,10 +5,15 @@ import { type BotModelPools, type TemplateManifest } from "@t3tools/contracts/bo
 import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
@@ -25,6 +30,8 @@ import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as BotDatabaseModule from "../BotDatabase.ts";
+import { BotDatabase, BotMailChanges } from "../BotDatabase.ts";
 import * as Contract from "../contract/services.ts";
 
 const now = IsoDateTime.make("2026-12-25T00:00:00.000Z");
@@ -155,7 +162,7 @@ const withRegistry = <A, E, R>(body: Effect.Effect<A, E, R>) =>
     );
     return yield* body.pipe(
       Effect.provide(
-        Contract.botManagementLayer.pipe(
+        Layer.mergeAll(Contract.botManagementLayer, BotDatabaseModule.layer).pipe(
           Layer.provide(baseLayer),
           Layer.provideMerge(serverConfigLayer),
         ),
@@ -379,6 +386,95 @@ it.effect(
         const forced = yield* registry.get(bot.id);
         expect(forced.modelPools).toEqual(v2.defaultModelPools);
         expect(forced.schedules.map((s) => s.prompt)).toEqual(["V2"]);
+      }),
+    ),
+);
+
+it.effect(
+  "persists pinnedAt, defaultPinned, 3D avatar fields, and notifies subscribe() on BotMail changes",
+  () =>
+    withRegistry(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-29T01:00:00.000Z"));
+        const fs = yield* FileSystem.FileSystem;
+        const registry = yield* Contract.BotRegistry;
+        const sql = yield* BotDatabase;
+        const mailChanges = yield* BotMailChanges;
+        const source = yield* fs.makeTempDirectoryScoped({ prefix: "pin-avatar-" });
+
+        const manifest: TemplateManifest = {
+          id: "flagship-assistant",
+          displayName: "Flagship",
+          defaultPinned: true,
+          defaultAvatar: {
+            shape: "donut",
+            color: "violet",
+            eyes: "oval",
+            material: "holographic",
+            appearanceMode: "auto",
+          },
+          allowedTopics: [],
+          defaultSchedules: [],
+          credentialRefs: [],
+        };
+        yield* writeTemplateDir(source, manifest, "Flagship soul", "Flagship prompt");
+        yield* registry.importTemplate(source);
+
+        const created = yield* registry.create(
+          { from: { kind: "template", templateId: "flagship-assistant" } },
+          by,
+        );
+        expect(created.pinnedAt).toBe("2026-12-29T01:00:00.000Z");
+        expect(created.avatar).toEqual({
+          shape: "donut",
+          color: "violet",
+          eyes: "oval",
+          material: "holographic",
+          appearanceMode: "auto",
+        });
+
+        // Re-pinning preserves original pinnedAt; unpinning clears it.
+        yield* TestClock.adjust("10 minutes");
+        const stillPinned = yield* registry.update(created.id, { pinned: true });
+        expect(stillPinned.pinnedAt).toBe("2026-12-29T01:00:00.000Z");
+
+        const unpinned = yield* registry.update(created.id, { pinned: false });
+        expect(unpinned.pinnedAt).toBeNull();
+
+        const repinned = yield* registry.update(created.id, {
+          pinned: true,
+          avatar: {
+            shape: "crescent",
+            color: "teal",
+            eyes: "dot",
+            material: "terrazzo",
+            appearanceMode: "fixed",
+          },
+        });
+        expect(repinned.pinnedAt).toBe("2026-12-29T01:10:00.000Z");
+        expect(repinned.avatar.material).toBe("terrazzo");
+        expect(repinned.avatar.shape).toBe("crescent");
+
+        // subscribe() emits a fresh list when BotMail sender state changes (tripped/paused/failed).
+        const snapshots =
+          yield* Queue.unbounded<readonly import("@t3tools/contracts/bots").Bot[]>();
+        const watcher = yield* registry.subscribe().pipe(
+          Stream.runForEach((list) => Queue.offer(snapshots, list)),
+          Effect.forkChild,
+        );
+        const initial = yield* Queue.take(snapshots);
+        expect(initial.find((b) => b.id === created.id)?.mail?.tripped).toBe(false);
+
+        yield* sql`
+          INSERT INTO delegated_task_senders (bot_id, paused, tripped, generation)
+          VALUES (${created.id}, 0, 1, 0)
+          ON CONFLICT (bot_id) DO UPDATE SET tripped = 1
+        `.pipe(Effect.orDie);
+        yield* PubSub.publish(mailChanges, undefined);
+
+        const next = yield* Queue.take(snapshots);
+        expect(next.find((b) => b.id === created.id)?.mail?.tripped).toBe(true);
+        yield* Fiber.interrupt(watcher);
       }),
     ),
 );
