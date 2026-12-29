@@ -53,8 +53,31 @@ export const AvatarShape = Schema.Literals([
   "circle",
   "bean",
   "tri",
+  "donut",
+  "cube",
+  "star",
+  "cushion",
+  "crescent",
+  "twin",
 ]);
 export type AvatarShape = typeof AvatarShape.Type;
+export const AvatarMaterial = Schema.Literals([
+  "clay",
+  "plush",
+  "iridescent",
+  "glazed",
+  "spiky",
+  "ceramic",
+  "knitted",
+  "glass",
+  "crystal",
+  "terrazzo",
+  "wireframe",
+  "holographic",
+]);
+export type AvatarMaterial = typeof AvatarMaterial.Type;
+export const AvatarAppearanceMode = Schema.Literals(["fixed", "auto"]);
+export type AvatarAppearanceMode = typeof AvatarAppearanceMode.Type;
 export const AvatarColor = Schema.Literals([
   "orange",
   "amber",
@@ -68,7 +91,18 @@ export const AvatarColor = Schema.Literals([
   "gray",
 ]);
 export type AvatarColor = typeof AvatarColor.Type;
-export const AvatarEyes = Schema.Literals(["marks", "dot", "oval", "pixel", "sleepy"]);
+export const AvatarEyes = Schema.Literals([
+  "marks",
+  "dot",
+  "oval",
+  "pixel",
+  "sleepy",
+  "squint",
+  "smile",
+  "wink",
+  "tired",
+  "none",
+]);
 export type AvatarEyes = typeof AvatarEyes.Type;
 export const AvatarAccessory = Schema.Literals(["loupe", "bolt", "visor", "quill", "code"]);
 export type AvatarAccessory = typeof AvatarAccessory.Type;
@@ -80,6 +114,8 @@ export const BotAvatar = Schema.Struct({
   eyes: AvatarEyes,
   accessory: Schema.optionalKey(AvatarAccessory),
   customColor: Schema.optionalKey(AvatarCustomColor),
+  material: Schema.optionalKey(AvatarMaterial),
+  appearanceMode: Schema.optionalKey(AvatarAppearanceMode),
 });
 export type BotAvatar = typeof BotAvatar.Type;
 
@@ -284,6 +320,7 @@ export const Bot = Schema.Struct({
   mail: Schema.optionalKey(DelegatedTaskSender),
   wakeBreaker: Schema.optionalKey(BotWakeBreaker),
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  pinnedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   id: BotId,
   name: Schema.String,
   avatar: BotAvatar,
@@ -325,6 +362,7 @@ export const BotPatch = Schema.Struct({
   mail: Schema.optionalKey(DelegatedTaskAction),
   maxRunsPerHour: Schema.optionalKey(BotMaxRunsPerHour),
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  pinned: Schema.optionalKey(Schema.Boolean),
 });
 export type BotPatch = typeof BotPatch.Type;
 export const CreateBotInput = Schema.Struct({
@@ -340,6 +378,7 @@ export const TemplateManifest = Schema.Struct({
   autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   defaultModelPools: Schema.optionalKey(BotModelPools),
+  defaultPinned: Schema.optionalKey(Schema.Boolean),
   topicSubscriptions: subscriptions,
   id: Schema.String,
   displayName: Schema.String,
@@ -838,6 +877,108 @@ export type BotCoordinatorAction =
   | CoordinatorFollowUp
   | CoordinatorMailFollowUp
   | { action: "escalate_inbox"; groupId: string; dedupeKey: string; payload: unknown };
+export const BotWakeBlockReason = Schema.Literals([
+  "none",
+  "bot_disabled",
+  "run_in_progress",
+  "held_by_conversation",
+  "wake_breaker_tripped",
+  "cooldown",
+  "coalescing",
+]);
+export type BotWakeBlockReason = typeof BotWakeBlockReason.Type;
+
+export const BotWakeQueueStatus = Schema.Struct({
+  botId: BotId,
+  queuedCount: NonNegativeInt,
+  batchCount: NonNegativeInt,
+  earliestReadyAt: Schema.NullOr(IsoDateTime),
+  blockReason: BotWakeBlockReason,
+});
+export type BotWakeQueueStatus = typeof BotWakeQueueStatus.Type;
+
+export const GLOBAL_STRUCTURED_MEMORY_SCOPE = "global";
+
+export const isStructuredMemoryScope = (value: string): boolean =>
+  value === GLOBAL_STRUCTURED_MEMORY_SCOPE ||
+  (value.startsWith("bot:") && value.length > 4 && !/\s/.test(value));
+
+export const botStructuredMemoryScope = (botId: BotId): StructuredMemoryScope =>
+  `bot:${botId}` as StructuredMemoryScope;
+
+export const StructuredMemoryId = TrimmedNonEmptyString.pipe(Schema.brand("StructuredMemoryId"));
+export type StructuredMemoryId = typeof StructuredMemoryId.Type;
+
+export const StructuredMemoryScope = TrimmedNonEmptyString.check(
+  Schema.makeFilter(isStructuredMemoryScope),
+);
+export type StructuredMemoryScope = typeof StructuredMemoryScope.Type;
+
+export const StructuredMemoryKind = Schema.Literals(["preference", "decision", "fact", "episode"]);
+export type StructuredMemoryKind = typeof StructuredMemoryKind.Type;
+
+export const StructuredMemoryStatus = Schema.Literals(["confirmed", "superseded", "revoked"]);
+export type StructuredMemoryStatus = typeof StructuredMemoryStatus.Type;
+
+export const StructuredMemoryRecord = Schema.Struct({
+  memoryId: StructuredMemoryId,
+  scope: StructuredMemoryScope,
+  kind: StructuredMemoryKind,
+  key: TrimmedNonEmptyString,
+  content: Schema.String,
+  status: StructuredMemoryStatus,
+  source: Schema.String,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type StructuredMemoryRecord = typeof StructuredMemoryRecord.Type;
+
+export const StructuredMemoryConfirmInput = Schema.Struct({
+  scope: StructuredMemoryScope,
+  kind: StructuredMemoryKind,
+  key: TrimmedNonEmptyString,
+  content: TrimmedNonEmptyString,
+  source: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type StructuredMemoryConfirmInput = typeof StructuredMemoryConfirmInput.Type;
+
+export const StructuredMemorySupersedeInput = Schema.Struct({
+  scope: StructuredMemoryScope,
+  key: TrimmedNonEmptyString,
+  content: TrimmedNonEmptyString,
+  kind: Schema.optionalKey(StructuredMemoryKind),
+  source: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type StructuredMemorySupersedeInput = typeof StructuredMemorySupersedeInput.Type;
+
+export const StructuredMemoryRevokeInput = Schema.Struct({
+  scope: StructuredMemoryScope,
+  key: TrimmedNonEmptyString,
+  source: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type StructuredMemoryRevokeInput = typeof StructuredMemoryRevokeInput.Type;
+
+export const StructuredMemoryListInput = Schema.Struct({
+  scope: Schema.optionalKey(StructuredMemoryScope),
+  botId: Schema.optionalKey(BotId),
+  kind: Schema.optionalKey(StructuredMemoryKind),
+  status: Schema.optionalKey(StructuredMemoryStatus),
+  includeGlobal: Schema.optionalKey(Schema.Boolean),
+  limit: Schema.optionalKey(PositiveInt),
+});
+export type StructuredMemoryListInput = typeof StructuredMemoryListInput.Type;
+
+export const StructuredMemorySearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString,
+  scope: Schema.optionalKey(StructuredMemoryScope),
+  botId: Schema.optionalKey(BotId),
+  kind: Schema.optionalKey(StructuredMemoryKind),
+  status: Schema.optionalKey(StructuredMemoryStatus),
+  includeGlobal: Schema.optionalKey(Schema.Boolean),
+  limit: Schema.optionalKey(PositiveInt),
+});
+export type StructuredMemorySearchInput = typeof StructuredMemorySearchInput.Type;
+
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
   Schema.Struct({ action: Schema.Literal("bot_recall"), text: TrimmedNonEmptyString }),
@@ -846,6 +987,31 @@ export const RefreshBotsRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("create"), input: CreateBotInput }),
   Schema.Struct({ action: Schema.Literal("setEnabled"), botId: BotId, enabled: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("setPinned"), botId: BotId, pinned: Schema.Boolean }),
+  Schema.Struct({
+    action: Schema.Literal("wake_queue_status"),
+    botId: Schema.optionalKey(BotId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("memory_confirm"),
+    ...StructuredMemoryConfirmInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("memory_supersede"),
+    ...StructuredMemorySupersedeInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("memory_revoke"),
+    ...StructuredMemoryRevokeInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("memory_list"),
+    ...StructuredMemoryListInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("memory_search"),
+    ...StructuredMemorySearchInput.fields,
+  }),
   Schema.Struct({
     action: Schema.Literal("setScheduleEnabled"),
     ...BotScheduleSetEnabledInput.fields,

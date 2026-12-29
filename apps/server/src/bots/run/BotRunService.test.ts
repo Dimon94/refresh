@@ -927,7 +927,7 @@ it.effect("S6 lists only running Bot Runs globally and removes them from refresh
 );
 
 it.effect.each([false, true])(
-  "S5 judges the 60-second window (finish at 59 seconds: %s)",
+  "S5 judges the 5-second finish grace window (finish at 4 seconds: %s)",
   (finish) =>
     withFixture(({ endThread }) =>
       Effect.gen(function* () {
@@ -938,7 +938,7 @@ it.effect.each([false, true])(
         const run = yield* runs.trigger(bot.id, manual);
         const ended = yield* terminal(runs, run.id);
         yield* endThread(run.threadId!, "completed");
-        yield* TestClock.adjust("59 seconds");
+        yield* TestClock.adjust("4 seconds");
         expect((yield* runs.get(run.id)).outcome).toEqual({ status: "running" });
         if (finish) {
           yield* runs.finish(run.id, "In time");
@@ -1710,7 +1710,7 @@ it.effect("DD-921 upgrades legacy Run history and keeps the running uniqueness i
   ),
 );
 it.effect.each(["default", "auto", "antigravity-default"])(
-  "DD-921 rejects implicit gate model %s before generation",
+  "DD-921 rejects implicit gate model %s as errored with clear guidance and no backoff",
   (model) =>
     beforeDue().pipe(
       Effect.andThen(
@@ -1726,7 +1726,10 @@ it.effect.each(["default", "auto", "antigravity-default"])(
             yield* TestClock.adjust(0);
             expect(gate.calls).toHaveLength(0);
             expect(launches).toHaveLength(0);
-            expect((yield* runs.listForBot(bot.id, page))[0]?.outcome.status).toBe("skipped_gate");
+            expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
+              status: "errored",
+              reason: "Gate 模型需与主模型不同",
+            });
           }),
         ),
       ),
@@ -3330,7 +3333,7 @@ it.effect("forwards precheck signal as focused brief when schedule has no gate",
 );
 
 it.effect(
-  "alerts refresh.inbox once on 3 consecutive failed runs, ignores skipped runs, and resets after success",
+  "alerts refresh.inbox once on 2 consecutive failed runs, ignores skipped runs, and resets after success",
   () =>
     beforeDue().pipe(
       Effect.andThen(
@@ -3364,20 +3367,19 @@ it.effect(
                 );
 
             yield* tick(9);
-            yield* tick(10);
             mode = "skip";
-            yield* tick(11);
+            yield* tick(10);
             expect(yield* readAlerts()).toHaveLength(0);
 
             mode = "fail";
+            yield* tick(11);
+            expect(yield* readAlerts()).toHaveLength(1);
+
             yield* tick(12);
             expect(yield* readAlerts()).toHaveLength(1);
 
-            yield* tick(13);
-            expect(yield* readAlerts()).toHaveLength(1);
-
             mode = "wake";
-            yield* tick(14);
+            yield* tick(13);
             const threadId = yield* Queue.take(opened);
             const [running] = yield* runs.listForBot(bot.id, page);
             yield* runs.finish(running!.id, "recovered");
@@ -3385,10 +3387,9 @@ it.effect(
             yield* runs.awaitOutcome(running!.id);
 
             mode = "fail";
-            yield* tick(15);
-            yield* tick(16);
+            yield* tick(14);
             expect(yield* readAlerts()).toHaveLength(1);
-            yield* tick(17);
+            yield* tick(15);
             expect(yield* readAlerts()).toHaveLength(2);
           }),
         ),

@@ -22,6 +22,10 @@ export class DelegatedTaskWake extends Context.Service<DelegatedTaskWake, PubSub
   "t3/bots/BotDatabase/DelegatedTaskWake",
 ) {}
 
+export class BotMailChanges extends Context.Service<BotMailChanges, PubSub.PubSub<void>>()(
+  "t3/bots/BotDatabase/BotMailChanges",
+) {}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`PRAGMA busy_timeout = 500`;
@@ -268,6 +272,9 @@ const make = Effect.gen(function* () {
       }
       if (!botColumnsForControl.some(({ name }) => name === "runtime_mode")) {
         yield* sql`ALTER TABLE bots ADD COLUMN runtime_mode TEXT CHECK (runtime_mode IS NULL OR runtime_mode IN ('approval-required', 'auto-accept-edits', 'auto', 'full-access'))`;
+      }
+      if (!botColumnsForControl.some(({ name }) => name === "pinned_at")) {
+        yield* sql`ALTER TABLE bots ADD COLUMN pinned_at TEXT`;
       }
       yield* sql`CREATE TABLE IF NOT EXISTS bot_group_relay (
        group_id TEXT PRIMARY KEY REFERENCES bot_groups(id) ON DELETE CASCADE,
@@ -607,6 +614,27 @@ const make = Effect.gen(function* () {
       )
     `;
       yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_structured_memories (
+        memory_id TEXT PRIMARY KEY NOT NULL,
+        scope TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('preference', 'decision', 'fact', 'episode')),
+        key TEXT NOT NULL,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('confirmed', 'superseded', 'revoked')),
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_structured_memories_scope_key
+        ON bot_structured_memories (scope, key, updated_at DESC)
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_structured_memories_scope_status
+        ON bot_structured_memories (scope, status, updated_at DESC)
+    `;
+      yield* sql`
       CREATE TABLE IF NOT EXISTS bot_mentions (
         id TEXT PRIMARY KEY NOT NULL,
         origin_thread_id TEXT NOT NULL,
@@ -650,6 +678,7 @@ const layerFromHome = (baseDir: string) =>
         ),
         Layer.effect(BotScheduleResults, PubSub.sliding<void>(1)),
         Layer.effect(DelegatedTaskWake, PubSub.sliding<BotId>(16)),
+        Layer.effect(BotMailChanges, PubSub.sliding<void>(1)),
       );
     }),
   );

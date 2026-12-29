@@ -146,7 +146,13 @@ export interface BotPresenceSlice<T> {
   readonly total: number;
 }
 
+export interface BotPinnedPresence {
+  readonly entry: BotPresenceEntry;
+  readonly runningCount: number;
+}
+
 export interface BotPresenceProjection {
+  readonly pinned: ReadonlyArray<BotPinnedPresence>;
   readonly running: BotPresenceSlice<BotRunningPresence>;
   readonly idle: BotPresenceSlice<BotIdlePresence>;
   readonly todos: BotPresenceSlice<BotTodoPresence>;
@@ -270,14 +276,22 @@ export function projectBotPresence(input: {
     BotId,
     Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">
   >();
+  const activeRunsByBotId = new Map<
+    BotId,
+    Array<Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">>
+  >();
   for (const run of input.runningRuns ?? []) {
     if (run.outcome.status !== "running") continue;
+    const list = activeRunsByBotId.get(run.botId);
+    if (list) list.push(run);
+    else activeRunsByBotId.set(run.botId, [run]);
     const prev = activeRunByBotId.get(run.botId);
     if (!prev || parseTimestampMs(run.startedAt) > parseTimestampMs(prev.startedAt)) {
       activeRunByBotId.set(run.botId, run);
     }
   }
 
+  const pinned: Array<BotPinnedPresence> = [];
   const running: Array<BotRunningPresence> = [];
   const todos: Array<BotTodoPresence> = [];
   const idle: Array<BotIdlePresence> = [];
@@ -320,7 +334,15 @@ export function projectBotPresence(input: {
     }
 
     const activeRun = activeRunByBotId.get(bot.id);
+    const activeRuns = activeRunsByBotId.get(bot.id) ?? [];
+    const runningWorkKeys = new Set<string>();
+    for (const shell of runningShells) runningWorkKeys.add(shell.id);
+    for (const [index, run] of activeRuns.entries()) {
+      runningWorkKeys.add(run.threadId ?? `run:${run.startedAt}:${index}`);
+    }
+    const runningCount = runningWorkKeys.size;
     const botHealthError = resolveBotHealthError(bot, resolve);
+    const isPinned = bot.pinnedAt != null;
     let entry: BotPresenceEntry;
 
     if (waitingShells.length > 0) {
@@ -333,7 +355,7 @@ export function projectBotPresence(input: {
         threadId: target.id,
         updatedAt: target.updatedAt,
       };
-      todos.push(entry);
+      if (!isPinned) todos.push(entry);
     } else if (runningShells.length > 0 || activeRun !== undefined) {
       const toolShell = runningShells.find((shell) => shell.activityPhase === "tool");
       const primary = toolShell ?? newestShell(runningShells);
@@ -350,7 +372,7 @@ export function projectBotPresence(input: {
         threadId: primary?.id ?? activeRun?.threadId ?? bot.conversationThreadId,
         updatedAt: primary?.updatedAt ?? activeRun?.startedAt ?? null,
       };
-      running.push(entry);
+      if (!isPinned) running.push(entry);
     } else if (errorShells.length > 0) {
       const target = newestShell(errorShells)!;
       entry = {
@@ -361,7 +383,7 @@ export function projectBotPresence(input: {
         threadId: target.id,
         updatedAt: target.updatedAt,
       };
-      todos.push(entry);
+      if (!isPinned) todos.push(entry);
     } else if (botHealthError !== null) {
       const latest = newestShell(botShells);
       entry = {
@@ -372,7 +394,7 @@ export function projectBotPresence(input: {
         threadId: resolveBotActiveThreadId(bot, botShells),
         updatedAt: botHealthError.updatedAt ?? latest?.updatedAt ?? null,
       };
-      todos.push(entry);
+      if (!isPinned) todos.push(entry);
     } else if (unseenShells.length > 0) {
       const target = newestShell(unseenShells)!;
       entry = {
@@ -383,7 +405,7 @@ export function projectBotPresence(input: {
         threadId: target.id,
         updatedAt: target.updatedAt,
       };
-      todos.push(entry);
+      if (!isPinned) todos.push(entry);
     } else {
       const latest = newestShell(botShells);
       entry = {
@@ -392,12 +414,20 @@ export function projectBotPresence(input: {
         threadId: bot.conversationThreadId,
         updatedAt: latest?.updatedAt ?? null,
       };
-      idle.push(entry);
+      if (!isPinned) idle.push(entry);
     }
 
+    if (isPinned) {
+      pinned.push({ entry, runningCount });
+    }
     byBotId.set(bot.id, entry);
   }
 
+  pinned.sort(
+    (left, right) =>
+      parseTimestampMs(left.entry.bot.pinnedAt) - parseTimestampMs(right.entry.bot.pinnedAt) ||
+      left.entry.bot.id.localeCompare(right.entry.bot.id),
+  );
   running.sort(
     (left, right) =>
       parseTimestampMs(right.updatedAt) - parseTimestampMs(left.updatedAt) ||
@@ -411,6 +441,7 @@ export function projectBotPresence(input: {
   );
 
   return {
+    pinned,
     running: makeSlice(running, runningCap),
     idle: makeSlice(idle, idleCap),
     todos: makeSlice(todos, todoCap),
@@ -540,6 +571,30 @@ export function createBotEnvironmentAtoms<R, E>(
     label: "environment-data:bots:delegated-tasks",
     tag: WS_METHODS.delegatedTasksList,
   });
+  const wakeQueueStatus = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:wake-queue-status",
+    tag: WS_METHODS.botWakeQueueStatus,
+  });
+  const structuredMemories = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:structured-memories",
+    tag: WS_METHODS.botStructuredMemoryList,
+  });
+  const searchStructuredMemories = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:structured-memories:search",
+    tag: WS_METHODS.botStructuredMemorySearch,
+  });
+  const confirmStructuredMemory = createEnvironmentRpcCommand(runtime, {
+    label: "bots:structured-memory:confirm",
+    tag: WS_METHODS.botStructuredMemoryConfirm,
+  });
+  const supersedeStructuredMemory = createEnvironmentRpcCommand(runtime, {
+    label: "bots:structured-memory:supersede",
+    tag: WS_METHODS.botStructuredMemorySupersede,
+  });
+  const revokeStructuredMemory = createEnvironmentRpcCommand(runtime, {
+    label: "bots:structured-memory:revoke",
+    tag: WS_METHODS.botStructuredMemoryRevoke,
+  });
   return {
     handTo: createEnvironmentRpcCommand(runtime, {
       label: "bots:hand-to",
@@ -571,6 +626,12 @@ export function createBotEnvironmentAtoms<R, E>(
     activityUndo,
     memory,
     setMemoryLocked,
+    structuredMemories,
+    searchStructuredMemories,
+    confirmStructuredMemory,
+    supersedeStructuredMemory,
+    revokeStructuredMemory,
+    wakeQueueStatus,
     userProfile,
     setUserProfile,
     delegatedTaskChain,

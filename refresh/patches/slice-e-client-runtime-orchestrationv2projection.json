@@ -1,0 +1,7 @@
+{
+  "id": "slice-e-client-runtime-orchestrationv2projection",
+  "upstreamPath": "packages/client-runtime/src/state/orchestrationV2Projection.ts",
+  "summary": "Handle thread.result-recorded and run.quiet-marked domain events in client projection state.",
+  "reason": "Persist Bot quiet run suppression and background run report unread watermarks across clients and restarts.",
+  "exitCondition": "Remove when upstream adopts persisted quiet run and result watermark events."
+}

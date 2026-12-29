@@ -59,7 +59,6 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { BotDatabase } from "../bots/BotDatabase.ts";
-import { isBotRunThreadQuiet } from "../bots/run/botRunEnv.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -104,6 +103,7 @@ function shouldPublishAgentAwarenessEvent(
     case "runtime-request.updated":
     case "subagent.updated":
     case "provider-thread.updated":
+    case "run.quiet-marked":
       return true;
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":
@@ -119,6 +119,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.tool-overrides-updated":
     case "thread.visited":
     case "thread.visit-recorded":
+    case "thread.result-recorded":
     case "thread.marked-unread":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
@@ -425,7 +426,7 @@ function suppressedBotCompletion(
   now?: number,
 ): boolean {
   if (state?.phase !== "completed") return false;
-  if (quietBotRun === true || isBotRunThreadQuiet(thread.id)) return true;
+  if (thread.latestRunQuiet === true || quietBotRun === true) return true;
   if (botNotifications === undefined) return false;
   const isConversation = isBotConversationThread(thread.id);
   if (!isConversation && !isBotHomeProject(thread.projectId)) return false;
@@ -795,7 +796,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ? (yield* serverSettingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => null)))
           ?.refresh?.botNotifications
       : undefined;
-    let quietBotRun = isBotRunThreadQuiet(threadId);
+    let quietBotRun = Option.isSome(thread) && thread.value.latestRunQuiet === true;
     if (
       !quietBotRun &&
       Option.isSome(thread) &&

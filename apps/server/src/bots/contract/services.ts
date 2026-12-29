@@ -74,6 +74,7 @@ import * as Groups from "../groups/BotGroups.ts";
 import * as Mail from "../mail/BotMail.ts";
 import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as MemoryService from "../memory/BotMemoryService.ts";
+import * as StructuredMemory from "../memory/StructuredMemoryService.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
@@ -84,6 +85,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 export { BotMemoryService } from "../memory/BotMemoryService.ts";
+export { StructuredMemoryService } from "../memory/StructuredMemoryService.ts";
 
 // DD-780
 export class BotRegistry extends Context.Service<
@@ -205,6 +207,7 @@ export class BotRunService extends Context.Service<
     readonly get: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
     readonly listForBot: (botId: BotId, page: BotRunPage) => Effect.Effect<readonly BotRun[]>;
     readonly listRunning: () => Effect.Effect<readonly BotRun[]>;
+    readonly getWakeQueueStatus: Effect.Success<typeof Runs.make>["getWakeQueueStatus"];
     readonly subscribe: (botId?: BotId) => Stream.Stream<BotRun>;
     // DD-786
     readonly awaitOutcome: (id: BotRunId) => Effect.Effect<BotRun, BotRunNotFoundError>;
@@ -376,6 +379,7 @@ const delegatedTasksLayer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* BotDatabase.BotDatabase;
     const wake = yield* BotDatabase.DelegatedTaskWake;
+    const mailChanges = yield* BotDatabase.BotMailChanges;
     const runs = yield* BotRunService;
     const bus = yield* TopicBus;
     const groups = yield* BotGroups;
@@ -491,7 +495,15 @@ const delegatedTasksLayer = Layer.effect(
         });
       },
     };
-    const delegatedTasks = Mail.make({ sql, runs, bus, wake, delivery, lastAssistantText });
+    const delegatedTasks = Mail.make({
+      sql,
+      runs,
+      bus,
+      wake,
+      mailChanges,
+      delivery,
+      lastAssistantText,
+    });
     const ready = yield* Deferred.make<void>();
     yield* Effect.forkIn(
       Effect.interruptible(
@@ -508,6 +520,7 @@ const delegatedTasksLayer = Layer.effect(
 ).pipe(Layer.provide(Layer.mergeAll(botRunLayer, botGroupsLayer, topicBusLayer)));
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
 export const botMemoryLayer = MemoryService.layer;
+export const structuredMemoryLayer = StructuredMemory.layer;
 
 export const layer = Layer.mergeAll(
   botManagementLayer,
@@ -520,4 +533,5 @@ export const layer = Layer.mergeAll(
   botThreadGuardLayer,
   builtInDeskLayer,
   botMemoryLayer,
+  structuredMemoryLayer,
 );

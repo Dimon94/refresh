@@ -18,6 +18,12 @@ const SILHOUETTES: Readonly<Record<AvatarShape, string>> = {
   circle: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Z",
   bean: "M4 13c0-5 3-9 8-9 5 0 8 3 8 6 0 4-4 3-5 7-2 6-11 4-11-4Z",
   tri: "M11 4a1 1 0 0 1 2 0l8 13a2 2 0 0 1-2 3H5a2 2 0 0 1-2-3Z",
+  donut: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
+  cube: "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
+  star: "M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1-4.4-4.3 6.1-.9Z",
+  cushion: "M5 7c0-2 2-3 7-3s7 1 7 3c1 2 1 8 0 10 0 2-2 3-7 3s-7-1-7-3c-1-2-1-8 0-10Z",
+  crescent: "M15 4a8 8 0 1 0 4 14.9A7 7 0 1 1 15 4Z",
+  twin: "M8 5a5 5 0 0 1 4 2 5 5 0 1 1 4 12H8A5 5 0 1 1 8 5Z",
 };
 
 const EYES: Readonly<Record<AvatarEyes, string>> = {
@@ -26,6 +32,11 @@ const EYES: Readonly<Record<AvatarEyes, string>> = {
   oval: "M9 11.5v2m6-2v2",
   pixel: "M9 12v2m6-2v2",
   sleepy: "M8 13l2 1m4 0 2-1",
+  squint: "M8 13h2.2m3.6 0H16",
+  smile: "M7.8 13.5q1.4-2 2.8 0m2.8 0q1.4-2 2.8 0",
+  wink: "M9 12.2v1.6m4.4-.3q1.4-1.8 2.8 0",
+  tired: "M8.5 12.5h1m5 0h1M8 14.8q1 .8 2 0m4 0q1 .8 2 0",
+  none: "",
 };
 
 function botAvatarSvg(avatar: Avatar): string {

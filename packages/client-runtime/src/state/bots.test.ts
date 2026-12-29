@@ -468,6 +468,84 @@ describe("projectBotPresence", () => {
     });
     expect(visitedProjection.byBotId.get(bot.id)?.bucket).toBe("idle");
   });
+
+  it("projects pinned bots in pinnedAt order with runningCount and deduplicates them from dock slices", () => {
+    const firstPinned: Bot = {
+      ...makeBot("pin-first"),
+      pinnedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+    };
+    const secondPinned: Bot = {
+      ...makeBot("pin-second"),
+      pinnedAt: IsoDateTime.make("2026-12-16T02:00:00.000Z"),
+    };
+    const unpinnedRunning = makeBot("dock-running");
+    const unpinnedIdle = makeBot("dock-idle");
+
+    const bgRunThreadId = ThreadId.make("bg-run-pin-first");
+    const projection = projectBotPresence({
+      bots: [secondPinned, unpinnedRunning, firstPinned, unpinnedIdle],
+      shells: [
+        makePresenceShell(firstPinned, {
+          runtime: makeRuntime("running", "r-direct"),
+          activityPhase: "tool",
+          activityLabel: "running checks",
+        }),
+        makePresenceShell(firstPinned, {
+          id: bgRunThreadId,
+          runtime: makeRuntime("running", "r-bg"),
+        }),
+        makePresenceShell(secondPinned, { hasPendingApprovals: true }),
+        makePresenceShell(unpinnedRunning, { runtime: makeRuntime("running", "r-unpinned") }),
+        makePresenceShell(unpinnedIdle),
+      ],
+      runningRuns: [
+        {
+          botId: firstPinned.id,
+          threadId: bgRunThreadId,
+          startedAt: IsoDateTime.make("2026-12-16T02:05:00.000Z"),
+          outcome: { status: "running" },
+        },
+        {
+          botId: firstPinned.id,
+          threadId: null,
+          startedAt: IsoDateTime.make("2026-12-16T02:06:00.000Z"),
+          outcome: { status: "running" },
+        },
+      ],
+    });
+
+    // Pinned bots are sorted ascending by pinnedAt and carry deduplicated runningCount.
+    expect(projection.pinned.map((item) => item.entry.bot.id)).toEqual([
+      firstPinned.id,
+      secondPinned.id,
+    ]);
+    expect(projection.pinned[0]?.entry.bucket).toBe("running");
+    expect(projection.pinned[0]?.runningCount).toBe(3);
+    expect(projection.pinned[1]?.entry).toMatchObject({
+      bucket: "todo",
+      todoKind: "waiting",
+    });
+    expect(projection.pinned[1]?.runningCount).toBe(0);
+
+    // Pinned bots are excluded from lower dock slices while remaining in byBotId.
+    expect(projection.running.all.map((entry) => entry.bot.id)).toEqual([unpinnedRunning.id]);
+    expect(projection.idle.all.map((entry) => entry.bot.id)).toEqual([unpinnedIdle.id]);
+    expect(projection.todos.all).toEqual([]);
+    expect(projection.byBotId.get(firstPinned.id)?.bucket).toBe("running");
+    expect(projection.byBotId.get(secondPinned.id)?.bucket).toBe("todo");
+
+    // When no bots are pinned, pinned is empty and existing dock behavior is unchanged.
+    const unpinnedOnly = projectBotPresence({
+      bots: [unpinnedRunning, unpinnedIdle],
+      shells: [
+        makePresenceShell(unpinnedRunning, { runtime: makeRuntime("running", "r-unpinned") }),
+        makePresenceShell(unpinnedIdle),
+      ],
+    });
+    expect(unpinnedOnly.pinned).toEqual([]);
+    expect(unpinnedOnly.running.all.map((entry) => entry.bot.id)).toEqual([unpinnedRunning.id]);
+    expect(unpinnedOnly.idle.all.map((entry) => entry.bot.id)).toEqual([unpinnedIdle.id]);
+  });
 });
 
 function makeGroup(overrides: Partial<BotGroup> = {}): BotGroup {

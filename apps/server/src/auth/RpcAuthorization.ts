@@ -100,6 +100,15 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botMentionsRetry]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botMentionsRetry],
   [WS_METHODS.botMemoryList]: AuthOrchestrationReadScope,
   [WS_METHODS.botMemorySetLocked]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botMemorySetLocked],
+  [WS_METHODS.botStructuredMemoryList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botStructuredMemorySearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.botStructuredMemoryConfirm]:
+    BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botStructuredMemoryConfirm],
+  [WS_METHODS.botStructuredMemorySupersede]:
+    BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botStructuredMemorySupersede],
+  [WS_METHODS.botStructuredMemoryRevoke]:
+    BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botStructuredMemoryRevoke],
+  [WS_METHODS.botWakeQueueStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.botUserProfileGet]: AuthOrchestrationReadScope,
   [WS_METHODS.botUserProfileSet]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botUserProfileSet],
   [WS_METHODS.delegatedTasksChain]: AuthOrchestrationReadScope,
