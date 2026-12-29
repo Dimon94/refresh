@@ -7,6 +7,8 @@ import {
   type BotGroupSnapshot,
   type BotId,
   type BotRun,
+  StructuredMemoryKind,
+  type StructuredMemoryRecord,
 } from "@t3tools/contracts/bots";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { type ActivityPhase } from "@t3tools/contracts/orchestrationV2";
@@ -756,4 +758,23 @@ function createInboxEnvironmentAtoms<R, E>(runtime: Atom.AtomRuntime<Environment
     tag: WS_METHODS.botInboxDecide,
   });
   return { list, source, decide, pendingCount };
+}
+
+export function projectStructuredMemory(records: readonly StructuredMemoryRecord[]) {
+  const active = new Map<string, StructuredMemoryRecord>();
+  const revoked = new Set<string>();
+  for (const record of records) {
+    if (record.status === "confirmed") active.set(record.key, record);
+    if (record.status === "revoked") revoked.add(record.key);
+  }
+  for (const key of active.keys()) revoked.delete(key);
+  const groups = StructuredMemoryKind.literals
+    .map((kind) => ({
+      kind,
+      entries: [...active.values()]
+        .filter((item) => item.kind === kind)
+        .sort((a, b) => a.key.localeCompare(b.key)),
+    }))
+    .filter((group) => group.entries.length > 0);
+  return { active, groups, retractedKeys: [...revoked].sort() };
 }

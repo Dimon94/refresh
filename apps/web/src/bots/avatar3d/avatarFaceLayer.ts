@@ -104,10 +104,10 @@ export function projectLocalPointToCanvas(
 
   y += params.bobY;
 
-  const yShift = params.showShadow ? -0.09 : 0;
+  const yShift = params.showShadow ? -0.055 : 0;
   const roY = 0.11 + yShift;
   const roZ = 1.58;
-  const fov = params.showShadow ? 1.72 : 1.62;
+  const fov = params.showShadow ? 2.04 : 2.24;
 
   const fwdLen = Math.hypot(-0.11, -1.58);
   const fwdY = -0.11 / fwdLen;

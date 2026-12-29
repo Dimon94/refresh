@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { ArchiveIcon, PlayIcon } from "lucide-react";
+import { ArchiveIcon, PlayIcon, PinIcon, PinOffIcon } from "lucide-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomCommand } from "../state/use-atom-command";
 import { toastManager } from "../components/ui/toast";
@@ -20,13 +20,14 @@ import {
   projectBotPresence,
   resolveBotOpenThreadId,
   type BotPresenceEntry,
+  type BotPresenceProjection,
   type BotPresenceThreadShell,
   type BotTodoKind,
 } from "@t3tools/client-runtime/state/bots";
 import type { Bot, BotGroup, BotId, BotRun } from "@t3tools/contracts/bots";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { T, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -57,6 +58,7 @@ import {
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../components/ui/tabs";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "~/lib/utils";
+import { BotAvatar3DCanvas } from "./avatar3d/BotAvatar3DCanvas";
 import { BotAvatar } from "./BotAvatar";
 import type { BotAvatarActivityState } from "./botAvatarEngine";
 import { botsMessages } from "./messages";
@@ -118,7 +120,7 @@ function presenceToAvatarState(entry: BotPresenceEntry): BotAvatarActivityState 
     case "todo":
       return entry.todoKind;
     case "idle":
-      return "idle";
+      return entry.bot.mail?.paused ? "error" : "idle";
   }
 }
 
@@ -138,6 +140,7 @@ export function SidebarBotsDock({
   groups,
   shells,
   runningRuns,
+  projection: suppliedProjection,
   environmentId,
   activeBotId,
   activeGroupId,
@@ -147,6 +150,7 @@ export function SidebarBotsDock({
   bots: ReadonlyArray<Bot>;
   groups?: ReadonlyArray<BotGroup>;
   shells: ReadonlyArray<BotPresenceThreadShell>;
+  projection?: BotPresenceProjection;
   runningRuns?: ReadonlyArray<Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">>;
   environmentId: EnvironmentId;
   activeBotId: string | null;
@@ -176,42 +180,23 @@ export function SidebarBotsDock({
   }
   const [groupsExpanded, setGroupsExpanded] = useState(false);
   const [clearingBotId, setClearingBotId] = useState<BotId | null>(null);
-  const [runningNowBotId, setRunningNowBotId] = useState<BotId | null>(null);
   const [botContextMenu, setBotContextMenu] = useState<{
     readonly bot: Bot;
     readonly anchor: HTMLElement;
   } | null>(null);
-  const runNowCommand = useAtomCommand(botEnvironment.runNow, { reportFailure: false });
-  const canRunNow = useAtomValue(botEnvironment.runNow.permissionAtom(environmentId));
-
+  const { canRunNow, runningNowBotId, triggerRunNow } = useBotRunNow(environmentId);
   const containerRef = useRef<HTMLLIElement | null>(null);
   const dockAnchorRef = useRef<HTMLDivElement | null>(null);
   const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
 
-  const projection = projectBotPresence({
-    bots,
-    shells,
-    ...(runningRuns ? { runningRuns } : {}),
-    resolveMessage: m,
-  });
-
-  const triggerRunNow = async (bot: Bot) => {
-    if (!canRunNow || runningNowBotId === bot.id || bot.status !== "enabled") return;
-    setRunningNowBotId(bot.id);
-    const result = await runNowCommand({ environmentId, input: { botId: bot.id } });
-    setRunningNowBotId(null);
-    if (!AsyncResult.isSuccess(result)) {
-      const failure = Cause.findErrorOption(result.cause);
-      const isBusy = Option.isSome(failure) && failure.value._tag === "BotBusyError";
-      toastManager.add({
-        type: isBusy ? "info" : "error",
-        title: m(isBusy ? botsMessages.runBusy : botsMessages.runFailed),
-        ...(isBusy ? {} : { description: thrownErrorMessage(squashAtomCommandFailure(result), m) }),
-      });
-      return;
-    }
-    toastManager.add({ type: "success", title: m(botsMessages.runStarted) });
-  };
+  const projection =
+    suppliedProjection ??
+    projectBotPresence({
+      bots,
+      shells,
+      ...(runningRuns ? { runningRuns } : {}),
+      resolveMessage: m,
+    });
 
   const openBotContextMenu = (bot: Bot, anchor: HTMLElement) => {
     setBotContextMenu({ bot, anchor });
@@ -297,6 +282,7 @@ export function SidebarBotsDock({
     return [entry];
   });
 
+  if (!groups?.length && projection.pinned.length === projection.byBotId.size) return null;
   const visibleTodos = todosExpanded ? projection.todos.all : projection.todos.visible;
 
   return (
@@ -684,6 +670,7 @@ export function SidebarBotsDock({
                         <PlayIcon />
                         {m(botsMessages.runNow)}
                       </MenuItem>
+                      <BotPinItem bot={entry.bot} environmentId={environmentId} />
                       <MenuSeparator />
                       <MenuItem
                         onClick={() => {
@@ -911,6 +898,7 @@ export function SidebarBotsDock({
                 <PlusIcon />
                 {m(botsMessages.newChat)}
               </MenuItem>
+              <BotPinItem bot={botContextMenu.bot} environmentId={environmentId} />
               <MenuSeparator />
               <MenuItem
                 onClick={() => {
@@ -933,5 +921,203 @@ export function SidebarBotsDock({
         </MenuPopup>
       </Menu>
     </li>
+  );
+}
+
+function useBotRunNow(environmentId: EnvironmentId) {
+  const m = useMessages();
+  const [runningNowBotId, setRunningNowBotId] = useState<BotId | null>(null);
+  const runNowCommand = useAtomCommand(botEnvironment.runNow, { reportFailure: false });
+  const canRunNow = useAtomValue(botEnvironment.runNow.permissionAtom(environmentId));
+
+  const triggerRunNow = async (bot: Bot) => {
+    if (!canRunNow || runningNowBotId === bot.id || bot.status !== "enabled") return;
+    setRunningNowBotId(bot.id);
+    const result = await runNowCommand({ environmentId, input: { botId: bot.id } });
+    setRunningNowBotId(null);
+    if (!AsyncResult.isSuccess(result)) {
+      const failure = Cause.findErrorOption(result.cause);
+      const isBusy = Option.isSome(failure) && failure.value._tag === "BotBusyError";
+      toastManager.add({
+        type: isBusy ? "info" : "error",
+        title: m(isBusy ? botsMessages.runBusy : botsMessages.runFailed),
+        ...(isBusy ? {} : { description: thrownErrorMessage(squashAtomCommandFailure(result), m) }),
+      });
+      return;
+    }
+    toastManager.add({ type: "success", title: m(botsMessages.runStarted) });
+  };
+
+  return { canRunNow, runningNowBotId, triggerRunNow };
+}
+
+export function useBotPin(bot: Bot, environmentId: EnvironmentId) {
+  const gt = useGT();
+  const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
+  const update = useAtomCommand(botEnvironment.update);
+  const [pending, setPending] = useState(false);
+  const pinned = bot.pinnedAt != null;
+  const toggle = async () => {
+    if (pending || !canUpdate) return;
+    setPending(true);
+    await update({ environmentId, input: { botId: bot.id, patch: { pinned: !pinned } } });
+    setPending(false);
+  };
+  return {
+    disabled: pending || !canUpdate,
+    toggle,
+    pinned,
+    label: pinned ? gt`Unpin from sidebar` : gt`Pin to sidebar`,
+  };
+}
+
+function BotPinItem({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+  const pin = useBotPin(bot, environmentId);
+  return (
+    <MenuItem disabled={pin.disabled} onClick={() => void pin.toggle()}>
+      {pin.pinned ? <PinOffIcon /> : <PinIcon />}
+      {pin.label}
+    </MenuItem>
+  );
+}
+
+export function SidebarPinnedBots({
+  environmentId,
+  pinned,
+  shells,
+  activeBotId,
+}: {
+  environmentId: EnvironmentId;
+  pinned: BotPresenceProjection["pinned"];
+  shells: ReadonlyArray<BotPresenceThreadShell>;
+  activeBotId: string | null;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const conversation = useOpenBotConversation(environmentId);
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const closeMobile = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+  const { canRunNow, runningNowBotId, triggerRunNow } = useBotRunNow(environmentId);
+  const [menu, setMenu] = useState<BotId | null>(null);
+  const [clearing, setClearing] = useState<BotId | null>(null);
+  return (
+    <div
+      data-sidebar-pinned-bots
+      className="mt-1 grid max-h-[28dvh] min-w-0 gap-1 overflow-y-auto px-1"
+    >
+      {pinned.map(({ entry, runningCount }) => {
+        const bot = entry.bot;
+        const status =
+          entry.bucket === "todo"
+            ? m(
+                entry.todoKind === "waiting"
+                  ? botsMessages.triageWaitingLabel
+                  : entry.todoKind === "error"
+                    ? botsMessages.triageErrorLabel
+                    : botsMessages.triageUnseenLabel,
+              )
+            : runningCount
+              ? gt`Background tasks in progress: ${{ count: runningCount }}`
+              : m(
+                  bot.status !== "enabled"
+                    ? botsMessages.disabled
+                    : bot.mail?.paused
+                      ? botsMessages.liveStatusDelegationPaused
+                      : botsMessages.dockIdleLabel,
+                );
+        const target = resolveBotOpenThreadId(entry, shells);
+        return (
+          <div
+            key={bot.id}
+            data-sidebar-bot={bot.id}
+            data-pinned-bot={bot.id}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setMenu(bot.id);
+            }}
+            className="group/hero relative flex min-w-0 items-center rounded-2xl bg-sidebar-foreground/[0.13] transition-colors hover:bg-sidebar-foreground/[0.18] has-[button[aria-current]]:bg-sidebar-row-hover"
+          >
+            <button
+              type="button"
+              disabled={!conversation.canOpen}
+              aria-current={activeBotId === bot.id ? "page" : undefined}
+              onClick={() => {
+                if (target && target !== bot.conversationThreadId)
+                  void conversation.openThread(bot.id, target, closeMobile);
+                else void conversation.open(bot.id, closeMobile);
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl px-2 py-1.5 text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <BotAvatar3DCanvas
+                {...bot.avatar}
+                seed={bot.id}
+                size="hero"
+                activityState={presenceToAvatarState(entry)}
+                interactive
+              />
+              <span className="grid min-w-0 flex-1 gap-0.5">
+                <span className="flex min-w-0 items-center gap-1 pe-1">
+                  {entry.bucket === "todo" ? renderTodoStatusIcon(entry.todoKind) : null}
+                  <bdi className="min-w-0 flex-1 truncate text-sm font-semibold">{bot.name}</bdi>
+                  {runningCount > 0 ? (
+                    <span className="max-w-1/2 truncate text-2xs tabular-nums text-sidebar-muted-foreground group-focus-within/hero:invisible group-hover/hero:invisible">{gt`${{ count: runningCount }} running`}</span>
+                  ) : null}
+                </span>
+                <span className="truncate text-xs text-sidebar-muted-foreground">{status}</span>
+              </span>
+            </button>
+            <div className="absolute end-1 top-1 opacity-0 group-focus-within/hero:opacity-100 group-hover/hero:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
+              <Menu open={menu === bot.id} onOpenChange={(open) => setMenu(open ? bot.id : null)}>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={m(botsMessages.botActions)}
+                    />
+                  }
+                >
+                  <EllipsisIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem
+                    disabled={!conversation.canClear || clearing === bot.id}
+                    onClick={() => {
+                      setClearing(bot.id);
+                      void conversation
+                        .clear(bot.id, bot.conversationThreadId, closeMobile)
+                        .finally(() => setClearing(null));
+                    }}
+                  >
+                    <PlusIcon />
+                    {m(botsMessages.newChat)}
+                  </MenuItem>
+                  <MenuItem
+                    disabled={!canRunNow || runningNowBotId === bot.id || bot.status !== "enabled"}
+                    onClick={() => void triggerRunNow(bot)}
+                  >
+                    <PlayIcon />
+                    {m(botsMessages.runNow)}
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem
+                    onClick={() => {
+                      closeMobile();
+                      openBotDialog("manage", { environmentId, botId: bot.id, tab: "settings" });
+                    }}
+                  >
+                    <Settings2Icon />
+                    {m(botsMessages.botSettings)}
+                  </MenuItem>
+                  <BotPinItem bot={bot} environmentId={environmentId} />
+                </MenuPopup>
+              </Menu>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

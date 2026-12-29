@@ -315,7 +315,8 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { SidebarBotInbox, SidebarBotsDock } from "../bots/BotSidebarSections";
+import { projectBotPresence } from "@t3tools/client-runtime/state/bots";
+import { SidebarBotInbox, SidebarBotsDock, SidebarPinnedBots } from "../bots/BotSidebarSections";
 import {
   primaryBotGroupsAtom,
   primaryBotsAtom,
@@ -1304,6 +1305,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const botEnvironmentId = usePrimaryEnvironmentId();
   const botConversation = useOpenBotConversation(botEnvironmentId);
   const botsList = bots?._tag === "Success" ? bots.value : [];
+  const botShells =
+    botsList.length === 0
+      ? []
+      : allThreads
+          .filter((thread) => thread.environmentId === botEnvironmentId)
+          .map((thread) => {
+            const mergedLastVisitedAt = resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              threadLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            );
+            return mergedLastVisitedAt === thread.lastVisitedAt
+              ? thread
+              : { ...thread, lastVisitedAt: mergedLastVisitedAt };
+          });
+  const botProjection = projectBotPresence({
+    bots: botsList,
+    shells: botShells,
+    ...(runningBotRuns ? { runningRuns: runningBotRuns } : {}),
+    resolveMessage: messages,
+  });
   const botsByProject = new Map(botsList.map((bot) => [bot.homeProjectId, bot] as const));
   const hasBotHistory =
     botsByProject.size > 0 ||
@@ -4043,6 +4066,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {showThreadList && botEnvironmentId && botProjection.pinned.length > 0 ? (
+              <SidebarPinnedBots
+                environmentId={botEnvironmentId}
+                pinned={botProjection.pinned}
+                shells={botShells}
+                activeBotId={routeBotId}
+              />
+            ) : null}
             <SidebarBotInbox />
             <SidebarPluginsSection showHeading={false} />
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
@@ -4399,22 +4430,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="bots-dock"
                               bots={botsList}
                               groups={botGroupsList}
-                              shells={allThreads
-                                .filter((thread) => thread.environmentId === botEnvironmentId)
-                                .map((thread) => {
-                                  const mergedLastVisitedAt = resolveThreadLastVisitedAt(
-                                    thread.lastVisitedAt,
-                                    threadLastVisitedAtById[
-                                      scopedThreadKey(
-                                        scopeThreadRef(thread.environmentId, thread.id),
-                                      )
-                                    ],
-                                  );
-                                  return mergedLastVisitedAt === thread.lastVisitedAt
-                                    ? thread
-                                    : { ...thread, lastVisitedAt: mergedLastVisitedAt };
-                                })}
-                              {...(runningBotRuns ? { runningRuns: runningBotRuns } : {})}
+                              shells={botShells}
+                              projection={botProjection}
                               environmentId={botEnvironmentId}
                               activeBotId={routeBotId}
                               activeGroupId={routeGroupId}

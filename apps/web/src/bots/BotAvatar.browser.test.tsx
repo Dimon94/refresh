@@ -50,7 +50,7 @@ describe("BotAvatar & BotAvatarCustomizer", () => {
       />,
     );
 
-    await page.getByRole("button", { name: "blue" }).click();
+    await page.getByRole("button", { name: "Blue" }).click();
     expect(updates.at(-1)).toEqual({
       shape: "blob",
       color: "blue",
@@ -58,7 +58,8 @@ describe("BotAvatar & BotAvatarCustomizer", () => {
       accessory: "loupe",
     });
 
-    await page.getByRole("button", { name: "hex" }).click();
+    await page.getByText("Classic shapes").click();
+    await page.getByRole("button", { name: "Hexagon" }).click();
     expect(updates.at(-1)?.shape).toBe("hex");
 
     await page.getByRole("button", { name: "None" }).click();

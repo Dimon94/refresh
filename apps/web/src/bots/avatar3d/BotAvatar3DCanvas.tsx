@@ -15,6 +15,8 @@ import {
   stepBotAvatarMotion,
   transitionBotAvatarMotion,
   triggerBotAvatarBounce,
+  triggerBotAvatarIdlePulse,
+  resumeBotAvatarGesture,
   type Avatar3DShape,
   type AvatarAccessoryStyle,
   type AvatarAppearanceMode,
@@ -166,6 +168,7 @@ export function BotAvatar3DCanvas({
             prev,
             {
               activityState,
+              appearanceMode,
               shape: effective.shape,
               material: effective.material,
             },
@@ -225,6 +228,43 @@ export function BotAvatar3DCanvas({
     };
 
     const visible = () => isVisibleRef.current && !ownerDoc.hidden;
+    let timer: number | undefined;
+    function scheduleGesture() {
+      if (
+        !ownerWin ||
+        timer !== undefined ||
+        !interactive ||
+        pixelSize < 44 ||
+        !visible() ||
+        reducedMotionRef.current
+      )
+        return;
+      const delay =
+        activityState === "idle"
+          ? 8000 + Math.random() * 6000
+          : activityState === "waiting"
+            ? 3000 + Math.random() * 2300
+            : activityState === "thinking"
+              ? 600 + Math.random() * 1300
+              : activityState === "working"
+                ? 160 + Math.random() * 420
+                : null;
+      if (delay === null) return;
+      timer = ownerWin.setTimeout(() => {
+        timer = undefined;
+        const state = motionRef.current;
+        if (!state || !visible() || reducedMotionRef.current) return;
+        if (state.dragging || state.hovered || state.morphActive || state.bounceTimer > 0) {
+          scheduleGesture();
+          return;
+        }
+        motionRef.current =
+          activityState === "idle"
+            ? triggerBotAvatarIdlePulse(state, Math.random() > 0.5 ? 1 : -1)
+            : resumeBotAvatarGesture(state);
+        clock.wake(activityState === "idle" ? 60 : 30);
+      }, delay);
+    }
     const clock = sharedMotionClock.subscribe((dt) => {
       if (!visible() || !motionRef.current) return { active: false, desiredFps: 0 };
       const pointer = pointerRef.current;
@@ -254,10 +294,13 @@ export function BotAvatar3DCanvas({
       const stepped = stepBotAvatarMotion(motionRef.current, dt, reducedMotionRef.current);
       motionRef.current = stepped.state;
       drawOutput(stepped.output);
+      if (stepped.output.settled) scheduleGesture();
       return { active: !stepped.output.settled, desiredFps: stepped.output.desiredFps };
     });
     clockRef.current = clock;
     const refresh = () => {
+      ownerWin?.clearTimeout(timer);
+      timer = undefined;
       if (!visible() || !motionRef.current) {
         clock.park();
         return;
@@ -266,18 +309,20 @@ export function BotAvatar3DCanvas({
       motionRef.current = result.state;
       drawOutput(result.output);
       if (result.output.desiredFps) clock.wake(result.output.desiredFps);
-      else clock.park();
+      else {
+        clock.park();
+        scheduleGesture();
+      }
     };
     refresh();
-    const observer =
-      typeof IntersectionObserver === "undefined"
-        ? null
-        : new IntersectionObserver((entries) => {
-            const entry = entries.at(-1);
-            if (!entry || entry.isIntersecting === isVisibleRef.current) return;
-            isVisibleRef.current = entry.isIntersecting;
-            refresh();
-          });
+    const observer = !ownerWin?.IntersectionObserver
+      ? null
+      : new ownerWin.IntersectionObserver((entries) => {
+          const entry = entries.at(-1);
+          if (!entry || entry.isIntersecting === isVisibleRef.current) return;
+          isVisibleRef.current = entry.isIntersecting;
+          refresh();
+        });
     observer?.observe(container);
     ownerDoc.addEventListener("visibilitychange", refresh);
     let resolution: MediaQueryList | undefined;
@@ -303,6 +348,7 @@ export function BotAvatar3DCanvas({
     }
 
     return () => {
+      ownerWin?.clearTimeout(timer);
       clock.dispose();
       clockRef.current = null;
       resolution?.removeEventListener("change", handleResolution);
@@ -312,7 +358,9 @@ export function BotAvatar3DCanvas({
     };
   }, [
     useWebGL,
+    interactive,
     activePool,
+    appearanceMode,
     activityState,
     effective.shape,
     effective.material,
@@ -383,7 +431,7 @@ export function BotAvatar3DCanvas({
       style={{ width: pixelSize, height: pixelSize }}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center select-none",
-        interactive && "cursor-grab active:cursor-grabbing",
+        interactive && "touch-none cursor-grab active:cursor-grabbing",
         className,
       )}
       onPointerEnter={interactive ? handlePointerMove : undefined}

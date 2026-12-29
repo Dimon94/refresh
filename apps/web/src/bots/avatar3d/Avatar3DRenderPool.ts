@@ -437,7 +437,10 @@ export function createAvatar3DRenderPool(
     gl.uniform1f(uniforms.energy, params.energy);
     const anchor = interpolateAnchor(params.shapeA, params.shapeB, params.morphT);
     gl.uniform4f(uniforms.face, anchor.faceX, anchor.faceY, anchor.eyeSpacing, anchor.eyeScale);
-    gl.uniform1i(uniforms.style, AVATAR_EYE_STYLES.indexOf(resolvedEyes));
+    const smile =
+      resolvedExpression === "happy" &&
+      (resolvedEyes === "dot" || resolvedEyes === "oval" || resolvedEyes === "marks");
+    gl.uniform1i(uniforms.style, AVATAR_EYE_STYLES.indexOf(smile ? "smile" : resolvedEyes));
     gl.uniform1i(uniforms.accessory, AVATAR_ACCESSORIES.indexOf(resolvedAccessory));
     const pin =
       resolvedAccessory === "code"
@@ -449,7 +452,7 @@ export function createAvatar3DRenderPool(
             : anchor.loupePos;
     gl.uniform3f(uniforms.pin, ...pin);
     const slope =
-      resolvedExpression === "happy"
+      resolvedExpression === "happy" && !smile
         ? 0.24
         : resolvedExpression === "error"
           ? -0.31
@@ -457,7 +460,11 @@ export function createAvatar3DRenderPool(
             ? 0.13
             : 0;
     const openness =
-      resolvedExpression === "happy" ? 0.39 : resolvedExpression === "error" ? 0.58 : 1;
+      resolvedExpression === "happy" && !smile && resolvedEyes !== "smile"
+        ? 0.39
+        : resolvedExpression === "error"
+          ? 0.58
+          : 1;
     gl.uniform4f(
       uniforms.eye,
       params.eyeScaleX ?? 1,

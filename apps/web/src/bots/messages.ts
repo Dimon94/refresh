@@ -54,7 +54,6 @@ export const botsMessages = {
   templateDefinition: msg("Template definition"),
   deletedConversation: msg("This Bot was deleted. Its conversation is read-only."),
   // DD-784
-  runs: msg("Runs"),
   schedule: msg("Schedule"),
   addSchedule: msg("Add schedule"),
   editSchedule: msg("Edit schedule"),
@@ -362,7 +361,7 @@ export const botsMessages = {
   close: msg("Close"),
   soulPlaceholder: msg("Define role, tone, and operating principles…"),
   promptPlaceholder: msg("Describe what this Bot should do when triggered…"),
-  memory: msg("Memory"),
+  memory: msg("Conversation memory"),
   memoryLocked: msg("Locked"),
   memoryLock: msg("Lock"),
   memoryUnlock: msg("Unlock"),

@@ -197,6 +197,17 @@ describe("botAvatarMotion", () => {
     expect(settledMorphT).toBe(0);
     expect(state.fromShape).toBe(resolvedThinking.shape);
     expect(state.morphActive).toBe(false);
+
+    state = transitionBotAvatarMotion(state, {
+      shape: "donut",
+      appearanceMode: "fixed",
+    });
+    for (let i = 0; i < 10; i++) state = stepBotAvatarMotion(state, 1 / 60).state;
+    expect(state.morphActive).toBe(true);
+    state = stepBotAvatarMotion(state, 1 / 60).state;
+    expect(state.morphActive).toBe(false);
+    expect(state.bounceTimer).toBe(0);
+    expect(state.fromShape).toBe("donut");
   });
 
   it("settles idle, done, error, and idle micro-pulse strictly to 0 rAF (zero_idle_repaint)", () => {
@@ -259,6 +270,8 @@ describe("botAvatarMotion", () => {
       pulseMs += 16;
     }
     expect(clock.activeRafCount()).toBe(0);
+
+    expect(pulseMs).toBeLessThanOrEqual(280);
 
     // Error state shivers briefly then settles to 0 rAF.
     state = transitionBotAvatarMotion(state, { activityState: "error" });

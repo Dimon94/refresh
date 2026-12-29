@@ -28,7 +28,7 @@ import {
   Settings2Icon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 
 import ChatView from "../components/ChatView";
 import { RelativeTime } from "../components/RelativeTime";
@@ -57,7 +57,7 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { BotAvatar } from "./BotAvatar";
-import { LiveBotAvatarCustomizer } from "./BotAvatarCustomizer";
+
 import {
   hasBotLiveStatusStripContent,
   isInteractiveBotViewedShell,
@@ -206,7 +206,6 @@ function BotWorkbenchShell({
   envShells: ReturnType<typeof useQuietThreadShells>;
 }) {
   const m = useMessages();
-  const [avatarPopoverOpen, setAvatarPopoverOpen] = useState(false);
   const runningRunsResult = useAtomValue(botEnvironment.runningRuns({ environmentId, input: {} }));
   const botRunningRuns = AsyncResult.getOrElse(runningRunsResult, () => []).filter(
     (run) => run.botId === bot.id && run.outcome.status === "running",
@@ -234,8 +233,6 @@ function BotWorkbenchShell({
         isViewingHistory={isViewingHistory}
         botRunningRuns={botRunningRuns}
         shellById={shellById}
-        avatarPopoverOpen={avatarPopoverOpen}
-        onAvatarPopoverOpenChange={setAvatarPopoverOpen}
       />
       {showLiveStatusStrip ? (
         <BotLiveStatusStrip
@@ -258,7 +255,9 @@ function BotWorkbenchShell({
         <BotDraftStage
           bot={bot}
           environmentId={environmentId}
-          onCustomizeAvatar={() => setAvatarPopoverOpen(true)}
+          onCustomizeAvatar={() =>
+            openBotDialog("manage", { botId: bot.id, environmentId, tab: "appearance" })
+          }
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -295,8 +294,6 @@ function BotWorkbenchHeader({
   isViewingHistory,
   botRunningRuns,
   shellById,
-  avatarPopoverOpen,
-  onAvatarPopoverOpenChange,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
@@ -305,12 +302,9 @@ function BotWorkbenchHeader({
   isViewingHistory: boolean;
   botRunningRuns: ReadonlyArray<BotRun>;
   shellById: ReadonlyMap<ThreadId, ReturnType<typeof useQuietThreadShells>[number]>;
-  avatarPopoverOpen: boolean;
-  onAvatarPopoverOpenChange: (open: boolean) => void;
 }) {
   const m = useMessages();
   const navigate = useNavigate();
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [runningNow, setRunningNow] = useState(false);
@@ -397,7 +391,6 @@ function BotWorkbenchHeader({
         <MenuTrigger
           render={
             <button
-              ref={triggerRef}
               type="button"
               data-bot-header-menu-trigger
               aria-label={`${bot.name} · ${m(botsMessages.botActions)}`}
@@ -429,7 +422,7 @@ function BotWorkbenchHeader({
             disabled={!canUpdate}
             onClick={() => {
               setMenuOpen(false);
-              onAvatarPopoverOpenChange(true);
+              openBotDialog("manage", { botId: bot.id, environmentId, tab: "appearance" });
             }}
           >
             <PaletteIcon />
@@ -460,23 +453,6 @@ function BotWorkbenchHeader({
           ) : null}
         </MenuPopup>
       </Menu>
-
-      <Popover open={avatarPopoverOpen} onOpenChange={onAvatarPopoverOpenChange}>
-        <PopoverPopup anchor={triggerRef} align="start" width="md" padding="compact">
-          <div className="grid gap-3" data-bot-avatar-popover={bot.id}>
-            <div className="flex items-center gap-2.5">
-              <BotAvatar avatar={bot.avatar} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-foreground">
-                  {m(botsMessages.customizeAvatar)}
-                </p>
-                <p className="truncate text-xs text-muted-foreground">{bot.name}</p>
-              </div>
-            </div>
-            <LiveBotAvatarCustomizer bot={bot} environmentId={environmentId} />
-          </div>
-        </PopoverPopup>
-      </Popover>
 
       {isViewingHistory && (
         <>
@@ -1234,7 +1210,7 @@ function BotDraftStage({
           onClick={onCustomizeAvatar}
           className="cursor-pointer rounded-2xl p-2 transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
         >
-          <BotAvatar avatar={bot.avatar} size="lg" interactive />
+          <BotAvatar avatar={bot.avatar} size={88} interactive />
         </button>
         <div className="space-y-1">
           <h1 className="text-lg font-semibold text-foreground">{bot.name}</h1>

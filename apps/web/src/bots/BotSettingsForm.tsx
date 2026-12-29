@@ -10,7 +10,7 @@ import {
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import * as Equal from "effect/Equal";
+
 import { useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -28,7 +28,7 @@ import {
 } from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
-import { BotAvatarField } from "./BotAvatarCustomizer";
+
 import { BotModelField, poolIssue, singleModel } from "./BotModelField";
 import { botsMessages } from "./messages";
 import { botEnvironment } from "./state";
@@ -43,9 +43,11 @@ export function BotSettingsForm({
   bot,
   environmentId,
   onNavigate,
+  section,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
+  section: "identity" | "models" | "advanced";
   onNavigate: () => void;
 }) {
   const m = useMessages();
@@ -53,10 +55,11 @@ export function BotSettingsForm({
   const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
   const update = useAtomCommand(botEnvironment.update, { reportFailure: false });
   const [name, setName] = useState(bot.name);
-  const [avatar, setAvatar] = useState(bot.avatar);
+
   const [draftPools, setPools] = useState<BotModelPools>();
   const model = draftPools ?? bot.modelPools ?? singleModel(bot.modelSelection);
-  const issue = draftPools || bot.modelPools ? poolIssue(model, bot.schedules) : null;
+  const issue =
+    section === "models" && (draftPools || bot.modelPools) ? poolIssue(model, bot.schedules) : null;
   const initialRefs = bot.credentialRefs.join(", ");
   const initialTopics = bot.allowedTopics.join(", ");
   const initialRuntimeMode = bot.runtimeMode ?? DEFAULT_BOT_RUNTIME_MODE;
@@ -67,6 +70,7 @@ export function BotSettingsForm({
   const [limit, setLimit] = useState(initialLimit);
   const maxRunsPerHour = Number(limit);
   const limitInvalid =
+    section === "advanced" &&
     bot.wakeBreaker !== undefined &&
     !(
       Number.isInteger(maxRunsPerHour) &&
@@ -78,7 +82,6 @@ export function BotSettingsForm({
 
   const isDirty =
     name !== bot.name ||
-    !Equal.equals(avatar, bot.avatar) ||
     draftPools !== undefined ||
     refs !== initialRefs ||
     topics !== initialTopics ||
@@ -95,7 +98,7 @@ export function BotSettingsForm({
 
   const discard = () => {
     setName(bot.name);
-    setAvatar(bot.avatar);
+
     setPools(undefined);
     setRefs(initialRefs);
     setTopics(initialTopics);
@@ -111,7 +114,10 @@ export function BotSettingsForm({
         event.preventDefault();
         if (issue || limitInvalid || !canUpdate || busy || !isDirty) return;
         const credentialRefs = commaList(refs);
-        if (credentialRefs.some((ref) => !isBotCredentialReferenceName(ref))) {
+        if (
+          section === "advanced" &&
+          credentialRefs.some((ref) => !isBotCredentialReferenceName(ref))
+        ) {
           setError("credentials");
           return;
         }
@@ -122,13 +128,13 @@ export function BotSettingsForm({
           input: {
             botId: bot.id,
             patch: {
-              name,
-              avatar,
+              ...(section === "identity" ? { name } : {}),
               ...(draftPools ? { modelPools: draftPools } : {}),
               ...(runtimeMode !== initialRuntimeMode ? { runtimeMode } : {}),
               ...(limit !== initialLimit ? { maxRunsPerHour } : {}),
-              credentialRefs,
-              allowedTopics: commaList(topics),
+              ...(section === "advanced"
+                ? { credentialRefs, allowedTopics: commaList(topics) }
+                : {}),
             },
           },
         });
@@ -141,180 +147,188 @@ export function BotSettingsForm({
         toastManager.add({ type: "success", title: m(botsMessages.settingsSaved) });
       }}
     >
-      <SettingsSection title={m(botsMessages.settingsIdentitySection)}>
-        <SettingsRow
-          title={m(botsMessages.botName)}
-          control={
-            <Input
-              id="bot-settings-name"
-              aria-label={m(botsMessages.botName)}
-              value={name}
-              disabled={!canUpdate || busy}
-              onChange={(event) => setName(event.target.value)}
-              className="w-full sm:w-64"
-              required
-            />
-          }
-        />
-        <BotAvatarField value={avatar} onChange={setAvatar} disabled={!canUpdate || busy} />
-      </SettingsSection>
-
-      <SettingsSection title={m(botsMessages.settingsModelsSection)} variant="plain">
-        <BotModelField
-          value={model}
-          onChange={setPools}
-          reset={() => setPools(undefined)}
-          isDirty={draftPools !== undefined}
-          issue={issue}
-          environmentId={environmentId}
-          disabled={busy || !canUpdate}
-          onOpenProviderSetup={openProviderSetup}
-        />
-      </SettingsSection>
-
-      {bot.wakeBreaker ? (
-        <SettingsSection title={m(botsMessages.settingsWakeSection)}>
+      {section === "identity" && (
+        <SettingsSection title={m(botsMessages.settingsIdentitySection)}>
           <SettingsRow
-            title={m(botsMessages.hourlyLimit)}
-            description={m(botsMessages.hourlyLimitHint)}
-            status={
-              limitInvalid ? (
-                <span role="alert" className="text-destructive">
-                  {m(botsMessages.hourlyLimitInvalid)}
-                </span>
-              ) : undefined
-            }
+            title={m(botsMessages.botName)}
             control={
               <Input
-                id="bot-settings-hourly-limit"
-                type="number"
-                min={1}
-                max={BOT_MAX_RUNS_PER_HOUR_LIMIT}
-                step={1}
-                aria-label={m(botsMessages.hourlyLimit)}
-                aria-invalid={limitInvalid}
-                value={limit}
+                id="bot-settings-name"
+                aria-label={m(botsMessages.botName)}
+                value={name}
                 disabled={!canUpdate || busy}
-                onChange={(event) => setLimit(event.target.value)}
-                className="w-full sm:w-24"
+                onChange={(event) => setName(event.target.value)}
+                className="w-full sm:w-64"
+                required
               />
             }
           />
-          <SettingsRow
-            title={m(botsMessages.coalescing)}
-            description={m(botsMessages.coalescingHint)}
-            control={
-              <Badge variant="secondary" size="sm">
-                {m(botsMessages.alwaysOn)}
-              </Badge>
-            }
+        </SettingsSection>
+      )}
+
+      {section === "models" && (
+        <SettingsSection title={m(botsMessages.settingsModelsSection)} variant="plain">
+          <BotModelField
+            value={model}
+            onChange={setPools}
+            reset={() => setPools(undefined)}
+            isDirty={draftPools !== undefined}
+            issue={issue}
+            environmentId={environmentId}
+            disabled={busy || !canUpdate}
+            onOpenProviderSetup={openProviderSetup}
           />
         </SettingsSection>
-      ) : null}
+      )}
 
-      <SettingsSection title={m(botsMessages.settingsAccessSection)}>
-        <SettingsRow
-          title={m(botsMessages.runtimeMode)}
-          description={m(botsMessages.runtimeModeHint)}
-          control={
-            <div className="w-full sm:w-64">
-              <Select
-                value={runtimeMode}
-                disabled={!canUpdate || busy}
-                onValueChange={(value) => {
-                  if (
-                    value === "approval-required" ||
-                    value === "auto-accept-edits" ||
-                    value === "auto" ||
-                    value === "full-access"
-                  ) {
-                    setRuntimeMode(value);
-                  }
-                }}
-              >
-                <SelectTrigger
-                  id="bot-settings-runtime-mode"
-                  size="sm"
-                  className="w-full min-w-0"
-                  aria-label={m(botsMessages.runtimeMode)}
-                >
-                  <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {runtimeModeOptions.map((mode) => (
-                    <SelectItem key={mode} value={mode}>
-                      <div className="flex flex-col gap-0.5">
-                        <span>{m(runtimeModeConfig[mode].label)}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {m(runtimeModeConfig[mode].description)}
-                        </span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </div>
-          }
-        />
-        <SettingsRow
-          title={m(botsMessages.credentials)}
-          description={m(botsMessages.credentialsHint)}
-          control={
-            <Input
-              id="bot-settings-credentials"
-              aria-label={m(botsMessages.credentials)}
-              value={refs}
-              disabled={!canUpdate || busy}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setRefs(event.target.value)}
-              className="w-full sm:w-64"
-            />
-          }
-        />
-        <SettingsRow
-          title={m(botsMessages.topics)}
-          description={m(botsMessages.topicsHint)}
-          control={
-            <Input
-              id="bot-settings-topics"
-              aria-label={m(botsMessages.topics)}
-              value={topics}
-              disabled={!canUpdate || busy}
-              onChange={(event) => setTopics(event.target.value)}
-              className="w-full sm:w-64"
-            />
-          }
-        />
-        <SettingsRow
-          title={m(botsMessages.autoApprovedTools)}
-          description={m(botsMessages.autoApprovedToolsHint)}
-          control={
-            bot.autoApprovedTools?.length ? (
-              <div className="flex max-w-xs flex-wrap justify-end gap-1">
-                {bot.autoApprovedTools.map((tool) => (
-                  <Badge key={tool} variant="secondary" size="sm">
-                    <span className="font-mono">
-                      {tool === "refresh_bots" ? [tool, "emit", "refresh.inbox"].join(" → ") : tool}
+      {section === "advanced" && (
+        <>
+          {bot.wakeBreaker ? (
+            <SettingsSection title={m(botsMessages.settingsWakeSection)}>
+              <SettingsRow
+                title={m(botsMessages.hourlyLimit)}
+                description={m(botsMessages.hourlyLimitHint)}
+                status={
+                  limitInvalid ? (
+                    <span role="alert" className="text-destructive">
+                      {m(botsMessages.hourlyLimitInvalid)}
                     </span>
+                  ) : undefined
+                }
+                control={
+                  <Input
+                    id="bot-settings-hourly-limit"
+                    type="number"
+                    min={1}
+                    max={BOT_MAX_RUNS_PER_HOUR_LIMIT}
+                    step={1}
+                    aria-label={m(botsMessages.hourlyLimit)}
+                    aria-invalid={limitInvalid}
+                    value={limit}
+                    disabled={!canUpdate || busy}
+                    onChange={(event) => setLimit(event.target.value)}
+                    className="w-full sm:w-24"
+                  />
+                }
+              />
+              <SettingsRow
+                title={m(botsMessages.coalescing)}
+                description={m(botsMessages.coalescingHint)}
+                control={
+                  <Badge variant="secondary" size="sm">
+                    {m(botsMessages.alwaysOn)}
                   </Badge>
-                ))}
-              </div>
-            ) : (
-              <span className="text-xs text-muted-foreground">{m(botsMessages.none)}</span>
-            )
-          }
-        />
-      </SettingsSection>
+                }
+              />
+            </SettingsSection>
+          ) : null}
 
-      {bot.source.kind === "template" ? (
-        <TemplateSource
-          templateId={bot.source.templateId}
-          environmentId={environmentId}
-          onNavigate={onNavigate}
-        />
-      ) : null}
+          <SettingsSection title={m(botsMessages.settingsAccessSection)}>
+            <SettingsRow
+              title={m(botsMessages.runtimeMode)}
+              description={m(botsMessages.runtimeModeHint)}
+              control={
+                <div className="w-full sm:w-64">
+                  <Select
+                    value={runtimeMode}
+                    disabled={!canUpdate || busy}
+                    onValueChange={(value) => {
+                      if (
+                        value === "approval-required" ||
+                        value === "auto-accept-edits" ||
+                        value === "auto" ||
+                        value === "full-access"
+                      ) {
+                        setRuntimeMode(value);
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      id="bot-settings-runtime-mode"
+                      size="sm"
+                      className="w-full min-w-0"
+                      aria-label={m(botsMessages.runtimeMode)}
+                    >
+                      <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      {runtimeModeOptions.map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          <div className="flex flex-col gap-0.5">
+                            <span>{m(runtimeModeConfig[mode].label)}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {m(runtimeModeConfig[mode].description)}
+                            </span>
+                          </div>
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+              }
+            />
+            <SettingsRow
+              title={m(botsMessages.credentials)}
+              description={m(botsMessages.credentialsHint)}
+              control={
+                <Input
+                  id="bot-settings-credentials"
+                  aria-label={m(botsMessages.credentials)}
+                  value={refs}
+                  disabled={!canUpdate || busy}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setRefs(event.target.value)}
+                  className="w-full sm:w-64"
+                />
+              }
+            />
+            <SettingsRow
+              title={m(botsMessages.topics)}
+              description={m(botsMessages.topicsHint)}
+              control={
+                <Input
+                  id="bot-settings-topics"
+                  aria-label={m(botsMessages.topics)}
+                  value={topics}
+                  disabled={!canUpdate || busy}
+                  onChange={(event) => setTopics(event.target.value)}
+                  className="w-full sm:w-64"
+                />
+              }
+            />
+            <SettingsRow
+              title={m(botsMessages.autoApprovedTools)}
+              description={m(botsMessages.autoApprovedToolsHint)}
+              control={
+                bot.autoApprovedTools?.length ? (
+                  <div className="flex max-w-xs flex-wrap justify-end gap-1">
+                    {bot.autoApprovedTools.map((tool) => (
+                      <Badge key={tool} variant="secondary" size="sm">
+                        <span className="font-mono">
+                          {tool === "refresh_bots"
+                            ? [tool, "emit", "refresh.inbox"].join(" → ")
+                            : tool}
+                        </span>
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs text-muted-foreground">{m(botsMessages.none)}</span>
+                )
+              }
+            />
+          </SettingsSection>
 
+          {bot.source.kind === "template" ? (
+            <TemplateSource
+              templateId={bot.source.templateId}
+              environmentId={environmentId}
+              onNavigate={onNavigate}
+            />
+          ) : null}
+        </>
+      )}
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {m(error === "credentials" ? botsMessages.credentialError : botsMessages.saveFailed)}

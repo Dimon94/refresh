@@ -21,7 +21,7 @@ import {
 import { useState } from "react";
 
 import { BotAvatar } from "../bots/BotAvatar";
-import { LiveBotAvatarCustomizer } from "../bots/BotAvatarCustomizer";
+
 import { BotModelSummary } from "../bots/BotModelField";
 import { botsMessages } from "../bots/messages";
 import { botEnvironment, openBotDialog } from "../bots/state";
@@ -320,17 +320,7 @@ function TemplateSettings({ environmentId }: { environmentId: EnvironmentId }) {
   );
 }
 
-function BotSettingsRowItem({
-  bot,
-  environmentId,
-  isExpanded,
-  onToggleExpand,
-}: {
-  bot: Bot;
-  environmentId: EnvironmentId;
-  isExpanded: boolean;
-  onToggleExpand: () => void;
-}) {
+function BotSettingsRowItem({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
   const m = useMessages();
   const canToggle = useAtomValue(botEnvironment.setEnabled.permissionAtom(environmentId));
   const setEnabled = useAtomCommand(botEnvironment.setEnabled, { reportFailure: false });
@@ -361,9 +351,15 @@ function BotSettingsRowItem({
       description={<BotModelSummary bot={bot} environmentId={environmentId} />}
       control={
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="xs" variant={isExpanded ? "secondary" : "ghost"} onClick={onToggleExpand}>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() =>
+              openBotDialog("manage", { botId: bot.id, environmentId, tab: "appearance" })
+            }
+          >
             <PaletteIcon />
-            {m(isExpanded ? botsMessages.avatarHide : botsMessages.avatarCustomize)}
+            {m(botsMessages.avatarCustomize)}
           </Button>
           <Button
             size="xs"
@@ -383,13 +379,7 @@ function BotSettingsRowItem({
           />
         </div>
       }
-    >
-      {isExpanded ? (
-        <div className="mt-3 mb-2 rounded-lg border border-border/60 bg-muted/20 p-3">
-          <LiveBotAvatarCustomizer bot={bot} environmentId={environmentId} />
-        </div>
-      ) : null}
-    </SettingsRow>
+    />
   );
 }
 
@@ -397,7 +387,6 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
   const m = useMessages();
   const botsResult = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
   const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
-  const [expandedBotId, setExpandedBotId] = useState<string | null>(null);
   const bots = AsyncResult.getOrElse(botsResult, () => emptyBots);
 
   return (
@@ -430,13 +419,7 @@ function BotsAppearanceSettings({ environmentId }: { environmentId: EnvironmentI
         </Empty>
       ) : (
         bots.map((bot) => (
-          <BotSettingsRowItem
-            key={bot.id}
-            bot={bot}
-            environmentId={environmentId}
-            isExpanded={expandedBotId === bot.id}
-            onToggleExpand={() => setExpandedBotId(expandedBotId === bot.id ? null : bot.id)}
-          />
+          <BotSettingsRowItem key={bot.id} bot={bot} environmentId={environmentId} />
         ))
       )}
     </SettingsSection>
