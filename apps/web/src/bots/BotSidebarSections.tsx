@@ -1,4 +1,8 @@
-import { ArchiveIcon } from "lucide-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { ArchiveIcon, PlayIcon } from "lucide-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomCommand } from "../state/use-atom-command";
 import { toastManager } from "../components/ui/toast";
@@ -172,12 +176,46 @@ export function SidebarBotsDock({
   }
   const [groupsExpanded, setGroupsExpanded] = useState(false);
   const [clearingBotId, setClearingBotId] = useState<BotId | null>(null);
+  const [runningNowBotId, setRunningNowBotId] = useState<BotId | null>(null);
+  const [botContextMenu, setBotContextMenu] = useState<{
+    readonly bot: Bot;
+    readonly anchor: HTMLElement;
+  } | null>(null);
+  const runNowCommand = useAtomCommand(botEnvironment.runNow, { reportFailure: false });
+  const canRunNow = useAtomValue(botEnvironment.runNow.permissionAtom(environmentId));
 
   const containerRef = useRef<HTMLLIElement | null>(null);
   const dockAnchorRef = useRef<HTMLDivElement | null>(null);
   const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
 
-  const projection = projectBotPresence({ bots, shells, ...(runningRuns ? { runningRuns } : {}) });
+  const projection = projectBotPresence({
+    bots,
+    shells,
+    ...(runningRuns ? { runningRuns } : {}),
+    resolveMessage: m,
+  });
+
+  const triggerRunNow = async (bot: Bot) => {
+    if (!canRunNow || runningNowBotId === bot.id || bot.status !== "enabled") return;
+    setRunningNowBotId(bot.id);
+    const result = await runNowCommand({ environmentId, input: { botId: bot.id } });
+    setRunningNowBotId(null);
+    if (!AsyncResult.isSuccess(result)) {
+      const failure = Cause.findErrorOption(result.cause);
+      const isBusy = Option.isSome(failure) && failure.value._tag === "BotBusyError";
+      toastManager.add({
+        type: isBusy ? "info" : "error",
+        title: m(isBusy ? botsMessages.runBusy : botsMessages.runFailed),
+        ...(isBusy ? {} : { description: thrownErrorMessage(squashAtomCommandFailure(result), m) }),
+      });
+      return;
+    }
+    toastManager.add({ type: "success", title: m(botsMessages.runStarted) });
+  };
+
+  const openBotContextMenu = (bot: Bot, anchor: HTMLElement) => {
+    setBotContextMenu({ bot, anchor });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- FLIP reads post-layout DOM rects and drives Web Animations API across zone moves.
   useLayoutEffect(() => {
@@ -301,6 +339,10 @@ export function SidebarBotsDock({
                           aria-current={selected ? "page" : undefined}
                           aria-label={tooltip}
                           onClick={() => openBot(entry)}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            openBotContextMenu(entry.bot, event.currentTarget);
+                          }}
                           className={cn(
                             "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                             entry.activityPhase === "tool"
@@ -369,6 +411,10 @@ export function SidebarBotsDock({
                       aria-label={`${entry.bot.name} · ${m(botsMessages.dockIdleLabel)}`}
                       style={{ zIndex: projection.idle.visible.length - index }}
                       onClick={() => openBot(entry)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        openBotContextMenu(entry.bot, event.currentTarget);
+                      }}
                       className={cn(
                         "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-sidebar bg-sidebar-row-hover transition-transform duration-150 motion-reduce:transition-none hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         selected && "border-primary",
@@ -475,6 +521,10 @@ export function SidebarBotsDock({
                           type="button"
                           data-bot-roster-item={entry.bot.id}
                           onClick={() => openBot(entry)}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            openBotContextMenu(entry.bot, event.currentTarget);
+                          }}
                           className={cn(
                             "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent",
                             selected && "bg-accent font-medium",
@@ -622,6 +672,17 @@ export function SidebarBotsDock({
                       >
                         <PlusIcon />
                         {m(botsMessages.newChat)}
+                      </MenuItem>
+                      <MenuItem
+                        disabled={
+                          !canRunNow ||
+                          runningNowBotId === entry.bot.id ||
+                          entry.bot.status !== "enabled"
+                        }
+                        onClick={() => void triggerRunNow(entry.bot)}
+                      >
+                        <PlayIcon />
+                        {m(botsMessages.runNow)}
                       </MenuItem>
                       <MenuSeparator />
                       <MenuItem
@@ -810,6 +871,67 @@ export function SidebarBotsDock({
           </div>
         );
       })()}
+      <Menu
+        open={botContextMenu !== null}
+        onOpenChange={(open) => {
+          if (!open) setBotContextMenu(null);
+        }}
+      >
+        <MenuPopup anchor={botContextMenu?.anchor} align="start">
+          {botContextMenu ? (
+            <>
+              <MenuItem
+                disabled={
+                  !canRunNow ||
+                  runningNowBotId === botContextMenu.bot.id ||
+                  botContextMenu.bot.status !== "enabled"
+                }
+                onClick={() => {
+                  const target = botContextMenu.bot;
+                  setBotContextMenu(null);
+                  setRosterOpen(false);
+                  void triggerRunNow(target);
+                }}
+              >
+                <PlayIcon />
+                {m(botsMessages.runNow)}
+              </MenuItem>
+              <MenuItem
+                disabled={!conversation.canClear || clearingBotId === botContextMenu.bot.id}
+                onClick={() => {
+                  const target = botContextMenu.bot;
+                  setBotContextMenu(null);
+                  setRosterOpen(false);
+                  setClearingBotId(target.id);
+                  void conversation
+                    .clear(target.id, target.conversationThreadId, closeMobile)
+                    .finally(() => setClearingBotId(null));
+                }}
+              >
+                <PlusIcon />
+                {m(botsMessages.newChat)}
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem
+                onClick={() => {
+                  const target = botContextMenu.bot;
+                  setBotContextMenu(null);
+                  setRosterOpen(false);
+                  closeMobile();
+                  openBotDialog("manage", {
+                    botId: target.id,
+                    environmentId,
+                    tab: "settings",
+                  });
+                }}
+              >
+                <Settings2Icon />
+                {m(botsMessages.botSettings)}
+              </MenuItem>
+            </>
+          ) : null}
+        </MenuPopup>
+      </Menu>
     </li>
   );
 }

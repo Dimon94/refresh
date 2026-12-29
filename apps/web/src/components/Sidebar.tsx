@@ -221,6 +221,7 @@ import {
   planSidebarGroupMove,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
+  resolveThreadLastVisitedAt,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -1189,6 +1190,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const threadLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -4397,9 +4399,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="bots-dock"
                               bots={botsList}
                               groups={botGroupsList}
-                              shells={allThreads.filter(
-                                (thread) => thread.environmentId === botEnvironmentId,
-                              )}
+                              shells={allThreads
+                                .filter((thread) => thread.environmentId === botEnvironmentId)
+                                .map((thread) => {
+                                  const mergedLastVisitedAt = resolveThreadLastVisitedAt(
+                                    thread.lastVisitedAt,
+                                    threadLastVisitedAtById[
+                                      scopedThreadKey(
+                                        scopeThreadRef(thread.environmentId, thread.id),
+                                      )
+                                    ],
+                                  );
+                                  return mergedLastVisitedAt === thread.lastVisitedAt
+                                    ? thread
+                                    : { ...thread, lastVisitedAt: mergedLastVisitedAt };
+                                })}
                               {...(runningBotRuns ? { runningRuns: runningBotRuns } : {})}
                               environmentId={botEnvironmentId}
                               activeBotId={routeBotId}

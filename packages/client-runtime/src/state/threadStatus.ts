@@ -1,3 +1,4 @@
+import { isBotHomeProject } from "@t3tools/contracts/bots";
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -32,6 +33,10 @@ export type ThreadListStatusInput = Pick<
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
+  readonly projectId?: EnvironmentThreadShell["projectId"] | undefined;
+  readonly archivedAt?: EnvironmentThreadShell["archivedAt"] | undefined;
+  readonly deletedAt?: EnvironmentThreadShell["deletedAt"] | undefined;
+  readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?:
     | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt">
@@ -44,15 +49,30 @@ export type ThreadListRowStatusInput = ThreadListStatusInput &
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   // A scheduled check that said nothing has no result to mark Done, but the one before it may.
+  const lastResultAtMs = thread.source?.lastResultAt?.epochMilliseconds ?? NaN;
+  const latestRunCompletedAtMs = Date.parse(thread.latestRun?.completedAt ?? "");
   const completedAtMs =
     thread.source?.latestRunQuiet === true
-      ? (thread.source.lastResultAt?.epochMilliseconds ?? NaN)
-      : Date.parse(thread.latestRun?.completedAt ?? "");
+      ? lastResultAtMs
+      : Number.isNaN(latestRunCompletedAtMs)
+        ? lastResultAtMs
+        : Number.isNaN(lastResultAtMs)
+          ? latestRunCompletedAtMs
+          : Math.max(latestRunCompletedAtMs, lastResultAtMs);
   if (Number.isNaN(completedAtMs)) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;
   }
-  if (!thread.lastVisitedAt) return false;
+  if (!thread.lastVisitedAt) {
+    return (
+      thread.projectId !== undefined &&
+      isBotHomeProject(thread.projectId) &&
+      thread.source?.latestRunQuiet !== true &&
+      thread.archivedAt == null &&
+      thread.deletedAt == null &&
+      thread.settledOverride !== "settled"
+    );
+  }
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;

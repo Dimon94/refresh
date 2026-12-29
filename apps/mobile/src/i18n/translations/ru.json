@@ -7859,6 +7859,9 @@
   "87f474254f5564fe": "Отключён в настройках.",
   "2aabcddd7a2b2a6b": ["'", ["name"], "' превышает лимит вложений ", ["limit"], " МБ через T3 Connect. Подключитесь по локальной сети или через Tailscale, чтобы прикреплять файлы до ", ["directLimit"], " ГБ."],
   "41bbc658cf19dbe0": ["'", ["name"], "' превышает лимит вложений ", ["limit"], " МБ для этого подключения. Подключитесь по локальной сети или через Tailscale, чтобы прикреплять файлы до ", ["directLimit"], " ГБ."],
+  "7cc2fc67f47a7133": ["Background runs paused (", ["limit"], "/hr limit reached)"],
+  "4ec4d8df3d4f1c83": "Delegated tasks paused after error",
+  "2ff504effc775f10": [["count", "plural", { "one": [["count"], " undelivered task report"], "other": [["count"], " undelivered task reports"] }]],
   "8d7d4c2cb1e435e6": ["Повтор запроса к провайдеру (", ["progress"], ")"],
   "263afa19a3ef31de": [
     ["attempt", "plural", { "few": ["Провайдер восстановился (повторов: ", ["progress"], ")"], "many": ["Провайдер восстановился (повторов: ", ["progress"], ")"], "one": ["Провайдер восстановился (повторов: ", ["progress"], ")"], "other": ["Провайдер восстановился (повторов: ", ["progress"], ")"] }]
