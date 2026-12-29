@@ -3334,7 +3334,7 @@
   "201d23b39a70d0df": "Reprendre",
   "434e56cd74e98446": "Suspendre",
   "d7e791da6f984cc2": "Désactivé. Ce bot ne peut pas déléguer de tâches aux autres bots.",
-  "5af002b19b7e3c13": "Une tâche déléguée par ce bot a expiré, il a donc cessé de déléguer. Réinitialisez-le pour qu’il puisse déléguer à nouveau.",
+  "34efdd20737496d4": "La délégation est arrêtée pour ce Bot. Réinitialisez-le pour lui permettre de déléguer à nouveau.",
   "a617450c75586426": "En pause. Aucune nouvelle tâche n’est envoyée, et les rapports des tâches déjà déléguées attendent que vous repreniez.",
   "0d74ebfa6d79c584": "Impossible d’enregistrer. Vérifiez la connexion et réessayez.",
   "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " rapport de tâche n’a pas pu atteindre sa conversation."], "other": [["count"], " rapports de tâche n’ont pas pu atteindre leurs conversations."] }]],

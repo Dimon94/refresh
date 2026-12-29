@@ -98,6 +98,7 @@ import {
 } from "./botRunEnv.ts";
 
 const FINISH_GRACE_MS = 60_000;
+const DELEGATED_TASK_FINISH_GRACE_MS = 3_000;
 const RUN_TIMEOUT_MS = 60 * 60_000;
 const CONSECUTIVE_FAILURE_ALERT_THRESHOLD = 3;
 const isFailureRunStatus = (status: BotRunOutcome["status"]) =>
@@ -692,9 +693,13 @@ export const make = Effect.gen(function* () {
         return;
       }
 
+      const trigger = decodeTrigger(row.trigger_json);
+      const finishGraceMs =
+        trigger.kind === "agent" && trigger.mailId !== undefined
+          ? DELEGATED_TASK_FINISH_GRACE_MS
+          : FINISH_GRACE_MS;
       const deadline =
-        (run.completedAt === null ? now : DateTime.toEpochMillis(run.completedAt)) +
-        FINISH_GRACE_MS;
+        (run.completedAt === null ? now : DateTime.toEpochMillis(run.completedAt)) + finishGraceMs;
       const judged = yield* sql
         .withTransaction(
           Effect.gen(function* () {

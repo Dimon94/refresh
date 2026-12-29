@@ -950,6 +950,34 @@ it.effect.each([false, true])(
     ),
 );
 
+it.effect(
+  "ADR 0011 converges a delegated task run skipping optional runFinish within 3 seconds",
+  () =>
+    withFixture(
+      ({ endThread }) =>
+        Effect.gen(function* () {
+          const bot = yield* BotRegistry.use((registry) =>
+            registry.create({ from: probe }, { kind: "user" }),
+          );
+          const runs = yield* BotRunService;
+          const run = yield* runs.trigger(bot.id, {
+            kind: "agent",
+            threadId: ThreadId.make("requester-thread"),
+            mailId: "mail-fast-finish",
+            rootTaskId: "mail-fast-finish",
+          });
+          const ended = yield* terminal(runs, run.id);
+          yield* endThread(run.threadId!, "completed");
+          yield* TestClock.adjust("2 seconds");
+          expect((yield* runs.get(run.id)).outcome).toEqual({ status: "running" });
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(ended);
+          expect((yield* runs.get(run.id)).outcome).toEqual({ status: "silent_failure" });
+        }),
+      true,
+    ),
+);
+
 it.effect.each(["failed", "interrupted", "cancelled", "rolled_back"] as const)(
   "S6 treats %s as errored even when finish has arrived",
   (status) =>
@@ -2288,7 +2316,7 @@ it.effect("DD-928 adopts legacy follow-through receipts without giving both path
         );
         expect(yield* bus.read("refresh.inbox", page)).toMatchObject([
           {
-            dedupeKey: JSON.stringify(["ceo-stall", groupId, "finding", openedAt]),
+            dedupeKey: JSON.stringify(["follow-up-stall", groupId, "finding", openedAt]),
             source: { kind: "bot_run", botId: deputy.id },
           },
         ]);
@@ -2767,13 +2795,13 @@ it.effect(
           projections.assistantAt.set(direct, assistantAt);
           expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: assistantAt });
 
-          // A second live bot sourced from the same template makes the CEO ambiguous.
+          // A second live bot sourced from the same template does not block reading activity.
           const twin = yield* enabledBot("Twin");
           for (const bot of [chief, twin]) {
             yield* sql`UPDATE bots SET source_json = json_set(source_json, '$.templateId', 'venture-os-ceo')
             WHERE id = ${bot.id}`;
           }
-          expect(yield* evidence.readCeoActivity(chief.id)).toBeUndefined();
+          expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: assistantAt });
           yield* registry.setEnabled(twin.id, false);
           yield* registry.remove(twin.id);
           expect(yield* evidence.readCeoActivity(chief.id)).toEqual({ lastActiveAt: assistantAt });

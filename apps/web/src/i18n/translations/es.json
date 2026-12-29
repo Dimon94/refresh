@@ -3308,7 +3308,7 @@
   "201d23b39a70d0df": "Reanudar",
   "434e56cd74e98446": "Pausar",
   "d7e791da6f984cc2": "Desactivado. Este bot no puede delegar tareas a otros bots.",
-  "5af002b19b7e3c13": "Una tarea que este bot delegó superó el tiempo de espera, así que dejó de delegar. Restablécelo para que vuelva a delegar.",
+  "34efdd20737496d4": "La delegación está detenida para este Bot. Restablécelo para que pueda volver a delegar.",
   "a617450c75586426": "En pausa. No se envían tareas nuevas y los informes de las tareas ya delegadas esperan hasta que lo reanudes.",
   "0d74ebfa6d79c584": "No se pudo guardar. Comprueba la conexión e inténtalo de nuevo.",
   "63cdc7d0a21d5774": [["count", "plural", { "one": [["count"], " informe de tarea no pudo llegar a su conversación."], "other": [["count"], " informes de tarea no pudieron llegar a sus conversaciones."] }]],

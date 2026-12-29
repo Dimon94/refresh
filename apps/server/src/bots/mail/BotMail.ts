@@ -11,11 +11,14 @@ import {
   CoordinatorMailFollowUp,
   type BotId,
   type DelegatedTaskAction,
+  type DelegatedTaskChain,
+  type DelegatedTaskChainNode,
+  type DelegatedTaskListFilter,
   type DelegatedTaskSendInput,
   BotRunEndedNotification,
   type BotRunId,
 } from "@t3tools/contracts/bots";
-import { type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -33,6 +36,7 @@ import {
   followThroughKey,
   followThroughLimit,
   followThroughMailInboxKey,
+  followThroughMailInboxKeys,
 } from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
 import { readBreaker, type WakeRequest, type WakeTicket } from "../run/wakeQueue.ts";
@@ -76,12 +80,20 @@ export const DELEGATED_TASK_TOOLS: ReadonlyArray<{
   {
     name: DELEGATED_TASK_STATUS_TOOL,
     description:
-      "Read this Bot's delegated task sender state (pause/trip flags) and recent delegated tasks, or one delegated task by id.",
+      "Read this Bot's delegated task sender state (pause/trip flags) and recent delegated tasks, one delegated task by id, or a full cross-Bot task chain by rootTaskId.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         mailId: stringProp("Optional delegated task id to read instead of the recent list."),
+        rootTaskId: stringProp(
+          "Optional root task id (or any task id in the chain) to read the full cross-Bot task chain.",
+        ),
+        includeChain: {
+          type: "boolean",
+          description:
+            "When true with mailId or rootTaskId, include the full cross-Bot task chain for that root task.",
+        },
       },
     },
     pluginId: DELEGATED_TASK_MOUNT_ID,
@@ -224,6 +236,85 @@ const toMailRecord = (row: MailRow): DelegatedTaskRecord => {
     attempts: row.attempts,
   };
 };
+
+interface ChainMailRow extends MailRow {
+  readonly executor_thread_id: ThreadId | null;
+}
+
+const toChainNode = (row: ChainMailRow): DelegatedTaskChainNode => {
+  const decodedReport = row.report_json === null ? null : decodeTaskReport(row.report_json);
+  const report =
+    decodedReport !== null && decodedReport._tag === "Some" ? decodedReport.value : null;
+  return {
+    id: row.id,
+    rootTaskId: row.root_task_id ?? row.id,
+    parentTaskId: row.parent_task_id,
+    fromBotId: row.from_bot_id,
+    toBotId: row.to_bot_id,
+    runId: row.run_id,
+    executorThreadId: row.executor_thread_id ?? report?.executorThreadId ?? null,
+    dispatchKey: row.dispatch_key,
+    metadata: row.metadata,
+    replyTo: decodeReplyTo(row.reply_to_json),
+    text: row.text,
+    state: row.state,
+    receiptStatus: row.receipt_status,
+    receiptSummary: row.receipt_summary,
+    report,
+    createdAt: IsoDateTime.make(row.created_at),
+    completedAt: row.completed_at === null ? null : IsoDateTime.make(row.completed_at),
+    failureReason: row.failure_reason,
+    attempts: row.attempts,
+  };
+};
+
+export const readDelegatedTaskChain = Effect.fn("DelegatedTasks.readChain")(function* (
+  sql: SqlClient.SqlClient,
+  rootTaskIdOrTaskId: string,
+) {
+  const [anchor] = yield* sql<{ root_id: string }>`
+    SELECT COALESCE(root_task_id, id) AS root_id
+    FROM delegated_tasks
+    WHERE id = ${rootTaskIdOrTaskId} OR root_task_id = ${rootTaskIdOrTaskId}
+    LIMIT 1
+  `;
+  if (anchor === undefined) return null;
+  const rows = yield* sql<ChainMailRow>`
+    SELECT dt.*, r.thread_id AS executor_thread_id
+    FROM delegated_tasks dt
+    LEFT JOIN bot_runs r ON r.id = dt.run_id
+    WHERE dt.root_task_id = ${anchor.root_id} OR dt.id = ${anchor.root_id}
+    ORDER BY dt.created_at ASC, dt.rowid ASC
+  `;
+  if (rows.length === 0) return null;
+  return {
+    rootTaskId: anchor.root_id,
+    tasks: rows.map(toChainNode),
+  } satisfies DelegatedTaskChain;
+}, Effect.orDie);
+
+export const listDelegatedTasks = Effect.fn("DelegatedTasks.listTasks")(function* (
+  sql: SqlClient.SqlClient,
+  filter?: DelegatedTaskListFilter,
+) {
+  const limit = Math.min(200, Math.max(1, filter?.limit ?? 50));
+  const rootTaskId = filter?.rootTaskId ?? null;
+  const fromBotId = filter?.fromBotId ?? null;
+  const toBotId = filter?.toBotId ?? null;
+  const state = filter?.state ?? null;
+  const rows = yield* sql<ChainMailRow>`
+    SELECT dt.*, r.thread_id AS executor_thread_id
+    FROM delegated_tasks dt
+    LEFT JOIN bot_runs r ON r.id = dt.run_id
+    WHERE (${rootTaskId} IS NULL OR dt.root_task_id = ${rootTaskId} OR dt.id = ${rootTaskId})
+      AND (${fromBotId} IS NULL OR dt.from_bot_id = ${fromBotId})
+      AND (${toBotId} IS NULL OR dt.to_bot_id = ${toBotId})
+      AND (${state} IS NULL OR dt.state = ${state})
+    ORDER BY dt.created_at DESC, dt.rowid DESC
+    LIMIT ${limit}
+  `;
+  return rows.map(toChainNode);
+}, Effect.orDie);
 
 export const readMailSender = Effect.fn("DelegatedTasks.readMailSender")(function* (
   sql: SqlClient.SqlClient,
@@ -439,17 +530,60 @@ export const make = (deps: DelegatedTaskDeps) => {
     callerThreadId: ThreadId,
     mailId: string,
   ) {
-    const [parent] = yield* sql<{ id: string; root_task_id: string | null }>`
-      SELECT t.id, t.root_task_id FROM bot_runs r
-      JOIN delegated_tasks t ON t.id = json_extract(r.trigger_json, '$.mailId')
+    const [run] = yield* sql<{
+      mail_id: string | null;
+      root_task_id: string | null;
+      parent_task_id: string | null;
+      reply_mail_id: string | null;
+    }>`
+      SELECT
+        json_extract(r.trigger_json, '$.mailId') AS mail_id,
+        json_extract(r.trigger_json, '$.rootTaskId') AS root_task_id,
+        json_extract(r.trigger_json, '$.parentTaskId') AS parent_task_id,
+        json_extract(r.trigger_json, '$.replyMailId') AS reply_mail_id
+      FROM bot_runs r
       WHERE r.thread_id = ${callerThreadId} AND r.bot_id = ${fromBotId}
-        AND r.status = 'running' AND t.to_bot_id = ${fromBotId}
+        AND r.status = 'running'
       ORDER BY r.started_at DESC, r.id DESC LIMIT 1
-    `.pipe(Effect.orDie);
-    return parent === undefined
-      ? { parentTaskId: null, rootTaskId: mailId }
-      : { parentTaskId: parent.id, rootTaskId: parent.root_task_id ?? parent.id };
-  });
+    `;
+    if (run !== undefined && run.root_task_id !== null && run.root_task_id.length > 0) {
+      if (run.mail_id !== null && run.mail_id.length > 0) {
+        return { parentTaskId: run.mail_id, rootTaskId: run.root_task_id };
+      }
+      return {
+        parentTaskId: run.parent_task_id ?? run.reply_mail_id ?? run.root_task_id,
+        rootTaskId: run.root_task_id,
+      };
+    }
+    if (run !== undefined && run.mail_id !== null && run.mail_id.length > 0) {
+      const [parent] = yield* sql<{ id: string; root_task_id: string | null }>`
+        SELECT id, root_task_id FROM delegated_tasks
+        WHERE id = ${run.mail_id} AND to_bot_id = ${fromBotId}
+        LIMIT 1
+      `;
+      if (parent !== undefined) {
+        return { parentTaskId: parent.id, rootTaskId: parent.root_task_id ?? parent.id };
+      }
+    }
+    if (run !== undefined && run.reply_mail_id !== null && run.reply_mail_id.length > 0) {
+      const [answered] = yield* sql<{
+        id: string;
+        root_task_id: string | null;
+        parent_task_id: string | null;
+      }>`
+        SELECT id, root_task_id, parent_task_id FROM delegated_tasks
+        WHERE id = ${run.reply_mail_id} AND from_bot_id = ${fromBotId}
+        LIMIT 1
+      `;
+      if (answered !== undefined) {
+        return {
+          parentTaskId: answered.parent_task_id ?? answered.id,
+          rootTaskId: answered.root_task_id ?? answered.id,
+        };
+      }
+    }
+    return { parentTaskId: null, rootTaskId: mailId };
+  }, Effect.orDie);
 
   const resolveAnsweredLineage = Effect.fn("DelegatedTasks.resolveAnsweredLineage")(function* (
     fromBotId: BotId,
@@ -699,7 +833,13 @@ export const make = (deps: DelegatedTaskDeps) => {
 
     const ticket = yield* runs.requestWake({
       botId: input.toBotId,
-      trigger: { kind: "agent", threadId: callerThreadId, mailId },
+      trigger: {
+        kind: "agent",
+        threadId: callerThreadId,
+        mailId,
+        rootTaskId: lineage.rootTaskId,
+        ...(lineage.parentTaskId === null ? {} : { parentTaskId: lineage.parentTaskId }),
+      },
       input: input.text,
       dedupeKey: `mail:${mailId}`,
       claim,
@@ -862,6 +1002,21 @@ export const make = (deps: DelegatedTaskDeps) => {
       }
 
       if (n > followThroughLimit) {
+        const inboxKeys = followThroughMailInboxKeys(sender, subjectId, openedAt);
+        const [priorInbox] = yield* sql<{ id: string }>`
+          SELECT id FROM topic_messages
+          WHERE topic = 'refresh.inbox' AND dedupe_key IN ${sql.in(inboxKeys)}
+            AND json_extract(source_json, '$.kind') = 'bot_run'
+            AND json_extract(source_json, '$.botId') = ${sender}
+          ORDER BY seq LIMIT 1
+        `.pipe(Effect.orDie);
+        if (priorInbox !== undefined) {
+          yield* sql`
+            UPDATE delegated_task_follow_up_work SET inbox_id = ${priorInbox.id}
+            WHERE sender_bot_id = ${sender} AND subject_id = ${subjectId} AND opened_at = ${openedAt}
+          `.pipe(Effect.orDie);
+          return { action: "wait" } as const;
+        }
         const receipt = yield* bus
           .emit(
             { kind: "bot_run", botId: sender, botRunId: senderRunId },
@@ -963,16 +1118,54 @@ export const make = (deps: DelegatedTaskDeps) => {
     if (action.action === "resume") yield* PubSub.publish(wake, botId);
   });
 
+  const readChain = (rootTaskIdOrTaskId: string) => readDelegatedTaskChain(sql, rootTaskIdOrTaskId);
+  const listTasks = (filter?: DelegatedTaskListFilter) => listDelegatedTasks(sql, filter);
+
   const status = Effect.fn("DelegatedTasks.status")(function* (
     callerThreadId: ThreadId,
-    mailId?: string,
+    query?:
+      | string
+      | {
+          readonly mailId?: string | undefined;
+          readonly rootTaskId?: string | undefined;
+          readonly includeChain?: boolean | undefined;
+        },
   ) {
     const { fromBotId } = yield* deriveCaller(callerThreadId);
     const sender = yield* readMailSender(sql, fromBotId, true);
+    const mailId = typeof query === "string" ? query : query?.mailId;
+    const rootTaskId = typeof query === "string" ? undefined : query?.rootTaskId;
+    const includeChain = typeof query === "string" ? false : (query?.includeChain ?? false);
+
+    if (rootTaskId !== undefined) {
+      const chain = yield* readChain(rootTaskId);
+      const [row] =
+        mailId === undefined
+          ? []
+          : yield* sql<MailRow>`
+              SELECT * FROM delegated_tasks WHERE id = ${mailId} AND from_bot_id = ${fromBotId}
+            `.pipe(Effect.orDie);
+      return {
+        sender,
+        mail: row === undefined ? null : toMailRecord(row),
+        mails: [] as ReadonlyArray<DelegatedTaskRecord>,
+        chain,
+      };
+    }
+
     if (mailId !== undefined) {
       const [row] = yield* sql<MailRow>`
         SELECT * FROM delegated_tasks WHERE id = ${mailId} AND from_bot_id = ${fromBotId}
       `.pipe(Effect.orDie);
+      if (includeChain) {
+        const chain = yield* readChain(row ? (row.root_task_id ?? row.id) : mailId);
+        return {
+          sender,
+          mail: row === undefined ? null : toMailRecord(row),
+          mails: [] as ReadonlyArray<DelegatedTaskRecord>,
+          chain,
+        };
+      }
       return {
         sender,
         mail: row === undefined ? null : toMailRecord(row),
@@ -1015,9 +1208,6 @@ export const make = (deps: DelegatedTaskDeps) => {
             }
             const report = yield* buildTaskReport(mail, runId, runRow);
             const reportJson = encodeTaskReport(report);
-            if (runRow.status === "timed_out") {
-              yield* sql`UPDATE delegated_task_senders SET tripped = 1 WHERE bot_id = ${mail.from_bot_id}`;
-            }
             // Delivery is due immediately; a paused sender's claim query excludes it, so the
             // mail simply waits for resume here rather than carrying its own pending branch.
             yield* sql`UPDATE delegated_tasks SET state = 'pending', receipt_status = ${receiptStatus},
@@ -1233,5 +1423,16 @@ export const make = (deps: DelegatedTaskDeps) => {
       ),
     ).pipe(Stream.runDrain);
 
-  return { send, followUp, status, readSender, applyAction, onRunEnded, reconcile, listen };
+  return {
+    send,
+    followUp,
+    status,
+    readChain,
+    listTasks,
+    readSender,
+    applyAction,
+    onRunEnded,
+    reconcile,
+    listen,
+  };
 };

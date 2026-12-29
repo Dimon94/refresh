@@ -477,6 +477,14 @@ export function createBotEnvironmentAtoms<R, E>(
     onSuccess: ({ environmentId }, registry) =>
       Effect.sync(() => registry.refresh(userProfile({ environmentId, input: {} }))),
   });
+  const delegatedTaskChain = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:delegated-task-chain",
+    tag: WS_METHODS.delegatedTasksChain,
+  });
+  const delegatedTasks = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:delegated-tasks",
+    tag: WS_METHODS.delegatedTasksList,
+  });
   return {
     handTo: createEnvironmentRpcCommand(runtime, {
       label: "bots:hand-to",
@@ -510,6 +518,8 @@ export function createBotEnvironmentAtoms<R, E>(
     setMemoryLocked,
     userProfile,
     setUserProfile,
+    delegatedTaskChain,
+    delegatedTasks,
     inbox: createInboxEnvironmentAtoms(runtime),
     groups: createBotGroupsEnvironmentAtoms(runtime),
     mentions: createBotMentionsEnvironmentAtoms(runtime),

@@ -138,6 +138,32 @@ describe("plugin mounts", () => {
       resolveMountedPlugins(DEFAULT_SERVER_SETTINGS, null, undefined, ["alpha", "bot-mail"]),
     ).toEqual(["alpha"]);
   });
+  it("mounts delegated tasks by default for Bot home projects unless explicitly turned off", () => {
+    const botHome = ProjectId.make("bot-home:bot-1");
+    expect(resolveMountedPlugins(DEFAULT_SERVER_SETTINGS, botHome, undefined, ["alpha"])).toEqual([
+      "alpha",
+      "bot-mail",
+    ]);
+    const disabledSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [botHome]: { plugins: { "bot-mail": false } },
+      },
+    } satisfies ServerSettings;
+    expect(resolveMountedPlugins(disabledSettings, botHome, undefined, ["alpha"])).toEqual([
+      "alpha",
+    ]);
+    expect(
+      resolveMountedPlugins(DEFAULT_SERVER_SETTINGS, botHome, { plugins: { "bot-mail": false } }, [
+        "alpha",
+      ]),
+    ).toEqual(["alpha"]);
+    expect(
+      resolveMountedPlugins(disabledSettings, botHome, { plugins: { "bot-mail": true } }, [
+        "alpha",
+      ]),
+    ).toEqual(["alpha", "bot-mail"]);
+  });
 });
 
 describe("thread tool overrides", () => {

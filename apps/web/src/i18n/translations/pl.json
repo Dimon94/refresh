@@ -3764,7 +3764,7 @@
   "201d23b39a70d0df": "Wznów",
   "434e56cd74e98446": "Wstrzymaj",
   "d7e791da6f984cc2": "Wyłączone. Ten bot nie może delegować zadań innym botom.",
-  "5af002b19b7e3c13": "Zadanie delegowane przez tego bota przekroczyło limit czasu, więc przestał delegować. Zresetuj go, aby mógł znowu delegować.",
+  "34efdd20737496d4": "Delegowanie dla tego Bota zostało zatrzymane. Zresetuj, aby znów mógł delegować.",
   "a617450c75586426": "Wstrzymane. Nowe zadania nie są wysyłane, a raporty z już delegowanych zadań czekają, aż wznowisz.",
   "0d74ebfa6d79c584": "Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.",
   "63cdc7d0a21d5774": [

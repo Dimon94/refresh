@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { Bot, DelegatedTaskAction } from "@t3tools/contracts/bots";
+import {
+  DELEGATED_TASK_MOUNT_ID,
+  type Bot,
+  type DelegatedTaskAction,
+} from "@t3tools/contracts/bots";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { part, plural, useGT } from "gt-react";
 import { ArrowRightLeftIcon, PauseIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
@@ -8,6 +12,7 @@ import { useState } from "react";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Switch } from "~/components/ui/switch";
+import { useServerConfigs } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
 import { botEnvironment } from "./state";
 
@@ -21,15 +26,29 @@ export function DelegatedTaskStrip({
   const gt = useGT();
   const canEdit = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
   const update = useAtomCommand(botEnvironment.update, { reportFailure: false });
+  const serverConfig = useServerConfigs().get(environmentId);
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const mail = bot.mail ?? {
-    mounted: false,
-    paused: false,
-    tripped: false,
-    undeliveredReports: 0,
+  const explicitMounted =
+    serverConfig?.settings.projectSettingsOverrides[bot.homeProjectId]?.plugins?.[
+      DELEGATED_TASK_MOUNT_ID
+    ];
+  const mounted =
+    explicitMounted !== undefined
+      ? explicitMounted
+      : serverConfig !== undefined
+        ? true
+        : (bot.mail?.mounted ?? true);
+  const mail = {
+    mounted,
+    paused: bot.mail?.paused ?? false,
+    tripped: bot.mail?.tripped ?? false,
+    undeliveredReports: bot.mail?.undeliveredReports ?? 0,
+    ...(bot.mail?.lastUndeliveredReason === undefined
+      ? {}
+      : { lastUndeliveredReason: bot.mail.lastUndeliveredReason }),
   };
   const disabled = !canEdit || busy;
 
@@ -121,7 +140,7 @@ export function DelegatedTaskStrip({
       </div>
       {mail.mounted && mail.tripped ? (
         <p className="text-xs text-destructive-foreground">
-          {gt`A task this Bot handed off timed out, so it stopped delegating. Reset to let it delegate again.`}
+          {gt`Delegation is stopped for this Bot. Reset to let it delegate again.`}
         </p>
       ) : mail.mounted && mail.paused ? (
         <p className="text-xs text-muted-foreground">

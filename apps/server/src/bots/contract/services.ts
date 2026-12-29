@@ -78,6 +78,7 @@ import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
 import * as Runs from "../run/BotRunService.ts";
 import * as Templates from "../templates/TemplateLoader.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
@@ -366,6 +367,11 @@ const delegatedTasksLayer = Layer.effect(
     const bus = yield* TopicBus;
     const groups = yield* BotGroups;
     const threads = yield* ThreadManagementService;
+    const serverEnv = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+    const resolveEnvironmentId = () =>
+      serverEnv._tag === "Some" && serverEnv.value.getEnvironmentId !== Effect.never
+        ? serverEnv.value.getEnvironmentId.pipe(Effect.orElseSucceed(() => undefined))
+        : Effect.undefined;
     const resolveExecutorName = Effect.fn("Bots.resolveExecutorName")(function* (botId: BotId) {
       const [bot] = yield* sql<{ name: string | null }>`
         SELECT name FROM bots WHERE id = ${botId}
@@ -389,6 +395,7 @@ const delegatedTasksLayer = Layer.effect(
         if (replyTo.kind !== "group") return Effect.succeed(Mail.deliveryOk);
         return Effect.gen(function* () {
           const executorName = yield* resolveExecutorName(receipt.toBotId);
+          const environmentId = yield* resolveEnvironmentId();
           return yield* groups
             .deliverMailReceipt({
               groupId: BotGroupId.make(replyTo.groupId),
@@ -400,6 +407,7 @@ const delegatedTasksLayer = Layer.effect(
               summary: receipt.summary ?? "",
               report: receipt.report,
               executorName,
+              ...(environmentId === undefined ? {} : { environmentId }),
             })
             .pipe(
               Effect.as(Mail.deliveryOk),
@@ -423,6 +431,7 @@ const delegatedTasksLayer = Layer.effect(
       thread: MailThreadDelivery.makeThreadDelivery(
         (command) => threads.dispatch(command),
         (receipt) => resolveExecutorName(receipt.toBotId),
+        resolveEnvironmentId,
       ),
       run: (receipt) => {
         const replyTo = receipt.replyTo;
@@ -433,10 +442,19 @@ const delegatedTasksLayer = Layer.effect(
           `.pipe(Effect.orDie);
           const trigger: BotRunTrigger =
             row?.thread_id !== undefined && row?.thread_id !== null
-              ? { kind: "agent", threadId: row.thread_id }
+              ? {
+                  kind: "agent",
+                  threadId: row.thread_id,
+                  rootTaskId: receipt.report.rootTaskId,
+                  parentTaskId: receipt.report.parentTaskId ?? receipt.mailId,
+                  replyMailId: receipt.mailId,
+                }
               : { kind: "manual", by: "user" };
           const executorName = yield* resolveExecutorName(receipt.toBotId);
-          const text = MailThreadDelivery.formatTaskReport(receipt.report, executorName);
+          const environmentId = yield* resolveEnvironmentId();
+          const text = MailThreadDelivery.formatTaskReport(receipt.report, executorName, {
+            environmentId,
+          });
           const request = {
             botId: receipt.fromBotId,
             trigger,

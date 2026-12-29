@@ -11,15 +11,38 @@ export const followThroughLimit = 3;
 export const followThroughKey = (subjectId: string, openedAt: string, slot: number) =>
   JSON.stringify([subjectId, openedAt, slot]);
 
-export const followThroughInboxKey = (groupId: string, subjectId: string, openedAt: string) =>
-  JSON.stringify(["ceo-stall", groupId, subjectId, openedAt]);
+export const FOLLOW_THROUGH_INBOX_PREFIX = "follow-up-stall";
+export const LEGACY_FOLLOW_THROUGH_INBOX_PREFIX = "ceo-stall";
 
-// DD-955: groupless follow-up escalations are scoped to the sending CEO Bot.
+export const followThroughInboxKey = (groupId: string, subjectId: string, openedAt: string) =>
+  JSON.stringify([FOLLOW_THROUGH_INBOX_PREFIX, groupId, subjectId, openedAt]);
+
+export const legacyFollowThroughInboxKey = (groupId: string, subjectId: string, openedAt: string) =>
+  JSON.stringify([LEGACY_FOLLOW_THROUGH_INBOX_PREFIX, groupId, subjectId, openedAt]);
+
+export const followThroughInboxKeys = (
+  groupId: string,
+  subjectId: string,
+  openedAt: string,
+): readonly [string, string] => [
+  followThroughInboxKey(groupId, subjectId, openedAt),
+  legacyFollowThroughInboxKey(groupId, subjectId, openedAt),
+];
+
 export const followThroughMailInboxKey = (
   senderBotId: string,
   subjectId: string,
   openedAt: string,
-) => JSON.stringify(["ceo-stall", senderBotId, subjectId, openedAt]);
+) => JSON.stringify([FOLLOW_THROUGH_INBOX_PREFIX, senderBotId, subjectId, openedAt]);
+
+export const followThroughMailInboxKeys = (
+  senderBotId: string,
+  subjectId: string,
+  openedAt: string,
+): readonly [string, string] => [
+  followThroughMailInboxKey(senderBotId, subjectId, openedAt),
+  JSON.stringify([LEGACY_FOLLOW_THROUGH_INBOX_PREFIX, senderBotId, subjectId, openedAt]),
+];
 
 function readFollowThroughKey(key: string, groupId: string, kind: "dispatch" | "inbox") {
   try {
@@ -29,7 +52,7 @@ function readFollowThroughKey(key: string, groupId: string, kind: "dispatch" | "
     const openedAt: unknown = parsed[kind === "dispatch" ? 1 : 3];
     if (typeof subjectId !== "string" || typeof openedAt !== "string") return undefined;
     if (kind === "inbox") {
-      if (key !== followThroughInboxKey(groupId, subjectId, openedAt)) return undefined;
+      if (!followThroughInboxKeys(groupId, subjectId, openedAt).includes(key)) return undefined;
     } else {
       const slot: unknown = parsed[2];
       if (
@@ -88,6 +111,7 @@ export const adoptFollowThrough = Effect.fn("BotCommitments.adoptFollowThrough")
     followThroughKey(subjectId, openedAt, slot),
   );
   const dedupeKey = followThroughInboxKey(groupId, subjectId, openedAt);
+  const dedupeKeys = followThroughInboxKeys(groupId, subjectId, openedAt);
   const receipts = yield* sql<{
     dispatch_id: string;
     target: BotId;
@@ -122,7 +146,7 @@ export const adoptFollowThrough = Effect.fn("BotCommitments.adoptFollowThrough")
     return yield* new BotValidationError({ message: "Coordinator access denied." });
   if (work.inbox_id || now < due) return { kind: "wait" } as const;
   const [escalated] = yield* sql<{ id: string }>`
-    SELECT id FROM topic_messages WHERE topic='refresh.inbox' AND dedupe_key=${dedupeKey}
+    SELECT id FROM topic_messages WHERE topic='refresh.inbox' AND dedupe_key IN ${sql.in(dedupeKeys)}
       AND json_extract(source_json,'$.kind')='bot_run'
       AND json_extract(source_json,'$.botId') IN ${sql.in([
         coordinator,

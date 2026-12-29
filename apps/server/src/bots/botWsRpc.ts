@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
 
+import * as BotDatabase from "./BotDatabase.ts";
 import {
   BotConversations,
   botConversationsLayer,
@@ -29,8 +30,10 @@ import {
   TemplateLoader,
 } from "./contract/services.ts";
 import { CanReadInboxSourceThread } from "./desk/inbox.ts";
+import { listDelegatedTasks, readDelegatedTaskChain } from "./mail/BotMail.ts";
 
 export type BotWsServices =
+  | BotDatabase.BotDatabase
   | BotRegistry
   | TemplateLoader
   | BotConversations
@@ -59,6 +62,7 @@ const BotManagementWsRpcGroup = RpcGroup.make(
 );
 
 export const botWsLayer = Layer.mergeAll(
+  BotDatabase.layer,
   botManagementLayer,
   botConversationsLayer,
   botGroupsLayer,
@@ -71,6 +75,7 @@ export const botWsLayer = Layer.mergeAll(
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
   Effect.gen(function* () {
+    const botSql = yield* BotDatabase.BotDatabase;
     const bots = yield* BotRegistry;
     const templates = yield* TemplateLoader;
     const conversations = yield* BotConversations;
@@ -163,6 +168,8 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
         botMemory.setLocked(botId, factId, locked),
       [WS_METHODS.botUserProfileGet]: () => botMemory.getUserProfile(),
       [WS_METHODS.botUserProfileSet]: ({ content }) => botMemory.setUserProfile(content),
+      [WS_METHODS.delegatedTasksChain]: ({ taskId }) => readDelegatedTaskChain(botSql, taskId),
+      [WS_METHODS.delegatedTasksList]: (filter) => listDelegatedTasks(botSql, filter),
     };
   }),
 );
@@ -179,7 +186,8 @@ export const makeBotWsRpcLayer = (
   );
 
 export const readBotWsServices = Effect.gen(function* () {
-  return Context.make(BotRegistry, yield* BotRegistry).pipe(
+  return Context.make(BotDatabase.BotDatabase, yield* BotDatabase.BotDatabase).pipe(
+    Context.add(BotRegistry, yield* BotRegistry),
     Context.add(TemplateLoader, yield* TemplateLoader),
     Context.add(BotConversations, yield* BotConversations),
     Context.add(BotRunService, yield* BotRunService),

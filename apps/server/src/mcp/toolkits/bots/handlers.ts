@@ -23,6 +23,7 @@ import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
 import * as BotServices from "../../../bots/contract/services.ts";
 import * as Desk from "../../../bots/desk/BuiltInDesk.ts";
 import { listInbox } from "../../../bots/desk/inbox.ts";
+import { readDelegatedTaskChain } from "../../../bots/mail/BotMail.ts";
 import * as BotProbe from "../../../bots/run/BotProbe.ts";
 import type { ManagedProjectFolders } from "../../../project/ManagedProjectFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -340,6 +341,16 @@ export const layer = McpToolAccess.toLayer(
             Effect.flatMap(result),
           );
         }
+        case "task_chain": {
+          const targetId = request.rootTaskId ?? request.taskId;
+          if (targetId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Pass rootTaskId or taskId to read a task chain.",
+            });
+          }
+          return yield* readDelegatedTaskChain(db, targetId).pipe(Effect.flatMap(result));
+        }
         case "list_bots":
         case "list_runs":
         case "trigger_bot":
@@ -458,7 +469,8 @@ export const layer = McpToolAccess.toLayer(
           action === "listActivity" ||
           action === "listInbox" ||
           action === "listGroups" ||
-          action === "commitments",
+          action === "commitments" ||
+          action === "task_chain",
         McpToolAccess.reads((request: RefreshBotsRequest) =>
           request.action === "commitments"
             ? commitment(request).pipe(Effect.provide(services))

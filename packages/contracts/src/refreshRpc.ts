@@ -47,6 +47,9 @@ import {
   CreateBotGroupInput,
   CreateBotInput,
   DecideInboxInput,
+  DelegatedTaskChain,
+  DelegatedTaskChainNode,
+  DelegatedTaskListFilter,
   DeskFilter,
   DeskPage,
   InboxItem,
@@ -110,6 +113,8 @@ export const BOT_WS_METHODS = {
   botMemorySetLocked: "botMemory.setLocked",
   botUserProfileGet: "botUserProfile.get",
   botUserProfileSet: "botUserProfile.set",
+  delegatedTasksChain: "delegatedTasks.chain",
+  delegatedTasksList: "delegatedTasks.list",
 } as const;
 
 export const BotManagementWsRpcs = [
@@ -384,6 +389,16 @@ export const BotManagementWsRpcs = [
     payload: BotUserProfileSetInput,
     success: BotUserProfile,
     error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.delegatedTasksChain, {
+    payload: Schema.Struct({ taskId: TrimmedNonEmptyString }),
+    success: Schema.NullOr(DelegatedTaskChain),
+    error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(BOT_WS_METHODS.delegatedTasksList, {
+    payload: DelegatedTaskListFilter,
+    success: Schema.Array(DelegatedTaskChainNode),
+    error: EnvironmentAuthorizationError,
   }),
 ] as const;
 

@@ -1999,10 +1999,13 @@ const layerPluginTools = Layer.effectDiscard(
             );
           }
           return yield* respondDelegatedTask(
-            delegatedTasks.value.status(
-              thread.threadId,
-              typeof args?.mailId === "string" ? args.mailId : undefined,
-            ),
+            delegatedTasks.value.status(thread.threadId, {
+              ...(typeof args?.mailId === "string" ? { mailId: args.mailId } : {}),
+              ...(typeof args?.rootTaskId === "string" ? { rootTaskId: args.rootTaskId } : {}),
+              ...(typeof args?.includeChain === "boolean"
+                ? { includeChain: args.includeChain }
+                : {}),
+            }),
           );
         }
         const entry = Ref.getUnsafe(plugins.registry).get(name);
