@@ -26,6 +26,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -38,7 +39,7 @@ import * as Scheduler from "../../scheduling/Scheduler.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { LAUNCH_NOTICE_MESSAGE_PREFIX } from "../../mcp/launchNoticeMessage.ts";
-import { isBotRunThreadClosed, isBotRunThreadQuiet } from "./botRunEnv.ts";
+import { isBotRunThreadClosed } from "./botRunEnv.ts";
 import { resolveAgentAwarenessRelayPublishSnapshot } from "../../relay/AgentAwarenessRelay.ts";
 import * as Option from "effect/Option";
 import {
@@ -62,7 +63,10 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
     }
   >();
   const dmReports: Array<{ threadId: ThreadId; text: string }> = [];
+  const quietMarkedThreads: Array<{ threadId: ThreadId; runId: RunId }> = [];
+  const resultRecordedEvents: Array<{ threadId: ThreadId; lastResultAt: DateTime.Utc }> = [];
   const settledThreads: ThreadId[] = [];
+  const activeRunIdByThread = new Map<ThreadId, RunId>();
   const reactorEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent["event"]>();
   let seq = 1;
 
@@ -130,15 +134,20 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
           getThreadShell: (id: ThreadId) =>
             Effect.sync(() => {
               const t = threads.get(id);
+              const activeRunId = activeRunIdByThread.get(id) ?? null;
               return t === undefined
                 ? ({
                     id,
+                    projectId: ProjectId.make("bot-home"),
+                    activeRunId,
                     deletedAt: null,
                     archivedAt: null,
                     settledOverride: null,
                   } as unknown as OrchestrationV2ThreadShell)
                 : ({
                     id,
+                    projectId: t.projection.thread.projectId,
+                    activeRunId,
                     deletedAt: null,
                     archivedAt: null,
                     settledOverride: t.settled ? "settled" : null,
@@ -161,6 +170,13 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
         for (const event of input.events) {
           if (event.type === "message.updated") {
             dmReports.push({ threadId: event.threadId, text: event.payload.text });
+          } else if (event.type === "run.quiet-marked") {
+            quietMarkedThreads.push({ threadId: event.threadId, runId: event.payload.runId });
+          } else if (event.type === "thread.result-recorded") {
+            resultRecordedEvents.push({
+              threadId: event.threadId,
+              lastResultAt: event.payload.lastResultAt,
+            });
           }
         }
         return { sequence: seq++, storedEvents: [] };
@@ -262,13 +278,28 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   );
   const dmThreadId = botConversationThreadId(bot.id, 1);
 
-  const completeRunThread = (threadId: ThreadId, status: "completed" | "failed") =>
+  const completeRunThread = (
+    threadId: ThreadId,
+    status: "completed" | "failed",
+    assistantText?: string,
+  ) =>
     Effect.gen(function* () {
       const entry = threads.get(threadId)!;
       const completedAt = yield* DateTime.now;
       const run = entry.projection.runs[0]!;
       const updated = { ...run, status, completedAt };
-      entry.projection = { ...entry.projection, runs: [updated as OrchestrationV2Run] };
+      const messages =
+        assistantText === undefined
+          ? entry.projection.messages
+          : ([
+              ...entry.projection.messages,
+              { role: "assistant", runId: run.id, text: assistantText },
+            ] as unknown as OrchestrationV2ThreadProjection["messages"]);
+      entry.projection = {
+        ...entry.projection,
+        runs: [updated as OrchestrationV2Run],
+        messages,
+      };
       yield* Queue.offer(entry.events, {
         sequence: seq++,
         event: {
@@ -305,12 +336,32 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
       yield* Queue.offerAll(reactorEvents, [event, event]);
     });
 
-  return { bot, dmThreadId, runs, dmReports, settledThreads, completeRunThread, followUp };
+  return {
+    bot,
+    dmThreadId,
+    registry,
+    runs,
+    dmReports,
+    quietMarkedThreads,
+    resultRecordedEvents,
+    settledThreads,
+    activeRunIdByThread,
+    completeRunThread,
+    followUp,
+  };
 });
 
 it.effect("suppresses DM report and settles run thread when runFinish marks quiet: true", () =>
   Effect.gen(function* () {
-    const { bot, runs, dmReports, settledThreads, completeRunThread } = yield* makeFixture();
+    const {
+      bot,
+      runs,
+      dmReports,
+      quietMarkedThreads,
+      resultRecordedEvents,
+      settledThreads,
+      completeRunThread,
+    } = yield* makeFixture();
     const started = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
     yield* runs.finish(started.id, "Checked 6 sites, no new findings", { quiet: true });
     yield* completeRunThread(started.threadId!, "completed");
@@ -325,10 +376,11 @@ it.effect("suppresses DM report and settles run thread when runFinish marks quie
     expect(finished.quiet).toBe(true);
     expect(finished.notificationDisposition).toBe("quiet");
     expect(dmReports).toHaveLength(0);
+    expect(resultRecordedEvents).toHaveLength(0);
     expect(settledThreads).toContain(started.threadId);
-    expect(isBotRunThreadQuiet(started.threadId!)).toBe(true);
+    expect(quietMarkedThreads.some((entry) => entry.threadId === started.threadId)).toBe(true);
 
-    // Even outside DND with default notify settings, AgentAwarenessRelay suppresses completed push for quiet runs.
+    // Persisted latestRunQuiet=true on the thread shell suppresses relay notifications across restarts.
     const suppressed = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId: "env-test" as never,
       thread: Option.some({
@@ -340,7 +392,7 @@ it.effect("suppresses DM report and settles run thread when runFinish marks quie
         latestRunCompletedAt: DateTime.makeUnsafe(Date.UTC(2026, 11, 22, 15, 0)),
         latestRunId: null,
         latestRunBackgroundWake: false,
-        latestRunQuiet: false,
+        latestRunQuiet: true,
         latestRunStopRequested: false,
         lineage: { relationshipToParent: null, sideChat: false },
         delegatedFrom: null,
@@ -359,6 +411,58 @@ it.effect("suppresses DM report and settles run thread when runFinish marks quie
     });
     expect(suppressed.state).toBeNull();
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "treats exact [NO_REPLY] without runFinish as persisted quiet and extracts plain assistant text within 5s grace",
+  () =>
+    Effect.gen(function* () {
+      const {
+        bot,
+        dmThreadId,
+        runs,
+        dmReports,
+        quietMarkedThreads,
+        resultRecordedEvents,
+        settledThreads,
+        completeRunThread,
+      } = yield* makeFixture();
+
+      // 1. Exact [NO_REPLY] output -> persisted quiet, zero DM reports, settled after 5s grace.
+      const noReplyRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+      yield* completeRunThread(noReplyRun.threadId!, "completed", "  [NO_REPLY] \n");
+      yield* TestClock.adjust("5 seconds");
+      yield* runs.awaitOutcome(noReplyRun.id);
+      yield* TestClock.adjust("100 millis");
+
+      const finishedQuiet = yield* runs.get(noReplyRun.id);
+      expect(finishedQuiet.outcome).toEqual({ status: "succeeded", summary: "[NO_REPLY]" });
+      expect(finishedQuiet.quiet).toBe(true);
+      expect(finishedQuiet.notificationDisposition).toBe("quiet");
+      expect(dmReports).toHaveLength(0);
+      expect(resultRecordedEvents).toHaveLength(0);
+      expect(settledThreads).toContain(noReplyRun.threadId);
+      expect(quietMarkedThreads.some((entry) => entry.threadId === noReplyRun.threadId)).toBe(true);
+
+      // 2. Explicit assistant reply without runFinish -> completes as succeeded (not silent_failure), posts DM + lastResultAt.
+      const textRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+      yield* completeRunThread(textRun.threadId!, "completed", "All 6 checks passed.");
+      yield* TestClock.adjust("5 seconds");
+      yield* runs.awaitOutcome(textRun.id);
+      yield* TestClock.adjust("100 millis");
+
+      const finishedText = yield* runs.get(textRun.id);
+      expect(finishedText.outcome).toEqual({
+        status: "succeeded",
+        summary: "All 6 checks passed.",
+      });
+      expect(finishedText.quiet).toBe(false);
+      expect(dmReports).toHaveLength(1);
+      expect(dmReports[0]?.threadId).toBe(dmThreadId);
+      expect(dmReports[0]?.text).toContain("All 6 checks passed.");
+      expect(resultRecordedEvents).toHaveLength(1);
+      expect(resultRecordedEvents[0]?.threadId).toBe(dmThreadId);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("posts DM report with unread_only during quiet hours and notified on failure", () =>
@@ -428,4 +532,174 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
     expect(dmReports[4]!.threadId).toBe(dmThreadId);
     expect(dmReports[4]!.text).toContain("Fix merged");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("reports bot_wake_queue queued count and held_by_conversation / coalescing reasons", () =>
+  Effect.gen(function* () {
+    const { bot, registry, runs, activeRunIdByThread, completeRunThread } = yield* makeFixture();
+    yield* registry.setEnabled(bot.id, true);
+
+    // Enqueue a non-exclusive wake; during the 5s wake window it reports coalescing.
+    yield* runs.requestWake({
+      botId: bot.id,
+      trigger: { kind: "plugin", pluginId: "watcher" },
+      input: "Check 1",
+      dedupeKey: "wake-q-1",
+    });
+    const coalescing = yield* runs.getWakeQueueStatus(bot.id);
+    expect(coalescing).toHaveLength(1);
+    expect(coalescing[0]).toMatchObject({
+      botId: bot.id,
+      queuedCount: 1,
+      batchCount: 1,
+      blockReason: "coalescing",
+    });
+
+    // While a manual Run is active, queued wakes report run_in_progress.
+    const started = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+    expect(started.outcome.status).toBe("running");
+    const whileRunning = yield* runs.getWakeQueueStatus(bot.id);
+    expect(whileRunning[0]?.blockReason).toBe("run_in_progress");
+
+    // When a Bot's direct conversation has an activeRunId, queued wakes report held_by_conversation.
+    const busyBot = yield* registry.create(
+      {
+        name: "BusyBot",
+        from: { kind: "manual", prompt: "Busy" },
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex-main"),
+          model: "gpt-5",
+        },
+      },
+      { kind: "user" },
+    );
+    yield* registry.setEnabled(busyBot.id, true);
+    const busyDm = botConversationThreadId(busyBot.id, 1);
+    const runForBusy = yield* runs.trigger(busyBot.id, { kind: "manual", by: "user" });
+    yield* runs.finish(runForBusy.id, "Opened DM");
+    yield* completeRunThread(runForBusy.threadId!, "completed");
+    yield* runs.awaitOutcome(runForBusy.id);
+    yield* TestClock.adjust("100 millis");
+
+    activeRunIdByThread.set(busyDm, RunId.make("active-dm-run"));
+    yield* runs.requestWake({
+      botId: busyBot.id,
+      trigger: { kind: "plugin", pluginId: "watcher" },
+      input: "Check while user chats",
+      dedupeKey: "wake-q-busy",
+    });
+    const heldStatus = yield* runs.getWakeQueueStatus(busyBot.id);
+    expect(heldStatus).toHaveLength(1);
+    expect(heldStatus[0]).toMatchObject({
+      botId: busyBot.id,
+      queuedCount: 1,
+      batchCount: 1,
+      blockReason: "held_by_conversation",
+    });
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "persists run.quiet-marked as latestRunQuiet=true across run.updated and thread.result-recorded as lastResultAt in ProjectionStore",
+  () =>
+    Effect.gen(function* () {
+      const storeLayer = ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+      yield* Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("bot-bg-quiet-thread");
+        const runId = RunId.make("run-bg-quiet-1");
+        const msgId = MessageId.make("bot-run:r1:prompt");
+        const t0 = DateTime.makeUnsafe("2026-12-29T02:00:00.000Z");
+        const t1 = DateTime.makeUnsafe("2026-12-29T02:00:05.000Z");
+        const t2 = DateTime.makeUnsafe("2026-12-29T02:01:00.000Z");
+
+        const baseThread = {
+          createdBy: "system" as const,
+          creationSource: "server" as const,
+          id: threadId,
+          projectId: ProjectId.make("bot:test"),
+          title: "Quiet check",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "auto" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          activeProviderThreadId: null,
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        };
+        const baseRun: OrchestrationV2Run = {
+          id: runId,
+          threadId,
+          ordinal: 1 as never,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          providerThreadId: null,
+          userMessageId: msgId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: t0,
+          startedAt: t0,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
+
+        yield* store.apply({
+          id: EventId.make("e-1"),
+          type: "thread.created",
+          threadId,
+          occurredAt: t0,
+          payload: baseThread,
+        });
+        yield* store.apply({
+          id: EventId.make("e-2"),
+          type: "run.created",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: baseRun,
+        });
+        // Mark quiet while still running, then complete via run.updated without quiet field.
+        yield* store.apply({
+          id: EventId.make("e-3"),
+          type: "run.quiet-marked",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: { runId },
+        });
+        yield* store.apply({
+          id: EventId.make("e-4"),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: t1,
+          payload: { ...baseRun, status: "completed", completedAt: t1 },
+        });
+
+        const shell = yield* store.getThreadShell(threadId);
+        expect(shell?.latestRunQuiet).toBe(true);
+
+        // Recording a report result advances lastResultAt on the thread shell.
+        yield* store.apply({
+          id: EventId.make("e-5"),
+          type: "thread.result-recorded",
+          threadId,
+          occurredAt: t2,
+          payload: { lastResultAt: t2 },
+        });
+        const updatedShell = yield* store.getThreadShell(threadId);
+        expect(updatedShell?.lastResultAt?.epochMilliseconds).toBe(t2.epochMilliseconds);
+      }).pipe(Effect.provide(storeLayer));
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

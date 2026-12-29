@@ -1,0 +1,7 @@
+{
+  "id": "slice-d-client-runtime-threadstatus",
+  "upstreamPath": "packages/client-runtime/src/state/threadStatus.ts",
+  "summary": "Treat never-visited completed Bot home threads and lastResultAt watermarks as unseen completions.",
+  "reason": "Ensure autonomous Bot background runs and report postings surface unread badges reliably in the sidebar.",
+  "exitCondition": "Remove when upstream supports unseen badges for unvisited Bot home threads and server-posted result watermarks."
+}

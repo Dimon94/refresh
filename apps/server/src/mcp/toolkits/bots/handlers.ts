@@ -1,6 +1,8 @@
 import {
   BotGroupId,
   BotRunTrigger,
+  GLOBAL_STRUCTURED_MEMORY_SCOPE,
+  botStructuredMemoryScope,
   parseBotGroupThreadId,
   isBotGroupThread,
   isBotConversationThread,
@@ -14,8 +16,10 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { isLockedMemoryError, memory, wakeScope } from "../../../bots/memory/BotMemory.ts";
+import { makeStructuredMemory } from "../../../bots/memory/StructuredMemoryService.ts";
 import { ServerConfig } from "../../../config.ts";
 import { botHomeDirectory } from "../../../project/ManagedProjectFolders.ts";
 import { BotDatabase } from "../../../bots/BotDatabase.ts";
@@ -261,8 +265,12 @@ export const layer = McpToolAccess.toLayer(
     const config = yield* Effect.serviceOption(ServerConfig);
     const path = yield* Path.Path;
     const db = yield* BotDatabase;
+    const random = yield* SecureRandom.SecureRandom;
+    const structuredMemory = makeStructuredMemory(db, random);
     const groups = yield* BotServices.BotGroups;
     const guard = yield* BotServices.BotThreadGuard;
+    const mapValidationError = (error: BotValidationError) =>
+      new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
     const restricted = Effect.fn("mcp.refreshBots.restricted")(function* (
       request: RefreshBotsRequest,
     ) {
@@ -272,6 +280,117 @@ export const layer = McpToolAccess.toLayer(
         message: "Coordinator access denied.",
       });
       switch (request.action) {
+        case "memory_list":
+        case "memory_search":
+        case "memory_confirm":
+        case "memory_supersede":
+        case "memory_revoke": {
+          const group = thread ? parseBotGroupThreadId(thread.threadId) : null;
+          const actingBotId =
+            group?.botId ?? (thread ? yield* guard.actingBot(thread.threadId) : null);
+          const isWrite =
+            request.action === "memory_confirm" ||
+            request.action === "memory_supersede" ||
+            request.action === "memory_revoke";
+          if (actingBotId !== null) {
+            if (isWrite && thread) {
+              const [run] = yield* db<{ trigger_json: string; status: string }>`
+                SELECT trigger_json, status FROM bot_runs
+                WHERE thread_id = ${thread.threadId} AND bot_id = ${actingBotId}
+              `.pipe(Effect.orDie);
+              if (run && run.status !== "running") return yield* denied;
+              const runTrigger = run
+                ? yield* decodeWake(run.trigger_json).pipe(Effect.mapError(() => denied))
+                : undefined;
+              if (
+                runTrigger !== undefined &&
+                (runTrigger.kind === "schedule" ||
+                  runTrigger.kind === "topic" ||
+                  runTrigger.kind === "webhook")
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "Background runs cannot write to long-term memory.",
+                });
+              }
+            }
+            const ownScope = botStructuredMemoryScope(actingBotId);
+            if (
+              request.scope !== undefined &&
+              request.scope !== GLOBAL_STRUCTURED_MEMORY_SCOPE &&
+              request.scope !== ownScope
+            ) {
+              return yield* denied;
+            }
+            if (
+              "botId" in request &&
+              request.botId !== undefined &&
+              request.botId !== actingBotId
+            ) {
+              return yield* denied;
+            }
+          }
+          switch (request.action) {
+            case "memory_list": {
+              const { action: _action, ...params } = request;
+              const effective =
+                actingBotId !== null && params.scope === undefined && params.botId === undefined
+                  ? { ...params, botId: actingBotId }
+                  : params;
+              return yield* structuredMemory
+                .list(effective)
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+            case "memory_search": {
+              const { action: _action, ...params } = request;
+              const effective =
+                actingBotId !== null && params.scope === undefined && params.botId === undefined
+                  ? { ...params, botId: actingBotId }
+                  : params;
+              return yield* structuredMemory
+                .search(effective)
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+            case "memory_confirm": {
+              const { action: _action, ...params } = request;
+              return yield* structuredMemory
+                .confirm({
+                  ...params,
+                  ...(params.source === undefined && thread !== undefined
+                    ? { source: thread.threadId }
+                    : {}),
+                })
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+            case "memory_supersede": {
+              const { action: _action, ...params } = request;
+              return yield* structuredMemory
+                .supersede({
+                  ...params,
+                  ...(params.source === undefined && thread !== undefined
+                    ? { source: thread.threadId }
+                    : {}),
+                })
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+            case "memory_revoke": {
+              const { action: _action, ...params } = request;
+              return yield* structuredMemory
+                .revoke({
+                  ...params,
+                  ...(params.source === undefined && thread !== undefined
+                    ? { source: thread.threadId }
+                    : {}),
+                })
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+          }
+        }
+        case "wake_queue_status": {
+          return yield* BotServices.BotRunService.use((runs) =>
+            runs.getWakeQueueStatus(request.botId).pipe(Effect.flatMap(result)),
+          ).pipe(Effect.provide(services));
+        }
         case "bot_recall":
         case "propose_inference":
         case "propose_observation": {
@@ -410,6 +529,20 @@ export const layer = McpToolAccess.toLayer(
             Effect.flatMap(result),
             Effect.provide(services),
           );
+        case "setPinned":
+          return BotServices.BotRegistry.use((registry) =>
+            registry.update(request.botId, { pinned: request.pinned }).pipe(
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message:
+                      error._tag === "BotNotFoundError" ? "The Bot was not found." : error.message,
+                  }),
+              ),
+              Effect.flatMap(result),
+            ),
+          ).pipe(Effect.provide(services));
         case "setScheduleEnabled":
         case "addSchedule":
         case "removeSchedule":
@@ -463,6 +596,9 @@ export const layer = McpToolAccess.toLayer(
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) =>
           action === "bot_recall" ||
+          action === "memory_list" ||
+          action === "memory_search" ||
+          action === "wake_queue_status" ||
           action === "list_bots" ||
           action === "list_runs" ||
           action === "list" ||
@@ -480,6 +616,9 @@ export const layer = McpToolAccess.toLayer(
           ({ action }) =>
             action === "propose_inference" ||
             action === "propose_observation" ||
+            action === "memory_confirm" ||
+            action === "memory_supersede" ||
+            action === "memory_revoke" ||
             action === "emit" ||
             action === "runStart" ||
             action === "runFinish" ||
@@ -490,6 +629,9 @@ export const layer = McpToolAccess.toLayer(
             switch (request.action) {
               case "propose_inference":
               case "propose_observation":
+              case "memory_confirm":
+              case "memory_supersede":
+              case "memory_revoke":
                 return restricted(request);
               case "emit":
                 return dispatchWrite(request).pipe(Effect.provide(services));

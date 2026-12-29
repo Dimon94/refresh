@@ -1,6 +1,7 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import type { MessageId, PlanId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  applyOrchestrationV2ThreadResultRecorded,
   applyOrchestrationV2ThreadVisit,
   isQueuedProviderThreadPlaceholder,
   type OrchestrationV2DomainEvent,
@@ -475,15 +476,28 @@ export function applyOrchestrationV2ProjectionEvent(
         ...projection,
         thread: applyOrchestrationV2ThreadVisit(projection.thread, event.payload),
       };
+    case "thread.result-recorded": {
+      const nextThread = applyOrchestrationV2ThreadResultRecorded(projection.thread, event.payload);
+      return {
+        ...base,
+        thread: nextThread,
+        updatedAt: nextThread.updatedAt,
+      };
+    }
     case "run.created":
     case "run.updated": {
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
       const known = findEntity(base.runs, event.payload.id);
-      const run =
-        event.payload.output === undefined && known?.output !== undefined
-          ? { ...event.payload, output: known.output }
-          : event.payload;
+      const run = {
+        ...event.payload,
+        ...(event.payload.output === undefined && known?.output !== undefined
+          ? { output: known.output }
+          : {}),
+        ...(event.payload.quiet === undefined && known?.quiet === true
+          ? { quiet: true as const }
+          : {}),
+      };
       const next = { ...base, runs: upsertEntity(base.runs, run) };
       const leftQueue = known?.status === "queued" && run.status !== "queued";
       return {
@@ -508,6 +522,13 @@ export function applyOrchestrationV2ProjectionEvent(
         ...base,
         runs: base.runs.map((run) =>
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
+        ),
+      };
+    case "run.quiet-marked":
+      return {
+        ...base,
+        runs: base.runs.map((run) =>
+          run.id === event.payload.runId ? { ...run, quiet: true } : run,
         ),
       };
     case "run-attempt.created":

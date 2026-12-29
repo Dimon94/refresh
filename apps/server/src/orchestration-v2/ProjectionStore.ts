@@ -21,6 +21,7 @@ import {
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
+  applyOrchestrationV2ThreadResultRecorded,
   applyOrchestrationV2ThreadVisit,
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
@@ -1598,6 +1599,7 @@ function preserveRunRecordedFields(
       : {}),
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
     ...(current.output !== undefined ? { output: current.output } : {}),
+    ...(next.quiet === undefined && current.quiet === true ? { quiet: true } : {}),
   };
 }
 
@@ -1718,6 +1720,14 @@ export function applyToProjection(
         ...projection,
         thread: applyOrchestrationV2ThreadVisit(projection.thread, event.payload),
       };
+    case "thread.result-recorded": {
+      const nextThread = applyOrchestrationV2ThreadResultRecorded(projection.thread, event.payload);
+      return {
+        ...base,
+        thread: nextThread,
+        updatedAt: nextThread.updatedAt,
+      };
+    }
     case "run.created":
     case "run.updated":
       return withLocalVisibleTurnItems({
@@ -1747,6 +1757,13 @@ export function applyToProjection(
         ...base,
         runs: base.runs.map((run) =>
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
+        ),
+      };
+    case "run.quiet-marked":
+      return {
+        ...base,
+        runs: base.runs.map((run) =>
+          run.id === event.payload.runId ? { ...run, quiet: true } : run,
         ),
       };
     case "run-attempt.created":
@@ -2905,6 +2922,7 @@ export function isQuietRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
+  if (run.status === "completed" && run.quiet === true) return true;
   return (
     run.status === "completed" &&
     run.output === undefined &&
@@ -3586,6 +3604,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               );
               break;
             }
+            case "thread.result-recorded": {
+              if (writes.length > 0) yield* sql.batch(writes.splice(0));
+              const thread = yield* getThread(event.threadId);
+              yield* apply(
+                {
+                  ...event,
+                  type: "thread.metadata-updated",
+                  payload: applyOrchestrationV2ThreadResultRecorded(thread, event.payload),
+                },
+                writes,
+              );
+              break;
+            }
             case "thread.created":
             case "thread.archived":
             case "thread.unarchived":
@@ -3754,10 +3785,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = ${keepRecordedRunOutput(
                   keepRecordedRunField(
                     keepRecordedRunField(
-                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                      "$.restartCancelledBackgroundWork",
+                      keepRecordedRunField(
+                        keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                        "$.restartCancelledBackgroundWork",
+                      ),
+                      "$.explicitQueue",
                     ),
-                    "$.explicitQueue",
+                    "$.quiet",
                   ),
                 )}
             `);
@@ -3785,6 +3819,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               writes.push(sql`
               UPDATE orchestration_v2_projection_runs
               SET payload_json = json_set(payload_json, '$.output', json(${outputJson}))
+              WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
+            `);
+              break;
+            }
+            case "run.quiet-marked": {
+              // Only this field changes, so a concurrent lifecycle write is never regressed.
+              writes.push(sql`
+              UPDATE orchestration_v2_projection_runs
+              SET payload_json = json_set(payload_json, '$.quiet', json('true'))
               WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
             `);
               break;
@@ -4647,6 +4690,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.tool-overrides-updated" &&
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
+            event.type !== "thread.result-recorded" &&
             event.type !== "thread.marked-unread" &&
             event.type !== "thread.metadata-updated" &&
             event.type !== "thread.pull-request-synced" &&
@@ -13413,6 +13457,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const quietShellRunTools = (alias: string) => {
       const run = sql.literal(alias);
       return sql`CASE
+        WHEN ${run}.status = 'completed' AND json_extract(${run}.payload_json, '$.quiet') IS 1 THEN '[]'
         WHEN NOT (
           ${run}.status = 'completed'
           AND json_extract(${run}.payload_json, '$.output') IS NULL

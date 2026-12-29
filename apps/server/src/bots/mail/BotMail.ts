@@ -348,15 +348,18 @@ export const applyMailSenderAction = Effect.fn("DelegatedTasks.applyMailSenderAc
   sql: SqlClient.SqlClient,
   botId: BotId,
   action: Exclude<DelegatedTaskAction, { action: "setMounted" }>,
+  mailChanges?: PubSub.PubSub<void>,
 ) {
   switch (action.action) {
     case "pause":
       yield* sql`INSERT INTO delegated_task_senders (bot_id, paused) VALUES (${botId}, 1)
         ON CONFLICT (bot_id) DO UPDATE SET paused = 1`.pipe(Effect.orDie);
+      if (mailChanges !== undefined) yield* PubSub.publish(mailChanges, undefined);
       return;
     case "resume":
       yield* sql`INSERT INTO delegated_task_senders (bot_id) VALUES (${botId})
         ON CONFLICT (bot_id) DO UPDATE SET paused = 0`.pipe(Effect.orDie);
+      if (mailChanges !== undefined) yield* PubSub.publish(mailChanges, undefined);
       return;
     case "reset": {
       yield* sql`UPDATE delegated_task_senders
@@ -366,6 +369,7 @@ export const applyMailSenderAction = Effect.fn("DelegatedTasks.applyMailSenderAc
         WHERE from_bot_id = ${botId} AND state NOT IN ('delivered', 'failed', 'closed')`.pipe(
         Effect.orDie,
       );
+      if (mailChanges !== undefined) yield* PubSub.publish(mailChanges, undefined);
       return;
     }
   }
@@ -415,6 +419,7 @@ export interface DelegatedTaskDeps {
   readonly runs: DelegatedTaskRuns;
   readonly bus: Pick<TopicBus["Service"], "subscribe" | "emit">;
   readonly wake: PubSub.PubSub<BotId>;
+  readonly mailChanges?: PubSub.PubSub<void> | undefined;
   readonly delivery: DelegatedTaskDeliveryAdapter;
   readonly lastAssistantText: (runId: BotRunId) => Effect.Effect<string | undefined>;
 }
@@ -1307,6 +1312,9 @@ export const make = (deps: DelegatedTaskDeps) => {
         completed_at = ${now}, lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL
         WHERE id = ${mailId} AND lease_owner = ${instanceId}
           AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
+      if (deps.mailChanges !== undefined) {
+        yield* PubSub.publish(deps.mailChanges, undefined);
+      }
       return;
     }
     const backoff = DELIVERY_BACKOFF_MS * 2 ** (attempt - 1);

@@ -27,6 +27,8 @@ import {
   botThreadGuardLayer,
   BuiltInDesk,
   builtInDeskLayer,
+  structuredMemoryLayer,
+  StructuredMemoryService,
   TemplateLoader,
 } from "./contract/services.ts";
 import { CanReadInboxSourceThread } from "./desk/inbox.ts";
@@ -40,7 +42,8 @@ export type BotWsServices =
   | BotRunService
   | BuiltInDesk
   | BotThreadGuard
-  | BotMemoryService;
+  | BotMemoryService
+  | StructuredMemoryService;
 
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
@@ -71,6 +74,7 @@ export const botWsLayer = Layer.mergeAll(
   builtInDeskLayer,
   botThreadGuardLayer,
   botMemoryLayer,
+  structuredMemoryLayer,
 );
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
@@ -86,6 +90,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const canReadInboxSourceThread = yield* CanReadInboxSourceThread;
     const threadGuard = yield* BotThreadGuard;
     const botMemory = yield* BotMemoryService;
+    const structuredMemory = yield* StructuredMemoryService;
     return {
       [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
         threadGuard.handTo(botId, threadId, { kind: "user" }),
@@ -166,6 +171,12 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botMemoryList]: ({ botId }) => botMemory.list(botId),
       [WS_METHODS.botMemorySetLocked]: ({ botId, factId, locked }) =>
         botMemory.setLocked(botId, factId, locked),
+      [WS_METHODS.botStructuredMemoryList]: (input) => structuredMemory.list(input),
+      [WS_METHODS.botStructuredMemorySearch]: (input) => structuredMemory.search(input),
+      [WS_METHODS.botStructuredMemoryConfirm]: (input) => structuredMemory.confirm(input),
+      [WS_METHODS.botStructuredMemorySupersede]: (input) => structuredMemory.supersede(input),
+      [WS_METHODS.botStructuredMemoryRevoke]: (input) => structuredMemory.revoke(input),
+      [WS_METHODS.botWakeQueueStatus]: ({ botId }) => runs.getWakeQueueStatus(botId),
       [WS_METHODS.botUserProfileGet]: () => botMemory.getUserProfile(),
       [WS_METHODS.botUserProfileSet]: ({ content }) => botMemory.setUserProfile(content),
       [WS_METHODS.delegatedTasksChain]: ({ taskId }) => readDelegatedTaskChain(botSql, taskId),
@@ -194,5 +205,6 @@ export const readBotWsServices = Effect.gen(function* () {
     Context.add(BuiltInDesk, yield* BuiltInDesk),
     Context.add(BotThreadGuard, yield* BotThreadGuard),
     Context.add(BotMemoryService, yield* BotMemoryService),
+    Context.add(StructuredMemoryService, yield* StructuredMemoryService),
   );
 });

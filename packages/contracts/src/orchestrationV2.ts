@@ -737,6 +737,32 @@ export function applyOrchestrationV2ThreadVisit<Thread extends OrchestrationV2Ap
   };
 }
 
+/** Records a new server-delivered result watermark on a thread (e.g. a Bot background report). */
+export const OrchestrationV2ThreadResultRecorded = Schema.Struct({
+  lastResultAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2ThreadResultRecorded = typeof OrchestrationV2ThreadResultRecorded.Type;
+
+export function applyOrchestrationV2ThreadResultRecorded<Thread extends OrchestrationV2AppThread>(
+  thread: Thread,
+  recorded: OrchestrationV2ThreadResultRecorded,
+): Thread {
+  const nextLastResultAt =
+    thread.lastResultAt != null &&
+    thread.lastResultAt.epochMilliseconds > recorded.lastResultAt.epochMilliseconds
+      ? thread.lastResultAt
+      : recorded.lastResultAt;
+  const nextUpdatedAt =
+    thread.updatedAt.epochMilliseconds > recorded.lastResultAt.epochMilliseconds
+      ? thread.updatedAt
+      : recorded.lastResultAt;
+  return {
+    ...thread,
+    lastResultAt: nextLastResultAt,
+    updatedAt: nextUpdatedAt,
+  };
+}
+
 /** A thread another agent drives: a local subagent or a task delegated from a linked environment. */
 export const isDelegatedAppThread = (
   thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
@@ -1031,6 +1057,8 @@ export const OrchestrationV2Run = Schema.Struct({
   output: Schema.optional(OrchestrationV2RunOutput),
   /** The run ended on tool calls the provider blocked without asking the user. */
   permissionDenied: Schema.optional(Schema.Literal(true)),
+  /** Persisted quiet flag for Bot background runs that had nothing to surface. */
+  quiet: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -1039,6 +1067,11 @@ export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   output: OrchestrationV2RunOutput,
 });
 export type OrchestrationV2RunOutputSubmitted = typeof OrchestrationV2RunOutputSubmitted.Type;
+
+export const OrchestrationV2RunQuietMarked = Schema.Struct({
+  runId: RunId,
+});
+export type OrchestrationV2RunQuietMarked = typeof OrchestrationV2RunQuietMarked.Type;
 
 export function orchestrationV2RunWorkStartedAt(
   run: Pick<OrchestrationV2Run, "workStartedAt" | "startedAt" | "requestedAt">,
@@ -2663,6 +2696,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.result-recorded"),
+    payload: OrchestrationV2ThreadResultRecorded,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run.created"),
     payload: OrchestrationV2Run,
   }),
@@ -2680,6 +2718,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run.output-submitted"),
     payload: OrchestrationV2RunOutputSubmitted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("run.quiet-marked"),
+    payload: OrchestrationV2RunQuietMarked,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -3298,6 +3341,10 @@ export const OrchestrationV2ThreadVisitJson = Schema.Struct({
   opens: OrchestrationV2AppThreadJson.fields.opens,
 });
 
+export const OrchestrationV2ThreadResultRecordedJson = Schema.Struct({
+  lastResultAt: Schema.DateTimeUtcFromString,
+});
+
 export const OrchestrationV2RunJson = OrchestrationV2Run.mapFields((fields) => ({
   ...fields,
   requestedAt: Schema.DateTimeUtcFromString,
@@ -3584,6 +3631,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.result-recorded"),
+    payload: OrchestrationV2ThreadResultRecordedJson,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run.created"),
     payload: OrchestrationV2RunJson,
   }),
@@ -3601,6 +3653,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run.output-submitted"),
     payload: OrchestrationV2RunOutputSubmitted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("run.quiet-marked"),
+    payload: OrchestrationV2RunQuietMarked,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,

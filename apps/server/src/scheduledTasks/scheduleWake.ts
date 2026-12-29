@@ -181,6 +181,20 @@ export const makeWakeEvaluator = Effect.gen(function* () {
       };
     }
     const model = gate.model.model.trim().toLowerCase();
+    if (
+      !input.pooled &&
+      (!model ||
+        model === input.main.model.trim().toLowerCase() ||
+        model === "default" ||
+        model === "auto" ||
+        model === ANTIGRAVITY_DEFAULT_MODEL)
+    ) {
+      return {
+        status: "errored",
+        reason: "Gate 模型需与主模型不同",
+        gateState: state,
+      };
+    }
     const service = Option.getOrUndefined(text);
 
     const generate = (model: ModelSelection) =>
@@ -202,19 +216,12 @@ export const makeWakeEvaluator = Effect.gen(function* () {
               detail: "Gate unavailable",
             }),
           );
-    const reply =
-      !service ||
-      (!input.pooled &&
-        (!model ||
-          model === input.main.model.trim().toLowerCase() ||
-          model === "default" ||
-          model === "auto" ||
-          model === ANTIGRAVITY_DEFAULT_MODEL))
-        ? Option.none()
-        : yield* (input.pooled ? input.pooled(generate) : generate(gate.model)).pipe(
-            Effect.timeout(30000),
-            Effect.option,
-          );
+    const reply = !service
+      ? Option.none()
+      : yield* (input.pooled ? input.pooled(generate) : generate(gate.model)).pipe(
+          Effect.timeout(30000),
+          Effect.option,
+        );
     const verdict = Option.flatMap(reply, parseGate);
     if (Option.isSome(verdict)) {
       const value = verdict.value;
