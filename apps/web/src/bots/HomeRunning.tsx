@@ -6,7 +6,7 @@ import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useLocale } from "gt-react";
 
-import { activeDeskThreads, botEnvironment, primaryBotsAtom } from "./state";
+import { activeDeskThreads, botEnvironment, openBotDialog, primaryBotsAtom } from "./state";
 import { toastManager } from "../components/ui/toast";
 import { RelativeTime } from "../components/RelativeTime";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -15,7 +15,7 @@ import { openPluginThread } from "../plugins/openThread";
 import { openPluginMainView } from "../plugins/pluginHostStore";
 import type { PluginPulseCardsResult } from "../plugins/PulseWidgetHost";
 import { HomePulseContainer, type HomePulseCardItem } from "./HomePulseCardShell";
-import { botsMessages } from "./messages";
+import { botRunTriggerMessage, botsMessages } from "./messages";
 
 export function useRunningPulseCard(environmentId: EnvironmentId): HomePulseCardItem {
   const m = useMessages();
@@ -57,31 +57,31 @@ export function useRunningPulseCard(environmentId: EnvironmentId): HomePulseCard
           {runs.map((run) => {
             const bot = byId.get(run.botId);
             const threadId = run.threadId;
-            const trigger = {
-              topic: botsMessages.activityTopic,
-              schedule: botsMessages.schedule,
-              webhook: botsMessages.schedule,
-              manual: botsMessages.manual,
-              plugin: botsMessages.activitySourcePlugin,
-              agent: botsMessages.agent,
-            }[run.trigger.kind];
             return (
               <li key={run.id}>
                 <button
                   type="button"
-                  disabled={!threadId && run.threadState !== "deleted"}
                   onClick={() => {
                     if (run.threadState === "deleted") {
                       toastManager.add({ type: "info", title: m(botsMessages.runThreadDeleted) });
                     } else if (threadId) {
                       void openThread(threadId);
+                    } else {
+                      openBotDialog("manage", {
+                        environmentId,
+                        botId: run.botId,
+                        tab: "runs",
+                        runId: run.id,
+                      });
                     }
                   }}
                   className="flex w-full items-center gap-3 py-2 text-start text-sm enabled:hover:underline"
                 >
                   {bot && <BotAvatar avatar={bot.avatar} activityState="working" />}
                   <span className="min-w-0 grow wrap-anywhere">{bot?.name ?? run.botId}</span>
-                  <span className="text-muted-foreground">{m(trigger)}</span>
+                  <span className="text-muted-foreground">
+                    {m(botRunTriggerMessage(run.trigger))}
+                  </span>
                   <time dateTime={run.startedAt} className="text-end tabular-nums">
                     {format.format(new Date(run.startedAt))}
                     <span className="block text-xs text-muted-foreground">

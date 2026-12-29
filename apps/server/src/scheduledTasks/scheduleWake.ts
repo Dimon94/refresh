@@ -1,7 +1,7 @@
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ScheduleChecks } from "@t3tools/contracts/scheduledTask";
-import { type BotId, type BotScheduleProbe } from "@t3tools/contracts/bots";
+import { type BotId, type BotRunId, type BotScheduleProbe } from "@t3tools/contracts/bots";
 import { type IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
@@ -42,11 +42,13 @@ export type WakeDecision = {
   | {
       readonly status: "skipped_precheck" | "skipped_gate" | "errored";
       readonly reason: string;
+      readonly inboxAlerted?: boolean;
     }
 );
 
 export interface WakeEvaluation {
   readonly botId?: BotId;
+  readonly runId?: BotRunId;
   readonly scheduleId: string;
   readonly dueAt: IsoDateTime;
   /** Serialized checks_json or a decoded checks object; missing/invalid fails closed. */
@@ -110,7 +112,12 @@ export const makeWakeEvaluator = Effect.gen(function* () {
         if (Option.isSome(bus))
           yield* bus.value
             .emit(
-              { kind: "host" },
+              {
+                kind: "host",
+                ...(input.botId && input.runId
+                  ? { run: { botId: input.botId, runId: input.runId } }
+                  : {}),
+              },
               {
                 topic: "refresh.inbox",
                 dedupeKey: `schedule:${input.scheduleId}:missing-probe`,
@@ -127,6 +134,7 @@ export const makeWakeEvaluator = Effect.gen(function* () {
         return {
           status: "errored",
           reason: "Precheck is unavailable for this task.",
+          inboxAlerted: Option.isSome(bus),
           gateState: state,
         };
       }

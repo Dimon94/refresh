@@ -6,6 +6,7 @@ import {
   type BotGroupRoomStreamEvent,
   type BotGroupSnapshot,
   type BotId,
+  type TopicMessage,
   type BotRun,
   StructuredMemoryKind,
   type StructuredMemoryRecord,
@@ -31,6 +32,69 @@ import {
   resolveThreadRequest,
   type ThreadListRowStatusInput,
 } from "./threadStatus.ts";
+
+export function groupBotRuns(runs: readonly BotRun[]) {
+  const localDay = new Intl.DateTimeFormat("en-CA");
+  const groups: BotRun[][] = [];
+  let previousKey: string | undefined;
+  for (const run of runs) {
+    const key =
+      run.trigger.kind === "schedule" &&
+      run.outcome.status === "skipped_precheck" &&
+      run.threadId === null &&
+      run.outputCount === 0 &&
+      (run.coalescedCount ?? 1) === 1 &&
+      (!run.notificationDisposition || run.notificationDisposition === "none") &&
+      run.outcome.reason.trim()
+        ? JSON.stringify([
+            run.botId,
+            run.trigger.scheduleId,
+            run.templateVersion,
+            localDay.format(Date.parse(run.startedAt)),
+            run.outcome.reason,
+          ])
+        : undefined;
+    if (key && previousKey === key) groups.at(-1)!.push(run);
+    else groups.push([run]);
+    previousKey = key;
+  }
+  return groups;
+}
+
+export function botRunSchedule(run: BotRun, schedules: Bot["schedules"]) {
+  const { trigger } = run;
+  return trigger.kind === "schedule"
+    ? schedules.find((s) => s.id === trigger.scheduleId)
+    : undefined;
+}
+
+export function botRunReason(reason: string, m: M) {
+  switch (reason) {
+    case "No work found.":
+      return m(msg("No work found."));
+    case "Precheck is unavailable for this task.":
+      return m(msg("Precheck is unavailable for this task."));
+    case "Precheck failed or timed out.":
+      return m(msg("Precheck failed or timed out."));
+    default:
+      return reason;
+  }
+}
+
+export function botRunDetails(run: BotRun, m: M) {
+  const { outcome } = run;
+  if ("reason" in outcome) return botRunReason(outcome.reason, m);
+  return outcome.status === "succeeded" && !run.quiet && outcome.summary.trim() !== "[NO_REPLY]"
+    ? outcome.summary
+    : null;
+}
+
+export function inboxRunTarget(message: TopicMessage) {
+  if (message.source.kind === "bot_run") {
+    return { botId: message.source.botId, runId: message.source.botRunId };
+  }
+  return message.source.kind === "host" ? message.source.run : null;
+}
 
 export type BotConversationShellSummary = Pick<
   EnvironmentThreadShell,
@@ -642,6 +706,7 @@ export function createBotEnvironmentAtoms<R, E>(
     run: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:bots:run",
       tag: WS_METHODS.botRunsGet,
+      refreshTrigger: ({ environmentId }) => runningRuns({ environmentId, input: {} }),
     }),
     runningRuns,
     runNow,

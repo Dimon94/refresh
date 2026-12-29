@@ -1,9 +1,10 @@
+import { botRunReason } from "@t3tools/client-runtime/state/bots";
 import { useAtomValue } from "@effect/atom-react";
 import type { Bot, BotId, BotSchedule, BotScheduleEdit } from "@t3tools/contracts/bots";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cron from "effect/Cron";
 import * as Result from "effect/Result";
-import { useLocale, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { CalendarClockIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -27,7 +28,7 @@ import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
 import { useAtomCommand } from "../state/use-atom-command";
 import { botsMessages, runStatusMessages } from "./messages";
-import { botEnvironment } from "./state";
+import { botDialog, botEnvironment, openBotDialog } from "./state";
 
 type ScheduleDraft = Pick<BotSchedule, "cron" | "prompt" | "enabled" | "skipIfRunning">;
 
@@ -37,6 +38,12 @@ const unchanged = ({ id, cron, prompt }: BotSchedule): BotScheduleEdit => ({ id,
 export function BotSchedules({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
   const m = useMessages();
   const locale = useLocale();
+  const dialog = useAtomValue(botDialog);
+  const focus =
+    dialog?.environmentId === environmentId && dialog.botId === bot.id
+      ? dialog.scheduleId
+      : undefined;
+  const selected = bot.schedules.find((s) => s.id === focus);
   const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
   const update = useAtomCommand(botEnvironment.update, { reportFailure: false });
   const [editing, setEditing] = useState<BotSchedule["id"] | "new" | null>(null);
@@ -57,7 +64,7 @@ export function BotSchedules({ bot, environmentId }: { bot: Bot; environmentId: 
     <div className="grid gap-3">
       {bot.schedules.length > 0 ? (
         <SettingsGroup>
-          {bot.schedules.map((schedule) =>
+          {(selected ? [selected] : bot.schedules).map((schedule) =>
             editing === schedule.id ? (
               <ScheduleForm
                 key={schedule.id}
@@ -104,7 +111,7 @@ export function BotSchedules({ bot, environmentId }: { bot: Bot; environmentId: 
         </Empty>
       ) : null}
 
-      {editing === "new" ? (
+      {selected ? null : editing === "new" ? (
         <SettingsGroup>
           <ScheduleForm
             initial={{ cron: "", prompt: "", enabled: true }}
@@ -309,6 +316,8 @@ function ScheduleRow({
 }) {
   const m = useMessages();
   const promptId = useId();
+  const gt = useGT();
+  const last = schedule.lastResult;
   const canToggle = useAtomValue(botEnvironment.setScheduleEnabled.permissionAtom(environmentId));
   const setEnabled = useAtomCommand(botEnvironment.setScheduleEnabled, { reportFailure: false });
   const [pending, setPending] = useState(false);
@@ -375,8 +384,40 @@ function ScheduleRow({
             {schedule.lastResult &&
             "runId" in schedule.lastResult &&
             "reason" in schedule.lastResult ? (
-              <span className="wrap-anywhere">{schedule.lastResult.reason}</span>
+              <span className="wrap-anywhere">{botRunReason(schedule.lastResult.reason, m)}</span>
             ) : null}
+          </span>
+          <span className="flex flex-wrap items-center gap-1.5">
+            {last && <time dateTime={last.dueAt}>{formatter.format(new Date(last.dueAt))}</time>}
+            {last && "runId" in last && (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  openBotDialog("manage", {
+                    botId,
+                    environmentId,
+                    tab: "runs",
+                    runId: last.runId,
+                    scheduleId: schedule.id,
+                  })
+                }
+              >
+                {m(botsMessages.runDetails)}
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                openBotDialog("manage", {
+                  botId,
+                  environmentId,
+                  tab: "runs",
+                  scheduleId: schedule.id,
+                })
+              }
+            >{gt`Run history`}</Button>
           </span>
           {failed ? (
             <p role="alert" className="text-xs text-destructive">

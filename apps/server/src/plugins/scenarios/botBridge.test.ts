@@ -503,13 +503,15 @@ it.effect(
           status: "skipped_precheck",
           reason: "No work found.",
         });
-        expect((yield* runs.listForBot(unprobed.id, page))[0]?.outcome).toEqual({
+        const [failedRun] = yield* runs.listForBot(unprobed.id, page);
+        expect(failedRun?.outcome).toEqual({
           status: "errored",
           reason: "Precheck is unavailable for this task.",
         });
         const inbox = yield* bus.read("refresh.inbox", page);
         expect(inbox).toHaveLength(1);
         expect(inbox[0]).toMatchObject({
+          source: { kind: "host", run: { botId: unprobed.id, runId: failedRun!.id } },
           dedupeKey: `schedule:${unprobed.schedules[0]!.id}:missing-probe`,
           payload: { basis: pluginId + ":absent" },
         });

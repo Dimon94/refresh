@@ -1,3 +1,4 @@
+import { inboxRunTarget } from "@t3tools/client-runtime/state/bots";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -81,16 +82,19 @@ type HomePanelTab = "triage" | "recent" | "history";
 
 function InboxRowSource({
   environmentId,
-  messageId,
+  message,
 }: {
   environmentId: EnvironmentId;
-  messageId: string;
+  message: InboxItem["message"];
 }) {
   const m = useMessages();
-  const source = useAtomValue(inboxEnvironment.source({ environmentId, input: { messageId } }));
+  const source = useAtomValue(
+    inboxEnvironment.source({ environmentId, input: { messageId: message.id } }),
+  );
   const origin = AsyncResult.getOrElse(source, () => undefined);
   const thread = origin?.kind === "thread" ? { environmentId, threadId: origin.threadId } : null;
   const shell = useQuietThreadShell(thread);
+  const target = origin?.kind === "none" ? inboxRunTarget(message) : null;
   const sourceMessage = AsyncResult.isFailure(source)
     ? botsMessages.inboxSourceFailed
     : origin?.kind === "deleted"
@@ -104,6 +108,15 @@ function InboxRowSource({
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
+        {target && (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => openBotDialog("manage", { environmentId, ...target, tab: "runs" })}
+          >
+            {m(botsMessages.runDetails)}
+          </Button>
+        )}
         {thread && (
           <Link
             to="/$environmentId/$threadId"
@@ -116,7 +129,9 @@ function InboxRowSource({
         )}
         {shell && <ArchiveThreadAction thread={shell} source />}
       </div>
-      {sourceMessage && <p className="text-xs text-muted-foreground">{m(sourceMessage)}</p>}
+      {!target && sourceMessage && (
+        <p className="text-xs text-muted-foreground">{m(sourceMessage)}</p>
+      )}
     </>
   );
 }
@@ -216,7 +231,7 @@ function InboxRow({
             {payload.proposedAction}
           </dd>
         </dl>
-        {open && <InboxRowSource environmentId={environmentId} messageId={item.message.id} />}
+        {open && <InboxRowSource environmentId={environmentId} message={item.message} />}
         {item.decision ? (
           <div className="grid gap-1 border-t border-border/60 pt-2.5 text-sm">
             <p className="font-medium">

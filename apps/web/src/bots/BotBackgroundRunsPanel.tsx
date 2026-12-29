@@ -4,16 +4,17 @@ import { parseBotConversationThreadId, type BotId } from "@t3tools/contracts/bot
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
 
+import { Button } from "../components/ui/button";
 import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "../components/chat/threadDetailsPanelStyles";
 import { useQuietThreadShell } from "../state/entities";
 import { textDirection } from "../textDirection";
 import { botsMessages } from "./messages";
-import { botEnvironment } from "./state";
+import { botEnvironment, openBotDialog } from "./state";
 
 export function BotBackgroundRunsPanel(props: {
   readonly environmentId: EnvironmentId;
@@ -35,6 +36,7 @@ function BackgroundRunsSection({
   readonly botId: BotId;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const result = useAtomValue(botEnvironment.runningRuns({ environmentId, input: {} }));
   const runs = AsyncResult.getOrElse(result, () => []).flatMap((run) =>
     run.botId === botId &&
@@ -50,6 +52,13 @@ function BackgroundRunsSection({
     <ThreadDetailsSection
       headingId="thread-details-bot-runs-heading"
       title={m(botsMessages.backgroundRuns)}
+      actions={
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => openBotDialog("manage", { botId, environmentId, tab: "runs" })}
+        >{gt`Run history`}</Button>
+      }
       data-thread-bot-runs-panel
     >
       <ul className="m-0 max-h-40 list-none overflow-y-auto p-0">

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  botRunDetails,
+  botRunSchedule,
+  groupBotRuns,
   isEmptyBotConversationThread,
   resolveBotActiveThreadId,
 } from "@t3tools/client-runtime/state/bots";
@@ -20,6 +23,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { part, plural, useGT, useLocale, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
+  HistoryIcon,
   PaletteIcon,
   PlayIcon,
   PlusIcon,
@@ -66,7 +70,7 @@ import {
   shouldHideBotWorkbenchComposer,
   summarizeBotLiveStatus,
 } from "./BotWorkbench.logic";
-import { botsMessages, runStatusMessages } from "./messages";
+import { botRunTriggerMessage, botsMessages, runStatusMessages } from "./messages";
 import { botEnvironment, openBotDialog } from "./state";
 import { BotWakeBreakerResetDialog } from "./BotWakeBreakerStrip";
 
@@ -402,7 +406,7 @@ function BotWorkbenchHeader({
           <span className="truncate">{bot.name}</span>
           <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100" />
         </MenuTrigger>
-        <MenuPopup align="start" className="w-72">
+        <MenuPopup align="start" className="w-80 max-w-[calc(100vw-1rem)]">
           <MenuItem
             disabled={!canClear || clearing || !canStartNewChat}
             onClick={() => void handleNewChat()}
@@ -444,7 +448,8 @@ function BotWorkbenchHeader({
           <MenuSeparator />
           {menuOpen ? (
             <BotWorkbenchMenuHistory
-              botId={bot.id}
+              bot={bot}
+              running={botRunningRuns[0]}
               environmentId={environmentId}
               activeThreadId={activeThreadId}
               shellById={shellById}
@@ -518,24 +523,14 @@ function BotLiveStatusStrip({
       ? gt`Stopped ${{ time: breakerStoppedTime }}. Topics, webhooks and schedules wait until you reset it, and new delegated tasks to this Bot are refused. You can still message this Bot.`
       : null;
 
-  const triggerLabel = (run: BotRun): string => {
-    switch (run.trigger.kind) {
-      case "schedule":
-        return m(botsMessages.schedule);
-      case "topic":
-        return run.trigger.topic;
-      case "webhook":
-        return m(botsMessages.triggerWebhook);
-      case "manual":
-        return m(botsMessages.manual);
-      case "plugin":
-        return m(botsMessages.activitySourcePlugin);
-      case "agent":
-        return m(run.trigger.mailId ? botsMessages.triggerDelegated : botsMessages.agent);
-    }
-  };
+  const triggerLabel = (run: BotRun) => m(botRunTriggerMessage(run.trigger));
 
-  const navigateToRun = (threadId: ThreadId) => {
+  const navigateToRun = (run: BotRun) => {
+    const threadId = run.threadState === "opened" ? run.threadId : null;
+    if (!threadId) {
+      openBotDialog("manage", { botId: bot.id, environmentId, tab: "runs", runId: run.id });
+      return;
+    }
     void navigate({
       to: "/bots/$environmentId/$botId",
       params: { environmentId, botId: bot.id },
@@ -697,7 +692,10 @@ function BotLiveStatusStrip({
     primaryRun && primaryRun.threadState === "opened" ? primaryRun.threadId : null;
   const primaryShell = primaryThreadId !== null ? shellById.get(primaryThreadId) : undefined;
   const primaryTitle =
-    primaryShell?.title?.trim() || primaryRun?.input?.trim() || m(botsMessages.backgroundRuns);
+    primaryShell?.title?.trim() ||
+    (primaryRun &&
+      (botRunSchedule(primaryRun, bot.schedules)?.prompt.trim() || triggerLabel(primaryRun))) ||
+    m(botsMessages.backgroundRuns);
   const primaryIsToolActive = primaryShell?.activityPhase === "tool";
 
   const alertOnlyTooltip =
@@ -768,8 +766,8 @@ function BotLiveStatusStrip({
                           runThreadId !== null ? shellById.get(runThreadId) : undefined;
                         const taskTitle =
                           runShell?.title?.trim() ||
-                          run.input?.trim() ||
-                          m(botsMessages.backgroundRuns);
+                          botRunSchedule(run, bot.schedules)?.prompt.trim() ||
+                          triggerLabel(run);
                         const isToolActive = runShell?.activityPhase === "tool";
                         return (
                           <div
@@ -801,14 +799,14 @@ function BotLiveStatusStrip({
                               </p>
                             </div>
                             <div className="flex shrink-0 items-center gap-0.5">
-                              {runThreadId !== null && runThreadId !== viewedThreadId ? (
+                              {runThreadId === null || runThreadId !== viewedThreadId ? (
                                 <Button
                                   type="button"
                                   size="micro"
                                   variant="ghost-muted"
                                   onClick={() => {
                                     setRunsPopoverOpen(false);
-                                    navigateToRun(runThreadId);
+                                    navigateToRun(run);
                                   }}
                                 >
                                   {m(botsMessages.viewRun)}
@@ -883,12 +881,12 @@ function BotLiveStatusStrip({
             {hasAlerts && primaryThreadId !== null ? (
               <span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-border/70" />
             ) : null}
-            {primaryThreadId !== null && primaryThreadId !== viewedThreadId ? (
+            {primaryThreadId === null || primaryThreadId !== viewedThreadId ? (
               <Button
                 type="button"
                 size="micro"
                 variant="ghost-muted"
-                onClick={() => navigateToRun(primaryThreadId)}
+                onClick={() => navigateToRun(primaryRun)}
               >
                 {m(botsMessages.viewRun)}
               </Button>
@@ -996,13 +994,15 @@ function BotLiveStatusStrip({
 }
 
 function BotWorkbenchMenuHistory({
-  botId,
+  bot,
+  running,
   environmentId,
   activeThreadId,
   shellById,
   onSelectThread,
 }: {
-  botId: BotId;
+  bot: Bot;
+  running: BotRun | undefined;
   environmentId: EnvironmentId;
   activeThreadId: ThreadId | null;
   shellById: ReadonlyMap<ThreadId, ReturnType<typeof useQuietThreadShells>[number]>;
@@ -1010,11 +1010,9 @@ function BotWorkbenchMenuHistory({
 }) {
   const m = useMessages();
   const locale = useLocale();
-  const linksResult = useAtomValue(botEnvironment.listThreads({ environmentId, input: { botId } }));
-  const runsResult = useAtomValue(
-    botEnvironment.runs({ environmentId, input: { botId, page: { limit: RUNS_LIMIT } } }),
+  const linksResult = useAtomValue(
+    botEnvironment.listThreads({ environmentId, input: { botId: bot.id } }),
   );
-
   const conversationLinks = (AsyncResult.isSuccess(linksResult) ? linksResult.value : []).filter(
     (link) => {
       if (link.relation !== "conversation") return false;
@@ -1024,7 +1022,6 @@ function BotWorkbenchMenuHistory({
       return !isEmptyBotConversationThread(shell);
     },
   );
-  const runs: readonly BotRun[] = AsyncResult.isSuccess(runsResult) ? runsResult.value : [];
   const timeFormatter = new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
@@ -1032,14 +1029,11 @@ function BotWorkbenchMenuHistory({
     minute: "2-digit",
   });
 
-  if (conversationLinks.length === 0 && runs.length === 0) {
-    return <p className="px-2.5 py-2 text-xs text-muted-foreground">{m(botsMessages.noHistory)}</p>;
-  }
-
   return (
     <>
+      <BotRunMenu bot={bot} environmentId={environmentId} running={running} />
       {conversationLinks.length > 0 && (
-        <MenuGroup>
+        <MenuGroup className="max-h-40 overflow-y-auto">
           <MenuGroupLabel>{m(botsMessages.historySection)}</MenuGroupLabel>
           {conversationLinks.map((link) => {
             const shell = shellById.get(link.threadId);
@@ -1060,53 +1054,139 @@ function BotWorkbenchMenuHistory({
           })}
         </MenuGroup>
       )}
-      {runs.length > 0 && (
-        <MenuGroup>
-          <MenuGroupLabel>{m(botsMessages.backgroundRuns)}</MenuGroupLabel>
-          {runs.map((run) => {
-            const runThreadId = run.threadState === "opened" ? run.threadId : null;
-            return (
-              <MenuItem
-                key={run.id}
-                disabled={runThreadId === null}
-                onClick={() => {
-                  if (runThreadId) onSelectThread(runThreadId);
-                }}
-              >
-                <span className="min-w-0 flex-1">
-                  {m(runStatusMessages[run.outcome.status])}
-                  {run.modelAttempts?.map((a) => (
-                    <span
-                      key={a.phase + ":" + a.memberId}
-                      className="block text-xs whitespace-normal wrap-anywhere text-muted-foreground"
-                    >
-                      {[
-                        a.phase,
-                        a.selection.instanceId,
-                        a.selection.model,
-                        ...(a.selection.options ?? [])
-                          .filter((o) => o.id === "effort" || o.id === "reasoningEffort")
-                          .map((o) => o.value),
-                        a.reason ?? a.status,
-                      ].join(" · ")}
-                    </span>
-                  ))}
-                  {(run.outcome.status === "skipped_gate" ||
-                    run.outcome.status === "skipped_precheck") && (
-                    <span className="block text-xs whitespace-normal wrap-anywhere text-muted-foreground">
-                      {run.outcome.reason}
-                    </span>
-                  )}
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {timeFormatter.format(new Date(run.startedAt))}
-                </span>
-              </MenuItem>
-            );
-          })}
-        </MenuGroup>
-      )}
     </>
+  );
+}
+
+function BotRunMenu({
+  bot,
+  environmentId,
+  running,
+}: {
+  bot: Bot;
+  environmentId: EnvironmentId;
+  running: BotRun | undefined;
+}) {
+  const m = useMessages();
+  const gt = useGT();
+  const locale = useLocale();
+  const botId = bot.id;
+  const recent = useAtomValue(
+    botEnvironment.runs({ environmentId, input: { botId, page: { limit: 51 } } }),
+  );
+  const pending = useAtomValue(
+    botEnvironment.runs({
+      environmentId,
+      input: { botId, page: { limit: 51, filter: "pending" } },
+    }),
+  );
+  const latest = useAtomValue(
+    botEnvironment.runs({ environmentId, input: { botId, page: { limit: 1, filter: "result" } } }),
+  );
+  const rows = AsyncResult.getOrElse(recent, () => []);
+  const failures = AsyncResult.getOrElse(pending, () => []);
+  const result = AsyncResult.getOrElse(latest, () => [])[0];
+  const checks = groupBotRuns(rows).find(
+    (group) => group[0]?.outcome.status === "skipped_precheck",
+  );
+  const formatter = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const failed = [recent, pending, latest].some(AsyncResult.isFailure);
+  const item = (run: BotRun, group?: readonly BotRun[], filter?: "pending" | "precheck") => {
+    const count = group?.length ?? 1;
+    const schedule = botRunSchedule(run, bot.schedules);
+    const status =
+      filter === "pending"
+        ? m(botsMessages.homeTabTriage)
+        : m(runStatusMessages[run.outcome.status]);
+    const detail =
+      botRunDetails(run, m) ||
+      (filter === "pending" ? m(runStatusMessages[run.outcome.status]) : null);
+    const label = schedule?.prompt.trim() || m(botRunTriggerMessage(run.trigger));
+    const first = filter === "precheck" ? (group?.at(-1) ?? run) : run;
+    return (
+      <MenuItem
+        onClick={() =>
+          openBotDialog("manage", {
+            botId,
+            environmentId,
+            tab: "runs",
+            ...(count === 1
+              ? { runId: run.id }
+              : {
+                  runFilter: filter,
+                  scheduleId: filter === "precheck" ? schedule?.id : undefined,
+                }),
+          })
+        }
+      >
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="flex flex-wrap items-center justify-between gap-1">
+            <span
+              className={cn("truncate font-medium", filter === "pending" && "text-destructive")}
+            >
+              {status}
+              {count > 1 && (
+                <span className="ms-1 tabular-nums">
+                  ×{count.toLocaleString(locale)}
+                  {count === 51 ? "+" : ""}
+                </span>
+              )}
+            </span>
+            <time dateTime={run.startedAt} className="shrink-0 text-2xs text-muted-foreground">
+              {formatter.formatRange(new Date(first.startedAt), new Date(run.startedAt))}
+            </time>
+          </span>
+          <span
+            dir="auto"
+            className="line-clamp-2 text-xs whitespace-normal text-muted-foreground wrap-anywhere"
+          >
+            {label}
+            {detail ? <> · {detail}</> : null}
+          </span>
+        </span>
+      </MenuItem>
+    );
+  };
+  return (
+    <MenuGroup>
+      <MenuGroupLabel>{m(botsMessages.backgroundRuns)}</MenuGroupLabel>
+      {failures[0] && item(failures[0], failures, "pending")}
+      {running && item(running)}
+      {result && item(result)}
+      {checks?.[0] && item(checks[0], checks, "precheck")}
+      {failed ? (
+        <MenuItem
+          onClick={() => {
+            for (const page of [
+              { limit: 51 },
+              { limit: 51, filter: "pending" as const },
+              { limit: 1, filter: "result" as const },
+            ])
+              appAtomRegistry.refresh(
+                botEnvironment.runs({ environmentId, input: { botId, page } }),
+              );
+          }}
+        >
+          {m(botsMessages.loadRunsFailed)} · {m(botsMessages.avatarRetry)}
+        </MenuItem>
+      ) : (
+        !rows.length &&
+        !running && (
+          <p className="px-2 py-1 text-xs text-muted-foreground">
+            {m(recent._tag === "Initial" ? botsMessages.loading : botsMessages.noRuns)}
+          </p>
+        )
+      )}
+      <MenuItem onClick={() => openBotDialog("manage", { botId, environmentId, tab: "runs" })}>
+        <HistoryIcon />
+        {gt`Run history`}
+      </MenuItem>
+    </MenuGroup>
   );
 }
 

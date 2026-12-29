@@ -47,6 +47,7 @@ import {
 import { toastManager } from "../components/ui/toast";
 import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import { BotBackgroundRunsPanel } from "./BotBackgroundRunsPanel";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { BotHome } from "./BotHome";
 import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
@@ -116,6 +117,9 @@ vi.mock("../state/threads", async (original) => {
     ...actual,
     environmentThreadShells: {
       ...actual.environmentThreadShells,
+      quietThreadShellsAtom: (await import("effect/reactivity")).Atom.make<
+        ReadonlyArray<EnvironmentThreadShell>
+      >([]),
       threadShellsAtom: (await import("effect/reactivity")).Atom.make<
         ReadonlyArray<EnvironmentThreadShell>
       >([]),
@@ -199,6 +203,7 @@ const proposal: InboxItem = {
 function setup(
   options: {
     threads?: EnvironmentThreadShell[];
+    quietShells?: EnvironmentThreadShell[];
     requests?: PendingThreadRequests;
     items?: InboxItem[];
     pendingResult?: AsyncResult.AsyncResult<readonly InboxItem[], Error>;
@@ -260,7 +265,10 @@ function setup(
       ) ?? null,
   );
   const registry = AtomRegistry.make({
-    initialValues: [[environmentThreadShells.threadShellsAtom, options.threads ?? []]],
+    initialValues: [
+      [environmentThreadShells.threadShellsAtom, options.threads ?? []],
+      [environmentThreadShells.quietThreadShellsAtom, options.quietShells ?? []],
+    ],
   });
   onTestFinished(() => registry.dispose());
   return {
@@ -1137,7 +1145,7 @@ it("SidebarBotsDock renders active multi-bot groups with 3-row fold and zero ove
   expect(groupsList!.scrollWidth).toBeLessThanOrEqual(groupsList!.clientWidth);
 });
 
-it("DD-921 keeps skip reasons in the last column without a conversation link", async () => {
+it("DD-921 opens the exact skipped run with its reason and no conversation link", async () => {
   const botId = BotId.make("scheduled");
   const runs: BotRun[] = (["skipped_precheck", "skipped_gate"] as const).map((status, index) => ({
     id: BotRunId.make(status),
@@ -1157,19 +1165,25 @@ it("DD-921 keeps skip reasons in the last column without a conversation link", a
   using _spy = vi
     .spyOn(botEnvironment, "runs")
     .mockReturnValue(Atom.make(AsyncResult.success(runs)));
+  const detail = Atom.make(AsyncResult.success(runs[1]!));
+  using _detail = vi.spyOn(botEnvironment, "run").mockReturnValue(detail);
+  onTestFinished(() => appAtomRegistry.set(botDialog, null));
   await using screen = await render(
-    <BotRunList bot={{ id: botId }} environmentId={EnvironmentId.make("local")} />,
+    <RegistryContext value={appAtomRegistry}>
+      <BotRunList bot={{ id: botId }} environmentId={EnvironmentId.make("local")} />
+    </RegistryContext>,
   );
-  await expect.element(screen.getByText("Skipped by precheck")).toBeVisible();
-  await expect.element(screen.getByText("Skipped by gate")).toBeVisible();
   for (const run of runs) {
     const row = document.querySelector(`[data-bot-run="${run.id}"]`)!;
-    expect(row.querySelectorAll("td")).toHaveLength(7);
-    expect(row.querySelector("td:last-child")?.textContent).toBe(
-      "reason" in run.outcome ? run.outcome.reason : null,
-    );
-    expect(row.querySelector("a,button")).toBeNull();
+    expect(row.textContent).toContain("reason" in run.outcome ? run.outcome.reason : null);
+    expect(row.querySelector("a")).toBeNull();
   }
+  await screen.getByRole("button", { name: /Skipped by gate.*Already assigned/ }).click();
+  await expect.element(screen.getByText("No thread was opened")).toBeVisible();
+  expect(_detail).toHaveBeenCalledWith({ environmentId: "local", input: { runId: runs[1]!.id } });
+  await expect.element(screen.getByText("Already assigned")).toBeVisible();
+  await expect.element(screen.getByText("No new tasks")).not.toBeInTheDocument();
+  expect(screen.container.querySelector("a")).toBeNull();
 });
 
 it("keeps Home out of cold start and surfaces an error Alert when pending inbox fails to load", async () => {
@@ -1670,8 +1684,9 @@ it("lists only this Bot's other open runs in thread details and opens the clicke
   );
   const section = screen.getByRole("region", { name: "Background runs" });
   await expect.element(section).toBeVisible();
-  expect(section.getByRole("button").all()).toHaveLength(1);
-  await section.getByRole("button").click();
+  await expect.element(section.getByRole("button", { name: "Run history" })).toBeVisible();
+  expect(section.getByRole("listitem").all()).toHaveLength(1);
+  await section.getByRole("listitem").getByRole("button").click();
   expect(screen.router?.state.location.pathname).toBe("/bots/local/bot-research");
   expect(screen.router?.state.location.search).toEqual({ threadId: "thread-active" });
 });
@@ -2004,7 +2019,7 @@ it("BotWorkbench shows live status strip, triggers Run now, prevents draft flash
     id: BotRunId.make("run-live-1"),
     botId,
     trigger: { kind: "schedule", scheduleId: ScheduleId.make("sched-1"), dueAt: now },
-    input: "Nightly audit",
+    input: "private task context",
     templateVersion: null,
     startedAt: now,
     startReceivedAt: null,
@@ -2019,7 +2034,7 @@ it("BotWorkbench shows live status strip, triggers Run now, prevents draft flash
     id: BotRunId.make("run-live-2"),
     botId,
     trigger: { kind: "webhook", taskId: "task-1", deliveryId: "del-1" },
-    input: "Triage webhook",
+    input: "private event payload",
     templateVersion: null,
     startedAt: now,
     startReceivedAt: null,
@@ -2030,7 +2045,13 @@ it("BotWorkbench shows live status strip, triggers Run now, prevents draft flash
     threadId: ThreadId.make("bg-run-live-2"),
     threadState: "opened",
   };
-  const { registry } = setup({ runs: [runningRun, secondRun] });
+  const { registry } = setup({
+    runs: [runningRun, secondRun],
+    quietShells: [
+      shell("bg-run-live", { title: "Nightly audit" }),
+      shell("bg-run-live-2", { title: "Triage webhook" }),
+    ],
+  });
   using _listSpy = vi
     .spyOn(botEnvironment, "list")
     .mockReturnValue(Atom.make(AsyncResult.success([bot])));

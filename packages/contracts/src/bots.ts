@@ -512,6 +512,10 @@ export const RunStartReceipt = Schema.Struct({
 });
 export type RunStartReceipt = typeof RunStartReceipt.Type;
 export const BotRunPage = Schema.Struct({
+  beforeId: Schema.optionalKey(BotRunId),
+  scheduleId: Schema.optionalKey(ScheduleId),
+  filter: Schema.optionalKey(Schema.Literals(["pending", "failed", "result", "precheck"])),
+  hideQuiet: Schema.optionalKey(Schema.Boolean),
   before: Schema.optionalKey(IsoDateTime),
   limit: PositiveInt,
 });
@@ -522,7 +526,10 @@ export const MessageSource = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("thread"), threadId: ThreadId }),
   Schema.Struct({ kind: Schema.Literal("plugin"), pluginId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("user") }),
-  Schema.Struct({ kind: Schema.Literal("host") }),
+  Schema.Struct({
+    kind: Schema.Literal("host"),
+    run: Schema.optionalKey(Schema.Struct({ botId: BotId, runId: BotRunId })),
+  }),
 ]);
 export type MessageSource = typeof MessageSource.Type;
 export const TopicMessage = Schema.Struct({

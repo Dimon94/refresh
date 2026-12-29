@@ -354,6 +354,9 @@ function BotDetails({
   initialTab: BotDialogTab | undefined;
 }) {
   const m = useMessages();
+  const dialog = useAtomValue(botDialog);
+  const focused =
+    dialog?.botId === bot.id && dialog.environmentId === environmentId ? dialog : null;
   const canToggle = useAtomValue(botEnvironment.setEnabled.permissionAtom(environmentId));
   const canRemove = useAtomValue(botEnvironment.remove.permissionAtom(environmentId));
   const setEnabled = useAtomCommand(botEnvironment.setEnabled, { reportFailure: false });
@@ -410,6 +413,15 @@ function BotDetails({
     setRunError(null);
     const result = await runNow({ environmentId, input: { botId: bot.id } });
     setRunPending(false);
+    if (result._tag === "Success") {
+      openBotDialog("manage", {
+        environmentId,
+        botId: bot.id,
+        tab: "runs",
+        runId: result.value.id,
+      });
+      return;
+    }
     setTab("runs");
     if (result._tag === "Failure") {
       const failure = Cause.findErrorOption(result.cause);
@@ -422,7 +434,11 @@ function BotDetails({
     <button
       type="button"
       data-bot-tab={id}
-      onClick={() => setTab(id)}
+      onClick={() =>
+        id === "runs" || id === "schedule"
+          ? openBotDialog("manage", { environmentId, botId: bot.id, tab: id })
+          : setTab(id)
+      }
       className="flex min-h-9 w-full min-w-0 max-w-full cursor-pointer items-center gap-2.5 overflow-hidden px-3 py-2 text-start text-sm hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring first:rounded-t-2xl last:rounded-b-2xl [&>svg]:size-4 [&>svg]:shrink-0"
     >
       {icon}
@@ -555,16 +571,34 @@ function BotDetails({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt`Back`}
+              aria-label={tab === "runs" && focused?.runId ? titles.runs : gt`Back`}
               onClick={() => {
-                setTab("settings");
+                if (tab === "runs" && focused?.runId) {
+                  openBotDialog("manage", {
+                    environmentId,
+                    botId: bot.id,
+                    tab,
+                    runFilter: focused.runFilter,
+                    scheduleId: focused.scheduleId,
+                  });
+                } else if (tab === "schedule" && focused?.scheduleId) {
+                  openBotDialog("manage", { environmentId, botId: bot.id, tab });
+                } else if (initialTab === "runs" || initialTab === "schedule")
+                  openBotDialog("manage", { environmentId, botId: bot.id, tab: "settings" });
+                else setTab("settings");
                 setRunError(null);
                 setError(null);
               }}
             >
               <ArrowLeftIcon />
             </Button>
-            <h3 className="text-sm font-semibold">{titles[tab]}</h3>
+            <h3 className="text-sm font-semibold">
+              {tab === "runs" && focused?.runId
+                ? m(botsMessages.runDetails)
+                : tab === "schedule" && focused?.scheduleId
+                  ? m(botsMessages.schedule)
+                  : titles[tab]}
+            </h3>
           </div>
           {runError && (
             <p role="alert" className="text-sm text-destructive">

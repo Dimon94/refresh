@@ -1,3 +1,4 @@
+import type { BotRunTrigger } from "@t3tools/contracts/bots";
 import { msg } from "gt-react";
 
 export const botsMessages = {
@@ -414,3 +415,20 @@ export const runStatusMessages = {
   errored: botsMessages.runErrored,
   timed_out: botsMessages.runTimedOut,
 } as const;
+
+export function botRunTriggerMessage(trigger: BotRunTrigger) {
+  switch (trigger.kind) {
+    case "schedule":
+      return botsMessages.schedule;
+    case "topic":
+      return botsMessages.activityTopic;
+    case "webhook":
+      return botsMessages.triggerWebhook;
+    case "manual":
+      return botsMessages.manual;
+    case "plugin":
+      return botsMessages.activitySourcePlugin;
+    case "agent":
+      return trigger.mailId ? botsMessages.triggerDelegated : botsMessages.agent;
+  }
+}

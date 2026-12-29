@@ -20,6 +20,8 @@ import {
   parseBotConversationThreadId,
   type BotGroupId,
   type BotRunId,
+  type BotRunPage,
+  type ScheduleId,
   type BotId,
 } from "@t3tools/contracts/bots";
 import {
@@ -93,6 +95,8 @@ export const botDialog = Atom.make<{
   environmentId?: EnvironmentId;
   tab?: BotDialogTab;
   runId?: BotRunId | undefined;
+  scheduleId?: ScheduleId | undefined;
+  runFilter?: BotRunPage["filter"];
 } | null>(null).pipe(Atom.keepAlive, Atom.withLabel("bots:dialog"));
 
 export function openBotDialog(
@@ -103,6 +107,8 @@ export function openBotDialog(
     environmentId?: EnvironmentId;
     tab?: BotDialogTab;
     runId?: BotRunId | undefined;
+    scheduleId?: ScheduleId | undefined;
+    runFilter?: BotRunPage["filter"];
   },
 ) {
   appAtomRegistry.set(botDialog, {

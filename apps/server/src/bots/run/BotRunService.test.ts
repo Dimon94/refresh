@@ -1631,6 +1631,13 @@ it.effect("DD-921 reserves a Run before probing and launches only with a focused
           });
           expect(yield* (yield* TopicBus).readRunEnded(gated!.id)).toBeUndefined();
           expect(gate.calls).toHaveLength(1);
+          const sql = yield* BotDatabase;
+          yield* sql`UPDATE bot_runs SET started_at = ${first!.startedAt} WHERE id = ${gated!.id}`;
+          const tied = yield* runs.listForBot(bot.id, page);
+          const cursor = { before: tied[0]!.startedAt, beforeId: tied[0]!.id, limit: 1 };
+          expect(yield* runs.listForBot(bot.id, cursor)).toEqual([tied[1]]);
+          const checks = { filter: "precheck", scheduleId: schedule.id, limit: 1 } as const;
+          expect(yield* runs.listForBot(bot.id, checks)).toEqual([first]);
           expect(gate.calls[0]).toContain("item 17");
           expect(launches).toHaveLength(0);
           gate.text = '{"shouldWake":true,"focusedBrief":"Review #17"}';
@@ -3443,6 +3450,12 @@ it.effect(
             yield* endThread(manualRun.threadId!, "completed");
             yield* runs.awaitOutcome(manualRun.id);
             expect(yield* runs.listRunning(true)).toEqual([latest]);
+            const pending = { filter: "pending", limit: 50 } as const;
+            expect((yield* runs.listForBot(bot.id, pending)).map((run) => run.id)).toEqual([
+              latest!.id,
+              expect.any(String),
+              failed!.id,
+            ]);
             const retry = yield* runs.trigger(bot.id, latest!.trigger);
             yield* runs.finish(retry.id, "recovered this occurrence");
             yield* endThread(retry.threadId!, "completed");
@@ -3450,6 +3463,10 @@ it.effect(
             const [stillPending] = yield* runs.listRunning(true);
             expect(stillPending?.id).toBeDefined();
             expect(stillPending?.id).not.toBe(latest!.id);
+            expect((yield* runs.listForBot(bot.id, pending)).map((run) => run.id)).toEqual([
+              stillPending!.id,
+              failed!.id,
+            ]);
             expect((yield* runs.get(latest!.id)).outcome.status).toBe("errored");
 
             mode = "fail";

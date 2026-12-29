@@ -576,6 +576,7 @@ export const make = Effect.gen(function* () {
       readonly now: number;
       readonly reason?: string;
       readonly clearThread?: boolean;
+      readonly inboxAlerted?: boolean;
     }) {
       const [existing] = yield* sql<{
         readonly quiet: number | null;
@@ -610,7 +611,11 @@ export const make = Effect.gen(function* () {
           });
         }
         const trigger = decodeTrigger(row.trigger_json);
-        if (isFailureRunStatus(outcome.status) && isAutonomousTrigger(trigger)) {
+        if (
+          !input.inboxAlerted &&
+          isFailureRunStatus(outcome.status) &&
+          isAutonomousTrigger(trigger)
+        ) {
           const recent = yield* sql<{
             readonly id: BotRunId;
             readonly status: BotRunOutcome["status"];
@@ -639,7 +644,7 @@ export const make = Effect.gen(function* () {
                 : outcome.status;
             yield* bus
               .emit(
-                { kind: "host" },
+                { kind: "host", run: { botId: row.bot_id, runId: row.id } },
                 {
                   topic: "refresh.inbox",
                   dedupeKey: `bot:${row.bot_id}:consecutive-failures:${row.id}`,
@@ -1297,14 +1302,53 @@ export const make = Effect.gen(function* () {
     return (yield* withThreadState([toRun(yield* readRow(id))]))[0]!;
   });
 
+  // An occurrence is deduplicated by its entire trigger (including dueAt or deliveryId).
+  // A coalesced wake has only its first trigger here, so it cannot prove recovery.
+  const failure = sql`r.status IN ('errored','timed_out','silent_failure')`;
+  const pendingFailure = sql`r.thread_id IS NULL
+            AND ${failure}
+            AND NOT EXISTS (
+              SELECT 1 FROM bot_runs retry
+              WHERE retry.bot_id = r.bot_id AND retry.status = 'succeeded'
+                AND retry.started_at > r.ended_at AND retry.finish_received_at IS NOT NULL
+                AND retry.coalesced_count = 1 AND r.coalesced_count = 1
+                AND retry.trigger_json = r.trigger_json
+                AND json_extract(r.trigger_json, '$.kind') IN ('schedule','webhook','topic')
+                AND (retry.finish_report_json IS NULL OR json_extract(retry.finish_report_json, '$.status') = 'completed')
+            )`;
+  const visibleResult = sql`r.quiet = 0 AND coalesce(r.notification_disposition, 'none') <> 'quiet'`;
+  const filters = {
+    pending: pendingFailure,
+    failed: failure,
+    result: sql`(r.status = 'succeeded' AND ${visibleResult} OR ${failure} AND r.thread_id IS NOT NULL)`,
+    precheck: sql`r.status = 'skipped_precheck'`,
+  };
+
   const listForBot = Effect.fn("BotRunService.listForBot")(function* (
     botId: BotId,
     page: BotRunPage,
   ) {
     const rows = yield* sql<RunRow>`
-      SELECT * FROM bot_runs WHERE bot_id = ${botId}
-        ${page.before === undefined ? sql`` : sql`AND started_at < ${page.before}`}
-      ORDER BY started_at DESC, id LIMIT ${page.limit}
+      SELECT r.* FROM bot_runs r WHERE r.bot_id = ${botId}
+        ${
+          page.before === undefined
+            ? sql``
+            : sql`AND (r.started_at < ${page.before}
+          OR (r.started_at = ${page.before} AND r.id > ${page.beforeId ?? null}))`
+        }
+        ${page.filter ? sql`AND ${filters[page.filter]}` : sql``}
+        ${page.hideQuiet ? sql`AND (r.status <> 'succeeded' OR (${visibleResult}))` : sql``}
+        ${
+          page.scheduleId === undefined
+            ? sql``
+            : sql`AND (
+          json_extract(r.trigger_json, '$.scheduleId') = ${page.scheduleId}
+          OR r.id IN (SELECT batch_run_id FROM bot_wake_queue
+            WHERE bot_id = ${botId} AND state = 'dispatched'
+              AND json_extract(trigger_json, '$.scheduleId') = ${page.scheduleId})
+        )`
+        }
+      ORDER BY r.started_at DESC, r.id LIMIT ${page.limit}
     `.pipe(Effect.orDie);
     return yield* withThreadState(rows.map(toRun));
   });
@@ -1316,24 +1360,12 @@ export const make = Effect.gen(function* () {
     `.pipe(Effect.orDie);
     const active = yield* withThreadState(rows.map(toRun));
     if (!includePending) return active;
-    // An occurrence is deduplicated by its entire trigger (including dueAt or deliveryId).
-    // A coalesced wake has only its first trigger here, so it cannot prove recovery.
     const pending = yield* sql<RunRow>`
       SELECT * FROM bot_runs WHERE id IN (
         SELECT (
-          SELECT failed.id FROM bot_runs failed
-          WHERE failed.bot_id = bots.id AND failed.thread_id IS NULL
-            AND failed.status IN ('errored','timed_out','silent_failure')
-            AND NOT EXISTS (
-              SELECT 1 FROM bot_runs retry
-              WHERE retry.bot_id = failed.bot_id AND retry.status = 'succeeded'
-                AND retry.started_at > failed.ended_at AND retry.finish_received_at IS NOT NULL
-                AND retry.coalesced_count = 1 AND failed.coalesced_count = 1
-                AND retry.trigger_json = failed.trigger_json
-                AND json_extract(failed.trigger_json, '$.kind') IN ('schedule','webhook','topic')
-                AND (retry.finish_report_json IS NULL OR json_extract(retry.finish_report_json, '$.status') = 'completed')
-            )
-          ORDER BY failed.started_at DESC, failed.id LIMIT 1
+          SELECT r.id FROM bot_runs r
+          WHERE r.bot_id = bots.id AND ${pendingFailure}
+          ORDER BY r.started_at DESC, r.id LIMIT 1
         ) FROM bots WHERE status = 'enabled'
       )
     `.pipe(Effect.orDie);
@@ -1597,6 +1629,7 @@ export const make = Effect.gen(function* () {
       const decision = yield* wake
         .evaluate({
           botId,
+          runId: id,
           scheduleId: by.scheduleId,
           dueAt,
           checksJson: input.checksJson,
@@ -1612,6 +1645,7 @@ export const make = Effect.gen(function* () {
         const ended = yield* end({
           id,
           status: decision.status,
+          inboxAlerted: decision.inboxAlerted === true,
           ...(reason === undefined ? {} : { reason }),
           now: yield* Clock.currentTimeMillis,
         });
