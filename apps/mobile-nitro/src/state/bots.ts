@@ -1,12 +1,6 @@
 import { mentionableBots } from "@t3tools/client-runtime/bot-mentions";
 import { createBotEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
-import {
-  parseBotConversationThreadId,
-  type AvatarColor,
-  type Bot,
-  type BotAvatar,
-  type BotMention,
-} from "@t3tools/contracts/bots";
+import { parseBotConversationThreadId, type Bot, type BotMention } from "@t3tools/contracts/bots";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -42,21 +36,4 @@ export function useThreadBotMentions(ref: ScopedThreadRef | null): ReadonlyArray
         }),
   );
   return (result === null ? null : AsyncResult.getOrElse(result, () => null)) ?? NO_MENTIONS;
-}
-
-const BOT_AVATAR_FILLS: Readonly<Record<AvatarColor, string>> = {
-  orange: "#e58454",
-  amber: "#e4ac54",
-  blue: "#75a6e8",
-  violet: "#ad91de",
-  pink: "#d987aa",
-  teal: "#66b8aa",
-  green: "#5dc98d",
-  brown: "#ac8b71",
-  ink: "#8791a8",
-  gray: "#a1a4ad",
-};
-
-export function botAvatarFill(avatar: BotAvatar): string {
-  return avatar.customColor ?? BOT_AVATAR_FILLS[avatar.color];
 }

@@ -176,27 +176,46 @@ function BotMemorySection({ bot, environmentId }: { bot: Bot; environmentId: Env
   );
 }
 
+export function BotConversationMemory({
+  bot,
+  environmentId,
+}: {
+  bot: Bot;
+  environmentId: EnvironmentId;
+}) {
+  const m = useMessages();
+  return (
+    <details className="grid min-w-0 text-sm">
+      <summary className="cursor-pointer rounded-xl bg-foreground/5 px-3 py-2.5 text-xs font-medium">
+        {m(botsMessages.memory)} · {m(botsMessages.userProfile)}
+      </summary>
+      <div className="mt-3 grid min-w-0 gap-4">
+        <BotMemorySection bot={bot} environmentId={environmentId} />
+        <SettingsSection title={m(botsMessages.userProfile)}>
+          <SettingsRow
+            title={m(botsMessages.userProfileGlobalTitle)}
+            description={m(botsMessages.userProfileBotReadOnly)}
+            control={
+              <Button
+                size="xs"
+                variant="outline"
+                render={<Link to="/settings/bots" hash="user-profile" onClick={closeBotDialog} />}
+              >
+                {m(botsMessages.userProfileManageInSettings)}
+              </Button>
+            }
+          />
+        </SettingsSection>
+      </div>
+    </details>
+  );
+}
+
 export function BotHome({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
   const m = useMessages();
   const project = useProject(scopeProjectRef(environmentId, bot.homeProjectId));
   return (
     <div className="grid min-w-0 gap-5 text-sm">
-      <BotMemorySection bot={bot} environmentId={environmentId} />
-      <SettingsSection title={m(botsMessages.userProfile)}>
-        <SettingsRow
-          title={m(botsMessages.userProfileGlobalTitle)}
-          description={m(botsMessages.userProfileBotReadOnly)}
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              render={<Link to="/settings/bots" hash="user-profile" onClick={closeBotDialog} />}
-            >
-              {m(botsMessages.userProfileManageInSettings)}
-            </Button>
-          }
-        />
-      </SettingsSection>
       <SettingsSection title={m(botsMessages.home)}>
         <SettingsRow
           title={m(botsMessages.templateDirectory)}

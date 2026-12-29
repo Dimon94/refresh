@@ -666,8 +666,8 @@ vec3 shadeMaterial(
     float sheen=pow(1.-clamp(dot(normal,V),0.,1.),3.)*(0.21+0.79*wrap);
     vec3 wool=mix(base,vec3(0.65,0.78,1.),0.039);
     wool*=mix(vec3(1.),vec3(1.04,0.96,0.84),smoothstep(0.,0.4,base.b-base.r));
-    vec3 col=wool*(0.147+0.37*wrap+0.045*max(dot(normal,Lfill),0.))*(0.56+0.88*tip);
-    col+=mix(base,vec3(0.64,0.76,1.),0.32)*(0.17*belly+0.34*sheen);
+    vec3 col=wool*(0.125+0.49*wrap+0.045*max(dot(normal,Lfill),0.))*(0.56+0.88*tip);
+    col+=mix(base,vec3(0.64,0.76,1.),0.32)*(0.17*belly+0.47*sheen);
     col+=mix(wool,vec3(0.62,0.79,1.),0.36)*smoothstep(0.67,1.,tip)*0.062;
     return col*pow(ao,1.34)*pulse;
   }
@@ -1095,13 +1095,13 @@ void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution) / min(uResolution.x, uResolution.y) * 2.0;
 
   // Camera slightly elevated looking at the hovering character with space for ground shadow.
-  float yShift = mix(0.0, -0.09, uShowShadow);
+  float yShift = mix(0.0, -0.055, uShowShadow);
   vec3 ro = vec3(0.0, 0.11 + yShift, 1.58);
   vec3 target = vec3(0.0, yShift, 0.0);
   vec3 fwd = normalize(target - ro);
   vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
   vec3 up = cross(right, fwd);
-  float fov = mix(1.62, 1.72, uShowShadow);
+  float fov = mix(2.24, 2.04, uShowShadow);
   vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
 
   // Retain a common ground datum while bringing short silhouettes close to their support.

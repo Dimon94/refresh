@@ -78,7 +78,7 @@ const primaryInboxPendingCountAtom = Atom.make((get) => {
 });
 
 type DialogView = "manage" | "activity" | "conversation" | "new";
-export type BotDialogTab = "runs" | "schedule" | "home" | "settings";
+export type BotDialogTab = "runs" | "schedule" | "home" | "settings" | "appearance";
 export const botDialog = Atom.make<{
   view: DialogView;
   botId: BotId | undefined;

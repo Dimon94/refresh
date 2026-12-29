@@ -826,6 +826,7 @@ export interface BotAvatarMotionState {
   readonly fromShape: Avatar3DShape;
   readonly material: AvatarMaterial;
   readonly fromMaterial: AvatarMaterial;
+  readonly morphDuration: number;
   readonly morphElapsed: number;
   readonly morphActive: boolean;
   readonly elapsed: number;
@@ -926,6 +927,7 @@ export function createBotAvatarMotionState(options: {
     fromShape: options.shape,
     material: options.material,
     fromMaterial: options.material,
+    morphDuration: MORPH_DURATION_SECONDS,
     morphElapsed: 0,
     morphActive: false,
     elapsed: 0,
@@ -962,6 +964,7 @@ export function transitionBotAvatarMotion(
   current: BotAvatarMotionState,
   next: {
     readonly activityState?: BotAvatarActivityState;
+    readonly appearanceMode?: AvatarAppearanceMode;
     readonly shape?: Avatar3DShape;
     readonly material?: AvatarMaterial;
   },
@@ -1050,12 +1053,18 @@ export function transitionBotAvatarMotion(
       : current.pendingExpression,
     blinkDirection: expressionChanged ? 1 : current.blinkDirection,
     blinkPhase: expressionChanged ? Math.max(current.blinkPhase, 0.06) : current.blinkPhase,
-    fromShape: shapeChanged ? current.shape : current.fromShape,
+    fromShape: triggerMorph ? current.shape : current.fromShape,
     shape: nextShape,
-    fromMaterial: materialChanged ? current.material : current.fromMaterial,
+    fromMaterial: triggerMorph ? current.material : current.fromMaterial,
     material: nextMaterial,
+    morphDuration:
+      triggerMorph && !reversing
+        ? next.appearanceMode === "fixed"
+          ? BOUNCE_IMPULSE_SECONDS
+          : MORPH_DURATION_SECONDS
+        : current.morphDuration,
     morphElapsed: reversing
-      ? MORPH_DURATION_SECONDS - current.morphElapsed
+      ? current.morphDuration - current.morphElapsed
       : triggerMorph
         ? 0
         : current.morphElapsed,
@@ -1184,6 +1193,14 @@ export function triggerBotAvatarIdlePulse(
     idlePulseDir: direction,
     blinkDirection: 1,
     blinkPhase: Math.max(current.blinkPhase, 0.06),
+  };
+}
+
+export function resumeBotAvatarGesture(current: BotAvatarMotionState): BotAvatarMotionState {
+  return {
+    ...current,
+    elapsed: 0,
+    gestureSeed: (Math.imul(current.gestureSeed, 1664525) + 1013904223) >>> 0,
   };
 }
 
@@ -1332,14 +1349,14 @@ export function stepBotAvatarMotion(
 
   if (morphActive) {
     morphElapsed += dt;
-    if (morphElapsed >= MORPH_DURATION_SECONDS) {
+    if (morphElapsed >= current.morphDuration) {
       morphActive = false;
       morphElapsed = 0;
       fromShape = current.shape;
       fromMaterial = current.material;
       morphT = 0;
     } else {
-      morphT = easeInOutCubic(morphElapsed / MORPH_DURATION_SECONDS);
+      morphT = easeInOutCubic(morphElapsed / current.morphDuration);
     }
   }
 
@@ -1366,27 +1383,35 @@ export function stepBotAvatarMotion(
     current.activityState === "waiting";
 
   if (current.activityState === "thinking") {
-    targetBobY = 0.024 + nod * 0.015;
+    const inhale = easeInOutCubic(time / 0.61) - easeInOutCubic((time - 0.66) / 0.72);
+    targetBobY = 0.012 + inhale * 0.039;
+    targetScaleY += inhale * 0.027;
+    targetScaleX -= inhale * 0.012;
     targetTiltX = -0.14;
-    targetTiltY = side * 0.12;
-    targetRollZ = side * 0.085;
-    targetGazeX = side * (0.6 - 0.14 * glance);
+    targetTiltY = 0.105 + glance * 0.045;
+    targetRollZ = 0.085 + inhale * 0.06;
+    targetGazeX = 0.61 + side * 0.21 * glance;
     targetGazeY = -0.58 - 0.12 * glance;
     targetEnergy = 0.65;
   } else if (current.activityState === "working") {
     const scan = easeInOutCubic((time - 0.2) / 0.11) - easeInOutCubic((time - 0.78) / 0.07);
-    targetBobY = -nod * 0.018;
-    targetTiltX = 0.095 + nod * 0.07;
+    const accent = Math.exp(-(((time - 0.26) / 0.13) ** 2));
+    const echo = Math.exp(-(((time - 0.64) / 0.095) ** 2));
+    const beat = accent + 0.52 * echo;
+    targetBobY = -beat * 0.036 + nod * 0.008;
+    targetScaleY -= beat * 0.066;
+    targetScaleX += beat * 0.044;
+    targetTiltX = 0.095 + beat * (side > 0 ? 0.15 : 0.08);
     targetTiltY = side * (scan - 0.5) * 0.095;
     targetGazeX = side * (-0.28 + 0.62 * scan + 0.1 * glance);
     targetGazeY = 0.18 + 0.11 * nod;
     targetEnergy = 1;
   } else if (current.activityState === "waiting") {
-    targetBobY = 0.02 + 0.022 * nod;
-    targetTiltX = -0.07;
+    targetBobY = 0.01 + 0.05 * nod;
+    targetTiltX = -0.04 - nod * 0.095;
     targetRollZ = -side * 0.05;
     targetGazeX = side * 0.13 * glance;
-    targetGazeY = -0.26;
+    targetGazeY = -0.08 - nod * 0.09;
     targetScaleY = 1 + nod * 0.025;
     targetEnergy = 0.45;
   } else if (doneHopTimer > 0) {
@@ -1431,7 +1456,7 @@ export function stepBotAvatarMotion(
   } else if (idlePulseTimer > 0) {
     // Sparse ~240ms gentle breath + head tilt + glance, returning immediately to 0 rAF.
     const u = 1 - idlePulseTimer / IDLE_PULSE_SECONDS;
-    const bell = Math.sin(u * Math.PI);
+    const bell = Math.sin(u * Math.PI) ** 2;
     targetBobY = bell * 0.024;
     targetRollZ = bell * 0.085 * current.idlePulseDir;
     targetTiltY = bell * 0.09 * current.idlePulseDir;
@@ -1513,7 +1538,17 @@ export function stepBotAvatarMotion(
     springSettled(gazeY, targetGazeY, 0.004, 0.02) &&
     springSettled(energy, targetEnergy, 0.01, 0.04);
 
-  const settled = !(scanning && time < 1.08) && !hasTimedImpulse && allSpringsSettled;
+  const isolatedPulse =
+    current.idlePulseTimer > 0 &&
+    !morphActive &&
+    bounceTimer === 0 &&
+    !current.hovered &&
+    !current.dragging &&
+    current.explicitGazeX === null;
+  const settled =
+    !(scanning && time < (current.activityState === "thinking" ? 1.4 : 1.08)) &&
+    !hasTimedImpulse &&
+    (allSpringsSettled || (isolatedPulse && idlePulseTimer === 0));
 
   const snappedState: BotAvatarMotionState = {
     ...current,
@@ -1530,16 +1565,16 @@ export function stepBotAvatarMotion(
     idlePulseTimer,
     doneHopTimer,
     errorShiverTimer,
-    bobY: settled ? { value: targetBobY, velocity: 0 } : bobY,
+    bobY: settled || isolatedPulse ? { value: targetBobY, velocity: 0 } : bobY,
     tiltX: settled ? { value: targetTiltX, velocity: 0 } : tiltX,
-    tiltY: settled ? { value: targetTiltY, velocity: 0 } : tiltY,
-    rollZ: settled ? { value: targetRollZ, velocity: 0 } : rollZ,
-    scaleX: settled ? { value: targetScaleX, velocity: 0 } : scaleX,
-    scaleY: settled ? { value: targetScaleY, velocity: 0 } : scaleY,
+    tiltY: settled || isolatedPulse ? { value: targetTiltY, velocity: 0 } : tiltY,
+    rollZ: settled || isolatedPulse ? { value: targetRollZ, velocity: 0 } : rollZ,
+    scaleX: settled || isolatedPulse ? { value: targetScaleX, velocity: 0 } : scaleX,
+    scaleY: settled || isolatedPulse ? { value: targetScaleY, velocity: 0 } : scaleY,
     spinY: settled ? { value: targetSpinY, velocity: 0 } : spinY,
     lightX: settled ? { value: targetLightX, velocity: 0 } : lightX,
     lightY: settled ? { value: targetLightY, velocity: 0 } : lightY,
-    gazeX: settled ? { value: targetGazeX, velocity: 0 } : gazeX,
+    gazeX: settled || isolatedPulse ? { value: targetGazeX, velocity: 0 } : gazeX,
     gazeY: settled ? { value: targetGazeY, velocity: 0 } : gazeY,
     energy: settled ? { value: targetEnergy, velocity: 0 } : energy,
   };
