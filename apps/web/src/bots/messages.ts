@@ -236,7 +236,6 @@ export const botsMessages = {
   triageUnseenLabel: msg("New output ready"),
   triageShowFewer: msg("Show fewer"),
   // DD-902
-  customizeAvatar: msg("Customize avatar"),
   avatar: msg("Avatar"),
   avatarColor: msg("Color"),
   avatarCustomColor: msg("Custom color"),

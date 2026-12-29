@@ -430,7 +430,7 @@ function BotWorkbenchHeader({
             }}
           >
             <PaletteIcon />
-            <span className="flex-1">{m(botsMessages.customizeAvatar)}</span>
+            <span className="flex-1">{m(botsMessages.avatar)}</span>
             {!canUpdate ? (
               <span className="text-xs text-muted-foreground">
                 {m(botsMessages.avatarReadOnlyShort)}
@@ -1285,7 +1285,7 @@ function BotDraftStage({
         <button
           type="button"
           disabled={!canUpdate}
-          aria-label={m(botsMessages.customizeAvatar)}
+          aria-label={m(botsMessages.avatar)}
           data-bot-draft-avatar-trigger
           onClick={onCustomizeAvatar}
           className="cursor-pointer rounded-2xl p-2 transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
