@@ -185,7 +185,6 @@ export const botsMessages = {
   // DD-900
   newChat: msg("New chat"),
   botSettings: msg("Bot settings"),
-  historySection: msg("History"),
   backgroundRuns: msg("Background runs"),
   noHistory: msg("No history yet"),
   backToCurrent: msg("Back to current"),
@@ -206,7 +205,6 @@ export const botsMessages = {
   resetDelegatedTasks: msg("Reset"),
   resetDelegatedTasksFailed: msg("Could not reset delegated tasks."),
   continueConversation: msg("Continue this conversation"),
-  currentBadge: msg("Current"),
   send: msg("Send"),
   sendingMessage: msg("Sending…"),
   startingConversation: msg("Starting conversation…"),
