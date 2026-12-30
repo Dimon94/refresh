@@ -8770,7 +8770,6 @@
   "7693ee73e49713ec": "Wszystkie harmonogramy",
   "8d5c447c29536671": "Odepnij od paska bocznego",
   "53edc01845a57a8b": "Przypnij do paska bocznego",
-  "d479efacd7f4d659": ["Zadania w tle w toku: ", ["count"]],
   "20c4328b8a2ecc7e": "Nie wybrano środowiska",
   "732f68fd72e6c3ad": "Połącz środowisko, aby wyświetlić jego ustawienia i dostęp.",
   "e07af20313f28479": "Ta aplikacja",
@@ -14720,5 +14719,6 @@
   "8bd7c4a230951341": "Board",
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
-  "8b050c111e864441": "Task title"
+  "8b050c111e864441": "Task title",
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " przypisana sesja w toku"], "other": ["Przypisane sesje w toku: ", ["count"]] }]]
 }

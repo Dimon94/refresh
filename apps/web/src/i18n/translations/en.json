@@ -7643,7 +7643,6 @@
   "7693ee73e49713ec": "All schedules",
   "8d5c447c29536671": "Unpin from sidebar",
   "53edc01845a57a8b": "Pin to sidebar",
-  "d479efacd7f4d659": ["Background tasks in progress: ", ["count"]],
   "20c4328b8a2ecc7e": "No environment selected",
   "732f68fd72e6c3ad": "Connect an environment to view its settings and access.",
   "e07af20313f28479": "This app",
@@ -13346,5 +13345,6 @@
   "8bd7c4a230951341": "Board",
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
-  "8b050c111e864441": "Task title"
+  "8b050c111e864441": "Task title",
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " assigned session running"], "other": [["count"], " assigned sessions running"] }]]
 }

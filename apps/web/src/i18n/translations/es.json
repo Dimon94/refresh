@@ -8154,7 +8154,6 @@
   "7693ee73e49713ec": "Todas las programaciones",
   "8d5c447c29536671": "Desanclar de la barra lateral",
   "53edc01845a57a8b": "Anclar a la barra lateral",
-  "d479efacd7f4d659": ["Tareas en curso en segundo plano: ", ["count"]],
   "20c4328b8a2ecc7e": "No hay ningún entorno seleccionado",
   "732f68fd72e6c3ad": "Conecta un entorno para ver sus ajustes y su acceso.",
   "e07af20313f28479": "Esta app",
@@ -13900,5 +13899,6 @@
   "8bd7c4a230951341": "Board",
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
-  "8b050c111e864441": "Task title"
+  "8b050c111e864441": "Task title",
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " sesión asignada en curso"], "other": [["count"], " sesiones asignadas en curso"] }]]
 }

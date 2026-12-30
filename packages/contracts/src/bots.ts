@@ -346,6 +346,8 @@ export const Bot = Schema.Struct({
   wakeBreaker: Schema.optionalKey(BotWakeBreaker),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   pinnedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+  /** Refresh session thread IDs launched by, handed to, or actively delegated by this Bot. */
+  assignedThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
   id: BotId,
   name: Schema.String,
   avatar: BotAvatar,

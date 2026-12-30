@@ -29,7 +29,7 @@ import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ScheduleChecks } from "@t3tools/contracts/scheduledTask";
-import { IsoDateTime, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { resolveSelectableModel, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -48,8 +48,10 @@ import { botHomeDirectory, ManagedProjectFolders } from "../../project/ManagedPr
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import {
+  BotBoardChanges,
   BotDatabase,
   BotMailChanges,
+  BotThreadLinkChanges,
   DelegatedTaskWake,
   BotScheduleResults,
 } from "../BotDatabase.ts";
@@ -159,6 +161,8 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
   const mailWake = yield* Effect.serviceOption(DelegatedTaskWake);
   const mailChanges = yield* Effect.serviceOption(BotMailChanges);
+  const linkChanges = yield* Effect.serviceOption(BotThreadLinkChanges);
+  const boardChanges = yield* Effect.serviceOption(BotBoardChanges);
 
   const syncHomeFiles = Effect.fn("BotRegistry.syncHomeFiles")(function* (input: {
     readonly botId: BotId;
@@ -340,21 +344,111 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     );
   });
 
+  const readAssignedThreadIds = Effect.fn("BotRegistry.readAssignedThreadIds")(function* (
+    bots: ReadonlyArray<Pick<Bot, "id" | "conversationThreadId">>,
+  ) {
+    const result = new Map<BotId, ThreadId[]>();
+    if (bots.length === 0) return result;
+    const ids = bots.map((bot) => bot.id);
+    const conversationByBot = new Map(bots.map((bot) => [bot.id, bot.conversationThreadId]));
+    const [linkRows, delegatedRows, boardRows, ownRunRows] = yield* Effect.all(
+      [
+        sql<{ readonly bot_id: BotId; readonly thread_id: ThreadId }>`
+          SELECT bot_id, thread_id
+          FROM bot_thread_links
+          WHERE bot_id IN ${sql.in(ids)} AND relation IN ('launched', 'handed_to')
+          ORDER BY at DESC, thread_id DESC
+        `.pipe(Effect.orDie),
+        sql<{ readonly bot_id: BotId; readonly thread_id: ThreadId }>`
+          SELECT t.from_bot_id AS bot_id, r.thread_id AS thread_id
+          FROM delegated_tasks t
+          JOIN bot_runs r ON r.id = t.run_id
+          WHERE t.from_bot_id IN ${sql.in(ids)}
+            AND t.state IN ('running', 'pending')
+            AND r.thread_id IS NOT NULL
+          ORDER BY t.created_at DESC, t.id DESC
+        `.pipe(Effect.orDie),
+        sql<{ readonly bot_id: BotId; readonly thread_id: ThreadId }>`
+          SELECT bot_id, linked_thread_id AS thread_id
+          FROM bot_board_items
+          WHERE bot_id IN ${sql.in(ids)}
+            AND lane IN ('in_progress', 'needs_action')
+            AND linked_thread_id IS NOT NULL
+          ORDER BY updated_at DESC, id DESC
+        `.pipe(
+          Effect.orElseSucceed(
+            () => [] as ReadonlyArray<{ readonly bot_id: BotId; readonly thread_id: ThreadId }>,
+          ),
+        ),
+        sql<{ readonly bot_id: BotId; readonly thread_id: ThreadId }>`
+          SELECT bot_id, thread_id
+          FROM bot_runs
+          WHERE bot_id IN ${sql.in(ids)} AND thread_id IS NOT NULL
+        `.pipe(Effect.orDie),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    const ownRunsByBot = new Map<BotId, Set<ThreadId>>();
+    for (const row of ownRunRows) {
+      let set = ownRunsByBot.get(row.bot_id);
+      if (!set) {
+        set = new Set();
+        ownRunsByBot.set(row.bot_id, set);
+      }
+      set.add(row.thread_id);
+    }
+
+    const seenByBot = new Map<BotId, Set<ThreadId>>();
+    const addCandidate = (botId: BotId, threadId: ThreadId) => {
+      if (conversationByBot.get(botId) === threadId) return;
+      if (ownRunsByBot.get(botId)?.has(threadId)) return;
+      let seen = seenByBot.get(botId);
+      if (!seen) {
+        seen = new Set();
+        seenByBot.set(botId, seen);
+      }
+      if (seen.has(threadId) || seen.size >= 50) return;
+      seen.add(threadId);
+      let list = result.get(botId);
+      if (!list) {
+        list = [];
+        result.set(botId, list);
+      }
+      list.push(threadId);
+    };
+
+    for (const row of linkRows) addCandidate(row.bot_id, row.thread_id);
+    for (const row of delegatedRows) addCandidate(row.bot_id, row.thread_id);
+    for (const row of boardRows) addCandidate(row.bot_id, row.thread_id);
+    return result;
+  });
+
   const list = Effect.fn("BotRegistry.list")(function* () {
     const rows = yield* readRows();
-    const allTasks = yield* listBotTasksOrEmpty();
+    const baseBots = rows.map(botFromRow);
+    const [allTasks, assignedByBot] = yield* Effect.all(
+      [listBotTasksOrEmpty(), readAssignedThreadIds(baseBots)],
+      { concurrency: "unbounded" },
+    );
     const byBot = new Map<string, ScheduledBotTask[]>();
     for (const botTask of allTasks) {
       const group = byBot.get(botTask.botId) ?? [];
       group.push(botTask);
       byBot.set(botTask.botId, group);
     }
-    return yield* Effect.forEach(rows, (row) =>
+    return yield* Effect.forEach(baseBots, (bot) =>
       Effect.gen(function* () {
-        const bot = botFromRow(row);
         const schedules = yield* composeSchedules(bot, byBot.get(bot.id) ?? []);
         const mail = yield* readMail(bot.id, bot.homeProjectId);
-        return { ...bot, mail, schedules, wakeBreaker: yield* readWakeBreaker(bot.id) };
+        const assignedThreadIds = assignedByBot.get(bot.id);
+        return {
+          ...bot,
+          ...(assignedThreadIds?.length ? { assignedThreadIds } : {}),
+          mail,
+          schedules,
+          wakeBreaker: yield* readWakeBreaker(bot.id),
+        };
       }),
     );
   });
@@ -363,9 +457,23 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     const row = (yield* readRows(id))[0];
     if (!row) return yield* new BotNotFoundError({ botId: id });
     const bot = botFromRow(row);
-    const schedules = yield* composeSchedules(bot, yield* listBotTasksOrEmpty(id));
-    const mail = yield* readMail(bot.id, bot.homeProjectId);
-    return { ...bot, mail, schedules, wakeBreaker: yield* readWakeBreaker(bot.id) };
+    const [schedules, mail, assignedByBot, wakeBreaker] = yield* Effect.all(
+      [
+        listBotTasksOrEmpty(id).pipe(Effect.flatMap((botTasks) => composeSchedules(bot, botTasks))),
+        readMail(bot.id, bot.homeProjectId),
+        readAssignedThreadIds([bot]),
+        readWakeBreaker(bot.id),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const assignedThreadIds = assignedByBot.get(bot.id);
+    return {
+      ...bot,
+      ...(assignedThreadIds?.length ? { assignedThreadIds } : {}),
+      mail,
+      schedules,
+      wakeBreaker,
+    };
   });
 
   const projectPool = Effect.fn("BotRegistry.projectPool")(function* (
@@ -1164,21 +1272,20 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
   const subscribe = () =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(changes);
-        const results = yield* PubSub.subscribe(scheduleResults);
-        const mailSub =
-          mailChanges._tag === "Some" ? yield* PubSub.subscribe(mailChanges.value) : undefined;
-        const updates =
-          mailSub === undefined
-            ? Stream.merge(Stream.fromSubscription(subscription), Stream.fromSubscription(results))
-            : Stream.mergeAll(
-                [
-                  Stream.fromSubscription(subscription),
-                  Stream.fromSubscription(results),
-                  Stream.fromSubscription(mailSub),
-                ],
-                { concurrency: "unbounded" },
-              );
+        const streams: Array<Stream.Stream<unknown>> = [
+          Stream.fromSubscription(yield* PubSub.subscribe(changes)),
+          Stream.fromSubscription(yield* PubSub.subscribe(scheduleResults)),
+        ];
+        if (mailChanges._tag === "Some") {
+          streams.push(Stream.fromSubscription(yield* PubSub.subscribe(mailChanges.value)));
+        }
+        if (linkChanges._tag === "Some") {
+          streams.push(Stream.fromSubscription(yield* PubSub.subscribe(linkChanges.value)));
+        }
+        if (boardChanges._tag === "Some") {
+          streams.push(Stream.fromSubscription(yield* PubSub.subscribe(boardChanges.value)));
+        }
+        const updates = Stream.mergeAll(streams, { concurrency: "unbounded" });
         return Stream.concat(Stream.fromEffect(list()), updates.pipe(Stream.mapEffect(list)));
       }),
     );

@@ -52,7 +52,7 @@ import { BotHome } from "./BotHome";
 import { BotManagementDialog } from "./BotManagementDialog";
 import { BotRunList } from "./BotRunList";
 import { BotSchedules } from "./BotSchedules";
-import { SidebarBotInbox, SidebarBotsDock } from "./BotSidebarSections";
+import { SidebarBotInbox, SidebarBotsDock, SidebarPinnedBots } from "./BotSidebarSections";
 import { BotWorkbench } from "./BotWorkbench";
 import { SidebarUtilityPlugins } from "../plugins/SidebarUtilityPlugins";
 
@@ -61,7 +61,13 @@ import {
   environmentThreadDetails,
   threadEnvironment,
 } from "../state/threads";
-import { botDialog, botEnvironment, deskLedgerAtom, inboxEnvironment } from "./state";
+import {
+  botBoardDialog,
+  botDialog,
+  botEnvironment,
+  deskLedgerAtom,
+  inboxEnvironment,
+} from "./state";
 import { HomeDesk } from "./InboxPage";
 import { readThreadShell } from "../state/entities";
 import {
@@ -2297,4 +2303,249 @@ it("localizes botRunTitle thread shells in Chinese via gt-react getMessages", as
   });
   const resolved = registry.get(messagesAtom);
   expect(presentThreadShell(env, rawShell, null, resolved?.resolve).title).toMatch(/^后台运行 · /);
+});
+
+it("renders pinned Bot cards with delegated Refresh session counts and zero redundant copy across states and locales", async () => {
+  const { setLocale } = await import("gt-react");
+  const { projectBotPresence } = await import("@t3tools/client-runtime/state/bots");
+  const { botHomeProjectId } = await import("@t3tools/contracts/bots");
+
+  onTestFinished(async () => {
+    await setLocale("en");
+    appAtomRegistry.set(botBoardDialog, null);
+    appAtomRegistry.set(botDialog, null);
+  });
+
+  const workProjectId = ProjectId.make("project-work");
+  const makePinnedBot = (
+    id: string,
+    name: string,
+    pinnedAt: string,
+    overrides: Partial<Bot> = {},
+  ): Bot => {
+    const botId = BotId.make(id);
+    return {
+      id: botId,
+      name,
+      avatar: { shape: "blob", color: "violet", eyes: "dot", accessory: "quill" },
+      homeProjectId: botHomeProjectId(botId),
+      conversationThreadId: botConversationThreadId(botId, 1),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      credentialRefs: [],
+      allowedTopics: [],
+      schedules: [],
+      source: { kind: "manual" },
+      status: "enabled",
+      createdBy: { kind: "user" },
+      pinnedAt: IsoDateTime.make(pinnedAt),
+      ...overrides,
+    };
+  };
+
+  const makeBotShell = (
+    id: ThreadId,
+    projectId: ProjectId,
+    overrides: Partial<BotPresenceThreadShell> = {},
+  ): BotPresenceThreadShell => ({
+    id,
+    projectId,
+    title: String(id),
+    deletedAt: null,
+    archivedAt: null,
+    settledOverride: null,
+    itemCount: 2,
+    visibleItemCount: 2,
+    latestUserMessageAt: now,
+    latestRun: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime: null,
+    blockedOnThreadWait: false,
+    connectionPhase: undefined,
+    remoteWorking: false,
+    activityPhase: null,
+    activityLabel: null,
+    updatedAt: now,
+    lastVisitedAt: now,
+    ...overrides,
+  });
+
+  const runningRuntime = {
+    status: "running" as const,
+    activeRunId: RunId.make("run-active"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: now,
+  };
+
+  const sessionAssigned1 = ThreadId.make("assigned-session-1");
+  const sessionAssigned2 = ThreadId.make("assigned-session-2");
+  const sessionUntitled = ThreadId.make("assigned-session-untitled");
+
+  const botIdle = makePinnedBot("bot-idle", "IdleBot", "2026-12-01T01:00:00.000Z");
+  const botSelfCmd = makePinnedBot("bot-self-cmd", "SelfCmdBot", "2026-12-01T02:00:00.000Z");
+  const botAssignedOne = makePinnedBot(
+    "bot-assigned-one",
+    "AssignedBot",
+    "2026-12-01T03:00:00.000Z",
+    {
+      assignedThreadIds: [sessionAssigned1],
+    },
+  );
+  const botAssignedUntitled = makePinnedBot(
+    "bot-assigned-untitled",
+    "UntitledBot",
+    "2026-12-01T04:00:00.000Z",
+    { assignedThreadIds: [sessionUntitled] },
+  );
+  const botNeedsAttentionAndAssigned = makePinnedBot("bot-ceo", "CEO", "2026-12-01T05:00:00.000Z", {
+    assignedThreadIds: [sessionAssigned2],
+  });
+  const botHealthErr = makePinnedBot("bot-health", "HealthBot", "2026-12-01T06:00:00.000Z", {
+    mail: {
+      mounted: true,
+      paused: false,
+      tripped: true,
+      undeliveredReports: NonNegativeInt.make(0),
+    },
+  });
+
+  const shells: BotPresenceThreadShell[] = [
+    makeBotShell(botIdle.conversationThreadId!, botIdle.homeProjectId),
+    makeBotShell(botSelfCmd.conversationThreadId!, botSelfCmd.homeProjectId, {
+      runtime: runningRuntime,
+      activityPhase: "tool",
+      activityLabel: "git status",
+    }),
+    makeBotShell(botAssignedOne.conversationThreadId!, botAssignedOne.homeProjectId),
+    makeBotShell(sessionAssigned1, workProjectId, {
+      title: "Fix login timeout",
+      runtime: runningRuntime,
+      updatedAt: "2026-12-01T12:10:00.000Z",
+    }),
+    makeBotShell(botAssignedUntitled.conversationThreadId!, botAssignedUntitled.homeProjectId),
+    makeBotShell(sessionUntitled, workProjectId, {
+      title: "   ",
+      runtime: runningRuntime,
+    }),
+    makeBotShell(
+      botNeedsAttentionAndAssigned.conversationThreadId!,
+      botNeedsAttentionAndAssigned.homeProjectId,
+      { runtime: runningRuntime, activityPhase: "thinking" },
+    ),
+    makeBotShell(sessionAssigned2, workProjectId, {
+      title: "Ship release",
+      runtime: runningRuntime,
+      updatedAt: "2026-12-01T12:15:00.000Z",
+    }),
+    makeBotShell(botHealthErr.conversationThreadId!, botHealthErr.homeProjectId),
+  ];
+
+  const runningRuns: ReadonlyArray<
+    Pick<BotRun, "id" | "botId" | "threadId" | "startedAt" | "outcome">
+  > = [
+    {
+      id: BotRunId.make("run-self-bg"),
+      botId: botSelfCmd.id,
+      threadId: null,
+      startedAt: IsoDateTime.make("2026-12-01T08:00:00.000Z"),
+      outcome: { status: "running" },
+    },
+    {
+      id: BotRunId.make("run-ceo-pending"),
+      botId: botNeedsAttentionAndAssigned.id,
+      threadId: null,
+      startedAt: IsoDateTime.make("2026-12-01T08:05:00.000Z"),
+      outcome: { status: "errored", reason: "Precheck failed" },
+    },
+  ];
+
+  const { registry } = setup();
+  const bots = [
+    botIdle,
+    botSelfCmd,
+    botAssignedOne,
+    botAssignedUntitled,
+    botNeedsAttentionAndAssigned,
+    botHealthErr,
+  ];
+  const projection = projectBotPresence({ bots, shells, runningRuns });
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <div style={{ width: 240 }}>
+          <SidebarPinnedBots
+            environmentId={env}
+            pinned={projection.pinned}
+            shells={shells}
+            activeBotId={null}
+          />
+        </div>
+      </SidebarProvider>
+    </RegistryContext>,
+  );
+
+  // 1. Self-running command + own bot_run does NOT show assigned running count badge.
+  const selfCard = screen.container.querySelector('[data-pinned-bot="bot-self-cmd"]')!;
+  expect(selfCard.querySelector("[data-pinned-bot-running-count]")).toBeNull();
+  expect(selfCard.textContent).toContain("Running tool");
+  expect(selfCard.textContent).not.toContain("1 running");
+
+  // 2. Assigned Refresh session with title: header count + session title, zero duplicate running text.
+  const assignedCard = screen.container.querySelector('[data-pinned-bot="bot-assigned-one"]')!;
+  expect(assignedCard.querySelector("[data-pinned-bot-running-count]")?.textContent).toBe(
+    "1 running",
+  );
+  expect(assignedCard.textContent).toContain("Fix login timeout");
+  expect(assignedCard.textContent).not.toContain("Background tasks in progress");
+  await page
+    .elementLocator(
+      assignedCard.querySelector('[data-pinned-bot-board-trigger="bot-assigned-one"]')!,
+    )
+    .click();
+  expect(appAtomRegistry.get(botBoardDialog)).toEqual({
+    environmentId: env,
+    botId: botAssignedOne.id,
+  });
+
+  // 3. Untitled assigned Refresh session: single subtitle count, header count omitted.
+  const untitledCard = screen.container.querySelector('[data-pinned-bot="bot-assigned-untitled"]')!;
+  expect(untitledCard.querySelector("[data-pinned-bot-running-count]")).toBeNull();
+  expect(untitledCard.textContent).toContain("1 assigned session running");
+
+  // 4. Needs attention (pendingRun) + 1 assigned Refresh session running: compact 2-row card, zero redundancy.
+  const ceoCard = screen.container.querySelector('[data-pinned-bot="bot-ceo"]')!;
+  expect(ceoCard.querySelector("[data-pinned-bot-running-count]")?.textContent).toBe("1 running");
+  expect(ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')?.textContent).toContain(
+    "Needs attention",
+  );
+  expect(ceoCard.textContent).not.toContain("Background tasks in progress");
+  await page.elementLocator(ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')!).click();
+  expect(appAtomRegistry.get(botDialog)).toMatchObject({
+    view: "manage",
+    botId: botNeedsAttentionAndAssigned.id,
+    tab: "runs",
+    runId: BotRunId.make("run-ceo-pending"),
+  });
+
+  // 5. Health error appears once in primary line, not duplicated.
+  const healthCard = screen.container.querySelector('[data-pinned-bot="bot-health"]')!;
+  expect(healthCard.querySelectorAll("[data-pinned-bot-health-error]")).toHaveLength(1);
+  expect(healthCard.textContent).toContain("Delegated tasks paused after error");
+
+  // 6. Chinese locale renders clean localized copy without duplication.
+  await setLocale("zh");
+  await vi.waitFor(() => {
+    expect(ceoCard.querySelector("[data-pinned-bot-running-count]")?.textContent).toBe(
+      "1 个运行中",
+    );
+    expect(ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')?.textContent).toContain(
+      "需要处理",
+    );
+    expect(untitledCard.textContent).toContain("1 个指派会话运行中");
+  });
 });

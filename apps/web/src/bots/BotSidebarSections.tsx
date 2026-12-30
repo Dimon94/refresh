@@ -21,6 +21,7 @@ import {
   presenceToAvatarState,
   projectBotPresence,
   resolveBotOpenThreadId,
+  resolvePinnedBotCardModel,
   type BotPresenceEntry,
   type BotPresenceProjection,
   type BotPresenceThreadShell,
@@ -29,7 +30,7 @@ import {
 import type { Bot, BotGroup, BotId, BotRun } from "@t3tools/contracts/bots";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages, useLocale, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, useLocale, Var } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -1000,43 +1001,179 @@ export function SidebarPinnedBots({
       data-sidebar-pinned-bots
       className="mt-1 grid max-h-[28dvh] min-w-0 gap-1 overflow-y-auto px-1"
     >
-      {pinned.map(({ entry, runningCount, pendingRun, healthError }) => {
+      {pinned.map((item) => {
+        const { entry } = item;
         const bot = entry.bot;
-        const focusRun = pendingRun && entry.bucket === "idle";
-        const review =
-          pendingRun &&
-          `${m(botsMessages.homeTabTriage)} · ${new Date(pendingRun.startedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}`;
-        const openRuns = () => {
+        const card = resolvePinnedBotCardModel(item);
+        const formatPendingLabel = (startedAt: string) =>
+          `${m(botsMessages.homeTabTriage)} · ${new Date(startedAt).toLocaleTimeString(locale, {
+            hour: "numeric",
+            minute: "2-digit",
+          })}`;
+        const openRuns = (runId?: BotRun["id"]) => {
           closeMobile();
           openBotDialog("manage", {
             environmentId,
             botId: bot.id,
             tab: "runs",
-            runId: pendingRun?.id,
+            runId,
           });
         };
-        const status = focusRun
-          ? review
-          : entry.bucket === "todo"
-            ? m(
-                entry.todoKind === "waiting"
-                  ? botsMessages.triageWaitingLabel
-                  : entry.todoKind === "error"
-                    ? healthError
-                      ? botsMessages.homeTabTriage
-                      : botsMessages.triageErrorLabel
-                    : botsMessages.triageUnseenLabel,
-              )
-            : runningCount
-              ? gt`Background tasks in progress: ${{ count: runningCount }}`
-              : m(
-                  bot.status !== "enabled"
-                    ? botsMessages.disabled
-                    : bot.mail?.paused
-                      ? botsMessages.liveStatusDelegationPaused
-                      : botsMessages.dockIdleLabel,
-                );
+        const openHealthTarget = () => {
+          if (bot.wakeBreaker?.trippedAt) void conversation.open(bot.id, closeMobile);
+          else {
+            closeMobile();
+            openBotDialog("manage", { environmentId, botId: bot.id, tab: "advanced" });
+          }
+        };
+        const openBoard = () => {
+          closeMobile();
+          openBotBoardDialog({ environmentId, botId: bot.id });
+        };
         const target = resolveBotOpenThreadId(entry, shells);
+
+        const renderPrimarySubtitle = () => {
+          const baseClass =
+            "relative z-10 w-fit max-w-full cursor-pointer truncate text-start text-xs underline-offset-2 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+          const emphasizedClass = cn(baseClass, "font-medium text-sidebar-foreground");
+          const mutedClass = cn(
+            baseClass,
+            "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+          );
+
+          switch (card.primary.kind) {
+            case "pending_run": {
+              const runId = card.primary.runId;
+              const label = formatPendingLabel(card.primary.startedAt);
+              return (
+                <button
+                  type="button"
+                  data-pending-run={runId}
+                  className={cn(emphasizedClass, "tabular-nums")}
+                  onClick={() => openRuns(runId)}
+                >
+                  {label}
+                </button>
+              );
+            }
+            case "error":
+              if (card.primary.isHealthError) {
+                const detail = card.primary.detail ?? m(botsMessages.triageErrorLabel);
+                return (
+                  <button
+                    type="button"
+                    data-pinned-bot-health-error={bot.id}
+                    className={emphasizedClass}
+                    onClick={openHealthTarget}
+                  >
+                    {detail}
+                  </button>
+                );
+              }
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  className={emphasizedClass}
+                  onClick={openBoard}
+                >
+                  {m(botsMessages.triageErrorLabel)}
+                </button>
+              );
+            case "waiting":
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  className={emphasizedClass}
+                  onClick={openBoard}
+                >
+                  {m(botsMessages.triageWaitingLabel)}
+                </button>
+              );
+            case "unseen":
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  className={emphasizedClass}
+                  onClick={openBoard}
+                >
+                  {m(botsMessages.triageUnseenLabel)}
+                </button>
+              );
+            case "assigned_running": {
+              const { count, sessionTitle } = card.primary;
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  dir={sessionTitle ? "auto" : undefined}
+                  className={mutedClass}
+                  onClick={openBoard}
+                >
+                  {sessionTitle ??
+                    gt`${plural(
+                      { count },
+                      {
+                        one: part`${{ count }} assigned session running`,
+                        other: part`${{ count }} assigned sessions running`,
+                      },
+                    )}`}
+                </button>
+              );
+            }
+            case "self_running":
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  className={mutedClass}
+                  onClick={openBoard}
+                >
+                  {m(
+                    card.primary.phase === "tool"
+                      ? botsMessages.dockRunningPhaseTool
+                      : botsMessages.dockRunningPhaseThinking,
+                  )}
+                </button>
+              );
+            case "disabled":
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  className={mutedClass}
+                  onClick={openBoard}
+                >
+                  {m(botsMessages.disabled)}
+                </button>
+              );
+            case "delegation_paused":
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  className={mutedClass}
+                  onClick={openBoard}
+                >
+                  {m(botsMessages.liveStatusDelegationPaused)}
+                </button>
+              );
+            case "idle":
+              return (
+                <button
+                  type="button"
+                  data-pinned-bot-board-trigger={bot.id}
+                  className={mutedClass}
+                  onClick={openBoard}
+                >
+                  {m(botsMessages.dockIdleLabel)}
+                </button>
+              );
+          }
+        };
+
         return (
           <div
             key={bot.id}
@@ -1074,67 +1211,42 @@ export function SidebarPinnedBots({
                       void conversation.openThread(bot.id, target, closeMobile);
                     else void conversation.open(bot.id, closeMobile);
                   }}
-                  className="flex min-w-0 items-center gap-1 pe-1 text-start after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+                  className="flex min-w-0 items-center gap-1.5 pe-1 text-start after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 >
-                  {focusRun
-                    ? renderTodoStatusIcon("error")
-                    : entry.bucket === "todo"
-                      ? renderTodoStatusIcon(entry.todoKind)
-                      : null}
+                  {card.statusIcon ? renderTodoStatusIcon(card.statusIcon) : null}
                   <bdi className="min-w-0 flex-1 truncate text-sm font-semibold">{bot.name}</bdi>
-                  {runningCount > 0 ? (
-                    <span className="max-w-1/2 truncate text-2xs tabular-nums text-sidebar-muted-foreground group-focus-within/hero:invisible group-hover/hero:invisible">{gt`${{ count: runningCount }} running`}</span>
+                  {card.headerAssignedRunningCount > 0 ? (
+                    <span
+                      data-pinned-bot-running-count={bot.id}
+                      className="max-w-[48%] shrink-0 truncate text-2xs tabular-nums text-sidebar-muted-foreground group-focus-within/hero:invisible group-hover/hero:invisible"
+                    >
+                      {gt`${{ count: card.headerAssignedRunningCount }} running`}
+                    </span>
                   ) : null}
                 </button>
-                {focusRun ? (
-                  <button
-                    type="button"
-                    data-pending-run={pendingRun.id}
-                    className="relative truncate text-start text-xs font-medium text-sidebar-foreground underline-offset-2 hover:underline"
-                    onClick={openRuns}
-                  >
-                    {status}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-pinned-bot-board-trigger={bot.id}
-                    className="relative z-10 w-fit max-w-full cursor-pointer truncate text-start text-xs text-sidebar-muted-foreground underline-offset-2 transition-colors hover:text-sidebar-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => {
-                      closeMobile();
-                      openBotBoardDialog({ environmentId, botId: bot.id });
-                    }}
-                  >
-                    {status}
-                  </button>
-                )}
+                {renderPrimarySubtitle()}
               </div>
             </div>
-            {healthError || (pendingRun && !focusRun) ? (
-              <div className="flex min-w-0 gap-2 px-3 pb-1.5 text-2xs">
-                {healthError ? (
+            {card.secondaryHealthError || card.secondaryPendingRun ? (
+              <div className="flex min-w-0 items-center gap-2 px-2.5 pb-1.5 text-2xs">
+                {card.secondaryHealthError ? (
                   <button
                     type="button"
-                    className="min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
-                    onClick={() => {
-                      if (bot.wakeBreaker?.trippedAt) void conversation.open(bot.id, closeMobile);
-                      else {
-                        closeMobile();
-                        openBotDialog("manage", { environmentId, botId: bot.id, tab: "advanced" });
-                      }
-                    }}
+                    data-pinned-bot-health-error={bot.id}
+                    className="relative z-10 min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
+                    onClick={openHealthTarget}
                   >
-                    {healthError}
+                    {card.secondaryHealthError}
                   </button>
                 ) : null}
-                {pendingRun && !focusRun ? (
+                {card.secondaryPendingRun ? (
                   <button
                     type="button"
-                    data-pending-run={pendingRun.id}
-                    className="min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
-                    onClick={openRuns}
+                    data-pending-run={card.secondaryPendingRun.id}
+                    className="relative z-10 min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
+                    onClick={() => openRuns(card.secondaryPendingRun?.id)}
                   >
-                    {review}
+                    {formatPendingLabel(card.secondaryPendingRun.startedAt)}
                   </button>
                 ) : null}
               </div>

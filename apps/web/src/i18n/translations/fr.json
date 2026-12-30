@@ -8206,7 +8206,6 @@
   "7693ee73e49713ec": "Toutes les planifications",
   "8d5c447c29536671": "Détacher de la barre latérale",
   "53edc01845a57a8b": "Épingler à la barre latérale",
-  "d479efacd7f4d659": ["Tâches en cours en arrière-plan : ", ["count"]],
   "20c4328b8a2ecc7e": "Aucun environnement sélectionné",
   "732f68fd72e6c3ad": "Connectez un environnement pour voir ses paramètres et ses accès.",
   "e07af20313f28479": "Cette app",
@@ -13935,5 +13934,6 @@
   "8bd7c4a230951341": "Board",
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
-  "8b050c111e864441": "Task title"
+  "8b050c111e864441": "Task title",
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " session assignée en cours"], "other": [["count"], " sessions assignées en cours"] }]]
 }

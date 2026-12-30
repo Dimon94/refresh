@@ -15,6 +15,7 @@ import { CommandId, IsoDateTime, type ThreadId } from "@t3tools/contracts/baseSc
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -157,6 +158,7 @@ const decodeBot = Schema.decodeUnknownSync(
 
 export const make = Effect.gen(function* () {
   const sql = yield* BotDatabase.BotDatabase;
+  const linkChanges = yield* Effect.serviceOption(BotDatabase.BotThreadLinkChanges);
 
   const actor = Effect.fn("BotThreadGuard.actor")(function* (threadId: ThreadId) {
     // Runs already own their thread id in bot_runs, including runs created before the guard.
@@ -207,7 +209,16 @@ export const make = Effect.gen(function* () {
           FROM bot_runs WHERE bot_id = ${link.botId} AND thread_id = ${link.threadId}
           LIMIT 1
         `;
-          return decodeLink(row);
+          const decoded = decodeLink(row);
+          if (
+            linkChanges._tag === "Some" &&
+            (decoded.relation === "launched" || decoded.relation === "handed_to")
+          ) {
+            yield* sql.afterCommit(
+              PubSub.publish(linkChanges.value, undefined).pipe(Effect.asVoid),
+            );
+          }
+          return decoded;
         }),
       )
       .pipe(Effect.orDie);

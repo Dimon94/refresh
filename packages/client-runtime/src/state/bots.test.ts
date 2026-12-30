@@ -35,6 +35,7 @@ import {
   reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
   resolveBotOpenThreadId,
+  resolvePinnedBotCardModel,
   type BotConversationShellSummary,
   type BotPresenceThreadShell,
 } from "./bots.ts";
@@ -553,10 +554,28 @@ describe("projectBotPresence", () => {
     expect(visitedProjection.byBotId.get(bot.id)?.bucket).toBe("idle");
   });
 
-  it("projects pinned bots in pinnedAt order with runningCount and deduplicates them from dock slices", () => {
+  it("projects pinned bots in pinnedAt order with assigned Refresh session counts and excludes own commands/bot_runs", () => {
+    const workProjectId = ProjectId.make("project:refresh-app");
+    const launchedActiveOlder = ThreadId.make("work-session-older");
+    const launchedActiveNewer = ThreadId.make("work-session-newer");
+    const launchedWaitingSubagent = ThreadId.make("work-session-subagent-wait");
+    const launchedApprovalBlocked = ThreadId.make("work-session-approval");
+    const launchedCompleted = ThreadId.make("work-session-done");
+    const launchedSettled = ThreadId.make("work-session-settled");
+    const bgRunThreadId = ThreadId.make("bg-run-pin-first");
+
     const firstPinned: Bot = {
       ...makeBot("pin-first"),
       pinnedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+      assignedThreadIds: [
+        launchedActiveOlder,
+        launchedActiveNewer,
+        launchedWaitingSubagent,
+        launchedApprovalBlocked,
+        launchedCompleted,
+        launchedSettled,
+        bgRunThreadId,
+      ],
       mail: {
         mounted: true,
         paused: false,
@@ -568,12 +587,15 @@ describe("projectBotPresence", () => {
       ...makeBot("pin-second"),
       pinnedAt: IsoDateTime.make("2026-12-16T02:00:00.000Z"),
     };
+    const selfBusyOnlyPinned: Bot = {
+      ...makeBot("pin-self-busy"),
+      pinnedAt: IsoDateTime.make("2026-12-16T03:00:00.000Z"),
+    };
     const unpinnedRunning = makeBot("dock-running");
     const unpinnedIdle = makeBot("dock-idle");
 
-    const bgRunThreadId = ThreadId.make("bg-run-pin-first");
     const projection = projectBotPresence({
-      bots: [secondPinned, unpinnedRunning, firstPinned, unpinnedIdle],
+      bots: [secondPinned, unpinnedRunning, firstPinned, unpinnedIdle, selfBusyOnlyPinned],
       shells: [
         makePresenceShell(firstPinned, {
           runtime: makeRuntime("running", "r-direct"),
@@ -584,7 +606,54 @@ describe("projectBotPresence", () => {
           id: bgRunThreadId,
           runtime: makeRuntime("running", "r-bg"),
         }),
+        makePresenceShell(firstPinned, {
+          id: launchedActiveOlder,
+          projectId: workProjectId,
+          title: "Refactor sidebar",
+          runtime: makeRuntime("running", "r-work-1"),
+          updatedAt: "2026-12-16T02:01:00.000Z",
+        }),
+        makePresenceShell(firstPinned, {
+          id: launchedActiveNewer,
+          projectId: workProjectId,
+          title: "Fix auth timeout",
+          runtime: makeRuntime("preparing", "r-work-2"),
+          updatedAt: "2026-12-16T02:03:00.000Z",
+        }),
+        makePresenceShell(firstPinned, {
+          id: launchedWaitingSubagent,
+          projectId: workProjectId,
+          title: "Verify e2e suite",
+          runtime: makeRuntime("running", "r-work-3"),
+          blockedOnThreadWait: true,
+          updatedAt: "2026-12-16T02:02:00.000Z",
+        }),
+        makePresenceShell(firstPinned, {
+          id: launchedApprovalBlocked,
+          projectId: workProjectId,
+          title: "Waiting approval",
+          hasPendingApprovals: true,
+          runtime: makeRuntime("running", "r-work-4"),
+        }),
+        makePresenceShell(firstPinned, {
+          id: launchedCompleted,
+          projectId: workProjectId,
+          title: "Finished work",
+          latestRun: makeRunSummary("r-done", "completed", "2026-12-16T02:00:00.000Z"),
+        }),
+        makePresenceShell(firstPinned, {
+          id: launchedSettled,
+          projectId: workProjectId,
+          title: "Settled work",
+          settledOverride: "settled",
+          runtime: makeRuntime("running", "r-work-5"),
+        }),
         makePresenceShell(secondPinned, { hasPendingApprovals: true }),
+        makePresenceShell(selfBusyOnlyPinned, {
+          runtime: makeRuntime("running", "r-self-cmd"),
+          activityPhase: "tool",
+          activityLabel: "git status",
+        }),
         makePresenceShell(unpinnedRunning, { runtime: makeRuntime("running", "r-unpinned") }),
         makePresenceShell(unpinnedIdle),
       ],
@@ -603,7 +672,7 @@ describe("projectBotPresence", () => {
           outcome: { status: "running" },
         },
         {
-          botId: firstPinned.id,
+          botId: selfBusyOnlyPinned.id,
           threadId: null,
           startedAt: IsoDateTime.make("2026-12-16T02:06:00.000Z"),
           outcome: { status: "running" },
@@ -611,13 +680,19 @@ describe("projectBotPresence", () => {
       ],
     });
 
-    // Pinned bots are sorted ascending by pinnedAt and carry deduplicated runningCount.
+    // Pinned bots are sorted ascending by pinnedAt and count ONLY active assigned Refresh sessions.
     expect(projection.pinned.map((item) => item.entry.bot.id)).toEqual([
       firstPinned.id,
       secondPinned.id,
+      selfBusyOnlyPinned.id,
     ]);
     expect(projection.pinned[0]?.entry.bucket).toBe("running");
     expect(projection.pinned[0]?.runningCount).toBe(3);
+    expect(projection.pinned[0]?.assignedRunningSessions.map((s) => s.threadId)).toEqual([
+      launchedActiveNewer,
+      launchedWaitingSubagent,
+      launchedActiveOlder,
+    ]);
     expect(projection.pinned[0]?.pendingRun?.id).toBe("missing-precheck");
     expect(projection.pinned[0]?.healthError).toContain("undelivered");
     expect(projection.pinned[1]?.entry).toMatchObject({
@@ -625,6 +700,10 @@ describe("projectBotPresence", () => {
       todoKind: "waiting",
     });
     expect(projection.pinned[1]?.runningCount).toBe(0);
+    // A Bot running its own command + own bot_run has runningCount === 0 while entry stays running.
+    expect(projection.pinned[2]?.entry.bucket).toBe("running");
+    expect(projection.pinned[2]?.runningCount).toBe(0);
+    expect(projection.pinned[2]?.assignedRunningSessions).toEqual([]);
 
     // Pinned bots are excluded from lower dock slices while remaining in byBotId.
     expect(projection.running.all.map((entry) => entry.bot.id)).toEqual([unpinnedRunning.id]);
@@ -644,6 +723,154 @@ describe("projectBotPresence", () => {
     expect(unpinnedOnly.pinned).toEqual([]);
     expect(unpinnedOnly.running.all.map((entry) => entry.bot.id)).toEqual([unpinnedRunning.id]);
     expect(unpinnedOnly.idle.all.map((entry) => entry.bot.id)).toEqual([unpinnedIdle.id]);
+  });
+
+  it("derives non-redundant pinned Bot card models across all states", () => {
+    const workProjectId = ProjectId.make("project:workspace");
+    const sessionA = ThreadId.make("session-a");
+    const sessionUntitled = ThreadId.make("session-untitled");
+    const baseBot: Bot = {
+      ...makeBot("ceo"),
+      pinnedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+    };
+
+    const projectOne = (
+      bot: Bot,
+      shells: BotPresenceThreadShell[],
+      runningRuns: Parameters<typeof projectBotPresence>[0]["runningRuns"] = [],
+    ) => {
+      const pinned = projectBotPresence({ bots: [bot], shells, runningRuns }).pinned[0]!;
+      return resolvePinnedBotCardModel(pinned);
+    };
+
+    // 1. Idle
+    expect(projectOne(baseBot, [makePresenceShell(baseBot)])).toEqual({
+      statusIcon: null,
+      primary: { kind: "idle" },
+      headerAssignedRunningCount: 0,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    });
+
+    // 2a. Bot running its own command/bot_run: never shows assigned running count
+    expect(
+      projectOne(
+        baseBot,
+        [
+          makePresenceShell(baseBot, {
+            runtime: makeRuntime("running", "r-self"),
+            activityPhase: "tool",
+            activityLabel: "rg foo",
+          }),
+        ],
+        [
+          {
+            botId: baseBot.id,
+            threadId: null,
+            startedAt: IsoDateTime.make("2026-12-16T08:05:00.000Z"),
+            outcome: { status: "running" },
+          },
+        ],
+      ),
+    ).toEqual({
+      statusIcon: null,
+      primary: { kind: "self_running", phase: "tool", label: "rg foo" },
+      headerAssignedRunningCount: 0,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    });
+
+    // 2b. Assigned Refresh session with title: count on header + session title on subtitle
+    expect(
+      projectOne({ ...baseBot, assignedThreadIds: [sessionA] }, [
+        makePresenceShell(baseBot),
+        makePresenceShell(baseBot, {
+          id: sessionA,
+          projectId: workProjectId,
+          title: "Fix login timeout",
+          runtime: makeRuntime("running", "r-work"),
+        }),
+      ]),
+    ).toEqual({
+      statusIcon: null,
+      primary: { kind: "assigned_running", count: 1, sessionTitle: "Fix login timeout" },
+      headerAssignedRunningCount: 1,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    });
+
+    // 2c. Assigned Refresh session without title: subtitle carries count, header stays empty
+    expect(
+      projectOne({ ...baseBot, assignedThreadIds: [sessionUntitled] }, [
+        makePresenceShell(baseBot),
+        makePresenceShell(baseBot, {
+          id: sessionUntitled,
+          projectId: workProjectId,
+          title: "   ",
+          runtime: makeRuntime("running", "r-work"),
+        }),
+      ]),
+    ).toEqual({
+      statusIcon: null,
+      primary: { kind: "assigned_running", count: 1, sessionTitle: null },
+      headerAssignedRunningCount: 0,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    });
+
+    // 3 & 4. Pending run + assigned session running: primary pending_run + header count, zero footer
+    const pendingRun = {
+      botId: baseBot.id,
+      id: BotRunId.make("run-0805"),
+      threadId: null,
+      startedAt: IsoDateTime.make("2026-12-16T08:05:00.000Z"),
+      outcome: { status: "errored" as const, reason: "Precheck failed" },
+    };
+    expect(
+      projectOne(
+        { ...baseBot, assignedThreadIds: [sessionA] },
+        [
+          makePresenceShell(baseBot, {
+            runtime: makeRuntime("running", "r-self"),
+            activityPhase: "thinking",
+          }),
+          makePresenceShell(baseBot, {
+            id: sessionA,
+            projectId: workProjectId,
+            title: "Fix login timeout",
+            runtime: makeRuntime("running", "r-work"),
+          }),
+        ],
+        [pendingRun],
+      ),
+    ).toEqual({
+      statusIcon: "error",
+      primary: {
+        kind: "pending_run",
+        runId: BotRunId.make("run-0805"),
+        startedAt: IsoDateTime.make("2026-12-16T08:05:00.000Z"),
+      },
+      headerAssignedRunningCount: 1,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    });
+
+    // 5. Health error shown once in primary, never duplicated in secondary
+    const healthModel = projectOne(
+      {
+        ...baseBot,
+        mail: {
+          mounted: true,
+          paused: false,
+          tripped: true,
+          undeliveredReports: NonNegativeInt.make(0),
+        },
+      },
+      [makePresenceShell(baseBot)],
+    );
+    expect(healthModel.statusIcon).toBe("error");
+    expect(healthModel.primary).toMatchObject({ kind: "error", isHealthError: true });
+    expect(healthModel.secondaryHealthError).toBeNull();
   });
 });
 

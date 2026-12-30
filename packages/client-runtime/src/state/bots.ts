@@ -234,11 +234,184 @@ export interface BotPresenceSlice<T> {
   readonly total: number;
 }
 
+export interface BotAssignedSessionSummary {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly activityLabel: string | null;
+  readonly updatedAt: string;
+}
+
 export interface BotPinnedPresence {
   readonly entry: BotPresenceEntry;
+  /** Number of active Refresh sessions assigned or delegated by this Bot. */
   readonly runningCount: number;
+  /** Active Refresh sessions assigned or delegated by this Bot, newest first. */
+  readonly assignedRunningSessions: ReadonlyArray<BotAssignedSessionSummary>;
   readonly pendingRun?: Pick<BotRun, "id" | "startedAt" | "outcome">;
   readonly healthError?: string;
+}
+
+export type PinnedBotCardPrimaryState =
+  | { readonly kind: "disabled" }
+  | { readonly kind: "waiting"; readonly label: string | null }
+  | {
+      readonly kind: "error";
+      readonly detail: string | null;
+      readonly isHealthError: boolean;
+    }
+  | {
+      readonly kind: "pending_run";
+      readonly runId: NonNullable<BotPinnedPresence["pendingRun"]>["id"];
+      readonly startedAt: NonNullable<BotPinnedPresence["pendingRun"]>["startedAt"];
+    }
+  | { readonly kind: "unseen"; readonly label: string | null }
+  | {
+      readonly kind: "assigned_running";
+      readonly count: number;
+      readonly sessionTitle: string | null;
+    }
+  | {
+      readonly kind: "self_running";
+      readonly phase: ActivityPhase;
+      readonly label: string | null;
+    }
+  | { readonly kind: "delegation_paused" }
+  | { readonly kind: "idle" };
+
+export interface PinnedBotCardModel {
+  readonly statusIcon: BotTodoKind | null;
+  readonly primary: PinnedBotCardPrimaryState;
+  /**
+   * Top-right assigned-session count shown only when it adds distinct information
+   * that does not duplicate the primary subtitle.
+   */
+  readonly headerAssignedRunningCount: number;
+  readonly secondaryHealthError: string | null;
+  readonly secondaryPendingRun: BotPinnedPresence["pendingRun"] | null;
+}
+
+export function resolvePinnedBotCardModel(pinned: BotPinnedPresence): PinnedBotCardModel {
+  const { entry, runningCount, assignedRunningSessions, pendingRun, healthError } = pinned;
+  const bot = entry.bot;
+
+  if (bot.status !== "enabled") {
+    return {
+      statusIcon: null,
+      primary: { kind: "disabled" },
+      headerAssignedRunningCount: runningCount,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    };
+  }
+
+  if (entry.bucket === "todo" && entry.todoKind === "waiting") {
+    return {
+      statusIcon: "waiting",
+      primary: { kind: "waiting", label: entry.activityLabel },
+      headerAssignedRunningCount: runningCount,
+      secondaryHealthError: healthError ?? null,
+      secondaryPendingRun: pendingRun ?? null,
+    };
+  }
+
+  if (entry.bucket === "todo" && entry.todoKind === "error") {
+    return {
+      statusIcon: "error",
+      primary: {
+        kind: "error",
+        detail: healthError ?? entry.activityLabel,
+        isHealthError: healthError !== undefined,
+      },
+      headerAssignedRunningCount: runningCount,
+      secondaryHealthError: null,
+      secondaryPendingRun: pendingRun ?? null,
+    };
+  }
+
+  if (pendingRun !== undefined) {
+    return {
+      statusIcon: "error",
+      primary: {
+        kind: "pending_run",
+        runId: pendingRun.id,
+        startedAt: pendingRun.startedAt,
+      },
+      headerAssignedRunningCount: runningCount,
+      secondaryHealthError: healthError ?? null,
+      secondaryPendingRun: null,
+    };
+  }
+
+  if (healthError !== undefined) {
+    return {
+      statusIcon: "error",
+      primary: {
+        kind: "error",
+        detail: healthError,
+        isHealthError: true,
+      },
+      headerAssignedRunningCount: runningCount,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    };
+  }
+
+  if (entry.bucket === "todo" && entry.todoKind === "unseen") {
+    return {
+      statusIcon: "unseen",
+      primary: { kind: "unseen", label: entry.activityLabel },
+      headerAssignedRunningCount: runningCount,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    };
+  }
+
+  if (runningCount > 0) {
+    const sessionTitle = assignedRunningSessions[0]?.title.trim() || null;
+    return {
+      statusIcon: null,
+      primary: {
+        kind: "assigned_running",
+        count: runningCount,
+        sessionTitle,
+      },
+      headerAssignedRunningCount: sessionTitle !== null ? runningCount : 0,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    };
+  }
+
+  if (entry.bucket === "running") {
+    return {
+      statusIcon: null,
+      primary: {
+        kind: "self_running",
+        phase: entry.activityPhase,
+        label: entry.activityLabel,
+      },
+      headerAssignedRunningCount: 0,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    };
+  }
+
+  if (bot.mail?.paused) {
+    return {
+      statusIcon: null,
+      primary: { kind: "delegation_paused" },
+      headerAssignedRunningCount: 0,
+      secondaryHealthError: null,
+      secondaryPendingRun: null,
+    };
+  }
+
+  return {
+    statusIcon: null,
+    primary: { kind: "idle" },
+    headerAssignedRunningCount: 0,
+    secondaryHealthError: null,
+    secondaryPendingRun: null,
+  };
 }
 
 export interface BotPresenceProjection {
@@ -280,6 +453,47 @@ function makeSlice<T>(items: ReadonlyArray<T>, cap: number): BotPresenceSlice<T>
     overflowCount: overflow.length,
     total: items.length,
   };
+}
+
+function isAssignedRefreshSessionRunning(shell: BotPresenceThreadShell): boolean {
+  if (shell.settledOverride === "settled") return false;
+  if (resolveThreadRequest(shell) !== null) return false;
+  const status = resolveThreadListRowStatus(shell);
+  if (status === "working" || status === "preparing") return true;
+  return (
+    status === "waiting" &&
+    shell.runtime?.status === "running" &&
+    shell.blockedOnThreadWait === true
+  );
+}
+
+function collectAssignedRunningSessions(
+  bot: Pick<Bot, "conversationThreadId" | "homeProjectId" | "assignedThreadIds">,
+  shellsById: ReadonlyMap<ThreadId, BotPresenceThreadShell>,
+): ReadonlyArray<BotAssignedSessionSummary> {
+  if (!bot.assignedThreadIds?.length) return [];
+  const seen = new Set<ThreadId>();
+  const active: Array<BotAssignedSessionSummary> = [];
+  for (const threadId of bot.assignedThreadIds) {
+    if (seen.has(threadId)) continue;
+    seen.add(threadId);
+    if (threadId === bot.conversationThreadId) continue;
+    const shell = shellsById.get(threadId);
+    if (!shell || shell.projectId === bot.homeProjectId) continue;
+    if (!isAssignedRefreshSessionRunning(shell)) continue;
+    active.push({
+      threadId: shell.id,
+      title: shell.title.trim(),
+      activityLabel: shell.activityLabel?.trim() || null,
+      updatedAt: shell.updatedAt,
+    });
+  }
+  active.sort(
+    (left, right) =>
+      parseTimestampMs(right.updatedAt) - parseTimestampMs(left.updatedAt) ||
+      left.threadId.localeCompare(right.threadId),
+  );
+  return active;
 }
 
 function newestShell(
@@ -430,12 +644,8 @@ export function projectBotPresence(input: {
 
     const activeRun = activeRunByBotId.get(bot.id);
     const activeRuns = activeRunsByBotId.get(bot.id) ?? [];
-    const runningWorkKeys = new Set<string>();
-    for (const shell of runningShells) runningWorkKeys.add(shell.id);
-    for (const [index, run] of activeRuns.entries()) {
-      runningWorkKeys.add(run.threadId ?? `run:${run.startedAt}:${index}`);
-    }
-    const runningCount = runningWorkKeys.size;
+    const assignedRunningSessions = collectAssignedRunningSessions(bot, shellsById);
+    const runningCount = assignedRunningSessions.length;
     const botHealthError = resolveBotHealthError(bot, resolve);
     const isPinned = bot.pinnedAt != null;
     let entry: BotPresenceEntry;
@@ -537,6 +747,7 @@ export function projectBotPresence(input: {
       pinned.push({
         entry,
         runningCount,
+        assignedRunningSessions,
         ...(pendingRun ? { pendingRun } : {}),
         ...(botHealthError ? { healthError: botHealthError.reason } : {}),
       });

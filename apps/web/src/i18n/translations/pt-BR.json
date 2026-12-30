@@ -8101,7 +8101,6 @@
   "7693ee73e49713ec": "Todos os agendamentos",
   "8d5c447c29536671": "Desafixar da barra lateral",
   "53edc01845a57a8b": "Fixar na barra lateral",
-  "d479efacd7f4d659": ["Tarefas em segundo plano em andamento: ", ["count"]],
   "20c4328b8a2ecc7e": "Nenhum ambiente selecionado",
   "732f68fd72e6c3ad": "Conecte um ambiente para ver as configurações e o acesso dele.",
   "e07af20313f28479": "Este app",
@@ -13867,5 +13866,6 @@
   "8bd7c4a230951341": "Board",
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
-  "8b050c111e864441": "Task title"
+  "8b050c111e864441": "Task title",
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " sessão atribuída em execução"], "other": [["count"], " sessões atribuídas em execução"] }]]
 }

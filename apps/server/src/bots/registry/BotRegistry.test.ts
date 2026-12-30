@@ -7,7 +7,7 @@ import {
   type BotModelPools,
   type TemplateManifest,
 } from "@t3tools/contracts/bots";
-import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -37,7 +37,12 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as BotDatabaseModule from "../BotDatabase.ts";
-import { BotDatabase, BotMailChanges } from "../BotDatabase.ts";
+import {
+  BotBoardChanges,
+  BotDatabase,
+  BotMailChanges,
+  BotThreadLinkChanges,
+} from "../BotDatabase.ts";
 import * as Contract from "../contract/services.ts";
 
 const isAvatar = Schema.is(BotAvatar);
@@ -489,6 +494,120 @@ it.effect(
 
         const next = yield* Queue.take(snapshots);
         expect(next.find((b) => b.id === created.id)?.mail?.tripped).toBe(true);
+        yield* Fiber.interrupt(watcher);
+      }),
+    ),
+);
+
+it.effect(
+  "projects assignedThreadIds from launched/handed_to links, outgoing delegated tasks, and active board items while excluding own conversation and bot_runs",
+  () =>
+    withRegistry(
+      Effect.gen(function* () {
+        const registry = yield* Contract.BotRegistry;
+        const sql = yield* BotDatabase;
+        const linkChanges = yield* BotThreadLinkChanges;
+        const boardChanges = yield* BotBoardChanges;
+
+        const ceo = yield* registry.create(
+          { name: "CEO", from: { kind: "manual", prompt: "Lead work" } },
+          by,
+        );
+        const worker = yield* registry.create(
+          { name: "Worker", from: { kind: "manual", prompt: "Execute tasks" } },
+          by,
+        );
+
+        const ownConvThread = ThreadId.make("bot-conv-ceo-1");
+        const ownRunThread = ThreadId.make("bot-run-ceo-1");
+        const launchedThread = ThreadId.make("refresh-launched-1");
+        const handedThread = ThreadId.make("refresh-handed-1");
+        const delegatedExecutorThread = ThreadId.make("worker-exec-1");
+        const boardLinkedThread = ThreadId.make("refresh-board-1");
+        const archivedBoardThread = ThreadId.make("refresh-board-archived");
+
+        yield* sql`
+          UPDATE bots SET conversation_thread_id = ${ownConvThread} WHERE id = ${ceo.id}
+        `.pipe(Effect.orDie);
+        yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, status)
+          VALUES
+            ('run-ceo-own', ${ceo.id}, '{"kind":"manual","by":"user"}', ${ownRunThread}, ${now}, 'running'),
+            ('run-worker-del', ${worker.id}, '{"kind":"agent","threadId":"bot-conv-ceo-1"}', ${delegatedExecutorThread}, ${now}, 'running')
+        `.pipe(Effect.orDie);
+        yield* sql`
+          INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+          VALUES
+            (${ceo.id}, ${ownConvThread}, 'conversation', ${now}),
+            (${ceo.id}, ${ownRunThread}, 'run', ${now}),
+            (${ceo.id}, ${launchedThread}, 'launched', '2026-12-25T00:02:00.000Z'),
+            (${ceo.id}, ${handedThread}, 'handed_to', '2026-12-25T00:01:00.000Z')
+        `.pipe(Effect.orDie);
+        yield* sql`
+          INSERT INTO delegated_tasks (id, root_task_id, from_bot_id, to_bot_id, generation, run_id, reply_to_json, text, state, created_at)
+          VALUES (
+            'task-1',
+            'task-1',
+            ${ceo.id},
+            ${worker.id},
+            0,
+            'run-worker-del',
+            '{"kind":"thread","threadId":"bot-conv-ceo-1"}',
+            'Ship feature',
+            'running',
+            '2026-12-25T00:03:00.000Z'
+          )
+        `.pipe(Effect.orDie);
+        yield* sql`
+          INSERT INTO bot_board_items (id, bot_id, title, lane, linked_thread_id, created_at, updated_at)
+          VALUES
+            ('brd-active', ${ceo.id}, 'Active board work', 'in_progress', ${boardLinkedThread}, ${now}, '2026-12-25T00:04:00.000Z'),
+            ('brd-archived', ${ceo.id}, 'Archived board work', 'archived', ${archivedBoardThread}, ${now}, '2026-12-25T00:05:00.000Z'),
+            ('brd-own-run', ${ceo.id}, 'Own run link', 'in_progress', ${ownRunThread}, ${now}, '2026-12-25T00:06:00.000Z')
+        `.pipe(Effect.orDie);
+
+        const loadedCeo = yield* registry.get(ceo.id);
+        expect(loadedCeo.assignedThreadIds).toEqual([
+          launchedThread,
+          handedThread,
+          delegatedExecutorThread,
+          boardLinkedThread,
+        ]);
+        expect(loadedCeo.assignedThreadIds).not.toContain(ownConvThread);
+        expect(loadedCeo.assignedThreadIds).not.toContain(ownRunThread);
+        expect(loadedCeo.assignedThreadIds).not.toContain(archivedBoardThread);
+
+        // Worker receiving the delegated task does NOT see its own execution thread as assigned-out.
+        const loadedWorker = yield* registry.get(worker.id);
+        expect(loadedWorker.assignedThreadIds).toBeUndefined();
+
+        // subscribe() emits fresh assignedThreadIds when linkChanges or boardChanges fires.
+        const snapshots =
+          yield* Queue.unbounded<readonly import("@t3tools/contracts/bots").Bot[]>();
+        const watcher = yield* registry.subscribe().pipe(
+          Stream.runForEach((list) => Queue.offer(snapshots, list)),
+          Effect.forkChild,
+        );
+        yield* Queue.take(snapshots);
+
+        const launchedSecond = ThreadId.make("refresh-launched-2");
+        yield* sql`
+          INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+          VALUES (${ceo.id}, ${launchedSecond}, 'launched', '2026-12-25T00:07:00.000Z')
+        `.pipe(Effect.orDie);
+        yield* PubSub.publish(linkChanges, undefined);
+        const afterLink = yield* Queue.take(snapshots);
+        expect(afterLink.find((b) => b.id === ceo.id)?.assignedThreadIds).toContain(launchedSecond);
+
+        const boardSecond = ThreadId.make("refresh-board-2");
+        yield* sql`
+          INSERT INTO bot_board_items (id, bot_id, title, lane, linked_thread_id, created_at, updated_at)
+          VALUES ('brd-active-2', ${ceo.id}, 'Second board work', 'in_progress', ${boardSecond}, ${now}, '2026-12-25T00:08:00.000Z')
+        `.pipe(Effect.orDie);
+        yield* PubSub.publish(boardChanges, ceo.id);
+        const afterBoard = yield* Queue.take(snapshots);
+        expect(afterBoard.find((b) => b.id === ceo.id)?.assignedThreadIds).toContain(boardSecond);
+
         yield* Fiber.interrupt(watcher);
       }),
     ),

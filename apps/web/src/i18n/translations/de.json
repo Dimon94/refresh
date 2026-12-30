@@ -8369,7 +8369,6 @@
   "7693ee73e49713ec": "Alle Zeitpläne",
   "8d5c447c29536671": "Von Seitenleiste lösen",
   "53edc01845a57a8b": "An Seitenleiste anheften",
-  "d479efacd7f4d659": ["Laufende Hintergrundaufgaben: ", ["count"]],
   "20c4328b8a2ecc7e": "Keine Umgebung ausgewählt",
   "732f68fd72e6c3ad": "Verbinde eine Umgebung, um ihre Einstellungen und Zugriffe zu sehen.",
   "e07af20313f28479": "Diese App",
@@ -14174,5 +14173,6 @@
   "8bd7c4a230951341": "Board",
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
-  "8b050c111e864441": "Task title"
+  "8b050c111e864441": "Task title",
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " zugewiesene Sitzung läuft"], "other": [["count"], " zugewiesene Sitzungen laufen"] }]]
 }

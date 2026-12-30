@@ -73,7 +73,7 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { BotDatabase, BotScheduleResults } from "../BotDatabase.ts";
+import { BotDatabase, BotScheduleResults, BotThreadLinkChanges } from "../BotDatabase.ts";
 import { syncBotHome } from "../home/BotHomeFiles.ts";
 import { cooldownMs, runTopicTriggers } from "./topicTriggers.ts";
 import { runInboxDecisionWakes } from "../desk/inboxDecisionWake.ts";
@@ -271,6 +271,7 @@ export const make = Effect.gen(function* () {
   const tasks = yield* ScheduledTaskService;
   const registerProbe = wake.registerProbe;
   const scheduleResults = yield* BotScheduleResults;
+  const threadLinkChanges = yield* Effect.serviceOption(BotThreadLinkChanges);
   const registry = yield* BotRegistry;
   const bus = yield* TopicBus;
   const launch = yield* ThreadLaunchService;
@@ -955,6 +956,11 @@ export const make = Effect.gen(function* () {
         UPDATE bot_runs SET thread_id = ${allocated}, start_receipt_json = ${encodeReceipt(receipt)}
         WHERE id = ${id}
       `.pipe(Effect.orDie);
+      if (threadLinkChanges._tag === "Some" && by.kind === "agent" && by.mailId !== undefined) {
+        yield* sql.afterCommit(
+          PubSub.publish(threadLinkChanges.value, undefined).pipe(Effect.asVoid),
+        );
+      }
       registrations.set(
         allocated,
         registerBotRunThread(

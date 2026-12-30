@@ -34,6 +34,11 @@ export class BotBoardChanges extends Context.Service<BotBoardChanges, PubSub.Pub
   "t3/bots/BotDatabase/BotBoardChanges",
 ) {}
 
+export class BotThreadLinkChanges extends Context.Service<
+  BotThreadLinkChanges,
+  PubSub.PubSub<void>
+>()("t3/bots/BotDatabase/BotThreadLinkChanges") {}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`PRAGMA busy_timeout = 500`;
@@ -764,6 +769,7 @@ const layerFromHome = (baseDir: string) =>
         Layer.effect(BotMailChanges, PubSub.sliding<void>(1)),
         Layer.effect(BotUserTodoChanges, PubSub.sliding<BotId>(32)),
         Layer.effect(BotBoardChanges, PubSub.sliding<BotId>(16)),
+        Layer.effect(BotThreadLinkChanges, PubSub.sliding<void>(1)),
       );
     }),
   );
