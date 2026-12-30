@@ -12,7 +12,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const RefreshBotsTool = Tool.make(REFRESH_BOTS_MCP_TOOL, {
-  description: "Bot memory, rules, runs & groups.",
+  description: "MemoryRules/Runs/Groups",
   parameters: RefreshBotsRequest,
   success: Schema.Struct({ result: Schema.Json }),
   failure: Schema.Union([BotNotImplementedError, OrchestratorMcpFailure]),
