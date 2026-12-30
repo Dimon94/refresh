@@ -17,7 +17,9 @@ uniform float uMorphT;
 uniform vec3 uBaseColor;
 uniform float uBobY;
 uniform vec3 uRotation;     // x: tiltX, y: tiltY + spinY, z: rollZ
-uniform vec2 uScale;        // x: scaleX, y: scaleY
+uniform vec3 uScale;
+uniform vec4 uOrientation;
+uniform vec4 uPress;        // horizontal travel, influence, two shape-specific deformations
 uniform vec2 uLightOffset;  // subtle cursor-driven light shift
 uniform float uEnergy;      // 0..1 activity intensity
 uniform float uPhase;       // animation phase
@@ -85,7 +87,13 @@ float sdHexPrism(vec3 p, vec2 h) {
 float evalShape(vec3 p, int shapeId) {
   // 0: circle (plump sphere)
   if (shapeId == 0) {
-    return length(p) - 0.50;
+    float sphere=length(p)-.50;
+    if(uShapeB!=0 || uPress.z<=0.) return sphere;
+    vec2 rim=vec2(length(p.xy),abs(p.z));
+    vec2 d=rim-vec2(.30,.25);
+    float wheel=length(max(d,0.))+min(max(d.x,d.y),0.)-.20;
+    float groove=length(rim-vec2(.35,.46))-.034;
+    return mix(sphere,smax(wheel,-groove,.022),uPress.z);
   }
   // 1: cube (rounded 3D bevelled cube at classic 3/4 view)
   if (shapeId == 1) {
@@ -160,6 +168,8 @@ float evalShape(vec3 p, int shapeId) {
 
     // Sharper star points with plump rounded tips.
     float starRad = mix(0.245, 0.46, pow(max(0.,0.5 + 0.5 * cos(a * 5.0)), 1.35));
+    starRad += uPress.z * smoothstep(0.25,0.46,starRad);
+    q.z -= uPress.w * smoothstep(0.21,0.52,r);
     float d2 = r - starRad;
     float thickness = mix(0.19, 0.11, clamp(r / 0.48, 0.0, 1.0));
     float d3 = length(vec2(max(d2, 0.0), max(abs(q.z) - thickness * 0.55, 0.0))) +
@@ -231,6 +241,8 @@ float evalShape(vec3 p, int shapeId) {
     vec3 q = p - vec3(0.0, -0.06, 0.0);
     float head = sdEllipsoid(q, vec3(0.42, 0.38, 0.36));
     vec3 eq = vec3(abs(q.x), q.y, q.z);
+    float fold = q.x < 0. ? uPress.z : uPress.w;
+    eq.xy = (eq.xy - vec2(.18,.20)) * rot2(fold) + vec2(.18,.20);
     float ear = sdCapsule(eq, vec3(0.18, 0.20, 0.0), vec3(0.30, 0.44, -0.01), mix(0.13, 0.055, clamp((eq.y - 0.20) / 0.24, 0.0, 1.0)));
     return smin(head, ear, 0.09);
   }
@@ -254,15 +266,21 @@ float evalShape(vec3 p, int shapeId) {
   return sdCapsule(q, vec3(-0.04, -0.22, 0.0), vec3(-0.04, 0.22, 0.0), 0.245);
 }
 
+vec3 rotateBy(vec4 q, vec3 p){
+  return p + 2. * cross(q.xyz, cross(q.xyz,p) + q.w*p);
+}
+
 vec3 toLocalSpace(vec3 p) {
+  p.x-=uPress.x;
   p.y-=uBobY;
   p.xy *= rot2(-uRotation.z);
   p.xz *= rot2(uRotation.y);
   p.yz *= rot2(-uRotation.x);
-  return p/vec3(uScale,1.);
+  return rotateBy(vec4(-uOrientation.xyz,uOrientation.w),p)/uScale;
 }
 
 vec3 toWorld(vec3 p){
+  p=rotateBy(uOrientation,p);
   p.yz *= rot2(uRotation.x);
   p.xz *= rot2(-uRotation.y);
   p.xy *= rot2(uRotation.z);
@@ -336,7 +354,7 @@ void main(){
   // Descend along the gravity tangent from both feet, projecting back onto the morph field.
   support=vec3(0.,-0.5,0.);
   if(uShowShadow>0.5){
-    vec3 gravity=toLocalSpace(vec3(0.,uBobY-1.,0.))*vec3(uScale*uScale,1.);
+    vec3 gravity=toLocalSpace(vec3(uPress.x,uBobY-1.,0.))*uScale*uScale;
     vec3 feet[2];
     for(int j=0;j<2;j++){
       vec3 p=gravity*0.52+vec3(j==0?-0.26:0.26,0.,0.);
@@ -345,7 +363,7 @@ void main(){
         p-=n*baseField(p);
         if(i<6) p+=(gravity-n*dot(n,gravity))*0.115;
       }
-      feet[j]=toWorld(p*vec3(uScale,1.));
+      feet[j]=toWorld(p*uScale);
     }
     support=mix(feet[0],feet[1],smoothstep(-0.06,0.06,feet[0].y-feet[1].y));
     support.y=min(feet[0].y,feet[1].y);
@@ -576,7 +594,7 @@ float mapScene(vec3 worldP) {
     d+=dispA*(1.-press)+press*uFace.w*(1.-luminous())*(0.013+0.006*(weight(0)+weight(3)+weight(5)));
   }
   // Compensate for non-uniform squash/stretch so raymarching stays Lipschitz safe.
-  return d * min(uScale.x, uScale.y);
+  return d * min(min(uScale.x, uScale.y),uPress.y>0.?uScale.z:2.);
 }
 
 vec3 calcNormal(vec3 p) {
@@ -655,7 +673,7 @@ vec3 shadeMaterial(
 
   // --- 1: PLUSH (hero fluffy wool / fleece, matching reference blue donut!) ---
   if (matId == 1) {
-    vec3 macroN=normalize(toWorld(baseNormal(localP)/vec3(uScale,1.)));
+    vec3 macroN=normalize(toWorld(baseNormal(localP)/uScale));
     float lod=smoothstep(95.,310.,uResolution.x);
     float cluster=noise3(localP*19.5+vec3(1.4,2.1,0.8));
     vec3 strand=shapeId==2 ? normalize(vec3(-localP.y,localP.x,0.08)):normalize(vec3(0.28,1.,0.19));
@@ -663,7 +681,7 @@ vec3 shadeMaterial(
     vec3 fiberP=(localP-0.65*dot(localP,strand)*strand)*132.+0.86*cluster;
     float fiber=0.5;
     if(lod>0.) fiber=mix(fiber,noise3(fiberP),lod);
-    vec3 grad=toWorld(cross(strand,vec3(0.32,0.1,1.))*(fiber-0.5)/vec3(uScale,1.));
+    vec3 grad=toWorld(cross(strand,vec3(0.32,0.1,1.))*(fiber-0.5)/uScale);
     vec3 normal=normalize(mix(macroN,N,0.60)+0.83*(grad-macroN*dot(grad,macroN)));
     float wrap=clamp((dot(normal,Lkey)+0.46)/1.46,0.,1.);
     float tip=0.5+smoothstep(22.,84.,uResolution.x)*(cluster-0.5)*0.78+(fiber-0.5)*0.84;
@@ -1025,7 +1043,7 @@ void shadeEye(inout vec3 col,inout float alpha,vec3 p,vec3 ray,vec3 V,float side
   float edge=length(q.xy/size);
   float contact=(1.-smoothstep(0.78,1.66,edge))*(1.-smoothstep(0.032,0.087,abs(q.z)));
   col*=1.-contact*seatPos.w*(0.47+0.12*carve-0.47*glow);
-  vec3 eyeN=normalize(toWorld((basis*(cap/radius))/vec3(uScale,1.)));
+  vec3 eyeN=normalize(toWorld((basis*(cap/radius))/uScale));
   vec3 L=keyLight();
   float key=max(0.,dot(eyeN,L));
   float highlight=pow(max(0.,dot(eyeN,normalize(L+V))),16.);
@@ -1154,7 +1172,7 @@ void wear(inout vec4 rgba,vec3 origin,vec3 dir,float bodyT,float px){
       float unused;
       vec3 n=e.xyy*hardware(p+e.xyy,unused)+e.yyx*hardware(p+e.yyx,unused)+
              e.yxy*hardware(p+e.yxy,unused)+e.xxx*hardware(p+e.xxx,unused);
-      n=normalize(toWorld(n/vec3(uScale,1.)));
+      n=normalize(toWorld(n/uScale));
       vec3 paint=vec3(0.075,0.094,0.135);
       if(part==1.) paint=vec3(0.018,0.028,0.052);
       if(part==2.) paint=vec3(0.94,0.44,0.053);
@@ -1197,6 +1215,10 @@ void main() {
   float yShift = mix(0.0, -0.055, uShowShadow);
   vec3 ro = vec3(0.0, 0.11 + yShift, 1.58);
   vec3 target = vec3(0.0, yShift, 0.0);
+  if(uShapeB==0 && uPress.z>0.) {
+    vec2 orbit=ro.yz-target.yz;
+    ro.yz=target.yz+orbit*rot2(-.49*uPress.z);
+  }
   vec3 fwd = normalize(target - ro);
   vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
   vec3 up = cross(right, fwd);
@@ -1208,32 +1230,39 @@ void main() {
     else if(uShapeA==1) fov*=.93;
     if(uShowShadow<.5) fov*=.92;
   }
+  if(uPress.y>0.){
+    float margin = uAccessory>1 ? .30 : uAccessory==1 ? .22 : .045;
+    if(uMaterialA==4 || uMaterialB==4) margin=max(margin,.19);
+    if(uShapeB==0 && (uAccessory==2 || uAccessory==4)) margin+=.125*uPress.z;
+    fov*=1.-margin*uPress.y;
+  }
   vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
 
   // Retain a common ground datum while bringing short silhouettes close to their support.
   vec4 shadowRgba = vec4(0.0);
   if (uShowShadow > 0.5 && rd.y < -0.001) {
-    float floorY=mix(support.y-0.112,-0.61,0.20);
+    float floorY=mix(mix(support.y-0.112,-0.61,0.20),-0.60,uPress.y);
     float tFloor = (floorY - ro.y) / rd.y;
     if (tFloor > 0.0 && tFloor < 8.0) {
       vec3 fp = ro + rd * tFloor;
       float gap=max(0.,support.y+uBobY-floorY);
-      vec2 off=fp.xz-vec2(support.x*0.52+uShadowOffsetX*0.32+0.014,support.z*0.32);
+      vec2 off=fp.xz-vec2(uPress.x+support.x*0.52+uShadowOffsetX*0.32+0.014,support.z*0.32);
       vec2 sc=off/(vec2(0.277,0.151)*uShadowScale);
       float core=exp(-dot(sc,sc)*2.1)*0.69*exp(-gap*4.6);
       float spread=1.+gap*2.7;
       float penumbra=exp(-dot(sc,sc)/(spread*spread))*0.37/spread;
       float alpha=clamp((core+penumbra)*uShadowOpacity,0.,0.76);
-      if(uScan.x>=0.) alpha*=1.-smoothstep(.83,.998,max(abs(uv.x),abs(uv.y)));
+      if(uScan.x>=0. || uPress.y>0.) alpha*=1.-smoothstep(.83,.998,max(abs(uv.x),abs(uv.y)));
       shadowRgba = vec4(vec3(0.0001) * alpha, alpha);
     }
   }
 
   // 2) Bounding-sphere early exit around the floating character (radius 0.82).
-  vec3 center = vec3(0.0, uBobY, 0.0);
+  vec3 center = vec3(uPress.x, uBobY, 0.0);
   vec3 oc = ro - center;
   float bSphere = dot(oc, rd);
-  float cSphere = dot(oc, oc) - 0.82 * 0.82;
+  float radius = .82 + (uAccessory>1 ? .18*uPress.y : 0.);
+  float cSphere = dot(oc, oc) - radius * radius;
   float disc = bSphere * bSphere - cSphere;
 
   if (disc < 0.0) {
@@ -1294,6 +1323,13 @@ void main() {
     matAlpha = mix(matAlpha, alphaB, uMorphT);
   }
 
+  // A smooth sphere has no visible spin on its equator. Catch the light on the turning rim.
+  if(uShapeB==0 && uPress.z>0.){
+    float angle=atan(localP.y,localP.x);
+    float ridge=pow(.5+.5*cos(6.*angle+3.*localP.z),4.);
+    float edge=smoothstep(.32,.48,length(localP.xy));
+    color*=1.+uPress.z*edge*(ridge*.78-.26+.27*sin(angle));
+  }
   color=scanSurface(color,localP,N,V,px);
   if(hit && uStyle!=EYE_NONE){
     shadeEye(color,matAlpha,localP,ray,V,-1.,px);
