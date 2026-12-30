@@ -48,6 +48,7 @@ import {
   BotScheduleSetEnabledInput,
   BotStillEnabledError,
   BotTemplateDetail,
+  DisplayBotAvatar,
   BotThreadAttribution,
   BotThreadAttributionInput,
   BotThreadLink,
@@ -157,6 +158,11 @@ export const BOT_WS_METHODS = {
   botBoardRestore: "botBoard.restore",
 } as const;
 
+const displayManifest = Schema.Struct({
+  ...TemplateManifest.fields,
+  defaultAvatar: Schema.optionalKey(DisplayBotAvatar),
+});
+
 export const BotManagementWsRpcs = [
   Rpc.make(BOT_WS_METHODS.botsList, {
     payload: Schema.Struct({}),
@@ -201,12 +207,12 @@ export const BotManagementWsRpcs = [
   }),
   Rpc.make(BOT_WS_METHODS.botTemplatesList, {
     payload: Schema.Struct({}),
-    success: Schema.Array(TemplateManifest),
+    success: Schema.Array(displayManifest),
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.botTemplatesGet, {
     payload: Schema.Struct({ templateId: Schema.String }),
-    success: BotTemplateDetail,
+    success: Schema.Struct({ ...BotTemplateDetail.fields, manifest: displayManifest }),
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.botTemplatesImport, {
@@ -214,7 +220,7 @@ export const BotManagementWsRpcs = [
       dir: Schema.String,
       syncExistingBots: Schema.optionalKey(Schema.Boolean),
     }),
-    success: TemplateManifest,
+    success: displayManifest,
     error: Schema.Union([TemplateError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.botsOpenConversation, {

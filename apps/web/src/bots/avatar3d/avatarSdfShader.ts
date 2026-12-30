@@ -80,7 +80,7 @@ float sdHexPrism(vec3 p, vec2 h) {
   return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
 }
 
-// --- 18 Analytic 3D Bot Character Shapes ---
+// --- Analytic 3D Bot Character Shapes ---
 
 float evalShape(vec3 p, int shapeId) {
   // 0: circle (plump sphere)
@@ -240,6 +240,12 @@ float evalShape(vec3 p, int shapeId) {
     q.xz *= rot2(-0.24);
     q.yz *= rot2(0.22);
     return sdHexPrism(q, vec2(0.38, 0.18)) - 0.09;
+  }
+  if (shapeId == 18) {
+    vec3 offset = vec3(0.165, 0., 0.);
+    vec2 ring = vec2(0.29, 0.087);
+    float rings = smin(sdTorusZ(p - offset, ring), sdTorusZ(p + offset, ring), 0.035);
+    return smin(rings, sdEllipsoid(p, vec3(0.177, 0.247, 0.144)), 0.045);
   }
   // 17: bean (curved plump 3D kidney bean)
   vec3 q = p;

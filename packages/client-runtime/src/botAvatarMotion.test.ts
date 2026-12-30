@@ -1,6 +1,7 @@
 import { botAvatarIconSvg } from "./botAvatarIcon.ts";
-import { AvatarRunningMotion } from "@t3tools/contracts/bots";
+import { AvatarRunningMotion, AvatarShape, RefreshBotsRequest } from "@t3tools/contracts/bots";
 import { activeRunningMotion, runningMotionFrame } from "./botRunningMotion.ts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -12,6 +13,7 @@ import {
   AVATAR_MATERIALS,
   AVATAR_PALETTE_KEYS,
   AVATAR_SHOWCASE_SHAPES,
+  AVATAR_SHAPE_IDS,
   BOT_AVATAR_COLOR_PALETTE,
   BOT_AVATAR_MATERIAL_TOKENS,
   DEFAULT_AVATAR_ACCESSORY,
@@ -39,6 +41,8 @@ import {
   triggerBotAvatarBounce,
   triggerBotAvatarIdlePulse,
 } from "./botAvatarMotion.ts";
+
+const isBotRequest = Schema.is(RefreshBotsRequest);
 
 describe("botAvatarMotion", () => {
   it("keeps the shared mobile and Nitro mention icon stable across animation preferences", () => {
@@ -74,10 +78,28 @@ describe("botAvatarMotion", () => {
     }
     expect(kinds.size).toBe(7);
   });
-  it("exposes all 12 showcase shapes, 18 total 3D shapes, 12 materials, and 12 palette swatches", () => {
-    expect(AVATAR_SHOWCASE_SHAPES).toHaveLength(12);
+  it("keeps the shape picker, shader and Bot creation contract in sync", () => {
+    expect(AVATAR_SHOWCASE_SHAPES).toHaveLength(13);
     expect(AVATAR_LEGACY_EXTRA_SHAPES).toHaveLength(6);
-    expect(AVATAR_3D_SHAPES).toHaveLength(18);
+    expect(AVATAR_3D_SHAPES).toHaveLength(19);
+    expect(new Set(AVATAR_3D_SHAPES)).toEqual(new Set(AvatarShape.literals));
+    expect([...AVATAR_3D_SHAPES].sort((a, b) => AVATAR_SHAPE_IDS[a] - AVATAR_SHAPE_IDS[b])).toEqual(
+      "circle cube donut pill blob drop tri cushion star flower crescent twin pebble cloud ghost cat hex bean refresh".split(
+        " ",
+      ),
+    );
+    expect(AVATAR_SHAPE_IDS.refresh).toBe(18);
+    const avatar = { shape: "refresh", color: "blue", eyes: "dot" } as const;
+    expect(
+      isBotRequest({
+        action: "create",
+        input: { avatar, from: { kind: "manual", prompt: "Hello" } },
+      }),
+    ).toBe(true);
+    const icon = botAvatarIconSvg(avatar);
+    expect(icon).toContain('fill-rule="evenodd"');
+    expect(icon.match(/<path d="([^"]+)"/)?.[1]?.match(/M/gi)).toHaveLength(3);
+    expect(icon).not.toContain("undefined");
     expect(AVATAR_MATERIALS).toHaveLength(12);
     expect(AVATAR_PALETTE_KEYS).toHaveLength(12);
 
@@ -470,6 +492,15 @@ describe("botAvatarMotion", () => {
     // Twin places one eye on the front of each fused sphere.
     const twinAnchor = resolveAvatarFaceAnchor("twin");
     expect(twinAnchor.eyeSpacing).toBeGreaterThanOrEqual(0.18);
+
+    const rings = resolveAvatarFaceAnchor("refresh");
+    expect(
+      Math.hypot(
+        (rings.eyeSpacing + rings.gazeRangeX) / 0.177,
+        (rings.faceY + rings.gazeRangeY) / 0.247,
+      ),
+    ).toBeLessThan(1);
+    expect(rings.svgEyeSpacing).toBeLessThan(8);
   });
 
   it("implements two-layer Pixar tracking where eyes lead head tilt and applies spherical foreshortening", () => {

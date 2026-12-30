@@ -161,7 +161,13 @@ export function BotAvatar(props: BotAvatarProps) {
   const { avatar, size, small, ...rest } = props;
   const pixels =
     typeof size === "number" ? size : size === "lg" ? 56 : size === "sm" || small ? 16 : 24;
-  if (!avatar.material && !avatar.appearanceMode && pixels < 40 && !small) {
+  if (
+    avatar.shape !== "refresh" &&
+    !avatar.material &&
+    !avatar.appearanceMode &&
+    pixels < 40 &&
+    !small
+  ) {
     return <LegacyBotAvatar {...props} />;
   }
   return <BotAvatar3DCanvas {...avatar} {...rest} size={pixels} />;

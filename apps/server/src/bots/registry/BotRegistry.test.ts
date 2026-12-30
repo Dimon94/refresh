@@ -3,6 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   AvatarRunningMotion,
+  AvatarColor,
+  AvatarEyes,
+  Bot,
+  BotPatch,
   BotAvatar,
   type BotModelPools,
   type TemplateManifest,
@@ -45,6 +49,29 @@ import {
 } from "../BotDatabase.ts";
 import * as Contract from "../contract/services.ts";
 
+import { defaultBotAvatars } from "./BotRegistry.ts";
+
+it("keeps the full default avatar sequence stable when adding selectable shapes", () => {
+  const shapes =
+    "blob pill drop pebble flower cloud ghost cat hex circle bean tri donut cube star cushion crescent twin".split(
+      " ",
+    );
+  const colors = AvatarColor.literals;
+  expect(defaultBotAvatars).toEqual(
+    AvatarEyes.literals.flatMap((eyes) =>
+      shapes.flatMap((shape, i) =>
+        [...colors.slice(i % colors.length), ...colors.slice(0, i % colors.length)].map(
+          (color) => ({ eyes, shape, color }),
+        ),
+      ),
+    ),
+  );
+});
+
+const list = Schema.Array(Bot);
+const decodeBots = Schema.decodeEffect(list);
+const encodeBots = Schema.encodeEffect(list);
+const isPatch = Schema.is(BotPatch);
 const isAvatar = Schema.is(BotAvatar);
 const now = IsoDateTime.make("2026-12-25T00:00:00.000Z");
 const by = { kind: "user" } as const;
@@ -445,6 +472,18 @@ it.effect(
           appearanceMode: "auto",
         });
 
+        const futureBot = { ...created, avatar: { ...created.avatar, shape: "future" } };
+        const decoded = yield* decodeBots([created, futureBot]);
+        expect(decoded[1]?.avatar).toMatchObject({ shape: "donut", unknownShape: "future" });
+        expect((yield* encodeBots(decoded))[1]?.avatar.shape).toBe("future");
+        expect(isPatch({ avatar: futureBot.avatar })).toBe(false);
+        yield* registry.update(created.id, { avatar: { ...created.avatar, shape: "refresh" } });
+        const legacy = yield* registry.update(
+          created.id,
+          { avatar: { ...created.avatar, color: "blue" } },
+          { preserveRefreshShape: true },
+        );
+        expect(legacy.avatar).toMatchObject({ shape: "refresh", color: "blue" });
         expect(created.avatar.runningMotion).toBeUndefined();
         expect(isAvatar({ ...created.avatar, runningMotion: "unknown" })).toBe(false);
         for (const runningMotion of AvatarRunningMotion.literals) {

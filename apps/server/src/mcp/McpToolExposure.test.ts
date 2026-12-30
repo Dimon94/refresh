@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 import { DELEGATED_TASK_TOOLS } from "../bots/mail/BotMail.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import { BotsToolkit } from "./toolkits/bots/tools.ts";
 
 const tool = (
   name: string,
@@ -373,18 +374,16 @@ it("isListed exposes cross-project coordination and bot memory tools directly fo
   }
 });
 
-it.effect("search discovers refresh_bots for memory and rules queries", () =>
+it.effect("search discovers refresh_bots by each advertised keyword", () =>
   Effect.gen(function* () {
-    const service = exposure([tool("refresh_bots", "Bot memory, rules, runs & groups.")]);
-    const byMemory = yield* service.search("session-1", "memory");
-    const byRules = yield* service.search("session-1", "rules");
-    assert.deepStrictEqual(
-      byMemory.map((entry) => entry.name),
-      ["refresh_bots"],
-    );
-    assert.deepStrictEqual(
-      byRules.map((entry) => entry.name),
-      ["refresh_bots"],
-    );
+    const bots = BotsToolkit.tools.refresh_bots;
+    const service = exposure([tool(bots.name, bots.description ?? "")]);
+    for (const query of ["bot", "memory", "rules", "runs", "groups"]) {
+      const hits = yield* service.search("session-1", query);
+      assert.deepStrictEqual(
+        hits.map((entry) => entry.name),
+        ["refresh_bots"],
+      );
+    }
   }),
 );

@@ -61,6 +61,8 @@ const SHAPE_PATHS: Readonly<Record<Avatar3DShape, string>> = {
   flower:
     "M24 18c2-10 14-10 16 0 10-4 16 6 8 13 8 8 0 18-8 12-2 10-14 10-16 0-8 6-16-4-8-12-8-7-2-17 8-13Z",
   crescent: "M14 40c0-15 8-26 18-26s18 11 18 26c-4-7-10-10-18-10s-14 3-18 10Z",
+  refresh:
+    "M32 14.77a19 19 0 1 0 0 34.46a19 19 0 1 0 0-34.46ZM24 22a10 10 0 1 0 0 20a19 19 0 0 1 0-20Zm16 0a10 10 0 1 1 0 20a19 19 0 0 0 0-20Z",
   twin: "M23 16a15 15 0 1 0 9 27 15 15 0 1 0 0-24 15 15 0 0 0-9-3Z",
   pebble: "M12 27c4-10 17-15 28-11s15 16 11 26-16 12-27 10-16-14-12-25Z",
   cloud: "M16 32c0-9 10-14 17-7 6-5 15-2 15 7 8 4 5 17-4 17H18c-13 0-13-15-2-17Z",
@@ -376,11 +378,11 @@ export function BotAvatar25DSvg({
   const contrastMode = resolveEyeContrastMode(material, baseHex, anchor.faceY);
   const eyeInk = contrastMode === "luminous" ? svgPalette.eyeLight : svgPalette.eyeDark;
   const path = SHAPE_PATHS[shape];
-  const fillRule = shape === "donut" ? "evenodd" : "nonzero";
+  const fillRule = shape === "donut" || shape === "refresh" ? "evenodd" : "nonzero";
   const bodyShiftY = -bobY * 26;
 
-  const eyeShiftX = gazeX * (shape === "donut" ? 2.4 : 4.2);
-  const eyeShiftY = gazeY * (shape === "donut" ? 1.5 : 3.2);
+  const eyeShiftX = gazeX * (shape === "refresh" ? 1.2 : shape === "donut" ? 2.4 : 4.2);
+  const eyeShiftY = gazeY * (shape === "refresh" || shape === "donut" ? 1.5 : 3.2);
   const faceX = 32 + eyeShiftX;
   const faceY = anchor.svgEyeY + eyeShiftY;
   const visorX = 32;

@@ -19,6 +19,8 @@ export const BOT_AVATAR_SILHOUETTES: Readonly<Record<AvatarShape, string>> = {
   star: "M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1-4.4-4.3 6.1-.9Z",
   cushion: "M5 7c0-2 2-3 7-3s7 1 7 3c1 2 1 8 0 10 0 2-2 3-7 3s-7-1-7-3c-1-2-1-8 0-10Z",
   crescent: "M15 4a8 8 0 1 0 4 14.9A7 7 0 1 1 15 4Z",
+  refresh:
+    "M12 5.68a7 7 0 1 0 0 12.64a7 7 0 1 0 0-12.64ZM9.2 8a4 4 0 1 0 0 8a7 7 0 0 1 0-8Zm5.6 0a4 4 0 1 1 0 8a7 7 0 0 0 0-8Z",
   twin: "M8 5a5 5 0 0 1 4 2 5 5 0 1 1 4 12H8A5 5 0 1 1 8 5Z",
 };
 
@@ -59,7 +61,7 @@ export function botAvatarIconSvg(avatar: BotAvatar): string {
     </radialGradient></defs>
     <path d="${BOT_AVATAR_SILHOUETTES[avatar.shape]}" fill="${fill}" fill-rule="evenodd"/>
     <path d="${BOT_AVATAR_SILHOUETTES[avatar.shape]}" fill="url(#body)" fill-rule="evenodd" stroke="${fill}" stroke-width="${surface.rimStrength}"/>
-    <g transform="translate(0 ${lift})">${avatar.accessory === "visor" ? accessory : ""}
+    <g transform="${avatar.shape === "refresh" ? "translate(4.8 1.5) scale(.6 .75)" : `translate(0 ${lift})`}">${avatar.accessory === "visor" ? accessory : ""}
       ${avatar.eyes === "none" ? "" : `<path d="${BOT_AVATAR_EYES[avatar.eyes]}" fill="none" stroke="${ink}" stroke-linecap="round" stroke-width="1.9"/>`}
     </g>${avatar.accessory === "visor" ? "" : accessory}
   </svg>`;

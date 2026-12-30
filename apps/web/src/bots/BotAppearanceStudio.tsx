@@ -44,6 +44,7 @@ const shapes = {
   flower: msg("Flower"),
   crescent: msg("Crescent"),
   twin: msg("Twins"),
+  refresh: msg("Refresh rings"),
   pebble: msg("Pebble"),
   cloud: msg("Cloud"),
   ghost: msg("Ghost"),

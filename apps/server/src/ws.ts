@@ -57,6 +57,7 @@ import {
   type ExecutionEnvironmentCapabilities,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  REFRESH_AVATAR_CAPABILITY,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -1470,9 +1471,10 @@ function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   );
 }
 
-function readSettingsClient(url: URL) {
+function readClientCapabilities(url: URL) {
   const capabilities = url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)?.split(",") ?? [];
   return {
+    refreshAvatar: capabilities.includes(REFRESH_AVATAR_CAPABILITY),
     secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY),
     httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
   };
@@ -3457,13 +3459,13 @@ const layerWsRpc = (
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
-  settingsClient: ServerSettings.SettingsClient,
+  settingsClient: ReturnType<typeof readClientCapabilities>,
   botServices?: Context.Context<BotWsServices>,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.mergeAll(
-    makeBotWsRpcLayer(currentSession.scopes, botServices),
+    makeBotWsRpcLayer(currentSession.scopes, botServices, settingsClient.refreshAvatar),
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
@@ -5216,7 +5218,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 export interface WsConnectionContext {
   readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
-  readonly settingsClient: ServerSettings.SettingsClient;
+  readonly settingsClient: ReturnType<typeof readClientCapabilities>;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
   readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
 }
@@ -5294,7 +5296,7 @@ export const makeWsRoute = <E, R>(
       const connection: WsConnectionContext = {
         session,
         clientAnalyticsProps,
-        settingsClient: readSettingsClient(url.value),
+        settingsClient: readClientCapabilities(url.value),
         directFileAttachments: isDirectRouteRequest(request)
           ? {
               maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
