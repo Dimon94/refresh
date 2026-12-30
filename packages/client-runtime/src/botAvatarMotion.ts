@@ -1193,7 +1193,7 @@ export function triggerBotAvatarIdlePulse(
   };
 }
 
-export function resumeBotAvatarGesture(current: BotAvatarMotionState): BotAvatarMotionState {
+function resumeBotAvatarGesture(current: BotAvatarMotionState): BotAvatarMotionState {
   return {
     ...current,
     elapsed: 0,
