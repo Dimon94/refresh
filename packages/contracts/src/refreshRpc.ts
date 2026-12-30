@@ -114,6 +114,7 @@ export const BOT_WS_METHODS = {
   botActivityGet: "botActivity.get",
   botActivitySubscribe: "botActivity.subscribe",
   botInboxList: "botInbox.list",
+  botInboxSubscribeThread: "botInbox.subscribeThread",
   botInboxDecide: "botInbox.decide",
   botInboxPendingCount: "botInbox.pendingCount",
   botInboxSourceOf: "botInbox.sourceOf",
@@ -307,6 +308,12 @@ export const BotManagementWsRpcs = [
     payload: Schema.Struct({ state: InboxState, page: DeskPage }),
     success: Schema.Array(InboxItem),
     error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(BOT_WS_METHODS.botInboxSubscribeThread, {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.Array(InboxItem),
+    error: EnvironmentAuthorizationError,
+    stream: true,
   }),
   Rpc.make(BOT_WS_METHODS.botGroupsSubscribe, {
     payload: Schema.Struct({}),
