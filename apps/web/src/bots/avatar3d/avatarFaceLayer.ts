@@ -166,6 +166,7 @@ export function pointerGaze(
   const dy = y - center.y * height;
   const distance = Math.hypot(dx, dy);
   const radius = Math.max(15, Math.min(width, height) * 0.32);
+  const focus = 1 / (1 + (distance / Math.max(180, width * 3)) ** 2);
   const gain = Math.tanh(Math.max(0, distance - 1.5) / radius) / Math.max(distance, 0.001);
-  return { x: dx * gain, y: dy * gain };
+  return { x: dx * gain, y: dy * gain, focus };
 }

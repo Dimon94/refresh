@@ -835,6 +835,7 @@ export interface BotAvatarMotionState {
   readonly dragging: boolean;
   readonly pointerX: number;
   readonly pointerY: number;
+  readonly pointerFocus: number;
   readonly explicitGazeX: number | null;
   readonly explicitGazeY: number | null;
   readonly dragTiltX: number;
@@ -936,6 +937,7 @@ export function createBotAvatarMotionState(options: {
     dragging: false,
     pointerX: 0,
     pointerY: 0,
+    pointerFocus: 0,
     explicitGazeX: hasInitialGaze ? gx : null,
     explicitGazeY: hasInitialGaze ? gy : null,
     dragTiltX: 0,
@@ -1083,16 +1085,15 @@ export function setBotAvatarPointerGaze(
   normalizedX = 0,
   normalizedY = 0,
   reducedMotion = false,
+  focus = 1,
 ): BotAvatarMotionState {
-  if (reducedMotion) {
-    return { ...current, hovered: false, pointerX: 0, pointerY: 0 };
-  }
-
+  const tracking = hovered && !reducedMotion;
   return {
     ...current,
-    hovered,
-    pointerX: hovered ? clamp(normalizedX, -1, 1) : 0,
-    pointerY: hovered ? clamp(normalizedY, -1, 1) : 0,
+    hovered: tracking,
+    pointerX: tracking ? clamp(normalizedX, -1, 1) : 0,
+    pointerY: tracking ? clamp(normalizedY, -1, 1) : 0,
+    pointerFocus: tracking ? clamp(focus, 0, 1) : 0,
   };
 }
 
@@ -1291,6 +1292,7 @@ export function stepBotAvatarMotion(
       dragging: false,
       pointerX: 0,
       pointerY: 0,
+      pointerFocus: 0,
       dragTiltX: 0,
       dragTiltY: 0,
       bobY: ZERO_SPRING,
@@ -1465,14 +1467,25 @@ export function stepBotAvatarMotion(
 
   // Superimpose interactive hover gaze, controlled gaze pose, & drag rotation.
   if (current.hovered) {
-    targetBobY += 0.022;
-    const follow = easeInOutCubic(Math.hypot(current.pointerX, current.pointerY) / 0.42);
-    targetTiltY += current.pointerX * MAX_GAZE_TILT_RAD * follow;
-    targetTiltX += current.pointerY * MAX_GAZE_TILT_RAD * follow;
-    targetLightX += current.pointerX * 0.38;
-    targetLightY -= current.pointerY * 0.32;
-    targetGazeX = clamp(current.pointerX, -1, 1);
-    targetGazeY = clamp(current.pointerY, -1, 1);
+    const focus = current.pointerFocus;
+    const idle = current.activityState === "idle";
+    const attention = idle ? 1 : 0.22 + 0.48 * focus;
+    const reach = 0.36 + 0.64 * focus;
+    const turn = easeInOutCubic(Math.hypot(current.pointerX, current.pointerY) / 0.42);
+    const follow = MAX_GAZE_TILT_RAD * turn * (0.25 + 0.75 * focus) * attention;
+    targetTiltY += current.pointerX * follow;
+    targetTiltX += current.pointerY * follow;
+    targetGazeX += (current.pointerX * reach - targetGazeX) * attention;
+    targetGazeY += (current.pointerY * reach - targetGazeY) * attention;
+    targetLightX += current.pointerX * reach * 0.42;
+    targetLightY -= current.pointerY * reach * 0.36;
+    if (idle) {
+      const close = focus * (1 - turn);
+      targetBobY += focus * 0.016;
+      targetScaleX += close * 0.025;
+      targetScaleY += close * 0.035;
+      targetLightY += close * 0.18;
+    }
   } else if (current.explicitGazeX !== null && current.explicitGazeY !== null) {
     targetGazeX = current.explicitGazeX;
     targetGazeY = current.explicitGazeY;
@@ -1501,11 +1514,11 @@ export function stepBotAvatarMotion(
   }
 
   // Two-layer Pixar tracking: eyes dart first (stiffer spring), head/body follows smoothly behind.
-  const gazeX = stepSpring(current.gazeX, targetGazeX, 520, 40, dt);
-  const gazeY = stepSpring(current.gazeY, targetGazeY, 520, 40, dt);
+  const gazeX = stepSpring(current.gazeX, targetGazeX, 760, 46, dt);
+  const gazeY = stepSpring(current.gazeY, targetGazeY, 760, 46, dt);
   const bobY = stepSpring(current.bobY, targetBobY, 260, 26, dt);
-  const tiltX = stepSpring(current.tiltX, targetTiltX, 210, 25, dt);
-  const tiltY = stepSpring(current.tiltY, targetTiltY, 210, 25, dt);
+  const tiltX = stepSpring(current.tiltX, targetTiltX, 175, 23, dt);
+  const tiltY = stepSpring(current.tiltY, targetTiltY, 175, 23, dt);
   const rollZ = stepSpring(current.rollZ, targetRollZ, 260, 25, dt);
   const scaleX = stepSpring(current.scaleX, targetScaleX, 340, 25, dt);
   const scaleY = stepSpring(current.scaleY, targetScaleY, 340, 25, dt);

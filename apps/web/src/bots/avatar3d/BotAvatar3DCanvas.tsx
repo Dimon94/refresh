@@ -28,6 +28,7 @@ import {
   type AvatarClockHandle,
 } from "../../../../../packages/client-runtime/src/botAvatarMotion";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { subscribeAvatarPointer } from "./avatarPointer";
 import { bindAvatarPress } from "./avatarPress";
 import { pointerGaze } from "./avatarFaceLayer";
 import { cn } from "../../lib/utils";
@@ -224,7 +225,17 @@ export function BotAvatar3DCanvas({
       },
     });
     pressRef.current = press;
+    const unsubscribe = subscribeAvatarPointer(button.ownerDocument, (point) => {
+      if (!point) {
+        press.cancel();
+        return;
+      }
+      if (!clockRef.current || reducedMotionRef.current || !isVisibleRef.current) return;
+      pointerRef.current = point;
+      clockRef.current.wake();
+    });
     return () => {
+      unsubscribe();
       press.dispose();
       pressRef.current = null;
     };
@@ -357,11 +368,7 @@ export function BotAvatar3DCanvas({
     function scheduleGesture() {
       if (!ownerWin || timer !== undefined || !visible() || reducedMotionRef.current) return;
       const dance = motion === "active" && dancing;
-      const idle =
-        (interactive || responds) &&
-        pixelSize >= 44 &&
-        activityState === "idle" &&
-        motion !== "once";
+      const idle = interactive && pixelSize >= 44 && activityState === "idle" && motion !== "once";
       if (!dance && !idle) return;
       timer = ownerWin.setTimeout(
         () => {
@@ -371,7 +378,7 @@ export function BotAvatar3DCanvas({
           if (
             !pressRef.current?.active() &&
             !state.dragging &&
-            !state.hovered &&
+            (responds || !state.hovered) &&
             !state.morphActive &&
             state.bounceTimer === 0
           ) {
@@ -387,6 +394,7 @@ export function BotAvatar3DCanvas({
         dance ? 7200 : 8000 + Math.random() * 6000,
       );
     }
+    let nextBlink = 0;
     const clock = sharedMotionClock.subscribe((dt) => {
       if (!visible() || !motionRef.current) return { active: false, desiredFps: 0 };
       const pointer = pointerRef.current;
@@ -412,7 +420,26 @@ export function BotAvatar3DCanvas({
             bodyScale,
             bodyOffset,
           );
-          motionRef.current = setBotAvatarPointerGaze(motionRef.current, true, pos.x, pos.y);
+          const state = motionRef.current;
+          if (
+            responds &&
+            activityState === "idle" &&
+            !pressRef.current?.active() &&
+            Math.hypot(pos.x, pos.y) < 0.32 &&
+            (!state.hovered || Math.hypot(state.pointerX, state.pointerY) >= 0.32) &&
+            performance.now() >= nextBlink
+          ) {
+            motionRef.current = triggerBotAvatarBlink(state);
+            nextBlink = performance.now() + 3500;
+          }
+          motionRef.current = setBotAvatarPointerGaze(
+            motionRef.current,
+            true,
+            pos.x,
+            pos.y,
+            false,
+            pos.focus,
+          );
         }
       }
       const stepped = stepBotAvatarMotion(motionRef.current, dt, reducedMotionRef.current);
@@ -568,13 +595,13 @@ export function BotAvatar3DCanvas({
         interactive && "touch-none cursor-grab active:cursor-grabbing",
         className,
       )}
-      onPointerEnter={interactive || responds ? handlePointerMove : undefined}
-      onPointerMove={interactive || responds ? handlePointerMove : undefined}
+      onPointerEnter={interactive ? handlePointerMove : undefined}
+      onPointerMove={interactive ? handlePointerMove : undefined}
       onPointerDown={interactive ? handlePointerDown : undefined}
       onPointerUp={interactive ? handlePointerUp : undefined}
       onPointerCancel={interactive || responds ? resetGaze : undefined}
       onLostPointerCapture={interactive ? resetGaze : undefined}
-      onPointerLeave={interactive || responds ? resetGaze : undefined}
+      onPointerLeave={interactive ? resetGaze : undefined}
       onClick={onClick}
     >
       <span

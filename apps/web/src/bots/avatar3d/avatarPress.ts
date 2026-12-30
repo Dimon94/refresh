@@ -158,7 +158,6 @@ export function bindAvatarPress(
     },
     { signal },
   );
-  win.addEventListener("blur", cancel, { signal });
   return {
     active: () => !!press || response?.playState === "running",
     cancel,

@@ -459,6 +459,25 @@ describe("botAvatarMotion", () => {
     expect(output.gazeY).toBeLessThan(-0.15);
     expect(output.eyeScaleX).toBeLessThan(0.96);
 
+    state = setBotAvatarPointerGaze(state, true, 1, -0.5, false, 0);
+    for (let i = 0; i < 60; i++) {
+      const next = stepBotAvatarMotion(state, 1 / 60);
+      state = next.state;
+      output = next.output;
+    }
+    expect(output.desiredFps).toBe(0);
+    expect(output.gazeX).toBeGreaterThan(0);
+    expect(output.gazeX).toBeLessThan(gazeProgress);
+    expect(output.tiltY / MAX_GAZE_TILT_RAD).toBeLessThan(output.gazeX);
+
+    state = setBotAvatarPointerGaze(state, false);
+    for (let i = 0; i < 60; i++) {
+      const next = stepBotAvatarMotion(state, 1 / 60);
+      state = next.state;
+      output = next.output;
+    }
+    expect(output).toMatchObject({ gazeX: 0, gazeY: 0, tiltX: 0, tiltY: 0, desiredFps: 0 });
+
     // Explicit gaze pose settles directly on initial mount and tracks smoothly when updated.
     const posed = createBotAvatarMotionState({
       activityState: "idle",

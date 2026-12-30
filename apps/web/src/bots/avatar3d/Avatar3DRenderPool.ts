@@ -472,10 +472,16 @@ export function createAvatar3DRenderPool(
       slope,
       resolvedExpression === "thinking" ? 0.22 : 0,
     );
+    // Keep both eyes inside their local socket ellipse even when the head
+    // is still turning away from a new target. The visor needs room for parallax.
+    const lookX = (params.gazeX ?? 0) - params.tiltY * 1.35;
+    const lookY = (params.gazeY ?? 0) - params.tiltX * 1.35;
+    const travel =
+      (resolvedAccessory === "visor" ? 0.48 : 0.82) / Math.max(1, Math.hypot(lookX, lookY));
     gl.uniform2f(
       uniforms.look,
-      ((params.gazeX ?? 0) - params.tiltY * 1.35) * anchor.gazeRangeX * 0.52,
-      -((params.gazeY ?? 0) - params.tiltX * 1.35) * anchor.gazeRangeY * 0.52,
+      lookX * anchor.gazeRangeX * travel,
+      -lookY * anchor.gazeRangeY * travel,
     );
     gl.uniform1f(uniforms.phase, staticCacheInfo ? 0 : params.phase);
     gl.uniform1f(uniforms.shadowScale, params.shadowScale);
