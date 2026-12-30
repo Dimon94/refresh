@@ -512,7 +512,7 @@ const tri: Repertoire = [
     const step = steps(t, 3);
     return {
       y: 0.12 * sin(Math.PI * step) ** 2,
-      x: 0.117 * sin(t * tau),
+      x: 0.117 * sin(t * tau) * ease(t, 0, 0.08),
       rotation: orient(0.4 * sin(Math.PI * step), 0.24 * sin(t * tau), (-step * tau) / 3),
     };
   }),
@@ -532,7 +532,7 @@ const tri: Repertoire = [
     rotation: orient(
       0.29 * p,
       0.57 * sin(a),
-      Math.PI * (ease(t, 0, 0.31) - ease(t, 0.72, 1)) + 0.31 * p * sin(3 * a),
+      Math.PI * (ease(t, 0.06, 0.34) - ease(t, 0.69, 0.94)) + 0.31 * p * sin(3 * a),
     ),
     y: -0.05 * p,
   })),
