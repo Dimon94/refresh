@@ -11,11 +11,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  InboxRejectionCode,
-  type DecideInboxInput,
-  type InboxItem,
-} from "@t3tools/contracts/bots";
+import { InboxRejectionCode, type DecideInboxInput, type InboxItem } from "@t3tools/contracts/bots";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react";
 import {
@@ -188,9 +184,7 @@ function DecidedInboxContent({
           <span aria-hidden="true">·</span>
           <RelativeTime timestamp={decision.at} />
         </p>
-        {decision.kind === "dismissed" ? (
-          <p>{m(botsMessages.inboxDismissedNote)}</p>
-        ) : null}
+        {decision.kind === "dismissed" ? <p>{m(botsMessages.inboxDismissedNote)}</p> : null}
         {decision.kind === "rejected" ? (
           <div className="grid gap-0.5">
             {decision.reasonCode ? (
@@ -271,7 +265,7 @@ export function InboxConversationCard({
       if (isAtomCommandInterrupted(result)) return;
       if (isAlreadyDecidedRpcError(squashAtomCommandFailure(result))) {
         setAlreadyDecidedAttempt(true);
-        const threadId = card.anchorThreadId;
+        const threadId = card?.anchorThreadId ?? null;
         if (threadId !== null) {
           appAtomRegistry.refresh(
             inboxEnvironment.forThread({ environmentId, input: { threadId } }),
@@ -370,9 +364,7 @@ export function InboxConversationCard({
               }}
             >
               <fieldset className="grid gap-2">
-                <legend className="mb-1 text-sm font-medium">
-                  {m(botsMessages.inboxReason)}
-                </legend>
+                <legend className="mb-1 text-sm font-medium">{m(botsMessages.inboxReason)}</legend>
                 <div className="flex flex-wrap gap-2">
                   {InboxRejectionCode.literals.map((code) => (
                     <Button

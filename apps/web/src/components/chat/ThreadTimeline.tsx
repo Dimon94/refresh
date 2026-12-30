@@ -98,11 +98,7 @@ export function ThreadTimeline({
   });
   return (
     <FileLinkOpenerContext value={openFileLinkFromChat}>
-      <MessagesTimeline
-        {...timelineProps}
-        syncing={syncing}
-        timelineEntries={timelineEntries}
-      />
+      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={timelineEntries} />
     </FileLinkOpenerContext>
   );
 }
