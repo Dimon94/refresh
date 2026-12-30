@@ -94,6 +94,7 @@ export type BotAwarenessRecentEvent = typeof BotAwarenessRecentEvent.Type;
 export const BotAwarenessCounts = Schema.Struct({
   openCommitments: Schema.Number,
   pendingInbox: Schema.Number,
+  openUserTodos: Schema.optionalKey(Schema.Number),
 });
 export type BotAwarenessCounts = typeof BotAwarenessCounts.Type;
 
@@ -150,6 +151,7 @@ export interface BotAwarenessDeltaItem {
 export interface BotAwarenessCountDelta {
   readonly openCommitments?: { readonly prev: number; readonly next: number };
   readonly pendingInbox?: { readonly prev: number; readonly next: number };
+  readonly openUserTodos?: { readonly prev: number; readonly next: number };
 }
 
 export interface BotAwarenessDelta {

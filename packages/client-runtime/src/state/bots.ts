@@ -765,6 +765,7 @@ export function createBotEnvironmentAtoms<R, E>(
     inbox: createInboxEnvironmentAtoms(runtime),
     groups: createBotGroupsEnvironmentAtoms(runtime),
     mentions: createBotMentionsEnvironmentAtoms(runtime),
+    todos: createBotTodosEnvironmentAtoms(runtime),
   };
 }
 
@@ -784,6 +785,30 @@ export function reduceBotGroupRoomStream<E, R>(
       (state): state is BotGroupSnapshot | null => state !== INITIAL_BOT_GROUP_ROOM_STATE,
     ),
   );
+}
+
+function createBotTodosEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  const subscribe = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bot-todos:list",
+    tag: WS_METHODS.botTodosSubscribe,
+  });
+  const history = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bot-todos:history",
+    tag: WS_METHODS.botTodosHistory,
+    refreshTrigger: ({ environmentId, input }) =>
+      subscribe({ environmentId, input: { botId: input.botId } }),
+  });
+  const toggle = createEnvironmentRpcCommand(runtime, {
+    label: "bot-todos:toggle",
+    tag: WS_METHODS.botTodosToggle,
+  });
+  const dismiss = createEnvironmentRpcCommand(runtime, {
+    label: "bot-todos:dismiss",
+    tag: WS_METHODS.botTodosDismiss,
+  });
+  return { subscribe, history, toggle, dismiss };
 }
 
 function createBotMentionsEnvironmentAtoms<R, E>(

@@ -76,6 +76,7 @@ import * as Mail from "../mail/BotMail.ts";
 import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as MemoryService from "../memory/BotMemoryService.ts";
 import * as StructuredMemory from "../memory/StructuredMemoryService.ts";
+import * as UserTodos from "../todos/BotUserTodosService.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
@@ -87,6 +88,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 export { BotMemoryService } from "../memory/BotMemoryService.ts";
 export { StructuredMemoryService } from "../memory/StructuredMemoryService.ts";
+export { BotUserTodosService } from "../todos/BotUserTodosService.ts";
 
 // DD-780
 export class BotRegistry extends Context.Service<
@@ -522,6 +524,7 @@ const delegatedTasksLayer = Layer.effect(
 export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusLayer);
 export const botMemoryLayer = MemoryService.layer;
 export const structuredMemoryLayer = StructuredMemory.layer;
+export const botUserTodosLayer = UserTodos.layer;
 
 export const layer = Layer.mergeAll(
   botManagementLayer,
@@ -535,4 +538,5 @@ export const layer = Layer.mergeAll(
   builtInDeskLayer,
   botMemoryLayer,
   structuredMemoryLayer,
+  botUserTodosLayer,
 );

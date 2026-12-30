@@ -29,6 +29,7 @@ import {
 } from "../memory/BotMemory.ts";
 import { writeUserProfile } from "../memory/BotUserProfile.ts";
 import { makeStructuredMemory } from "../memory/StructuredMemoryService.ts";
+import { makeBotUserTodos } from "../todos/BotUserTodosService.ts";
 import * as ConversationPrompt from "./BotConversationPrompt.ts";
 
 const BASE_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-29T00:00:00.000Z"));
@@ -208,6 +209,13 @@ describe("BotConversationPrompt", () => {
 
           yield* writeUserProfile(sql, "Respond concisely in Chinese.");
           const structuredMemory = makeStructuredMemory(sql, yield* SecureRandom.SecureRandom);
+          const userTodos = makeBotUserTodos(sql, yield* SecureRandom.SecureRandom);
+          yield* userTodos.upsert({
+            botId,
+            title: "Verify release checklist",
+            status: "in_progress",
+            dedupeKey: "release-checklist",
+          });
           yield* structuredMemory.confirm({
             scope: "global",
             kind: "preference",
@@ -258,6 +266,9 @@ describe("BotConversationPrompt", () => {
           expect(turn1).toContain("[Live Runtime Snapshot @");
           expect(turn1).toContain("Ship release fix");
           expect(turn1).toContain("openCommitments=1");
+          expect(turn1).toContain("openUserTodos=1 (use refresh_bots todo_list)");
+          expect(turn1).toContain('<bot_open_todos trust="bot_ledger_data"');
+          expect(turn1).toContain("Verify release checklist");
           // Verify old bloat is completely absent.
           expect(turn1).not.toContain("You verify the Refresh Bot runtime");
           expect(turn1).not.toContain("QUIET_RUN_MUST_NOT_LEAK");

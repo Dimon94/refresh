@@ -427,8 +427,11 @@ export function computeAwarenessDelta(
   const openCommitmentsChanged =
     prevSnapshot.counts.openCommitments !== nextSnapshot.counts.openCommitments;
   const pendingInboxChanged = prevSnapshot.counts.pendingInbox !== nextSnapshot.counts.pendingInbox;
+  const prevOpenTodos = prevSnapshot.counts.openUserTodos ?? 0;
+  const nextOpenTodos = nextSnapshot.counts.openUserTodos ?? 0;
+  const openUserTodosChanged = prevOpenTodos !== nextOpenTodos;
   const counts: BotAwarenessCountDelta | null =
-    openCommitmentsChanged || pendingInboxChanged
+    openCommitmentsChanged || pendingInboxChanged || openUserTodosChanged
       ? {
           ...(openCommitmentsChanged
             ? {
@@ -443,6 +446,14 @@ export function computeAwarenessDelta(
                 pendingInbox: {
                   prev: prevSnapshot.counts.pendingInbox,
                   next: nextSnapshot.counts.pendingInbox,
+                },
+              }
+            : {}),
+          ...(openUserTodosChanged
+            ? {
+                openUserTodos: {
+                  prev: prevOpenTodos,
+                  next: nextOpenTodos,
                 },
               }
             : {}),
@@ -632,6 +643,11 @@ export function renderAwarenessSnapshot(
   if (snapshot.counts.pendingInbox > 0) {
     pointerParts.push(`pendingInbox=${snapshot.counts.pendingInbox}`);
   }
+  if ((snapshot.counts.openUserTodos ?? 0) > 0) {
+    pointerParts.push(
+      `openUserTodos=${snapshot.counts.openUserTodos} (use refresh_bots todo_list)`,
+    );
+  }
 
   const sections: Array<RenderSection> = [
     {
@@ -687,6 +703,11 @@ export function renderAwarenessDelta(
   if (delta.counts?.pendingInbox) {
     countLines.push(
       `- pendingInbox: ${delta.counts.pendingInbox.prev} -> ${delta.counts.pendingInbox.next}`,
+    );
+  }
+  if (delta.counts?.openUserTodos) {
+    countLines.push(
+      `- openUserTodos: ${delta.counts.openUserTodos.prev} -> ${delta.counts.openUserTodos.next} (use refresh_bots todo_list)`,
     );
   }
 

@@ -27,6 +27,7 @@ export const BOT_DISCLOSURE_POINTERS = `## Progressive Disclosure Pointers
 - \`HEARTBEAT.md\` & \`notes/YYYY-MM-DD.md\`: Bot-owned working plan and daily notes. Read or update on demand when tracking ongoing goals or recurring checks.
 - User Profile: Read-only owner preferences (short excerpt injected at session start and re-anchor). Check when matching language, tone, or quiet hours.
 - Commitments: Open follow-up promises ledger. Call \`refresh_bots\` \`commitments\` when reviewing deadlines, fulfilling, or cancelling commitments.
+- User Outcome Todos: Human-facing delegated outcome list shown beside this Bot's chat. Open items are injected in \`<bot_open_todos>\`; call \`refresh_bots\` \`todo_upsert\` / \`todo_complete\` / \`todo_list\` to track substantive user requests and record concise verified results.
 - Task Chains: Multi-hop delegated task lineage and receipts. Call \`plugin_delegated_task_status\` or \`refresh_bots\` \`task_chain\` when inspecting delegated work or root chains.
 - Projects & Peer Bots: Configured workspaces and teammates. Call \`t3_project_list\` before launching a work session and \`refresh_bots\` \`list\` before delegating to another Bot.`;
 

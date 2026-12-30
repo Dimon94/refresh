@@ -25,6 +25,8 @@ import {
   BotRunService,
   BotThreadGuard,
   botThreadGuardLayer,
+  botUserTodosLayer,
+  BotUserTodosService,
   BuiltInDesk,
   builtInDeskLayer,
   structuredMemoryLayer,
@@ -43,7 +45,8 @@ export type BotWsServices =
   | BuiltInDesk
   | BotThreadGuard
   | BotMemoryService
-  | StructuredMemoryService;
+  | StructuredMemoryService
+  | BotUserTodosService;
 
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
@@ -75,6 +78,7 @@ export const botWsLayer = Layer.mergeAll(
   botThreadGuardLayer,
   botMemoryLayer,
   structuredMemoryLayer,
+  botUserTodosLayer,
 );
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
@@ -91,6 +95,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const threadGuard = yield* BotThreadGuard;
     const botMemory = yield* BotMemoryService;
     const structuredMemory = yield* StructuredMemoryService;
+    const userTodos = yield* BotUserTodosService;
     return {
       [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
         threadGuard.handTo(botId, threadId, { kind: "user" }),
@@ -179,6 +184,10 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botWakeQueueStatus]: ({ botId }) => runs.getWakeQueueStatus(botId),
       [WS_METHODS.botUserProfileGet]: () => botMemory.getUserProfile(),
       [WS_METHODS.botUserProfileSet]: ({ content }) => botMemory.setUserProfile(content),
+      [WS_METHODS.botTodosSubscribe]: ({ botId }) => userTodos.subscribe(botId),
+      [WS_METHODS.botTodosHistory]: (input) => userTodos.listHistory(input),
+      [WS_METHODS.botTodosToggle]: (input) => userTodos.toggle(input),
+      [WS_METHODS.botTodosDismiss]: (input) => userTodos.dismiss(input),
       [WS_METHODS.delegatedTasksChain]: ({ taskId }) => readDelegatedTaskChain(botSql, taskId),
       [WS_METHODS.delegatedTasksList]: (filter) => listDelegatedTasks(botSql, filter),
     };
@@ -206,5 +215,6 @@ export const readBotWsServices = Effect.gen(function* () {
     Context.add(BotThreadGuard, yield* BotThreadGuard),
     Context.add(BotMemoryService, yield* BotMemoryService),
     Context.add(StructuredMemoryService, yield* StructuredMemoryService),
+    Context.add(BotUserTodosService, yield* BotUserTodosService),
   );
 });

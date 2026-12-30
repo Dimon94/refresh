@@ -20,9 +20,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { isLockedMemoryError, memory, wakeScope } from "../../../bots/memory/BotMemory.ts";
 import { makeStructuredMemory } from "../../../bots/memory/StructuredMemoryService.ts";
+import { makeBotUserTodos } from "../../../bots/todos/BotUserTodosService.ts";
 import { ServerConfig } from "../../../config.ts";
 import { botHomeDirectory } from "../../../project/ManagedProjectFolders.ts";
-import { BotDatabase } from "../../../bots/BotDatabase.ts";
+import { BotDatabase, BotUserTodoChanges } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
 import * as BotServices from "../../../bots/contract/services.ts";
 import * as Desk from "../../../bots/desk/BuiltInDesk.ts";
@@ -266,7 +267,13 @@ export const layer = McpToolAccess.toLayer(
     const path = yield* Path.Path;
     const db = yield* BotDatabase;
     const random = yield* SecureRandom.SecureRandom;
+    const todoChanges = yield* Effect.serviceOption(BotUserTodoChanges);
     const structuredMemory = makeStructuredMemory(db, random);
+    const userTodos = makeBotUserTodos(
+      db,
+      random,
+      todoChanges._tag === "Some" ? todoChanges.value : undefined,
+    );
     const groups = yield* BotServices.BotGroups;
     const guard = yield* BotServices.BotThreadGuard;
     const mapValidationError = (error: BotValidationError) =>
@@ -280,6 +287,53 @@ export const layer = McpToolAccess.toLayer(
         message: "Coordinator access denied.",
       });
       switch (request.action) {
+        case "todo_list":
+        case "todo_upsert":
+        case "todo_complete": {
+          const group = thread ? parseBotGroupThreadId(thread.threadId) : null;
+          const actingBotId =
+            group?.botId ?? (thread ? yield* guard.actingBot(thread.threadId) : null);
+          if (
+            actingBotId !== null &&
+            request.botId !== undefined &&
+            request.botId !== actingBotId
+          ) {
+            return yield* denied;
+          }
+          const targetBotId = request.botId ?? actingBotId;
+          if (targetBotId === null || targetBotId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Specify botId when calling user todo actions outside a Bot thread.",
+            });
+          }
+          switch (request.action) {
+            case "todo_list": {
+              const { action: _action, ...params } = request;
+              return yield* userTodos
+                .list({ ...params, botId: targetBotId })
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+            case "todo_upsert": {
+              const { action: _action, ...params } = request;
+              return yield* userTodos
+                .upsert({
+                  ...params,
+                  botId: targetBotId,
+                  ...(params.originThreadId === undefined && thread !== undefined
+                    ? { originThreadId: thread.threadId }
+                    : {}),
+                })
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+            case "todo_complete": {
+              const { action: _action, ...params } = request;
+              return yield* userTodos
+                .complete({ ...params, botId: targetBotId })
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            }
+          }
+        }
         case "memory_list":
         case "memory_search":
         case "memory_confirm":
@@ -598,6 +652,7 @@ export const layer = McpToolAccess.toLayer(
           action === "bot_recall" ||
           action === "memory_list" ||
           action === "memory_search" ||
+          action === "todo_list" ||
           action === "wake_queue_status" ||
           action === "list_bots" ||
           action === "list_runs" ||
@@ -619,6 +674,8 @@ export const layer = McpToolAccess.toLayer(
             action === "memory_confirm" ||
             action === "memory_supersede" ||
             action === "memory_revoke" ||
+            action === "todo_upsert" ||
+            action === "todo_complete" ||
             action === "emit" ||
             action === "runStart" ||
             action === "runFinish" ||
@@ -632,6 +689,8 @@ export const layer = McpToolAccess.toLayer(
               case "memory_confirm":
               case "memory_supersede":
               case "memory_revoke":
+              case "todo_upsert":
+              case "todo_complete":
                 return restricted(request);
               case "emit":
                 return dispatchWrite(request).pipe(Effect.provide(services));

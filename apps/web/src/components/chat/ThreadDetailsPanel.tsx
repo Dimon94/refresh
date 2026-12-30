@@ -15,6 +15,7 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { BotBackgroundRunsPanel } from "../../bots/BotBackgroundRunsPanel";
+import { BotOutcomeTodosPanel } from "../../bots/BotOutcomeTodosSection";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
@@ -232,6 +233,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           showGitControls: props.offersWorkspaceModes,
         } satisfies ComponentProps<typeof BranchToolbar>;
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
+          botTodos:
+            !props.draftId && visible.botTodos ? (
+              <BotOutcomeTodosPanel
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                compact={density !== "full"}
+              />
+            ) : null,
           environment: show.environment ? (
             <BranchToolbar
               {...runContextProps}

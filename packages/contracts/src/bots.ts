@@ -999,6 +999,91 @@ export const StructuredMemorySearchInput = Schema.Struct({
 });
 export type StructuredMemorySearchInput = typeof StructuredMemorySearchInput.Type;
 
+export const BotUserTodoId = TrimmedNonEmptyString.pipe(Schema.brand("BotUserTodoId"));
+export type BotUserTodoId = typeof BotUserTodoId.Type;
+
+export const BotUserTodoActiveStatus = Schema.Literals(["pending", "in_progress", "waiting"]);
+export type BotUserTodoActiveStatus = typeof BotUserTodoActiveStatus.Type;
+
+export const BotUserTodoStatus = Schema.Literals([
+  "pending",
+  "in_progress",
+  "waiting",
+  "completed",
+  "cancelled",
+]);
+export type BotUserTodoStatus = typeof BotUserTodoStatus.Type;
+
+export const BotUserTodoCompletedBy = Schema.Literals(["bot", "user"]);
+export type BotUserTodoCompletedBy = typeof BotUserTodoCompletedBy.Type;
+
+export const BotUserTodo = Schema.Struct({
+  id: BotUserTodoId,
+  botId: BotId,
+  title: TrimmedNonEmptyString,
+  status: BotUserTodoStatus,
+  resultSummary: Schema.NullOr(Schema.String),
+  dedupeKey: Schema.NullOr(Schema.String),
+  originThreadId: Schema.NullOr(ThreadId),
+  originMessageId: Schema.NullOr(MessageId),
+  linkedRunId: Schema.NullOr(BotRunId),
+  linkedTaskId: Schema.NullOr(Schema.String),
+  completedBy: Schema.NullOr(BotUserTodoCompletedBy),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  completedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotUserTodo = typeof BotUserTodo.Type;
+
+export const BotUserTodoUpsertInput = Schema.Struct({
+  id: Schema.optionalKey(BotUserTodoId),
+  botId: Schema.optionalKey(BotId),
+  title: TrimmedNonEmptyString,
+  status: Schema.optionalKey(BotUserTodoActiveStatus),
+  resultSummary: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dedupeKey: Schema.optionalKey(TrimmedNonEmptyString),
+  originThreadId: Schema.optionalKey(ThreadId),
+  originMessageId: Schema.optionalKey(MessageId),
+  linkedRunId: Schema.optionalKey(BotRunId),
+  linkedTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotUserTodoUpsertInput = typeof BotUserTodoUpsertInput.Type;
+
+export const BotUserTodoCompleteInput = Schema.Struct({
+  id: BotUserTodoId,
+  botId: Schema.optionalKey(BotId),
+  resultSummary: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  completedBy: Schema.optionalKey(BotUserTodoCompletedBy),
+});
+export type BotUserTodoCompleteInput = typeof BotUserTodoCompleteInput.Type;
+
+export const BotUserTodoListInput = Schema.Struct({
+  botId: Schema.optionalKey(BotId),
+  includeHistory: Schema.optionalKey(Schema.Boolean),
+  limit: Schema.optionalKey(PositiveInt),
+});
+export type BotUserTodoListInput = typeof BotUserTodoListInput.Type;
+
+export const BotUserTodoHistoryInput = Schema.Struct({
+  botId: BotId,
+  limit: Schema.optionalKey(PositiveInt),
+});
+export type BotUserTodoHistoryInput = typeof BotUserTodoHistoryInput.Type;
+
+export const BotUserTodoToggleInput = Schema.Struct({
+  botId: BotId,
+  id: BotUserTodoId,
+  completed: Schema.Boolean,
+  resultSummary: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type BotUserTodoToggleInput = typeof BotUserTodoToggleInput.Type;
+
+export const BotUserTodoDismissInput = Schema.Struct({
+  botId: BotId,
+  id: BotUserTodoId,
+});
+export type BotUserTodoDismissInput = typeof BotUserTodoDismissInput.Type;
+
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
   Schema.Struct({ action: Schema.Literal("bot_recall"), text: TrimmedNonEmptyString }),
@@ -1031,6 +1116,18 @@ export const RefreshBotsRequest = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("memory_search"),
     ...StructuredMemorySearchInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("todo_upsert"),
+    ...BotUserTodoUpsertInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("todo_complete"),
+    ...BotUserTodoCompleteInput.fields,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("todo_list"),
+    ...BotUserTodoListInput.fields,
   }),
   Schema.Struct({
     action: Schema.Literal("setScheduleEnabled"),

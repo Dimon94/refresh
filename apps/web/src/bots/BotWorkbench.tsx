@@ -24,6 +24,7 @@ import {
   RotateCcwIcon,
   SendIcon,
   Settings2Icon,
+  SquareMenuIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
@@ -34,8 +35,10 @@ import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { SidebarInset } from "../components/ui/sidebar";
+import { ScrollArea } from "../components/ui/scroll-area";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
+import { Toggle } from "../components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { isElectron } from "../env";
 import { cn, newMessageId } from "../lib/utils";
@@ -47,6 +50,7 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { BotHeaderAvatar } from "./BotHeaderAvatar";
+import { BotOutcomeTodosSection } from "./BotOutcomeTodosSection";
 
 import {
   hasBotLiveStatusStripContent,
@@ -195,7 +199,14 @@ function BotWorkbenchShell({
   envShells: ReturnType<typeof useQuietThreadShells>;
 }) {
   const m = useMessages();
+  const [draftDetailsOpen, setDraftDetailsOpen] = useState(true);
   const runningRunsResult = useAtomValue(botEnvironment.runningRuns({ environmentId, input: {} }));
+  const botTodosResult = useAtomValue(
+    botEnvironment.todos.subscribe({ environmentId, input: { botId: bot.id } }),
+  );
+  const hasDraftTodos =
+    viewedThreadId === null &&
+    AsyncResult.getOrElse(botTodosResult, () => []).some((todo) => todo.status !== "cancelled");
   const botRunningRuns = AsyncResult.getOrElse(runningRunsResult, () => []).filter(
     (run) => run.botId === bot.id && run.outcome.status === "running",
   );
@@ -221,6 +232,9 @@ function BotWorkbenchShell({
         viewedThreadId={viewedThreadId}
         isViewingHistory={isViewingHistory}
         shellById={shellById}
+        showDraftDetailsToggle={hasDraftTodos}
+        draftDetailsOpen={draftDetailsOpen}
+        onToggleDraftDetails={() => setDraftDetailsOpen((open) => !open)}
       />
       {showLiveStatusStrip ? (
         <BotLiveStatusStrip
@@ -240,13 +254,26 @@ function BotWorkbenchShell({
           <p className="text-sm text-muted-foreground">{m(botsMessages.loading)}</p>
         </div>
       ) : viewedThreadId === null ? (
-        <BotDraftStage
-          bot={bot}
-          environmentId={environmentId}
-          onCustomizeAvatar={() =>
-            openBotDialog("manage", { botId: bot.id, environmentId, tab: "appearance" })
-          }
-        />
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <BotDraftStage
+            bot={bot}
+            environmentId={environmentId}
+            onCustomizeAvatar={() =>
+              openBotDialog("manage", { botId: bot.id, environmentId, tab: "appearance" })
+            }
+          />
+          {hasDraftTodos && draftDetailsOpen ? (
+            <aside
+              aria-label={m(botsMessages.name)}
+              data-bot-draft-details-card
+              className="dropdown-glass isolate contain-paint absolute top-3 right-3 z-20 hidden w-[var(--thread-details-panel-width)] max-h-[calc(100%-1.5rem)] grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl lg:grid"
+            >
+              <ScrollArea scrollFade className="min-h-0">
+                <BotOutcomeTodosSection environmentId={environmentId} botId={bot.id} />
+              </ScrollArea>
+            </aside>
+          ) : null}
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -281,6 +308,9 @@ function BotWorkbenchHeader({
   viewedThreadId,
   isViewingHistory,
   shellById,
+  showDraftDetailsToggle,
+  draftDetailsOpen,
+  onToggleDraftDetails,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
@@ -288,6 +318,9 @@ function BotWorkbenchHeader({
   viewedThreadId: ThreadId | null;
   isViewingHistory: boolean;
   shellById: ReadonlyMap<ThreadId, ReturnType<typeof useQuietThreadShells>[number]>;
+  showDraftDetailsToggle: boolean;
+  draftDetailsOpen: boolean;
+  onToggleDraftDetails: () => void;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -436,6 +469,19 @@ function BotWorkbenchHeader({
           </span>
         </>
       )}
+      {showDraftDetailsToggle ? (
+        <div className="ms-auto hidden shrink-0 items-center lg:flex [-webkit-app-region:no-drag]">
+          <Toggle
+            pressed={draftDetailsOpen}
+            onPressedChange={onToggleDraftDetails}
+            aria-label={gt`Toggle thread details panel`}
+            variant="ghost"
+            size="sm"
+          >
+            <SquareMenuIcon className="size-4" />
+          </Toggle>
+        </div>
+      ) : null}
     </header>
   );
 }

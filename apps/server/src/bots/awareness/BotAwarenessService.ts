@@ -157,6 +157,7 @@ const make = Effect.gen(function* () {
       recentRunRows,
       commitmentCountRows,
       inboxCountRows,
+      openTodoCountRows,
       subagents,
     ] = yield* Effect.all(
       [
@@ -241,6 +242,11 @@ const make = Effect.gen(function* () {
               (json_extract(m.source_json, '$.kind') = 'bot_run' AND json_extract(m.source_json, '$.botId') = ${input.botId})
               OR EXISTS (SELECT 1 FROM bot_commitments c WHERE c.bot_id = ${input.botId} AND c.inbox_id = m.id)
             )
+        `.pipe(Effect.orDie),
+        sql<CountRow>`
+          SELECT COUNT(*) AS count
+          FROM bot_user_todos
+          WHERE bot_id = ${input.botId} AND status IN ('in_progress', 'waiting', 'pending')
         `.pipe(Effect.orDie),
         Option.match(projectionStore, {
           onNone: () => Effect.succeed([] as ReadonlyArray<OrchestrationV2Subagent>),
@@ -533,6 +539,7 @@ const make = Effect.gen(function* () {
       counts: {
         openCommitments: commitmentCountRows[0]?.count ?? 0,
         pendingInbox: inboxCountRows[0]?.count ?? 0,
+        openUserTodos: openTodoCountRows[0]?.count ?? 0,
       },
     } satisfies BotLiveAwarenessSnapshot;
   });

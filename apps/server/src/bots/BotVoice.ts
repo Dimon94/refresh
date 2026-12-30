@@ -55,6 +55,7 @@ export const voice = {
     AGENT_VOICE_RULES,
     scope,
     "For long work send one short progress sentence before the first tool, then finish the task.",
+    "Track substantive tasks the user assigns to you with refresh_bots todo_upsert (1 outcome-level item per request with a stable dedupeKey, never internal tool steps; skip casual chat or one-shot Q&A). Check <bot_open_todos> or call todo_list to avoid duplicates, update status to waiting when blocked on user input, and call refresh_bots todo_complete with a concise 1-line resultSummary after verifying evidence before sending your final answer.",
   ].join("\n"),
   run: [
     AGENT_VOICE_RULES,

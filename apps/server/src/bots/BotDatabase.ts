@@ -26,6 +26,10 @@ export class BotMailChanges extends Context.Service<BotMailChanges, PubSub.PubSu
   "t3/bots/BotDatabase/BotMailChanges",
 ) {}
 
+export class BotUserTodoChanges extends Context.Service<BotUserTodoChanges, PubSub.PubSub<BotId>>()(
+  "t3/bots/BotDatabase/BotUserTodoChanges",
+) {}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`PRAGMA busy_timeout = 500`;
@@ -661,6 +665,39 @@ const make = Effect.gen(function* () {
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_mentions_by_origin ON bot_mentions (origin_thread_id, created_at)
     `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_user_todos (
+        id TEXT PRIMARY KEY NOT NULL,
+        bot_id TEXT NOT NULL REFERENCES bots(id),
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 120),
+        status TEXT NOT NULL CHECK (status IN ('pending', 'in_progress', 'waiting', 'completed', 'cancelled')),
+        result_summary TEXT,
+        dedupe_key TEXT,
+        origin_thread_id TEXT,
+        origin_message_id TEXT,
+        linked_run_id TEXT,
+        linked_task_id TEXT,
+        completed_by TEXT CHECK (completed_by IS NULL OR completed_by IN ('bot', 'user')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT,
+        CHECK ((status = 'completed') = (completed_at IS NOT NULL))
+      )
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_user_todos_by_bot_status
+        ON bot_user_todos (bot_id, status, updated_at DESC)
+    `;
+      yield* sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS bot_user_todos_active_dedupe
+        ON bot_user_todos (bot_id, dedupe_key)
+        WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'in_progress', 'waiting')
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_user_todos_completed_by_bot
+        ON bot_user_todos (bot_id, completed_at DESC)
+        WHERE status = 'completed'
+    `;
     }),
   );
   return sql;
@@ -679,6 +716,7 @@ const layerFromHome = (baseDir: string) =>
         Layer.effect(BotScheduleResults, PubSub.sliding<void>(1)),
         Layer.effect(DelegatedTaskWake, PubSub.sliding<BotId>(16)),
         Layer.effect(BotMailChanges, PubSub.sliding<void>(1)),
+        Layer.effect(BotUserTodoChanges, PubSub.sliding<BotId>(32)),
       );
     }),
   );

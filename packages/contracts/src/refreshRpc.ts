@@ -43,6 +43,10 @@ import {
   BotThreadLink,
   BotUserProfile,
   BotUserProfileSetInput,
+  BotUserTodo,
+  BotUserTodoDismissInput,
+  BotUserTodoHistoryInput,
+  BotUserTodoToggleInput,
   BotValidationError,
   BotWakeQueueStatus,
   CreateBotGroupInput,
@@ -126,6 +130,10 @@ export const BOT_WS_METHODS = {
   botWakeQueueStatus: "botWakeQueue.status",
   botUserProfileGet: "botUserProfile.get",
   botUserProfileSet: "botUserProfile.set",
+  botTodosSubscribe: "botTodos.subscribe",
+  botTodosHistory: "botTodos.history",
+  botTodosToggle: "botTodos.toggle",
+  botTodosDismiss: "botTodos.dismiss",
   delegatedTasksChain: "delegatedTasks.chain",
   delegatedTasksList: "delegatedTasks.list",
 } as const;
@@ -431,6 +439,27 @@ export const BotManagementWsRpcs = [
   Rpc.make(BOT_WS_METHODS.botUserProfileSet, {
     payload: BotUserProfileSetInput,
     success: BotUserProfile,
+    error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botTodosSubscribe, {
+    payload: Schema.Struct({ botId: BotId }),
+    success: Schema.Array(BotUserTodo),
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
+  Rpc.make(BOT_WS_METHODS.botTodosHistory, {
+    payload: BotUserTodoHistoryInput,
+    success: Schema.Array(BotUserTodo),
+    error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botTodosToggle, {
+    payload: BotUserTodoToggleInput,
+    success: BotUserTodo,
+    error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botTodosDismiss, {
+    payload: BotUserTodoDismissInput,
+    success: BotUserTodo,
     error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.delegatedTasksChain, {

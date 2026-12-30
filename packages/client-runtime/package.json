@@ -312,7 +312,8 @@
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
-    "./state/bots": "./src/state/bots.ts"
+    "./state/bots": "./src/state/bots.ts",
+    "./state/bot-todos": "./src/state/botTodos.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",
