@@ -52,6 +52,7 @@ export interface Avatar3DRenderParams {
   readonly lightY: number;
   readonly energy: number;
   readonly phase: number;
+  readonly scan?: { readonly kind: number; readonly phase: number; readonly compact: number };
   readonly shadowScale: number;
   readonly shadowOpacity: number;
   readonly shadowOffsetX: number;
@@ -95,6 +96,7 @@ interface UniformLocations {
   readonly scale: WebGLUniformLocation | null;
   readonly lightOffset: WebGLUniformLocation | null;
   readonly energy: WebGLUniformLocation | null;
+  readonly scan: WebGLUniformLocation | null;
   readonly phase: WebGLUniformLocation | null;
   readonly shadowScale: WebGLUniformLocation | null;
   readonly shadowOpacity: WebGLUniformLocation | null;
@@ -164,6 +166,7 @@ function queryUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Unifo
     scale: gl.getUniformLocation(program, "uScale"),
     lightOffset: gl.getUniformLocation(program, "uLightOffset"),
     energy: gl.getUniformLocation(program, "uEnergy"),
+    scan: gl.getUniformLocation(program, "uScan"),
     phase: gl.getUniformLocation(program, "uPhase"),
     shadowScale: gl.getUniformLocation(program, "uShadowScale"),
     shadowOpacity: gl.getUniformLocation(program, "uShadowOpacity"),
@@ -385,19 +388,20 @@ export function createAvatar3DRenderPool(
     const resolvedAccessory = params.accessory ?? DEFAULT_AVATAR_ACCESSORY;
     const resolvedExpression = params.expression ?? "normal";
 
-    const cacheKey = staticCacheInfo
-      ? buildAvatarBitmapCacheKey({
-          shape: params.shapeA,
-          material: params.materialA,
-          colorHex: params.colorHex,
-          pixelSize: clampedSize,
-          showShadow: params.showShadow,
-          activityState: staticCacheInfo.activityState,
-          eyes: resolvedEyes,
-          accessory: resolvedAccessory,
-          expression: resolvedExpression,
-        })
-      : null;
+    const cacheKey =
+      staticCacheInfo && !params.scan
+        ? buildAvatarBitmapCacheKey({
+            shape: params.shapeA,
+            material: params.materialA,
+            colorHex: params.colorHex,
+            pixelSize: clampedSize,
+            showShadow: params.showShadow,
+            activityState: staticCacheInfo.activityState,
+            eyes: resolvedEyes,
+            accessory: resolvedAccessory,
+            expression: resolvedExpression,
+          })
+        : null;
 
     if (cacheKey) {
       const cached = bitmapCache.get(cacheKey);
@@ -482,6 +486,12 @@ export function createAvatar3DRenderPool(
       uniforms.look,
       lookX * anchor.gazeRangeX * travel,
       -lookY * anchor.gazeRangeY * travel,
+    );
+    gl.uniform3f(
+      uniforms.scan,
+      params.scan?.kind ?? -1,
+      params.scan?.phase ?? 0,
+      params.scan?.compact ?? 0,
     );
     gl.uniform1f(uniforms.phase, staticCacheInfo ? 0 : params.phase);
     gl.uniform1f(uniforms.shadowScale, params.shadowScale);

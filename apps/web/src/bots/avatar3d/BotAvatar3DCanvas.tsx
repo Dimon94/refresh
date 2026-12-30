@@ -27,6 +27,12 @@ import {
   type BotAvatarMotionState,
   type AvatarClockHandle,
 } from "../../../../../packages/client-runtime/src/botAvatarMotion";
+import type { AvatarRunningMotion } from "@t3tools/contracts/bots";
+import {
+  activeRunningMotion,
+  runningMotionFrame,
+} from "../../../../../packages/client-runtime/src/botRunningMotion";
+import { createAvatarRunningLoop } from "./avatarRunningLoop";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { subscribeAvatarPointer } from "./avatarPointer";
 import { bindAvatarPress } from "./avatarPress";
@@ -123,6 +129,7 @@ export interface BotAvatar3DCanvasProps {
   readonly seed?: string;
   readonly activityState?: BotAvatarActivityState;
   readonly size?: BotAvatar3DSize;
+  readonly runningMotion?: AvatarRunningMotion;
   readonly backgroundRunning?: boolean;
   readonly motion?: "active" | "once";
   readonly showShadow?: boolean;
@@ -148,6 +155,7 @@ export function BotAvatar3DCanvas({
   activityState = "idle",
   size = "md",
   motion,
+  runningMotion,
   backgroundRunning = false,
   showShadow,
   interactive = false,
@@ -241,10 +249,12 @@ export function BotAvatar3DCanvas({
     };
   }, [responds, resetGaze]);
 
-  const backgroundStep = activityState === "thinking" && backgroundRunning;
-  const dancing = activityState === "working" || backgroundStep;
-  const gesture = motion ? gestureFor(activityState) : null;
   const useWebGL = !force25D && tier === "webgl2";
+  const running = activeRunningMotion(activityState, backgroundRunning, runningMotion);
+  const preset = running === "none" ? null : running;
+  const dancing = !useWebGL && preset !== null;
+  const backgroundStep = dancing && activityState === "thinking";
+  const gesture = motion && (running === null || dancing) ? gestureFor(activityState) : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives offscreen WebGL2 canvas draws via shared rAF clock, IntersectionObserver, and visibilitychange
   useEffect(() => {
@@ -290,11 +300,15 @@ export function BotAvatar3DCanvas({
 
     // Leave headroom for the raised bolt when the face turns up. The bitmap cache
     // shares its framing with unscaled, non-interactive icons.
-    const frameBolt = responds && resolvedAccessory === "bolt";
+    const frameBolt =
+      (responds || !!preset) &&
+      (resolvedAccessory === "bolt" || (preset && resolvedAccessory === "quill"));
     const bodyScale = frameBolt ? 0.9 : 1;
     const bodyOffset = frameBolt ? -0.055 : 0;
 
-    const drawOutput = (output: BotAvatarMotionOutput) => {
+    const drawOutput = (base: BotAvatarMotionOutput, progress = 0) => {
+      const frame = preset ? runningMotionFrame(preset, progress, base) : null;
+      const output = frame ?? base;
       if (!canvas) return;
       const canUseStaticCache =
         !frameBolt &&
@@ -313,6 +327,9 @@ export function BotAvatar3DCanvas({
         canvas,
         renderPixels(),
         {
+          ...(frame
+            ? { scan: { ...frame.scan, compact: pixelSize <= 48 ? 1 : pixelSize <= 96 ? 0.35 : 0 } }
+            : {}),
           shapeA: output.fromShape,
           shapeB: output.shape,
           materialA: output.fromMaterial,
@@ -345,6 +362,19 @@ export function BotAvatar3DCanvas({
         },
         canUseStaticCache ? { activityState } : undefined,
       );
+    };
+
+    let loop: ReturnType<typeof createAvatarRunningLoop> = null;
+    const neutral = stepBotAvatarMotion(nextState, 0, true).output;
+    const draw = (output: BotAvatarMotionOutput) => {
+      if (!loop) {
+        drawOutput(output);
+        return false;
+      }
+      const live = !output.settled || !!motionRef.current?.dragging;
+      const warming = loop.draw(live, (progress) => drawOutput(neutral, progress));
+      if (live) drawOutput(output, loop.progress());
+      return warming;
     };
 
     const visible = () => isVisibleRef.current && !ownerDoc.hidden;
@@ -442,15 +472,23 @@ export function BotAvatar3DCanvas({
           );
         }
       }
-      const stepped = stepBotAvatarMotion(motionRef.current, dt, reducedMotionRef.current);
+      const stepped = stepBotAvatarMotion(
+        motionRef.current,
+        dt,
+        reducedMotionRef.current,
+        running !== null,
+      );
       motionRef.current = stepped.state;
-      drawOutput(stepped.output);
+      const warming = draw(stepped.output);
+      if (warming) return { active: true, desiredFps: 30 };
       if (stepped.output.settled) scheduleGesture();
       return { active: !stepped.output.settled, desiredFps: stepped.output.desiredFps };
     });
     clockRef.current = useWebGL ? clock : null;
     let enter = activityState !== "idle" || (prev !== null && prev.activityState !== "idle");
     const refresh = () => {
+      loop?.dispose();
+      loop = null;
       animation?.cancel();
       ownerWin?.clearTimeout(timer);
       timer = undefined;
@@ -465,10 +503,18 @@ export function BotAvatar3DCanvas({
         clock.park();
         return;
       }
-      const result = stepBotAvatarMotion(motionRef.current, 0, reducedMotionRef.current);
+      if (canvas && preset && motion === "active" && !reducedMotionRef.current) {
+        loop = createAvatarRunningLoop(canvas, renderPixels());
+      }
+      const result = stepBotAvatarMotion(
+        motionRef.current,
+        0,
+        reducedMotionRef.current,
+        running !== null,
+      );
       motionRef.current = result.state;
-      drawOutput(result.output);
-      if (result.output.desiredFps) clock.wake(result.output.desiredFps);
+      if (draw(result.output)) clock.wake(30);
+      else if (result.output.desiredFps) clock.wake(result.output.desiredFps);
       else {
         clock.park();
         scheduleGesture();
@@ -510,6 +556,7 @@ export function BotAvatar3DCanvas({
     return () => {
       ownerWin?.clearTimeout(timer);
       animation?.cancel();
+      loop?.dispose();
       clock.dispose();
       clockRef.current = null;
       resolution?.removeEventListener("change", handleResolution);
@@ -519,6 +566,8 @@ export function BotAvatar3DCanvas({
     };
   }, [
     useWebGL,
+    running,
+    preset,
     motion,
     backgroundStep,
     dancing,
@@ -584,6 +633,7 @@ export function BotAvatar3DCanvas({
       data-bot-avatar-shape={effective.shape}
       data-bot-avatar-material={effective.material}
       data-bot-avatar-state={activityState}
+      data-bot-avatar-running-motion={running ?? undefined}
       data-bot-avatar-eyes={resolvedEyes}
       data-bot-avatar-accessory={resolvedAccessory}
       data-bot-avatar-expression={resolvedExpression}
@@ -610,12 +660,14 @@ export function BotAvatar3DCanvas({
         style={{ transform: gesture?.poses.at(-1) }}
       >
         {useWebGL ? (
-          <canvas
-            ref={canvasRef}
-            aria-hidden="true"
-            style={{ width: "100%", height: "100%" }}
-            className="block size-full"
-          />
+          <span className="relative block size-full overflow-hidden">
+            <canvas
+              ref={canvasRef}
+              aria-hidden="true"
+              style={{ width: "100%", height: "100%" }}
+              className="block size-full"
+            />
+          </span>
         ) : (
           <BotAvatar25DSvg
             shape={effective.shape}

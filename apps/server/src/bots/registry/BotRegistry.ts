@@ -702,6 +702,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           pools && (patch.modelPools || plan)
             ? yield* projectPool(pools, plan?.schedules ?? bot.schedules)
             : (patch.modelSelection ?? bot.modelSelection);
+        // Older clients replace the whole avatar without sending a motion preference.
+        const avatar =
+          patch.avatar && !patch.avatar.runningMotion && bot.avatar.runningMotion
+            ? { ...patch.avatar, runningMotion: bot.avatar.runningMotion }
+            : (patch.avatar ?? bot.avatar);
         const nextPinnedAt =
           patch.pinned === undefined
             ? (bot.pinnedAt ?? null)
@@ -713,7 +718,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         UPDATE bots SET runtime_mode = COALESCE(${patch.runtimeMode ?? null}, runtime_mode),
           pinned_at = ${nextPinnedAt},
           name = ${patch.name?.trim() ?? bot.name},
-          avatar_json = ${encodeAvatar(patch.avatar ?? bot.avatar)},
+          avatar_json = ${encodeAvatar(avatar)},
           model_selection_json = ${encodeModel(selection)},model_pools_json=${pools ? encodePools(pools) : null},
           credential_refs_json = ${encodeCredentials(patch.credentialRefs ?? bot.credentialRefs)},
           allowed_topics_json = ${encodeTopics(patch.allowedTopics ?? bot.allowedTopics)}

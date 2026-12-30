@@ -1,4 +1,4 @@
-import type { BotAvatar as BotAvatarContract } from "@t3tools/contracts/bots";
+import { AvatarRunningMotion, type BotAvatar as BotAvatarContract } from "@t3tools/contracts/bots";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -32,7 +32,7 @@ describe("BotAvatar & BotAvatarCustomizer", () => {
     ).toBe("0.90");
   });
 
-  it("allows selecting preset color, custom hex color, shape, eyes, accessory, and clearing accessory to None", async () => {
+  it("updates appearance and previews each running animation without losing other choices", async () => {
     const updates: BotAvatarContract[] = [];
     const initial: BotAvatarContract = {
       shape: "blob",
@@ -48,6 +48,7 @@ describe("BotAvatar & BotAvatarCustomizer", () => {
           updates.push(next);
         }}
       />,
+      { router: false },
     );
 
     await page.getByRole("button", { name: "Blue" }).click();
@@ -62,7 +63,8 @@ describe("BotAvatar & BotAvatarCustomizer", () => {
     await page.getByRole("button", { name: "Hexagon" }).click();
     expect(updates.at(-1)?.shape).toBe("hex");
 
-    await page.getByRole("button", { name: "None" }).click();
+    const accessory = screen.container.querySelector('button[aria-label="None"]')!;
+    await page.elementLocator(accessory).click();
     expect(updates.at(-1)?.accessory).toBeUndefined();
 
     const hexInput = screen.container.querySelector<HTMLInputElement>(
@@ -71,5 +73,18 @@ describe("BotAvatar & BotAvatarCustomizer", () => {
     expect(hexInput).not.toBeNull();
     await page.elementLocator(hexInput!).fill("#12ab34");
     expect(updates.at(-1)?.customColor).toBe("#12ab34");
+    const motions = screen.container.querySelectorAll("[data-avatar-running-motion]");
+    expect(motions).toHaveLength(8);
+    expect(motions[0]?.getAttribute("aria-pressed")).toBe("true");
+    for (const item of AvatarRunningMotion.literals.slice(1)) {
+      const button = screen.container.querySelector(`[data-avatar-running-motion="${item}"]`)!;
+      await page.elementLocator(button).click();
+      expect(updates.at(-1)).toEqual({ ...initial, runningMotion: item });
+      expect(
+        screen.container
+          .querySelector("[data-bot-avatar-3d]")
+          ?.getAttribute("data-bot-avatar-state"),
+      ).toBe("working");
+    }
   });
 });

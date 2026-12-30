@@ -1054,7 +1054,9 @@ export function SidebarPinnedBots({
                 seed={bot.id}
                 size="hero"
                 motion={
-                  activeBotId === bot.id || (activeBotId === null && pinned.length === 1)
+                  entry.bucket === "running" ||
+                  activeBotId === bot.id ||
+                  (activeBotId === null && pinned.length === 1)
                     ? "active"
                     : "once"
                 }

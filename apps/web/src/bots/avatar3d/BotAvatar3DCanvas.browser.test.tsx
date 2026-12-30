@@ -14,6 +14,53 @@ import {
 } from "./index";
 
 describe("BotAvatar3DCanvas", () => {
+  it("parks a background run when hidden or reduced and cancels playback on opt-out", async () => {
+    const pool = createAvatar3DRenderPool({
+      allowSoftwareRenderer: true,
+      slowFrameThresholdMs: Infinity,
+    });
+    const props = {
+      shape: "cube",
+      color: "violet",
+      activityState: "thinking",
+      backgroundRunning: true,
+      motion: "active",
+      size: 48,
+      pool,
+    } as const;
+    try {
+      await using screen = await render(<BotAvatar3DCanvas {...props} />, { router: false });
+      const root = screen.container.querySelector("[data-bot-avatar-3d]")!;
+      expect(root.getAttribute("data-bot-avatar-running-motion")).toBe("orbital-scan");
+      expect(getActiveAvatar3DRafCount()).toBe(1);
+      const doc = root.ownerDocument;
+      const hidden = Object.getOwnPropertyDescriptor(doc, "hidden");
+      try {
+        Object.defineProperty(doc, "hidden", { configurable: true, value: true });
+        doc.dispatchEvent(new Event("visibilitychange"));
+        expect(getActiveAvatar3DRafCount()).toBe(0);
+        expect(root.querySelectorAll("canvas")).toHaveLength(1);
+      } finally {
+        if (hidden) Object.defineProperty(doc, "hidden", hidden);
+        else Reflect.deleteProperty(doc, "hidden");
+        doc.dispatchEvent(new Event("visibilitychange"));
+      }
+      expect(getActiveAvatar3DRafCount()).toBe(1);
+      await screen.rerender(<BotAvatar3DCanvas {...props} reducedMotion />);
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+      await screen.rerender(
+        <BotAvatar3DCanvas {...props} activityState="working" runningMotion="none" key="off" />,
+      );
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+      expect(screen.container.querySelectorAll("canvas")).toHaveLength(1);
+      await screen.rerender(
+        <BotAvatar3DCanvas {...props} backgroundRunning={false} reducedMotion />,
+      );
+      expect(screen.container.querySelector("[data-bot-avatar-running-motion]")).toBeNull();
+    } finally {
+      pool.dispose();
+    }
+  });
   it("renders a 3D plush donut cleanly in Chromium with 0 active rAF when idle or reduced-motion", async () => {
     const pool = createAvatar3DRenderPool({ allowSoftwareRenderer: true });
     try {

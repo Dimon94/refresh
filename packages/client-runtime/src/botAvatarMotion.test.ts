@@ -1,3 +1,6 @@
+import { botAvatarIconSvg } from "./botAvatarIcon.ts";
+import { AvatarRunningMotion } from "@t3tools/contracts/bots";
+import { activeRunningMotion, runningMotionFrame } from "./botRunningMotion.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -38,6 +41,39 @@ import {
 } from "./botAvatarMotion.ts";
 
 describe("botAvatarMotion", () => {
+  it("keeps the shared mobile and Nitro mention icon stable across animation preferences", () => {
+    const avatar = { shape: "donut", color: "violet", eyes: "oval", accessory: "visor" } as const;
+    const legacy = botAvatarIconSvg(avatar);
+    for (const runningMotion of AvatarRunningMotion.literals) {
+      expect(botAvatarIconSvg({ ...avatar, runningMotion })).toEqual(legacy);
+    }
+  });
+  it("loops seven distinct presets only for actual work and keeps an explicit opt-out", () => {
+    expect(activeRunningMotion("working", false)).toBe("orbital-scan");
+    expect(activeRunningMotion("thinking", true, "charge")).toBe("charge");
+    expect(activeRunningMotion("thinking", false)).toBeNull();
+    for (const state of ["idle", "waiting", "done", "error", "unseen"] as const) {
+      expect(activeRunningMotion(state, true)).toBeNull();
+    }
+    const base = stepBotAvatarMotion(
+      createBotAvatarMotionState({ shape: "cube", material: "plush", activityState: "working" }),
+      0,
+      false,
+      true,
+    ).output;
+    expect(base.settled).toBe(true);
+    const kinds = new Set<number>();
+    for (const preset of AvatarRunningMotion.literals) {
+      expect(activeRunningMotion("working", false, preset)).toBe(preset);
+      expect(activeRunningMotion("thinking", true, preset)).toBe(preset);
+      if (preset === "none") continue;
+      const first = runningMotionFrame(preset, 0, base);
+      expect(runningMotionFrame(preset, 1, base)).toEqual(first);
+      expect(runningMotionFrame(preset, 0.18, base).bobY).not.toBe(first.bobY);
+      kinds.add(first.scan.kind);
+    }
+    expect(kinds.size).toBe(7);
+  });
   it("exposes all 12 showcase shapes, 18 total 3D shapes, 12 materials, and 12 palette swatches", () => {
     expect(AVATAR_SHOWCASE_SHAPES).toHaveLength(12);
     expect(AVATAR_LEGACY_EXTRA_SHAPES).toHaveLength(6);

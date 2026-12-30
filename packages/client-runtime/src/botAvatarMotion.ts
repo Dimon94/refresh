@@ -1262,10 +1262,12 @@ export function stepBotAvatarMotion(
   current: BotAvatarMotionState,
   dtSeconds: number,
   reducedMotion = false,
+  runningPose = false,
 ): { readonly state: BotAvatarMotionState; readonly output: BotAvatarMotionOutput } {
   if (reducedMotion) {
-    const restEnergy =
-      current.activityState === "working"
+    const restEnergy = runningPose
+      ? 0
+      : current.activityState === "working"
         ? 1
         : current.activityState === "thinking"
           ? 0.65
@@ -1375,12 +1377,10 @@ export function stepBotAvatarMotion(
   const time = elapsed / (1 + ((current.gestureSeed >>> 1) % 17) * 0.012);
   const glance = easeInOutCubic((time - 0.31) / 0.07) - easeInOutCubic((time - 0.65) / 0.08);
   const nod = easeInOutCubic(time / 0.18) - easeInOutCubic((time - 0.42) / 0.32);
-  const scanning =
-    current.activityState === "working" ||
-    current.activityState === "thinking" ||
-    current.activityState === "waiting";
+  const gesture = runningPose ? null : current.activityState;
+  const scanning = gesture === "working" || gesture === "thinking" || gesture === "waiting";
 
-  if (current.activityState === "thinking") {
+  if (gesture === "thinking") {
     const inhale = easeInOutCubic(time / 0.61) - easeInOutCubic((time - 0.66) / 0.72);
     targetBobY = 0.012 + inhale * 0.039;
     targetScaleY += inhale * 0.027;
@@ -1391,7 +1391,7 @@ export function stepBotAvatarMotion(
     targetGazeX = 0.61 + side * 0.21 * glance;
     targetGazeY = -0.58 - 0.12 * glance;
     targetEnergy = 0.65;
-  } else if (current.activityState === "working") {
+  } else if (gesture === "working") {
     const scan = easeInOutCubic((time - 0.2) / 0.11) - easeInOutCubic((time - 0.78) / 0.07);
     const accent = Math.exp(-(((time - 0.26) / 0.13) ** 2));
     const echo = Math.exp(-(((time - 0.64) / 0.095) ** 2));
@@ -1406,7 +1406,7 @@ export function stepBotAvatarMotion(
     targetGazeX = side * (-0.28 + 0.62 * scan + 0.1 * glance);
     targetGazeY = 0.18 + 0.11 * nod;
     targetEnergy = 1;
-  } else if (current.activityState === "waiting") {
+  } else if (gesture === "waiting") {
     targetBobY = 0.01 + 0.05 * nod;
     targetTiltX = 0.14 + nod * 0.08;
     targetRollZ = -side * 0.05;

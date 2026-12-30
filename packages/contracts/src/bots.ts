@@ -121,6 +121,17 @@ export const AvatarAccessory = Schema.Literals(["loupe", "bolt", "visor", "quill
 export type AvatarAccessory = typeof AvatarAccessory.Type;
 export const AvatarCustomColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/));
 export type AvatarCustomColor = typeof AvatarCustomColor.Type;
+export const AvatarRunningMotion = Schema.Literals([
+  "orbital-scan",
+  "helix",
+  "holo-grid",
+  "charge",
+  "gyro",
+  "beat",
+  "breathe",
+  "none",
+]);
+export type AvatarRunningMotion = typeof AvatarRunningMotion.Type;
 export const BotAvatar = Schema.Struct({
   shape: AvatarShape,
   color: AvatarColor,
@@ -129,6 +140,7 @@ export const BotAvatar = Schema.Struct({
   customColor: Schema.optionalKey(AvatarCustomColor),
   material: Schema.optionalKey(AvatarMaterial),
   appearanceMode: Schema.optionalKey(AvatarAppearanceMode),
+  runningMotion: Schema.optionalKey(AvatarRunningMotion),
 });
 export type BotAvatar = typeof BotAvatar.Type;
 

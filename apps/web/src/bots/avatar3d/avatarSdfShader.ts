@@ -863,6 +863,99 @@ vec3 shadeMaterial(
   return col * pulse;
 }
 
+// x = design, y = normalized cycle, z = compact size weight
+uniform vec3 uScan;
+float beam(float d,float w){
+  float z=d/w;
+  return exp(-z*z);
+}
+vec3 scanSurface(vec3 c,vec3 p,vec3 n,vec3 v,float px){
+  float k=uScan.x, a=uScan.y, t=TAU*a, sm=uScan.z;
+  if(k<0.)return c;
+  float edge=1.-clamp(dot(n,v),0.,1.);
+  float f=edge*edge;
+  float w=max(px*0.96,0.009+0.009*sm);
+  vec3 ice=vec3(.28,.87,1.),mint=vec3(.10,1.,.64),gold=vec3(1.,.45,.065),pink=vec3(1.,.12,.43);
+  vec3 light=vec3(0.);
+  float relief=clamp(dot(c,vec3(.23,.68,.09)),0.,1.);
+  float grain=.68+.45*sqrt(relief)+.28*f;
+  if(k<.5){
+    // Oblique sheet with a softer, trailing lobe in object space.
+    float d=dot(p,normalize(vec3(.26,1.,.32)))+1.29*(a-.5);
+    float hot=beam(d,w*1.68);
+    float veil=beam(d-.035,.086);
+    float wake=beam(d-.094,.155);
+    light=ice*(.44*veil+.135*wake+.9*edge*veil)+vec3(.77,1.,1.)*hot*.94;
+    light+=vec3(.26,.68,1.)*beam(d-.075,w*.65)*.15;
+  }else if(k<1.5){
+    // Helical wavefront. Angle is periodic at the seam, including the reverse side.
+    float r=length(p.xz);
+    float phi=atan(p.x,p.z+.00001);
+    float h=p.y*1.52+phi/TAU-a*2.;
+    float d=(fract(h+.5)-.5)/1.52;
+    float facing=.5+.5*cos(phi+t);
+    float core=beam(d,w*1.66);
+    float band=beam(d+.027,.066);
+    float arc=beam(d+.073,.13);
+    vec3 tint=mix(vec3(1.,.16,.04),vec3(1.,.69,.15),facing);
+    light=(tint*(band*.7+arc*.21)+vec3(1.,.85,.46)*core*1.1)*(.69+.38*facing+.68*edge)*smoothstep(.008,.094,r);
+    light+=gold*max(0.,-n.y)*(.058+.045*sin(t));
+  }else if(k<2.5){
+    // Thin vertical read head, followed by a short lived 3D lattice.
+    float d=1.34*(a-.5)-dot(p,normalize(vec3(1.,-.085,.28)));
+    float cell=mix(.058,.105,sm);
+    vec3 g=abs(fract(p/cell+.5)-.5)*cell;
+    vec3 lines=1.-smoothstep(vec3(.001),vec3(max(.0055,px*.92)),g);
+    vec3 nn=abs(n);
+    vec3 pairs=vec3(max(lines.y,lines.z),max(lines.x,lines.z),max(lines.x,lines.y));
+    float grid=dot(pairs,nn*nn);
+    float wake=smoothstep(0.,.044,d)*(1.-smoothstep(.055,.385,d));
+    light=mint*(wake*(.037+grid*.54)+beam(d,.049)*.29)+vec3(.53,1.,.83)*beam(d,w)*1.45;
+    light+=mint*beam(d-.036,w*.52)*.27;
+  }else if(k<3.5){
+    // Charge gathers near the core, then expands across curved skin.
+    float phase=fract(a*2.);
+    float r=length(vec3(p.xy+vec2(.018,.021),.72*(p.z-.42)));
+    float wave=phase*phase*(3.-2.*phase);
+    float pulse=beam(r-.79*wave,.071+sm*.024)*sin(PI*phase);
+    float core=beam(r,.27)*(.5-.5*cos(2.*t+.83));
+    float flare=(.5+.5*cos(2.*t+1.41));
+    light=vec3(1.,.058,.28)*(.61*pulse+.20*core+.19*flare*f)
+          +vec3(1.,.55,.31)*(.23*pulse+.17*core+.061*pow(flare,3.));
+  }else if(k<4.5){
+    // An orbiting area light grazes the near, then the far shoulder.
+    vec2 dir=vec2(cos(t),sin(t));
+    float side=dot(normalize(p.xy+vec2(.00001)),dir);
+    float rim=pow(edge,1.35);
+    float arc=pow(max(0.,side),4.);
+    float other=pow(max(0.,-side),5.);
+    float fold=beam(dot(p.xy,dir)-.23+.08*sin(2.*t)-.32*p.z,.108);
+    vec3 tint=mix(vec3(.06,1.,.86),vec3(.71,.21,1.),.5+.5*dot(dir,normalize(p.yx+vec2(.0001))));
+    light=(.18+rim*2.6)*(tint*arc+vec3(.95,.18,.58)*other*.6)+tint*(.25+.25*edge)*fold;
+    light+=vec3(.53,1.,1.)*pow(arc,3.)*rim;
+  }else if(k<5.5){
+    // Alternating warm footlights follow the bouncing pose.
+    float side=sin(2.*t);
+    float beat=pow(abs(side),4.);
+    float bounce=beam(p.y-.23*side*p.x+.25-.29*beat,.098+.04*sm);
+    float key=max(0.,dot(n,normalize(vec3(side,-.59,.68))));
+    vec3 tint=mix(vec3(1.,.12,.19),vec3(1.,.68,.03),.5+.5*side);
+    light=tint*((.022+.13*beat)*key+.38*bounce*(.32+.68*beat));
+    light+=vec3(1.,.74,.42)*beam(p.y-.23*side*p.x+.28-.29*beat,.025+.006*sm)*beat*.45;
+  }else{
+    // Slow satin sheen. No line or hard threshold.
+    float breath=.5-.5*cos(t);
+    float key=clamp(dot(n,normalize(vec3(-.4+.2*sin(t),.59,.77))),0.,1.);
+    float silk=beam(p.y-.45*p.x-.32+.22*breath,.27);
+    light=vec3(.73,.90,1.)*(.008+.135*breath)*(.49*key*key+.58*silk+.33*f+.23*sm);
+    light+=c*.29*breath;
+  }
+  if(k<.5 || (k>1.5 && k<2.5)) light*=smoothstep(0.,.085,min(a,1.-a));
+  float strength=clamp(max(max(light.r,light.g),light.b),0.,1.);
+  float pearl=smoothstep(.48,.92,dot(uBaseColor,vec3(.25,.55,.2)));
+  return c*(1.-pearl*.46*strength)+light*grain;
+}
+
 vec3 acesToneMap(vec3 x) {
   const float a = 2.51;
   const float b = 0.03;
@@ -1102,6 +1195,13 @@ void main() {
   vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
   vec3 up = cross(right, fwd);
   float fov = mix(2.24, 2.04, uShowShadow);
+  if(uScan.x>=0.){
+    if(uAccessory==4) fov*=.815;
+    else if(uAccessory==3) fov*=uShapeA==1?.855:.914;
+    else if(uMaterialA==4 || uAccessory>1) fov*=uShapeA==1?.87:.92;
+    else if(uShapeA==1) fov*=.93;
+    if(uShowShadow<.5) fov*=.92;
+  }
   vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
 
   // Retain a common ground datum while bringing short silhouettes close to their support.
@@ -1118,6 +1218,7 @@ void main() {
       float spread=1.+gap*2.7;
       float penumbra=exp(-dot(sc,sc)/(spread*spread))*0.37/spread;
       float alpha=clamp((core+penumbra)*uShadowOpacity,0.,0.76);
+      if(uScan.x>=0.) alpha*=1.-smoothstep(.83,.998,max(abs(uv.x),abs(uv.y)));
       shadowRgba = vec4(vec3(0.0001) * alpha, alpha);
     }
   }
@@ -1187,6 +1288,7 @@ void main() {
     matAlpha = mix(matAlpha, alphaB, uMorphT);
   }
 
+  color=scanSurface(color,localP,N,V,px);
   if(hit && uStyle!=EYE_NONE){
     shadeEye(color,matAlpha,localP,ray,V,-1.,px);
     shadeEye(color,matAlpha,localP,ray,V,1.,px);

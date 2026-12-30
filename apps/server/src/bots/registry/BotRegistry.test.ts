@@ -1,7 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { type BotModelPools, type TemplateManifest } from "@t3tools/contracts/bots";
+import {
+  AvatarRunningMotion,
+  BotAvatar,
+  type BotModelPools,
+  type TemplateManifest,
+} from "@t3tools/contracts/bots";
 import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
@@ -12,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -34,6 +40,7 @@ import * as BotDatabaseModule from "../BotDatabase.ts";
 import { BotDatabase, BotMailChanges } from "../BotDatabase.ts";
 import * as Contract from "../contract/services.ts";
 
+const isAvatar = Schema.is(BotAvatar);
 const now = IsoDateTime.make("2026-12-25T00:00:00.000Z");
 const by = { kind: "user" } as const;
 
@@ -433,6 +440,13 @@ it.effect(
           appearanceMode: "auto",
         });
 
+        expect(created.avatar.runningMotion).toBeUndefined();
+        expect(isAvatar({ ...created.avatar, runningMotion: "unknown" })).toBe(false);
+        for (const runningMotion of AvatarRunningMotion.literals) {
+          const avatar = { ...created.avatar, runningMotion };
+          yield* registry.update(created.id, { avatar });
+          expect((yield* registry.get(created.id)).avatar).toEqual(avatar);
+        }
         // Re-pinning preserves original pinnedAt; unpinning clears it.
         yield* TestClock.adjust("10 minutes");
         const stillPinned = yield* registry.update(created.id, { pinned: true });
@@ -452,6 +466,7 @@ it.effect(
           },
         });
         expect(repinned.pinnedAt).toBe("2026-12-29T01:10:00.000Z");
+        expect(repinned.avatar.runningMotion).toBe("none");
         expect(repinned.avatar.material).toBe("terrazzo");
         expect(repinned.avatar.shape).toBe("crescent");
 

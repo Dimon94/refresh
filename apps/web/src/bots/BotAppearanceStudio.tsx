@@ -1,7 +1,7 @@
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { RefreshCwIcon, ShuffleIcon, PaletteIcon } from "lucide-react";
-import { AvatarColor, type BotAvatar } from "@t3tools/contracts/bots";
+import { AvatarRunningMotion, AvatarColor, type BotAvatar } from "@t3tools/contracts/bots";
 import {
   AVATAR_SHOWCASE_SHAPES,
   AVATAR_LEGACY_EXTRA_SHAPES,
@@ -13,6 +13,7 @@ import {
   resolveEffectiveAvatar,
   type AvatarPaletteKey,
 } from "../../../../packages/client-runtime/src/botAvatarMotion";
+import { DEFAULT_RUNNING_MOTION } from "../../../../packages/client-runtime/src/botRunningMotion";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { BotAvatar3DCanvas } from "./avatar3d/BotAvatar3DCanvas";
@@ -20,6 +21,16 @@ import { BotAvatarEyePicker } from "./avatar3d/BotAvatarEyePicker";
 import type { BotAvatarCustomizerProps } from "./BotAvatarCustomizer";
 import { botsMessages } from "./messages";
 
+const runningMotions = {
+  "orbital-scan": msg("Orbital scan"),
+  helix: msg("Helix rise"),
+  "holo-grid": msg("Holo grid"),
+  charge: msg("Quantum charge"),
+  gyro: msg("Orbit cruise"),
+  beat: msg("Upbeat bounce"),
+  breathe: msg("Soft breathing"),
+  none: msg({ context: "Bot running animation" })`None`,
+};
 const shapes = {
   circle: msg("Sphere"),
   cube: msg("Cube"),
@@ -207,7 +218,7 @@ export function BotAppearanceStudio({
           {...value}
           seed={seed ?? "bot"}
           size={166}
-          motion="once"
+          motion={activityState === "working" ? "active" : "once"}
           interactive
           activityState={activityState}
         />
@@ -249,6 +260,36 @@ export function BotAppearanceStudio({
             {gt`Fixed appearance`}
           </button>
         </div>
+        <fieldset className="grid min-w-0 grid-cols-4 gap-1.5">
+          <legend className="mb-1 text-xs font-medium">{gt`Running animation`}</legend>
+          {AvatarRunningMotion.literals.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={tile}
+              data-avatar-running-motion={item}
+              aria-pressed={(value.runningMotion ?? DEFAULT_RUNNING_MOTION) === item}
+              onClick={() => {
+                setActivity("working");
+                if (item !== (value.runningMotion ?? DEFAULT_RUNNING_MOTION)) {
+                  onChange({ ...value, runningMotion: item });
+                }
+              }}
+            >
+              <BotAvatar3DCanvas
+                {...preview}
+                size={46}
+                activityState="working"
+                runningMotion={item}
+                showShadow={false}
+                reducedMotion
+              />
+              <span className="px-1 pb-1 text-center text-2xs leading-tight">
+                {m(runningMotions[item])}
+              </span>
+            </button>
+          ))}
+        </fieldset>
         <div className="grid gap-1">
           <div className="flex items-center justify-between text-xs font-medium">
             {m(botsMessages.avatarShape)}
