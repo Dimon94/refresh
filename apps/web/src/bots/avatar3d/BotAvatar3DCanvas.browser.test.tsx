@@ -397,7 +397,7 @@ describe("BotAvatar3DCanvas", () => {
     }
   });
 
-  it("keeps the rendered rings continuous on interruption and the spreading drop inside its frame", () => {
+  it("keeps press silhouettes continuous and inside the frame", () => {
     const pool = createAvatar3DRenderPool({
       allowSoftwareRenderer: true,
       slowFrameThresholdMs: Infinity,
@@ -405,7 +405,11 @@ describe("BotAvatar3DCanvas", () => {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d")!;
     const size = 96;
-    function silhouette(shape: Avatar3DShape, press: AvatarPressPose) {
+    function silhouette(
+      shape: Avatar3DShape,
+      press: AvatarPressPose,
+      accessory: "none" | "loupe" = "none",
+    ) {
       const state = createBotAvatarMotionState({ shape, material: "clay", activityState: "idle" });
       const { output } = stepBotAvatarMotion(state, 0, true);
       expect(
@@ -417,6 +421,7 @@ describe("BotAvatar3DCanvas", () => {
           materialB: "clay",
           colorHex: "#4f8cff",
           showShadow: false,
+          accessory,
           press,
           bobY: press.y,
           scaleX: press.width,
@@ -443,6 +448,17 @@ describe("BotAvatar3DCanvas", () => {
       expect(drop.some((alpha) => alpha === 255)).toBe(true);
       const edges = drop.filter((_, i) => i % size === 0 || i % size === size - 1);
       expect(Math.max(...edges)).toBeLessThan(10);
+
+      for (const shape of ["tri", "hex"] as const) {
+        const motion = createAvatarPressPlayer(() => 0);
+        const { ms } = motion.start(shape);
+        const extent = (dt: number) =>
+          Math.sqrt(silhouette(shape, motion.step(dt)!, "loupe").reduce((sum, a) => sum + a, 0));
+        const idle = extent(0);
+        const frame = 1000 / 60;
+        expect(Math.abs(extent(frame) / idle - 1)).toBeLessThan(0.04);
+        expect(Math.abs(extent(ms - 2 * frame) / idle - 1)).toBeLessThan(0.04);
+      }
     } finally {
       pool.dispose();
     }

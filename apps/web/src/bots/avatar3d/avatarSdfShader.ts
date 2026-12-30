@@ -1313,8 +1313,10 @@ void main() {
     if(uShapeB==0 && (uAccessory==2 || uAccessory==4)) margin+=.125*uPress.z;
     if(uShapeB==6) margin=max(margin,.265);
     if(uShapeB==7 && uAccessory==1) margin=.275;
-    float zoom=(spikes || uShapeB==6 || uShapeB==16) ? sqrt(uPress.y) : uPress.y;
-    if(uAccessory>1 && (uShapeB==6 || uShapeB==16)){ margin=.41; zoom=sqrt(zoom); }
+    bool angular=uShapeB==6 || uShapeB==16;
+    if(angular && uAccessory>1) margin=.41;
+    float zoom=uPress.y;
+    if(spikes) zoom=angular ? zoom*(2.-zoom) : sqrt(zoom);
     fov*=1.-(spikes ? max(margin,.19) : margin)*zoom;
   }
   vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
