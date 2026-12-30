@@ -1,6 +1,15 @@
 import { useState } from "react";
-import type { AvatarEyeStyle } from "../../../../../packages/client-runtime/src/botAvatarMotion";
-import { describe, expect, it } from "vite-plus/test";
+import {
+  createAvatarPressPlayer,
+  type AvatarPressPose,
+} from "../../../../../packages/client-runtime/src/botAvatarPress";
+import {
+  createBotAvatarMotionState,
+  stepBotAvatarMotion,
+  type Avatar3DShape,
+  type AvatarEyeStyle,
+} from "../../../../../packages/client-runtime/src/botAvatarMotion";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -274,7 +283,8 @@ describe("BotAvatar3DCanvas", () => {
       gl.useProgram(program);
       gl.uniform1i(gl.getUniformLocation(program, "uShapeA"), 2);
       gl.uniform4f(gl.getUniformLocation(program, "uFace"), -0.012, 0.298, 0.112, 0.74);
-      gl.uniform2f(gl.getUniformLocation(program, "uScale"), 1, 1);
+      gl.uniform3f(gl.getUniformLocation(program, "uScale"), 1, 1, 1);
+      gl.uniform4f(gl.getUniformLocation(program, "uOrientation"), 0, 0, 0, 1);
       const data = new Float32Array(14);
       gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, buffer);
       gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, data.byteLength, gl.STREAM_READ);
@@ -387,6 +397,100 @@ describe("BotAvatar3DCanvas", () => {
     }
   });
 
+  it("keeps press silhouettes continuous and inside the frame", () => {
+    const pool = createAvatar3DRenderPool({
+      allowSoftwareRenderer: true,
+      slowFrameThresholdMs: Infinity,
+    });
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    const size = 96;
+    function silhouette(
+      shape: Avatar3DShape,
+      press: AvatarPressPose,
+      accessory: "none" | "loupe" = "none",
+    ) {
+      const state = createBotAvatarMotionState({ shape, material: "clay", activityState: "idle" });
+      const { output } = stepBotAvatarMotion(state, 0, true);
+      expect(
+        pool.renderToCanvas(canvas, size, {
+          ...output,
+          shapeA: shape,
+          shapeB: shape,
+          materialA: "clay",
+          materialB: "clay",
+          colorHex: "#4f8cff",
+          showShadow: false,
+          accessory,
+          press,
+          bobY: press.y,
+          scaleX: press.width,
+          scaleY: press.height,
+        }),
+      ).toBe(true);
+      return ctx.getImageData(0, 0, size, size).data.filter((_, i) => i % 4 === 3);
+    }
+    try {
+      const draws = [0.9, 0.6, 0.3];
+      const player = createAvatarPressPlayer(() => draws.shift()!);
+      const relay = player.start("refresh");
+      expect(relay.name).toBe("relay");
+      const before = silhouette("refresh", player.step(relay.ms * 0.65)!);
+      expect(player.start("refresh").name).toBe("orrery");
+      const after = silhouette("refresh", player.step(0.5)!);
+      const change = after.reduce((sum, n, i) => sum + Math.abs(n - before[i]!), 0);
+      expect(change / (255 * after.length)).toBeLessThan(0.005);
+
+      player.reset();
+      const ripple = player.start("drop");
+      expect(ripple.name).toBe("ripple");
+      const drop = silhouette("drop", player.step(ripple.ms * 0.4)!);
+      expect(drop.some((alpha) => alpha === 255)).toBe(true);
+      const edges = drop.filter((_, i) => i % size === 0 || i % size === size - 1);
+      expect(Math.max(...edges)).toBeLessThan(10);
+
+      for (const shape of ["tri", "hex"] as const) {
+        const motion = createAvatarPressPlayer(() => 0);
+        const { ms } = motion.start(shape);
+        const extent = (dt: number) =>
+          Math.sqrt(silhouette(shape, motion.step(dt)!, "loupe").reduce((sum, a) => sum + a, 0));
+        const idle = extent(0);
+        const frame = 1000 / 60;
+        expect(Math.abs(extent(frame) / idle - 1)).toBeLessThan(0.04);
+        expect(Math.abs(extent(ms - 2 * frame) / idle - 1)).toBeLessThan(0.04);
+      }
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it("parks after a press and uses only brightness when motion is reduced", async () => {
+    const pool = createAvatar3DRenderPool({
+      allowSoftwareRenderer: true,
+      slowFrameThresholdMs: Infinity,
+    });
+    const props = { shape: "refresh", color: "blue", size: 48, interactionLabel: "Ring", pool };
+    try {
+      await using screen = await render(<BotAvatar3DCanvas {...props} reducedMotion />, {
+        router: false,
+      });
+      const button = screen.container.querySelector("button")!;
+      button.click();
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+      const frames = (
+        button.firstElementChild!.getAnimations()[0]!.effect as KeyframeEffect
+      ).getKeyframes();
+      expect(frames.some((frame) => frame.filter === "brightness(1.18)")).toBe(true);
+      expect(frames.every((frame) => !frame.transform || frame.transform === "none")).toBe(true);
+      await screen.rerender(<BotAvatar3DCanvas {...props} />);
+      button.click();
+      expect(getActiveAvatar3DRafCount()).toBe(1);
+      await vi.waitFor(() => expect(getActiveAvatar3DRafCount()).toBe(0), { timeout: 6000 });
+    } finally {
+      pool.dispose();
+    }
+  });
+
   it("ignores document pointer moves while covered by an inert modal layer and resumes after", async () => {
     const pool = createAvatar3DRenderPool({
       allowSoftwareRenderer: true,
@@ -425,6 +529,7 @@ describe("BotAvatar3DCanvas", () => {
       for (const attr of ["inert", "aria-hidden"] as const) {
         shell.setAttribute(attr, attr === "aria-hidden" ? "true" : "");
         move(200, 180);
+        shell.querySelector("button")!.click();
         expect(getActiveAvatar3DRafCount()).toBe(0);
         shell.removeAttribute(attr);
       }

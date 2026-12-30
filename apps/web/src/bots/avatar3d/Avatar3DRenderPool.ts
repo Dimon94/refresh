@@ -2,6 +2,7 @@
 // Enforces 1 WebGL2 context app-wide, dpr <= 2, software-GL fallback,
 // slow-frame watchdog, and webglcontextlost/restored recovery.
 
+import type { AvatarPressPose } from "../../../../../packages/client-runtime/src/botAvatarPress";
 import {
   AVATAR_ACCESSORIES,
   AVATAR_EYE_STYLES,
@@ -41,6 +42,7 @@ export interface Avatar3DRenderParams {
   readonly blinkPhase?: number;
   readonly eyeScaleX?: number;
   readonly eyeScaleY?: number;
+  readonly press?: AvatarPressPose;
   readonly bobY: number;
   readonly tiltX: number;
   readonly tiltY: number;
@@ -93,6 +95,9 @@ interface UniformLocations {
   readonly baseColor: WebGLUniformLocation | null;
   readonly bobY: WebGLUniformLocation | null;
   readonly rotation: WebGLUniformLocation | null;
+  readonly detail: WebGLUniformLocation | null;
+  readonly orientation: WebGLUniformLocation | null;
+  readonly press: WebGLUniformLocation | null;
   readonly scale: WebGLUniformLocation | null;
   readonly lightOffset: WebGLUniformLocation | null;
   readonly energy: WebGLUniformLocation | null;
@@ -163,6 +168,9 @@ function queryUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Unifo
     baseColor: gl.getUniformLocation(program, "uBaseColor"),
     bobY: gl.getUniformLocation(program, "uBobY"),
     rotation: gl.getUniformLocation(program, "uRotation"),
+    detail: gl.getUniformLocation(program, "uDetail"),
+    orientation: gl.getUniformLocation(program, "uOrientation"),
+    press: gl.getUniformLocation(program, "uPress"),
     scale: gl.getUniformLocation(program, "uScale"),
     lightOffset: gl.getUniformLocation(program, "uLightOffset"),
     energy: gl.getUniformLocation(program, "uEnergy"),
@@ -436,7 +444,16 @@ export function createAvatar3DRenderPool(
     gl.uniform3f(uniforms.baseColor, r, g, b);
     gl.uniform1f(uniforms.bobY, params.bobY);
     gl.uniform3f(uniforms.rotation, params.tiltX, params.tiltY + params.spinY, params.rollZ);
-    gl.uniform2f(uniforms.scale, params.scaleX, params.scaleY);
+    const press = params.press;
+    gl.uniform3f(uniforms.scale, params.scaleX, params.scaleY, press?.depth ?? 1);
+    gl.uniform2f(uniforms.detail, press?.detail ?? 0, press?.fade ?? 0);
+    if (press) {
+      gl.uniform4f(uniforms.orientation, ...press.rotation);
+      gl.uniform4f(uniforms.press, press.x, press.weight, press.flex, press.twist);
+    } else {
+      gl.uniform4f(uniforms.orientation, 0, 0, 0, 1);
+      gl.uniform4f(uniforms.press, 0, 0, 0, 0);
+    }
     gl.uniform2f(uniforms.lightOffset, params.lightX, params.lightY);
     gl.uniform1f(uniforms.energy, params.energy);
     const anchor = interpolateAnchor(params.shapeA, params.shapeB, params.morphT);

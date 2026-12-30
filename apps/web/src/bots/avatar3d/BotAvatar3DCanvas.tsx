@@ -35,6 +35,7 @@ import {
 import { createAvatarRunningLoop } from "./avatarRunningLoop";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { subscribeAvatarPointer } from "./avatarPointer";
+import type { AvatarPressPose } from "../../../../../packages/client-runtime/src/botAvatarPress";
 import { bindAvatarPress } from "./avatarPress";
 import { pointerGaze } from "./avatarFaceLayer";
 import { cn } from "../../lib/utils";
@@ -223,12 +224,18 @@ export function BotAvatar3DCanvas({
       clockRef.current?.wake();
   });
 
+  const currentShape = useStableCallback(() => effective.shape);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the captured pointer across live activity changes
   useEffect(() => {
     const button = containerRef.current;
     const body = bodyRef.current;
-    if (!responds || !button || !body) return;
+    if ((!responds && !interactive) || !button || !body) return;
     const press = bindAvatarPress(button, body, {
+      interactive,
+      shape: currentShape,
+      seed,
+      webgl: () => !!clockRef.current,
       visible: () => isVisibleRef.current && !button.ownerDocument.hidden && !isAvatarInert(button),
       reduced: () => reducedMotionRef.current,
       resetGaze,
@@ -244,27 +251,29 @@ export function BotAvatar3DCanvas({
       },
     });
     pressRef.current = press;
-    const unsubscribe = subscribeAvatarPointer(button.ownerDocument, (point) => {
-      if (!point) {
-        press.cancel();
-        return;
-      }
-      if (
-        !clockRef.current ||
-        reducedMotionRef.current ||
-        !isVisibleRef.current ||
-        isAvatarInert(button)
-      )
-        return;
-      pointerRef.current = point;
-      clockRef.current.wake();
-    });
+    const unsubscribe =
+      responds &&
+      subscribeAvatarPointer(button.ownerDocument, (point) => {
+        if (!point) {
+          press.cancel();
+          return;
+        }
+        if (
+          !clockRef.current ||
+          reducedMotionRef.current ||
+          !isVisibleRef.current ||
+          isAvatarInert(button)
+        )
+          return;
+        pointerRef.current = point;
+        clockRef.current.wake();
+      });
     return () => {
-      unsubscribe();
+      if (unsubscribe) unsubscribe();
       press.dispose();
       pressRef.current = null;
     };
-  }, [responds, resetGaze]);
+  }, [responds, interactive, currentShape, seed, resetGaze]);
 
   const preset = running === "none" ? null : running;
   const dancing = !useWebGL && preset !== null;
@@ -273,7 +282,7 @@ export function BotAvatar3DCanvas({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives offscreen WebGL2 canvas draws via shared rAF clock, IntersectionObserver, and visibilitychange
   useEffect(() => {
-    if (!useWebGL && !gesture && !responds) return;
+    if (!useWebGL && !gesture && !responds && !interactive) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     const body = bodyRef.current;
@@ -321,11 +330,14 @@ export function BotAvatar3DCanvas({
     const bodyScale = frameBolt ? 0.9 : 1;
     const bodyOffset = frameBolt ? -0.055 : 0;
 
-    const drawOutput = (base: BotAvatarMotionOutput, progress = 0) => {
+    const drawOutput = (base: BotAvatarMotionOutput, progress = 0, pose?: AvatarPressPose) => {
       const frame = preset ? runningMotionFrame(preset, progress, base) : null;
       const output = frame ?? base;
       if (!canvas) return;
+      const weight = pose?.weight ?? 0;
+      const follow = 1 - weight;
       const canUseStaticCache =
+        !pose &&
         !frameBolt &&
         output.settled &&
         output.morphT === 0 &&
@@ -359,13 +371,14 @@ export function BotAvatar3DCanvas({
           blinkPhase: output.blinkPhase,
           eyeScaleX: output.eyeScaleX,
           eyeScaleY: output.eyeScaleY,
-          bobY: output.bobY + bodyOffset,
-          tiltX: output.tiltX,
-          tiltY: output.tiltY,
-          rollZ: output.rollZ,
-          scaleX: output.scaleX * bodyScale,
-          scaleY: output.scaleY * bodyScale,
-          spinY: output.spinY,
+          ...(pose ? { press: pose } : {}),
+          bobY: output.bobY * follow + bodyOffset + (pose?.y ?? 0),
+          tiltX: output.tiltX * follow,
+          tiltY: output.tiltY * follow,
+          rollZ: output.rollZ * follow,
+          scaleX: (1 + (output.scaleX - 1) * follow) * bodyScale * (pose?.width ?? 1),
+          scaleY: (1 + (output.scaleY - 1) * follow) * bodyScale * (pose?.height ?? 1),
+          spinY: output.spinY * follow,
           lightX: output.lightX,
           lightY: output.lightY,
           energy: output.energy,
@@ -381,14 +394,15 @@ export function BotAvatar3DCanvas({
 
     let loop: ReturnType<typeof createAvatarRunningLoop> = null;
     const neutral = stepBotAvatarMotion(nextState, 0, true).output;
-    const draw = (output: BotAvatarMotionOutput) => {
+    const draw = (output: BotAvatarMotionOutput, dt = 0) => {
+      const pose = pressRef.current?.step(dt * 1000);
       if (!loop) {
-        drawOutput(output);
+        drawOutput(output, 0, pose);
         return false;
       }
-      const live = !output.settled || !!motionRef.current?.dragging;
+      const live = !!pose || !output.settled || !!motionRef.current?.dragging;
       const warming = loop.draw(live, (progress) => drawOutput(neutral, progress));
-      if (live) drawOutput(output, loop.progress());
+      if (live) drawOutput(output, loop.progress(), pose);
       return warming;
     };
 
@@ -495,7 +509,8 @@ export function BotAvatar3DCanvas({
         running !== null,
       );
       motionRef.current = stepped.state;
-      const warming = draw(stepped.output);
+      const warming = draw(stepped.output, dt);
+      if (pressRef.current?.playing()) return { active: true, desiredFps: 60 };
       if (warming) return { active: true, desiredFps: 30 };
       if (stepped.output.settled) scheduleGesture();
       return { active: !stepped.output.settled, desiredFps: stepped.output.desiredFps };
@@ -508,6 +523,8 @@ export function BotAvatar3DCanvas({
       animation?.cancel();
       ownerWin?.clearTimeout(timer);
       timer = undefined;
+      if (!visible() || reducedMotionRef.current || !useWebGL || prev?.shape !== effective.shape)
+        pressRef.current?.reset();
       if (!visible() || reducedMotionRef.current) pressRef.current?.cancel();
       if (!visible() || !motionRef.current) {
         clock.park();
@@ -529,7 +546,9 @@ export function BotAvatar3DCanvas({
         running !== null,
       );
       motionRef.current = result.state;
-      if (draw(result.output)) clock.wake(30);
+      const warming = draw(result.output);
+      if (pressRef.current?.playing()) clock.wake();
+      else if (warming) clock.wake(30);
       else if (result.output.desiredFps) clock.wake(result.output.desiredFps);
       else {
         clock.park();
