@@ -43,6 +43,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { getLocalizedMessages, subscribeMessages } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
@@ -136,6 +137,11 @@ export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
   appReturningAtom,
 });
 
+const localizedMessagesAtom = Atom.make((get) => {
+  get.addFinalizer(subscribeMessages(() => get.setSelf(getLocalizedMessages())));
+  return getLocalizedMessages();
+});
+
 /** Threads across every connected environment, with run and request state for list rows. */
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
@@ -145,6 +151,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+  messagesAtom: localizedMessagesAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
@@ -264,6 +271,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+  messagesAtom: localizedMessagesAtom,
 }).navigationThreadShellsAtom;
 
 export const environmentProjects = createEnvironmentProjectAtoms({

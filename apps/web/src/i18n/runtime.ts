@@ -1,16 +1,19 @@
-import { onLocaleChange, setLocale } from "gt-react";
+import type { LocalizedMessageResolver } from "@t3tools/client-runtime/state/threads";
+import { getLocale, getMessages, onLocaleChange, setLocale } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 
 const listeners = new Set<() => void>();
 let formattingLocale: string | undefined;
+let activeMessages: LocalizedMessageResolver | undefined;
 let requested: ReturnType<typeof resolveWebLocaleSelection> | undefined;
 let pending = Promise.resolve();
 let started = false;
 
 async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>): Promise<void> {
   let next = selection.formattingLocale;
+  let catalogLocale = selection.catalogLocale;
   try {
     await setLocale(selection.catalogLocale);
   } catch (error) {
@@ -19,9 +22,14 @@ async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>)
     // A failed switch keeps the working catalog. On startup a stale cookie isn't a loaded catalog.
     if (started) return;
     await setLocale(DEFAULT_LOCALE);
+    catalogLocale = DEFAULT_LOCALE;
     next = undefined;
   }
+  const resolve = await getMessages().catch(() => undefined);
   if (requested !== selection) return;
+  if (resolve !== undefined) {
+    activeMessages = { locale: catalogLocale, resolve };
+  }
   started = true;
   applyFormatting(next);
 }
@@ -76,4 +84,13 @@ export function subscribeI18n(listener: () => void): () => void {
 
 export function getFormattingLocale(): string | undefined {
   return formattingLocale;
+}
+
+export function getActiveMessages(): LocalizedMessageResolver | undefined {
+  if (activeMessages === undefined) return undefined;
+  try {
+    return activeMessages.locale === getLocale() ? activeMessages : undefined;
+  } catch {
+    return undefined;
+  }
 }

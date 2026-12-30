@@ -1,4 +1,4 @@
-import { getLocale, mSource, msg, onLocaleChange, select, part } from "gt-i18n";
+import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -498,6 +498,62 @@ export function selectThreadShell(
   return row;
 }
 
+export interface LocalizedMessageResolver {
+  readonly locale: string;
+  readonly resolve: M;
+}
+
+/**
+ * Tracks the host GT runtime's async `getMessages()` resolver keyed by locale.
+ * Production `gt-react` builds omit `gt-i18n`'s `I18nCache`, so shared state
+ * reads translations through the framework's `getMessages()` rather than `gt-i18n`'s `m`.
+ */
+export function createLocalizedMessageResolverAtom(input: {
+  readonly getLocale: () => string;
+  readonly getMessages: () => Promise<M>;
+  readonly onLocaleChange: (listener: (locale: string) => void) => () => void;
+  readonly getCached?: () => LocalizedMessageResolver | undefined;
+}): Atom.Atom<LocalizedMessageResolver | undefined> {
+  return Atom.make((get) => {
+    let cancelled = false;
+    const readLocale = (): string | undefined => {
+      try {
+        return input.getLocale();
+      } catch {
+        return undefined;
+      }
+    };
+    const refresh = () => {
+      const locale = readLocale();
+      if (locale === undefined) return;
+      void input
+        .getMessages()
+        .then((resolve) => {
+          if (cancelled || readLocale() !== locale) return;
+          get.setSelf({ locale, resolve });
+        })
+        .catch(() => undefined);
+    };
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = input.onLocaleChange(() => refresh());
+    } catch {
+      unsubscribe = undefined;
+    }
+    get.addFinalizer(() => {
+      cancelled = true;
+      unsubscribe?.();
+    });
+    const cached = input.getCached?.();
+    const initialLocale = readLocale();
+    if (cached !== undefined && (initialLocale === undefined || cached.locale === initialLocale)) {
+      return cached;
+    }
+    refresh();
+    return undefined;
+  });
+}
+
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly connectionPhaseAtom: (
@@ -521,11 +577,9 @@ export function createEnvironmentThreadShellAtoms(input: {
   ) => Atom.Atom<ReadonlyArray<string> | null>;
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  /** Live message resolver for localized shell titles such as bot runs. */
+  readonly messagesAtom?: Atom.Atom<LocalizedMessageResolver | undefined>;
 }) {
-  const botTitleLocale = Atom.make((get) => {
-    get.addFinalizer(onLocaleChange((locale) => get.setSelf(locale)));
-    return getLocale();
-  });
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
   const scopedThreads = new WeakMap<
@@ -558,7 +612,9 @@ export function createEnvironmentThreadShellAtoms(input: {
       remoteWork !== undefined &&
       remoteWork.size > 0 &&
       remoteWork.has(threadKey({ environmentId, threadId: thread.id }));
-    const locale = thread.botRunTitle ? get(botTitleLocale) : undefined;
+    const messages =
+      thread.botRunTitle && input.messagesAtom !== undefined ? get(input.messagesAtom) : undefined;
+    const locale = messages?.locale;
     const last = lastScoped.get(thread);
     if (last && last.locale !== locale) scopedThreads.delete(thread);
     if (
@@ -571,7 +627,14 @@ export function createEnvironmentThreadShellAtoms(input: {
     ) {
       return last.value;
     }
-    const value = presentScopedThread(environmentId, thread, request, remote, connectionPhase);
+    const value = presentScopedThread(
+      environmentId,
+      thread,
+      request,
+      remote,
+      connectionPhase,
+      messages?.resolve,
+    );
     lastScoped.set(thread, { environmentId, request, remote, connectionPhase, locale, value });
     return value;
   };
@@ -581,6 +644,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     request: PendingSubagentRequest | null,
     remote: boolean,
     connectionPhase: EnvironmentConnectionPhase | undefined,
+    resolveMessages?: M,
   ): EnvironmentThreadShell => {
     let byEnvironment = scopedThreads.get(thread);
     if (byEnvironment === undefined) {
@@ -590,7 +654,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const key = `${environmentId}:${request ?? ""}:${remote}`;
     let value = byEnvironment.get(key);
     if (value === undefined) {
-      const shell = presentThreadShell(environmentId, thread, request);
+      const shell = presentThreadShell(environmentId, thread, request, resolveMessages);
       // Its own run, background wait, failure or unseen block outranks work it delegated elsewhere.
       const ownState =
         threadRuntimeIsActive(shell.runtime) ||

@@ -23,7 +23,7 @@ import type {
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
-import { m, mSource, msg, type M, type Msg } from "gt-i18n";
+import { mSource, msg, type M, type Msg } from "gt-i18n";
 import { formatBotRunLabel } from "../userMessage.ts";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
@@ -361,6 +361,7 @@ export function presentThreadShell(
   environmentId: EnvironmentId,
   thread: OrchestrationV2ThreadShell,
   pendingSubagentRequest: PendingSubagentRequest | null = null,
+  resolveMessages?: M,
 ): EnvironmentThreadShell {
   const updatedAt = iso(thread.updatedAt);
   const latestRun =
@@ -403,8 +404,8 @@ export function presentThreadShell(
     title:
       thread.lineage.relationshipToParent === "subagent"
         ? formatSubagentDisplayTitle(thread.title)
-        : thread.botRunTitle
-          ? formatBotRunLabel(thread.botRunTitle, m, formatMessageTimestamp)
+        : thread.botRunTitle && resolveMessages !== undefined
+          ? formatBotRunLabel(thread.botRunTitle, resolveMessages, formatMessageTimestamp)
           : thread.title,
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,

@@ -30,6 +30,8 @@ import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadSta
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
+  createLocalizedMessageResolverAtom,
+  type LocalizedMessageResolver,
   quietThreadShellList,
 } from "./threadShell.ts";
 
@@ -1433,5 +1435,109 @@ describe("runningSubagentCount", () => {
     disposeQuiet();
     disposeLive();
     registry.dispose();
+  });
+
+  it("formats botRunTitle without reading gt-i18n I18nCache and refreshes cached rows on locale changes", async () => {
+    const gtGlobal = globalThis as {
+      __generaltranslation?: { i18n?: Record<string, unknown> };
+    };
+    const hadCache =
+      gtGlobal.__generaltranslation?.i18n !== undefined &&
+      "i18nCache" in gtGlobal.__generaltranslation.i18n;
+    const previousCache = gtGlobal.__generaltranslation?.i18n?.i18nCache;
+    if (gtGlobal.__generaltranslation?.i18n) {
+      delete gtGlobal.__generaltranslation.i18n.i18nCache;
+    }
+
+    try {
+      const botRunThread: OrchestrationV2ThreadShell = {
+        ...v2ThreadShell,
+        id: ThreadId.make("thread-bot-run"),
+        title: "Background run · 3:00 AM",
+        botRunTitle: {
+          kind: "background",
+          startedAt: "2026-12-30T03:00:00.000Z",
+          count: 2,
+        },
+      };
+
+      expect(presentThreadShell(environmentId, botRunThread).title).toBe(
+        "Background run · 3:00 AM",
+      );
+
+      let locale = "en";
+      let listener: ((next: string) => void) | undefined;
+      const messagesAtom = createLocalizedMessageResolverAtom({
+        getLocale: () => locale,
+        getMessages: async () =>
+          ((message: unknown) =>
+            locale === "zh" && message === "Background run"
+              ? "后台运行"
+              : String(message)) as LocalizedMessageResolver["resolve"],
+        onLocaleChange: (cb) => {
+          listener = cb;
+          return () => {
+            listener = undefined;
+          };
+        },
+      });
+
+      const harness = makeHarness();
+      const threads = createEnvironmentThreadShellAtoms({
+        catalogValueAtom: harness.catalogValueAtom,
+        snapshotAtom: harness.snapshotAtom,
+        connectionPhaseAtom: harness.connectionPhaseAtom,
+        shellStateAtom: harness.shellStateAtom,
+        threadFamilyAtom: harness.threadFamilyAtom,
+        hiddenThreadTagsAtom: () => Atom.make(null),
+        threadGroupsEnabledAtom: harness.threadGroupsEnabledAtom,
+        messagesAtom,
+      });
+
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [botRunThread],
+      });
+      const ref = { environmentId, threadId: botRunThread.id };
+      const dispose = harness.registry.mount(threads.threadShellAtom(ref));
+
+      expect(harness.registry.get(threads.threadShellAtom(ref))?.title).toBe(
+        "Background run · 3:00 AM",
+      );
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(harness.registry.get(threads.threadShellAtom(ref))?.title).toMatch(
+        /^Background run \(×2\) · /,
+      );
+
+      locale = "zh";
+      listener?.("zh");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(harness.registry.get(threads.threadShellAtom(ref))?.title).toMatch(
+        /^后台运行 \(×2\) · /,
+      );
+
+      const uninitializedAtom = createLocalizedMessageResolverAtom({
+        getLocale: () => {
+          throw new Error("GT not initialized");
+        },
+        getMessages: async () => {
+          throw new Error("GT not initialized");
+        },
+        onLocaleChange: () => {
+          throw new Error("GT not initialized");
+        },
+      });
+      expect(harness.registry.get(uninitializedAtom)).toBeUndefined();
+
+      dispose();
+      harness.registry.dispose();
+    } finally {
+      if (hadCache && gtGlobal.__generaltranslation?.i18n) {
+        gtGlobal.__generaltranslation.i18n.i18nCache = previousCache;
+      }
+    }
   });
 });

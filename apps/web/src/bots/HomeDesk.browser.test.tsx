@@ -2194,3 +2194,107 @@ it("BotHome displays AGENTS.md, HEARTBEAT.md, .agents/skills/, MEMORY.md, and me
     await expect.element(screen.getByText(badge, { exact: true })).toBeVisible();
   }
 });
+
+it("localizes botRunTitle thread shells in Chinese via gt-react getMessages", async () => {
+  const { getLocale, getMessages, onLocaleChange, setLocale } = await import("gt-react");
+  const { createLocalizedMessageResolverAtom } =
+    await import("@t3tools/client-runtime/state/threads");
+  const { presentThreadShell } = await import("@t3tools/client-runtime/state/models");
+  const { ProviderInstanceId } = await import("@t3tools/contracts/providerInstance");
+  const DateTime = await import("effect/DateTime");
+  await setLocale("zh");
+  onTestFinished(async () => {
+    await setLocale("en");
+  });
+  const t0 = DateTime.makeUnsafe("2026-12-30T03:00:00.000Z");
+  const rawShell = {
+    createdBy: "system" as const,
+    creationSource: "server" as const,
+    id: ThreadId.make("bot-run-zh-repro"),
+    projectId: ProjectId.make("bot-home:repro"),
+    title: "Background run · 3:00 AM",
+    botRunTitle: {
+      kind: "background" as const,
+      startedAt: "2026-12-30T03:00:00.000Z",
+      count: 1,
+    },
+    providerInstanceId: ProviderInstanceId.make("codex-default"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex-default"), model: "gpt-5.4" },
+    runtimeMode: "full-access" as const,
+    interactionMode: "default" as const,
+    branch: null,
+    worktreePath: null,
+    lineage: {
+      rootThreadId: ThreadId.make("bot-run-zh-repro"),
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: null,
+    latestRunRequestedAt: null,
+    latestRunStartedAt: null,
+    latestRunCompletedAt: null,
+    latestRunStopRequested: false,
+    latestRunBackgroundWake: false,
+    latestRunQuiet: false,
+    latestRunPermissionDenied: false,
+    activeRunId: null,
+    activityRunStartedAt: null,
+    activityRunStatus: null,
+    blockedOnThreadWait: false,
+    status: "idle" as const,
+    lastError: null,
+    lastErrorClass: null,
+    lastErrorCode: null,
+    usageLimitResetAt: null,
+    pendingRuntimeRequest: null,
+    pendingGuestMessageCount: 0,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    goal: null,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: t0,
+    updatedAt: t0,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    unsettledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    limitRecovery: null,
+    pinnedAt: null,
+    autoSettleDisabledAt: null,
+    pinOrderKey: null,
+    activeOrderKey: "a",
+    activeOrderAt: t0,
+    lastResultAt: null,
+    lastVisitedAt: null,
+    opens: null,
+    titleRegeneration: null,
+    lastTitleRegeneration: null,
+    deletedAt: null,
+  };
+  expect(presentThreadShell(env, rawShell).title).toBe("Background run · 3:00 AM");
+  const registry = AtomRegistry.make();
+  const messagesAtom = createLocalizedMessageResolverAtom({
+    getLocale,
+    getMessages,
+    onLocaleChange,
+  });
+  const dispose = registry.mount(messagesAtom);
+  onTestFinished(() => {
+    dispose();
+    registry.dispose();
+  });
+  await vi.waitFor(() => {
+    expect(registry.get(messagesAtom)?.locale).toBe("zh");
+  });
+  const resolved = registry.get(messagesAtom);
+  expect(presentThreadShell(env, rawShell, null, resolved?.resolve).title).toMatch(/^后台运行 · /);
+});

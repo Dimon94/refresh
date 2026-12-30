@@ -91,6 +91,15 @@ const subscribe = (listener: () => void) => {
   };
 };
 
+export const subscribeMessages = subscribe;
+
+export function getLocalizedMessages(): {
+  readonly locale: string;
+  readonly resolve: MessageResolver;
+} {
+  return { locale: activeLocale, resolve: activeResolver };
+}
+
 /** `m` for render: the component re-renders, with a new resolver, when the language changes. */
 export function useMessages(): MessageResolver {
   return useSyncExternalStore(subscribe, () => activeResolver);

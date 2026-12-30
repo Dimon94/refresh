@@ -427,4 +427,18 @@ describe("createRunningThreadKeepAliveAtom", () => {
       requestId: "req-input",
     });
   });
+
+  it("presents botRunTitle shells under gt-react initialization without accessing gt-i18n I18nCache", () => {
+    const botRunShell: OrchestrationV2ThreadShell = {
+      ...fullShell("bot-run-1", "idle"),
+      title: "Background run · 3:00 AM",
+      botRunTitle: {
+        kind: "background",
+        startedAt: "2026-12-30T03:00:00.000Z",
+        count: 1,
+      },
+    };
+    const presented = presentThreadShell(LOCAL, botRunShell);
+    expect(presented.title).toBe("Background run · 3:00 AM");
+  });
 });
