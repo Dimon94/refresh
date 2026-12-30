@@ -67,7 +67,7 @@ import {
   type WorkLogEntry,
 } from "../../session-logic";
 import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
-import type { BotMention } from "@t3tools/contracts/bots";
+import type { BotMention, InboxItem } from "@t3tools/contracts/bots";
 import {
   type MessageId,
   type RunAttemptId,
@@ -770,6 +770,12 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       mention: BotMention;
+    }
+  | {
+      kind: "inbox-card";
+      id: string;
+      createdAt: string;
+      item: InboxItem;
     }
   | {
       kind: "home-widget";
@@ -2833,6 +2839,17 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    if (timelineEntry.kind === "inbox-card") {
+      nextRows.push({
+        kind: "inbox-card",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        item: timelineEntry.item,
+      });
+      continue;
+    }
+
     if (timelineEntry.kind === "sent-message") {
       nextRows.push({
         kind: "sent-message",
@@ -3523,6 +3540,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "bot-mention": {
       const bb = b as typeof a;
       return a.createdAt === bb.createdAt && a.mention === bb.mention;
+    }
+
+    case "inbox-card": {
+      const bi = b as typeof a;
+      return a.createdAt === bi.createdAt && a.item === bi.item;
     }
 
     case "sent-message": {
