@@ -795,6 +795,13 @@ const make = Effect.gen(function* () {
     }
 
     // Auto-project active / today's background runs
+    let latestSucceededRunMs = -1;
+    for (const run of runRows) {
+      if (run.status === "succeeded") {
+        const ms = parseIsoMillis(run.ended_at ?? run.started_at, -1);
+        if (ms > latestSucceededRunMs) latestSucceededRunMs = ms;
+      }
+    }
     for (const run of runRows) {
       if (seenRunIds.has(run.id)) continue;
       seenRunIds.add(run.id);
@@ -806,9 +813,12 @@ const make = Effect.gen(function* () {
         onSome: (v) => v.kind,
       });
       const startedAtMs = parseIsoMillis(run.started_at, nowMs);
+      const endedAtMs = parseIsoMillis(run.ended_at ?? run.started_at, startedAtMs);
       const isRunning = run.status === "running";
       const isFailed =
         run.status === "errored" || run.status === "timed_out" || run.status === "silent_failure";
+      // A failed run already superseded by a newer successful run should not stay stuck in needs_action.
+      if (isFailed && latestSucceededRunMs > endedAtMs) continue;
       const lane: BotBoardLane = isFailed ? "needs_action" : isRunning ? "in_progress" : "done";
       const resolvedThreadId = run.thread_id
         ? Option.getOrNull(decodeThreadId(run.thread_id))

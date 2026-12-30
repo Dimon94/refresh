@@ -209,25 +209,25 @@ it("renders recoverable sync error banner with retry action on failure", async (
   await expect.element(screen.getByText("Retry")).toBeVisible();
 });
 
-it("keeps long synthetic board ids and branch badges from overlapping or overflowing cards", async () => {
-  const inboxId = "inbox:52cf7630-28f4-4d0b-86db-d97bb40812ce";
-  const sessionId = "work_session:mcp:launch:e6b9a5640872ffaa37dd5e5b4264";
+it("truncates long session/inbox IDs and long branch names without badge overlap or card overflow", async () => {
+  const longSessionId = "session:mcp:launch:e6b9a5640872ffaa37dd5e5b4264";
+  const longInboxId = "inbox:cf9deefb-702d-49ab-9eeb-4aa36dc78e86";
+  const longBranch = "site/5921280e-57e4-4df3-89ee-b1b1c7ec048e";
+
   const snapshot = makeSnapshot([
-    makeItem(inboxId, {
-      title: "Bot commitment still open after three follow-ups",
+    makeItem(longInboxId, {
+      title: "Approve production deployment for venture-os",
       lane: "needs_action",
-      projectId: null,
-      projectName: null,
-      branch: null,
       blockerKind: "decision",
-      blockerSummary: "Review the outstanding commitment and decide who should follow up.",
+      projectName: "venture-os-platform-core",
+      branch: longBranch,
     }),
-    makeItem(sessionId, {
+    makeItem(longSessionId, {
       title: "[MMF] charades generator · interactive tool & candidate domains",
       lane: "done",
       projectName: "venture-os",
-      branch: "site/5921280e-57e4-4df3-89ee-b1b1c7ec048e",
-      outcomeSummary: "Launched and verified",
+      branch: longBranch,
+      linkedThreadId: ThreadId.make("mcp:launch:e6b9a5640872ffaa37dd5e5b4264"),
     }),
   ]);
 
@@ -235,23 +235,23 @@ it("keeps long synthetic board ids and branch badges from overlapping or overflo
   await using _screen = await render(ui);
 
   const dialog = page.getByRole("dialog");
-  await expect.element(dialog.getByText("Orbit · Dispatch board")).toBeVisible();
+  await expect.element(dialog.getByText("session:5b4264")).toBeVisible();
+  await expect.element(dialog.getByText("inbox:c78e86")).toBeVisible();
 
-  for (const id of [inboxId, sessionId]) {
-    const card = document.querySelector<HTMLElement>(`[data-board-card="${id}"]`);
-    expect(card).not.toBeNull();
-    const cardRect = card!.getBoundingClientRect();
-    const idEl = card!.querySelector<HTMLElement>("[data-board-card-id]");
-    expect(idEl).not.toBeNull();
-    expect(idEl!.dataset.boardCardId).toBe(id);
-    const idRect = idEl!.getBoundingClientRect();
-    const statusBadge = card!.querySelector<HTMLElement>("[data-slot='badge']");
-    expect(statusBadge).not.toBeNull();
-    const badgeRect = statusBadge!.getBoundingClientRect();
+  for (const id of [longInboxId, longSessionId]) {
+    const card = document.querySelector(`[data-board-card="${id}"]`) as HTMLElement;
+    const idEl = card.querySelector(`[data-board-card-id="${id}"]`) as HTMLElement;
+    const branchEl = card.querySelector(`[data-board-card-branch="${id}"]`) as HTMLElement;
+    const statusBadge = card.querySelector("span.shrink-0") as HTMLElement;
+    const cardRect = card.getBoundingClientRect();
+    const idRect = idEl.getBoundingClientRect();
+    const branchRect = branchEl.getBoundingClientRect();
+    const badgeRect = statusBadge.getBoundingClientRect();
 
-    expect(badgeRect.right).toBeLessThanOrEqual(idRect.left + 0.5);
+    expect(badgeRect.right).toBeLessThanOrEqual(idRect.left + 1);
     expect(idRect.right).toBeLessThanOrEqual(cardRect.right + 1);
-    for (const badge of card!.querySelectorAll<HTMLElement>("[data-slot='badge']")) {
+    expect(branchRect.right).toBeLessThanOrEqual(cardRect.right + 1);
+    for (const badge of card.querySelectorAll<HTMLElement>("[data-slot='badge']")) {
       expect(badge.getBoundingClientRect().right).toBeLessThanOrEqual(cardRect.right + 1);
     }
   }

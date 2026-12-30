@@ -247,7 +247,9 @@ export interface BotPinnedPresence {
   readonly runningCount: number;
   /** Active Refresh sessions assigned or delegated by this Bot, newest first. */
   readonly assignedRunningSessions: ReadonlyArray<BotAssignedSessionSummary>;
-  readonly pendingRun?: Pick<BotRun, "id" | "startedAt" | "outcome">;
+  readonly pendingRun?: Pick<BotRun, "id" | "startedAt" | "outcome"> & {
+    readonly endedAt?: string | null;
+  };
   readonly healthError?: string;
 }
 
@@ -552,12 +554,36 @@ function resolveBotHealthError(
 }
 
 type PresenceRun = Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome"> &
-  Partial<Pick<BotRun, "id" | "threadState" | "startReceivedAt" | "finishReceivedAt">>;
+  Partial<Pick<BotRun, "id" | "endedAt" | "threadState" | "startReceivedAt" | "finishReceivedAt">>;
+
+function isPendingRunActionable(
+  pendingRun: NonNullable<BotPinnedPresence["pendingRun"]>,
+  botShells: ReadonlyArray<BotPresenceThreadShell>,
+  acknowledgedPendingRunIds?: ReadonlySet<string>,
+): boolean {
+  if (acknowledgedPendingRunIds?.has(pendingRun.id)) return false;
+  const failedAtMs = parseTimestampMs(pendingRun.endedAt ?? pendingRun.startedAt);
+  if (failedAtMs <= 0) return true;
+  for (const shell of botShells) {
+    if (parseTimestampMs(shell.lastVisitedAt) >= failedAtMs) return false;
+    if (parseTimestampMs(shell.latestUserMessageAt) > failedAtMs) return false;
+    if (
+      shell.latestRun?.status === "completed" &&
+      parseTimestampMs(shell.latestRun.completedAt ?? shell.latestRun.startedAt) > failedAtMs
+    ) {
+      return false;
+    }
+    const lastResultMs = shell.source?.lastResultAt?.epochMilliseconds;
+    if (lastResultMs !== undefined && lastResultMs > failedAtMs) return false;
+  }
+  return true;
+}
 
 export function projectBotPresence(input: {
   readonly bots: ReadonlyArray<Bot>;
   readonly shells: ReadonlyArray<BotPresenceThreadShell>;
   readonly runningRuns?: ReadonlyArray<PresenceRun>;
+  readonly acknowledgedPendingRunIds?: ReadonlySet<string>;
   readonly options?: ProjectBotPresenceOptions;
   readonly resolveMessage?: M;
 }): BotPresenceProjection {
@@ -588,7 +614,12 @@ export function projectBotPresence(input: {
         run.outcome.status === "silent_failure" ||
         run.outcome.status === "timed_out")
     ) {
-      pendingByBot.set(run.botId, { id: run.id, startedAt: run.startedAt, outcome: run.outcome });
+      pendingByBot.set(run.botId, {
+        id: run.id,
+        startedAt: run.startedAt,
+        ...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
+        outcome: run.outcome,
+      });
     }
     if (run.outcome.status !== "running") continue;
     const list = activeRunsByBotId.get(run.botId);
@@ -743,7 +774,12 @@ export function projectBotPresence(input: {
     }
 
     if (isPinned) {
-      const pendingRun = pendingByBot.get(bot.id);
+      const candidatePendingRun = pendingByBot.get(bot.id);
+      const pendingRun =
+        candidatePendingRun &&
+        isPendingRunActionable(candidatePendingRun, botShells, input.acknowledgedPendingRunIds)
+          ? candidatePendingRun
+          : undefined;
       pinned.push({
         entry,
         runningCount,

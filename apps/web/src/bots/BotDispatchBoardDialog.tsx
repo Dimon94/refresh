@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   deriveBotBoardDialogState,
   filterBotBoardItems,
+  formatBotBoardShortId,
   groupBotBoardByLane,
   groupBotBoardByProject,
   type BotBoardFilterLane,
@@ -45,6 +46,7 @@ import { ScrollArea } from "../components/ui/scroll-area";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs";
 import { toastManager } from "../components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects } from "../state/entities";
@@ -62,18 +64,6 @@ function formatElapsedShort(seconds: number): string {
   const hours = Math.floor(minutes / 60);
   const rem = minutes % 60;
   return rem === 0 ? `${hours}h` : `${hours}h${rem}m`;
-}
-
-function formatShortBoardItemId(id: string): string {
-  const segments = id.split(":");
-  if (segments.length >= 2) {
-    const rawPrefix = segments[0] ?? "";
-    const prefix = rawPrefix === "work_session" ? "session" : rawPrefix;
-    const tail = segments.at(-1) ?? "";
-    const shortTail = tail.length > 8 ? tail.slice(0, 8) : tail;
-    return prefix ? `${prefix}:${shortTail}` : shortTail;
-  }
-  return id.length > 16 ? `${id.slice(0, 12)}…` : id;
 }
 
 function blockerVariant(kind: BotBoardItem["blockerKind"]) {
@@ -279,6 +269,9 @@ function BotDispatchBoardDialogBody({
   const renderCard = (item: BotBoardItem) => {
     const projectLabel =
       (item.projectId ? projectNameById.get(item.projectId) : undefined) ?? item.projectName;
+    const shortId = formatBotBoardShortId(item.id);
+    const fullId = `#${item.id}`;
+    const isShortenedId = shortId !== fullId;
     const isBusy = busyItemId === item.id;
     const progressPercent =
       item.progressTotal > 0
@@ -292,57 +285,95 @@ function BotDispatchBoardDialogBody({
         className="flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-border bg-card p-2.5 text-xs"
       >
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
             {item.lane === "needs_action" ? (
-              <Badge size="sm" variant={blockerVariant(item.blockerKind)}>
-                {item.blockerKind === "approval"
-                  ? gt`Approval`
-                  : item.blockerKind === "stalled"
-                    ? gt`Stalled`
-                    : item.blockerKind === "error"
-                      ? gt`Failed`
-                      : gt`Needs decision`}
-              </Badge>
+              <span className="shrink-0">
+                <Badge size="sm" variant={blockerVariant(item.blockerKind)}>
+                  {item.blockerKind === "approval"
+                    ? gt`Approval`
+                    : item.blockerKind === "stalled"
+                      ? gt`Stalled`
+                      : item.blockerKind === "error"
+                        ? gt`Failed`
+                        : gt`Needs decision`}
+                </Badge>
+              </span>
             ) : item.lane === "in_progress" ? (
-              <Badge size="sm" variant={item.activityPhase === "tool" ? "success" : "info"}>
-                {item.activityPhase === "tool" ? gt`Running tool` : gt`In progress`}
-              </Badge>
+              <span className="shrink-0">
+                <Badge size="sm" variant={item.activityPhase === "tool" ? "success" : "info"}>
+                  {item.activityPhase === "tool" ? gt`Running tool` : gt`In progress`}
+                </Badge>
+              </span>
             ) : item.lane === "done" ? (
-              <Badge size="sm" variant="success">
-                {gt`Done`}
-              </Badge>
+              <span className="shrink-0">
+                <Badge size="sm" variant="success">
+                  {gt`Done`}
+                </Badge>
+              </span>
+            ) : null}
+            {projectLabel ? (
+              <span className="min-w-0 overflow-hidden">
+                <Badge size="sm" variant="secondary">
+                  <span dir="auto" className="block max-w-[7.5rem] truncate">
+                    {projectLabel}
+                  </span>
+                </Badge>
+              </span>
             ) : null}
           </div>
-          <SharedTooltipTrigger
-            label={`#${item.id}`}
-            render={
-              <span
-                data-board-card-id={item.id}
-                className="min-w-0 flex-1 truncate text-end font-mono text-3xs text-muted-foreground"
-              />
-            }
-          >
-            #{formatShortBoardItemId(item.id)}
-          </SharedTooltipTrigger>
+          {isShortenedId ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    tabIndex={0}
+                    data-board-card-id={item.id}
+                    className="min-w-0 max-w-[44%] shrink cursor-default truncate font-mono text-3xs text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
+              >
+                {shortId}
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <span dir="ltr" className="font-mono text-2xs">
+                  {fullId}
+                </span>
+              </TooltipPopup>
+            </Tooltip>
+          ) : (
+            <span
+              data-board-card-id={item.id}
+              className="min-w-0 max-w-[44%] shrink truncate font-mono text-3xs text-muted-foreground"
+            >
+              {shortId}
+            </span>
+          )}
         </div>
 
-        {projectLabel || item.branch ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            {projectLabel ? (
-              <Badge size="sm" variant="secondary">
-                <span className="max-w-36 truncate">{projectLabel}</span>
-              </Badge>
-            ) : null}
-            {item.branch ? (
-              <Badge size="sm" variant="outline">
-                <SharedTooltipTrigger
-                  label={item.branch}
-                  render={<span className="max-w-44 truncate font-mono" />}
-                >
+        {item.branch ? (
+          <div className="flex min-w-0 items-center">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    tabIndex={0}
+                    data-board-card-branch={item.id}
+                    className="inline-flex min-w-0 max-w-full cursor-default focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
+              >
+                <Badge size="sm" variant="outline">
+                  <span dir="ltr" className="block max-w-[13rem] truncate font-mono">
+                    {item.branch}
+                  </span>
+                </Badge>
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <span dir="ltr" className="font-mono text-2xs">
                   {item.branch}
-                </SharedTooltipTrigger>
-              </Badge>
-            ) : null}
+                </span>
+              </TooltipPopup>
+            </Tooltip>
           </div>
         ) : null}
 

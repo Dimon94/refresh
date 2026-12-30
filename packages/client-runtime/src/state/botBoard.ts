@@ -227,3 +227,19 @@ export function summarizeBotBoardCounts(snapshot: BotBoardSnapshot | null | unde
     totalActive: snapshot.counts.needsAction + snapshot.counts.inProgress + snapshot.counts.backlog,
   };
 }
+
+const SHORT_ID_TAIL_LENGTH = 6;
+const SHORT_ID_MAX_INLINE_LENGTH = 12;
+
+export function formatBotBoardShortId(id: string): string {
+  const trimmed = id.trim();
+  if (trimmed.length === 0) return "";
+  if (trimmed.length <= SHORT_ID_MAX_INLINE_LENGTH) return `#${trimmed}`;
+  const colonIndex = trimmed.indexOf(":");
+  if (colonIndex > 0 && colonIndex < trimmed.length - 1) {
+    const prefix = trimmed.slice(0, colonIndex);
+    const tail = trimmed.slice(colonIndex + 1).slice(-SHORT_ID_TAIL_LENGTH);
+    return `${prefix}:${tail}`;
+  }
+  return `#${trimmed.slice(0, 4)}…${trimmed.slice(-SHORT_ID_TAIL_LENGTH)}`;
+}

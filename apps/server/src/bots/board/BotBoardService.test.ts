@@ -416,6 +416,30 @@ describe("BotBoardService", () => {
     ),
   );
 
+  it.effect(
+    "drops earlier failed background runs from needs_action once a newer run succeeds",
+    () =>
+      withBoard(() =>
+        Effect.gen(function* () {
+          yield* seedBots();
+          const sql = yield* BotDatabase.BotDatabase;
+          const board = yield* BotBoardService.BotBoardService;
+
+          yield* sql`
+          INSERT INTO bot_runs (id, bot_id, trigger_json, thread_id, started_at, ended_at, status, error_reason)
+          VALUES
+            ('run-failed-earlier', ${primaryBotId}, '{"kind":"schedule","scheduleId":"s1"}', NULL, ${isoAt(-600_000)}, ${isoAt(-590_000)}, 'errored', 'Precheck failed'),
+            ('run-succeeded-later', ${primaryBotId}, '{"kind":"schedule","scheduleId":"s1"}', NULL, ${isoAt(-60_000)}, ${isoAt(-30_000)}, 'succeeded', NULL)
+        `.pipe(Effect.orDie);
+
+          const snap = yield* board.snapshot({ botId: primaryBotId });
+          expect(snap.counts.needsAction).toBe(0);
+          expect(snap.items.some((item) => item.linkedRunId === "run-failed-earlier")).toBe(false);
+          expect(snap.items.some((item) => item.linkedRunId === "run-succeeded-later")).toBe(true);
+        }),
+      ),
+  );
+
   it.effect("ensures TopicBus layer resolves with BotBoardService", () =>
     withBoard(() =>
       Effect.gen(function* () {

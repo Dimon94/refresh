@@ -872,6 +872,114 @@ describe("projectBotPresence", () => {
     expect(healthModel.primary).toMatchObject({ kind: "error", isHealthError: true });
     expect(healthModel.secondaryHealthError).toBeNull();
   });
+
+  it("clears stale pendingRun failures after visit, newer message, newer successful run, or explicit acknowledgment", () => {
+    const bot: Bot = {
+      ...makeBot("ceo"),
+      pinnedAt: IsoDateTime.make("2026-12-16T01:00:00.000Z"),
+    };
+    const oldFailure = {
+      botId: bot.id,
+      id: BotRunId.make("run-0805"),
+      threadId: null,
+      startedAt: IsoDateTime.make("2026-12-16T08:05:00.000Z"),
+      endedAt: IsoDateTime.make("2026-12-16T08:05:10.000Z"),
+      outcome: { status: "errored" as const, reason: "Precheck failed" },
+    };
+
+    // Unseen failure (lastVisitedAt before failure) surfaces on pinned card.
+    const unseen = projectBotPresence({
+      bots: [bot],
+      shells: [
+        makePresenceShell(bot, {
+          latestUserMessageAt: "2026-12-16T07:00:00.000Z",
+          lastVisitedAt: "2026-12-16T07:30:00.000Z",
+        }),
+      ],
+      runningRuns: [oldFailure],
+    });
+    expect(unseen.pinned[0]?.pendingRun?.id).toBe("run-0805");
+
+    // Visiting the Bot conversation at/after failure clears the stale red exclamation.
+    const afterVisit = projectBotPresence({
+      bots: [bot],
+      shells: [
+        makePresenceShell(bot, {
+          latestUserMessageAt: "2026-12-16T07:00:00.000Z",
+          lastVisitedAt: "2026-12-16T08:10:00.000Z",
+        }),
+      ],
+      runningRuns: [oldFailure],
+    });
+    expect(afterVisit.pinned[0]?.pendingRun).toBeUndefined();
+    expect(resolvePinnedBotCardModel(afterVisit.pinned[0]!).statusIcon).toBeNull();
+
+    // Sending a newer message after failure clears it even without updated lastVisitedAt.
+    const afterMessage = projectBotPresence({
+      bots: [bot],
+      shells: [
+        makePresenceShell(bot, {
+          latestUserMessageAt: "2026-12-16T09:00:00.000Z",
+          lastVisitedAt: "2026-12-16T07:30:00.000Z",
+        }),
+      ],
+      runningRuns: [oldFailure],
+    });
+    expect(afterMessage.pinned[0]?.pendingRun).toBeUndefined();
+
+    // A newer completed background run clears the earlier pending failure automatically.
+    const afterNewerCompletion = projectBotPresence({
+      bots: [bot],
+      shells: [
+        makePresenceShell(bot, {
+          latestUserMessageAt: "2026-12-16T07:00:00.000Z",
+          lastVisitedAt: "2026-12-16T07:30:00.000Z",
+        }),
+        makePresenceShell(bot, {
+          id: ThreadId.make("bg-run-later"),
+          latestUserMessageAt: null,
+          lastVisitedAt: "2026-12-16T07:30:00.000Z",
+          latestRun: makeRunSummary("run-later", "completed", "2026-12-16T11:54:00.000Z"),
+        }),
+      ],
+      runningRuns: [oldFailure],
+    });
+    expect(afterNewerCompletion.pinned[0]?.pendingRun).toBeUndefined();
+
+    // Explicit acknowledgment clears the acknowledged run ID while allowing a fresh failure to appear.
+    const acknowledged = new Set<string>(["run-0805"]);
+    const afterAck = projectBotPresence({
+      bots: [bot],
+      shells: [
+        makePresenceShell(bot, {
+          latestUserMessageAt: "2026-12-16T07:00:00.000Z",
+          lastVisitedAt: "2026-12-16T07:30:00.000Z",
+        }),
+      ],
+      runningRuns: [oldFailure],
+      acknowledgedPendingRunIds: acknowledged,
+    });
+    expect(afterAck.pinned[0]?.pendingRun).toBeUndefined();
+
+    const freshFailure = {
+      ...oldFailure,
+      id: BotRunId.make("run-1230"),
+      startedAt: IsoDateTime.make("2026-12-16T12:30:00.000Z"),
+      endedAt: IsoDateTime.make("2026-12-16T12:30:05.000Z"),
+    };
+    const withFreshFailure = projectBotPresence({
+      bots: [bot],
+      shells: [
+        makePresenceShell(bot, {
+          latestUserMessageAt: "2026-12-16T07:00:00.000Z",
+          lastVisitedAt: "2026-12-16T07:30:00.000Z",
+        }),
+      ],
+      runningRuns: [freshFailure],
+      acknowledgedPendingRunIds: acknowledged,
+    });
+    expect(withFreshFailure.pinned[0]?.pendingRun?.id).toBe("run-1230");
+  });
 });
 
 function makeGroup(overrides: Partial<BotGroup> = {}): BotGroup {

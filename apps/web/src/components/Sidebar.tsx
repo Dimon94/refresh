@@ -1305,10 +1305,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const botConversation = useOpenBotConversation(botEnvironmentId);
   const botsList = bots?._tag === "Success" ? bots.value : [];
   const botShells = useBotPresenceShells(botsList.length ? botEnvironmentId : null, allThreads);
+  const acknowledgedBotPendingRunIds = useUiStateStore(
+    (store) => store.acknowledgedBotPendingRunIds,
+  );
   const botProjection = projectBotPresence({
     bots: botsList,
     shells: botShells,
     ...(runningBotRuns ? { runningRuns: runningBotRuns } : {}),
+    ...(acknowledgedBotPendingRunIds.length > 0
+      ? { acknowledgedPendingRunIds: new Set(acknowledgedBotPendingRunIds) }
+      : {}),
     resolveMessage: messages,
   });
   const botsByProject = new Map(botsList.map((bot) => [bot.homeProjectId, bot] as const));

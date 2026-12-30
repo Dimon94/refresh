@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveBotBoardDialogState,
   filterBotBoardItems,
+  formatBotBoardShortId,
   groupBotBoardByLane,
   groupBotBoardByProject,
   sortBotBoardItems,
@@ -242,5 +243,18 @@ describe("botBoard pure helpers", () => {
     });
     expect(item.progressDone).toBe(2);
     expect(item.progressTotal).toBe(4);
+  });
+
+  it("formats long prefixed and opaque board item IDs into compact non-overflowing labels", () => {
+    expect(formatBotBoardShortId("brd-1")).toBe("#brd-1");
+    expect(formatBotBoardShortId("session:mcp:launch:e6b9a5640872ffaa37dd5e5b4264")).toBe(
+      "session:5b4264",
+    );
+    expect(formatBotBoardShortId("inbox:cf9deefb-702d-49ab-9eeb-4aa36dc78e86")).toBe(
+      "inbox:c78e86",
+    );
+    expect(formatBotBoardShortId("run:b1a2c3d4-e5f6-7890-abcd-ef1234567890")).toBe("run:567890");
+    expect(formatBotBoardShortId("abcdef1234567890fedcba")).toBe("#abcd…fedcba");
+    expect(formatBotBoardShortId("   ")).toBe("");
   });
 });

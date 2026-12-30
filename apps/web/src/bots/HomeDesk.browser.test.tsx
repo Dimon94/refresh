@@ -2314,6 +2314,8 @@ it("renders pinned Bot cards with delegated Refresh session counts and zero redu
     await setLocale("en");
     appAtomRegistry.set(botBoardDialog, null);
     appAtomRegistry.set(botDialog, null);
+    const { useUiStateStore } = await import("../uiStateStore");
+    useUiStateStore.setState({ acknowledgedBotPendingRunIds: [] });
   });
 
   const workProjectId = ProjectId.make("project-work");
@@ -2434,7 +2436,12 @@ it("renders pinned Bot cards with delegated Refresh session counts and zero redu
     makeBotShell(
       botNeedsAttentionAndAssigned.conversationThreadId!,
       botNeedsAttentionAndAssigned.homeProjectId,
-      { runtime: runningRuntime, activityPhase: "thinking" },
+      {
+        runtime: runningRuntime,
+        activityPhase: "thinking",
+        latestUserMessageAt: "2026-12-01T07:00:00.000Z",
+        lastVisitedAt: "2026-12-01T07:30:00.000Z",
+      },
     ),
     makeBotShell(sessionAssigned2, workProjectId, {
       title: "Ship release",
@@ -2531,6 +2538,17 @@ it("renders pinned Bot cards with delegated Refresh session counts and zero redu
     tab: "runs",
     runId: BotRunId.make("run-ceo-pending"),
   });
+  const { useUiStateStore } = await import("../uiStateStore");
+  expect(useUiStateStore.getState().acknowledgedBotPendingRunIds).toContain("run-ceo-pending");
+
+  // Re-projecting with the acknowledged run ID clears the stale red exclamation immediately.
+  const clearedProjection = projectBotPresence({
+    bots: [botNeedsAttentionAndAssigned],
+    shells,
+    runningRuns,
+    acknowledgedPendingRunIds: new Set(useUiStateStore.getState().acknowledgedBotPendingRunIds),
+  });
+  expect(clearedProjection.pinned[0]?.pendingRun).toBeUndefined();
 
   // 5. Health error appears once in primary line, not duplicated.
   const healthCard = screen.container.querySelector('[data-pinned-bot="bot-health"]')!;

@@ -73,6 +73,7 @@ import {
   useOpenBotConversation,
 } from "./state";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { useUiStateStore } from "../uiStateStore";
 import { useAttentionThreads } from "./useAttentionThreads";
 
 type RosterFilter = "all" | "running" | "idle";
@@ -1011,6 +1012,7 @@ export function SidebarPinnedBots({
             minute: "2-digit",
           })}`;
         const openRuns = (runId?: BotRun["id"]) => {
+          if (runId) useUiStateStore.getState().acknowledgeBotPendingRun(runId);
           closeMobile();
           openBotDialog("manage", {
             environmentId,
@@ -1207,6 +1209,9 @@ export function SidebarPinnedBots({
                   disabled={!conversation.canOpen}
                   aria-current={activeBotId === bot.id ? "page" : undefined}
                   onClick={() => {
+                    if (item.pendingRun) {
+                      useUiStateStore.getState().acknowledgeBotPendingRun(item.pendingRun.id);
+                    }
                     if (target && target !== bot.conversationThreadId)
                       void conversation.openThread(bot.id, target, closeMobile);
                     else void conversation.open(bot.id, closeMobile);

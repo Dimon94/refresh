@@ -25,6 +25,7 @@ export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
   threadLastVisitedAtById?: Record<string, string>;
+  acknowledgedBotPendingRunIds?: string[];
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
   projectOrderCwds?: string[];
@@ -44,6 +45,7 @@ export interface UiProjectState {
 
 export interface UiThreadState {
   threadLastVisitedAtById: Record<string, string>;
+  acknowledgedBotPendingRunIds: string[];
 }
 
 export interface UiEndpointState {
@@ -63,6 +65,7 @@ const initialState: UiState = {
   sidebarProjectScopeKeys: [],
   sidebarExcludedEnvironmentIds: [],
   threadLastVisitedAtById: {},
+  acknowledgedBotPendingRunIds: [],
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
 };
@@ -146,6 +149,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     projectExpandedById,
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
+    acknowledgedBotPendingRunIds: sanitizeStringArray(parsed.acknowledgedBotPendingRunIds).slice(
+      -100,
+    ),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarExcludedEnvironmentIds: sanitizeStringArray(parsed.sidebarExcludedEnvironmentIds).filter(
       isEnvironmentId,
@@ -220,6 +226,7 @@ export function persistState(state: UiState): boolean {
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
+        acknowledgedBotPendingRunIds: state.acknowledgedBotPendingRunIds,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
         sidebarExcludedEnvironmentIds: state.sidebarExcludedEnvironmentIds,
@@ -390,6 +397,7 @@ export function reorderProjects(
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
+  acknowledgeBotPendingRun: (runId: string) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
@@ -444,6 +452,14 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
       if (next !== state) pendingVisits.set(threadId, "unread");
       return next;
     }),
+  acknowledgeBotPendingRun: (runId) =>
+    set((state) => {
+      if (!runId || state.acknowledgedBotPendingRunIds.includes(runId)) return state;
+      return {
+        ...state,
+        acknowledgedBotPendingRunIds: [...state.acknowledgedBotPendingRunIds, runId].slice(-100),
+      };
+    }),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>
@@ -476,6 +492,9 @@ useUiStateStore.subscribe((state, previous) => {
   }
   if (state.pullRequestMergeMethod !== previous.pullRequestMergeMethod) {
     pendingPreferences.pullRequestMergeMethod = state.pullRequestMergeMethod;
+  }
+  if (state.acknowledgedBotPendingRunIds !== previous.acknowledgedBotPendingRunIds) {
+    pendingPreferences.acknowledgedBotPendingRunIds = state.acknowledgedBotPendingRunIds;
   }
   debouncedPersistState.maybeExecute(state);
 });
