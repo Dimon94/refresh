@@ -152,6 +152,7 @@ export type TimelineEntry = (
       readonly id: string;
       readonly kind: "inbox-card";
       readonly createdAt: string;
+      readonly threadId: ThreadId;
       readonly item: InboxItem;
     }
   | {

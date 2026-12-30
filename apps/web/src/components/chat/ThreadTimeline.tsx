@@ -85,17 +85,21 @@ export function ThreadTimeline({
           }),
         });
   const inboxItems = useThreadInboxCards(draftEntries === null ? threadDetailRef : null);
-  const timelineEntries = mergeInboxCardsIntoTimeline<TimelineEntry, TimelineEntry>({
-    entries: entriesWithMentions,
-    items: inboxItems,
-    createdAtOf: (entry) => entry.createdAt,
-    place: (item) => ({
-      id: `inbox-card:${item.message.id}`,
-      kind: "inbox-card",
-      createdAt: item.message.createdAt,
-      item,
-    }),
-  });
+  const timelineEntries =
+    threadDetailRef === null
+      ? entriesWithMentions
+      : mergeInboxCardsIntoTimeline<TimelineEntry, TimelineEntry>({
+          entries: entriesWithMentions,
+          items: inboxItems,
+          createdAtOf: (entry) => entry.createdAt,
+          place: (item) => ({
+            id: `inbox-card:${item.message.id}`,
+            kind: "inbox-card",
+            createdAt: item.message.createdAt,
+            threadId: threadDetailRef.threadId,
+            item,
+          }),
+        });
   return (
     <FileLinkOpenerContext value={openFileLinkFromChat}>
       <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={timelineEntries} />

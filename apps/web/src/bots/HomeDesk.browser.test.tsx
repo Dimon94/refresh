@@ -2581,10 +2581,11 @@ it("InboxConversationCard renders proposedAction, supports adopt/reject, enforce
     .mockReturnValue(Atom.make(true));
   const registry = AtomRegistry.make();
   onTestFinished(() => registry.dispose());
+  const inboxThreadId = ThreadId.make("inbox-thread");
   const renderCard = (item: InboxItem, locale?: string) =>
     render(
       <RegistryContext value={registry}>
-        <InboxConversationCard environmentId={env} item={item} />
+        <InboxConversationCard environmentId={env} item={item} threadId={inboxThreadId} />
       </RegistryContext>,
       locale === undefined ? undefined : { locale },
     );
@@ -2592,6 +2593,11 @@ it("InboxConversationCard renders proposedAction, supports adopt/reject, enforce
     ...proposal,
     message: {
       ...proposal.message,
+      source: {
+        kind: "bot_run",
+        botRunId: BotRunId.make("inbox-run"),
+        botId: BotId.make("inbox-bot"),
+      },
       payload: {
         title: "Ship update",
         detail: "Send the release",
@@ -2636,6 +2642,7 @@ it("InboxConversationCard renders proposedAction, supports adopt/reject, enforce
   });
 
   await expect.element(screen.getByRole("button", { name: "Adopt", exact: true })).toBeVisible();
+  const refreshSpy = vi.spyOn(appAtomRegistry, "refresh").mockImplementation(() => {});
   channel.send.mockResolvedValueOnce(
     AsyncResult.failure(Cause.fail({ _tag: "AlreadyDecidedError" })),
   );
@@ -2643,6 +2650,19 @@ it("InboxConversationCard renders proposedAction, supports adopt/reject, enforce
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("This item was already decided.");
+  expect(refreshSpy).toHaveBeenCalledWith(
+    inboxEnvironment.forThread({ environmentId: env, input: { threadId: inboxThreadId } }),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Adopt", exact: true }))
+    .toBeDisabled();
+  await expect
+    .element(screen.getByRole("button", { name: "Reject", exact: true }))
+    .toBeDisabled();
+  await expect
+    .element(screen.getByRole("button", { name: "Dismiss", exact: true }))
+    .toBeDisabled();
+  refreshSpy.mockRestore();
 
   permissionSpy.mockReturnValue(Atom.make(false));
   {

@@ -775,6 +775,7 @@ type MessagesTimelineRowContent =
       kind: "inbox-card";
       id: string;
       createdAt: string;
+      threadId: ThreadId;
       item: InboxItem;
     }
   | {
@@ -2845,6 +2846,7 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
+        threadId: timelineEntry.threadId,
         item: timelineEntry.item,
       });
       continue;
@@ -3544,7 +3546,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "inbox-card": {
       const bi = b as typeof a;
-      return a.createdAt === bi.createdAt && a.item === bi.item;
+      return a.createdAt === bi.createdAt && a.threadId === bi.threadId && a.item === bi.item;
     }
 
     case "sent-message": {

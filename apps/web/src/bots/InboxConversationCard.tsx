@@ -10,7 +10,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { InboxRejectionCode, type DecideInboxInput, type InboxItem } from "@t3tools/contracts/bots";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react";
@@ -214,9 +214,11 @@ function DecidedInboxContent({
 export function InboxConversationCard({
   environmentId,
   item,
+  threadId,
 }: {
   environmentId: EnvironmentId;
   item: InboxItem;
+  threadId?: ThreadId;
 }) {
   const m = useMessages();
   const headingId = useId();
@@ -238,7 +240,7 @@ export function InboxConversationCard({
   if (card === null) return null;
 
   const busy = submittingKind !== null;
-  const actionsDisabled = !canDecide || busy;
+  const actionsDisabled = !canDecide || busy || alreadyDecidedAttempt;
 
   async function decide(input: DecideInboxInput) {
     if (inFlightRef.current) return;
@@ -265,10 +267,14 @@ export function InboxConversationCard({
       if (isAtomCommandInterrupted(result)) return;
       if (isAlreadyDecidedRpcError(squashAtomCommandFailure(result))) {
         setAlreadyDecidedAttempt(true);
-        const threadId = card?.anchorThreadId ?? null;
-        if (threadId !== null) {
+        setRejecting(false);
+        const refreshThreadId = threadId ?? card?.anchorThreadId ?? null;
+        if (refreshThreadId !== null) {
           appAtomRegistry.refresh(
-            inboxEnvironment.forThread({ environmentId, input: { threadId } }),
+            inboxEnvironment.forThread({
+              environmentId,
+              input: { threadId: refreshThreadId },
+            }),
           );
         }
         return;
@@ -476,7 +482,19 @@ export function InboxConversationCard({
   );
 }
 
-export function InboxCardTimelineRow({ item }: { item: InboxItem }) {
+export function InboxCardTimelineRow({
+  item,
+  threadId,
+}: {
+  item: InboxItem;
+  threadId?: ThreadId;
+}) {
   const ctx = use(TimelineRowCtx);
-  return <InboxConversationCard environmentId={ctx.activeThreadEnvironmentId} item={item} />;
+  return (
+    <InboxConversationCard
+      environmentId={ctx.activeThreadEnvironmentId}
+      item={item}
+      threadId={threadId}
+    />
+  );
 }
