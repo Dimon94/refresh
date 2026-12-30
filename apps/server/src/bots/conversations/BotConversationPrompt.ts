@@ -3,6 +3,8 @@ import {
   Bot,
   BotDeletedError,
   BotRunTrigger,
+  GLOBAL_STRUCTURED_MEMORY_SCOPE,
+  botStructuredMemoryScope,
   runMessageId,
   type BotRunId,
   isBotConversationThread,
@@ -147,6 +149,7 @@ const make = Effect.gen(function* () {
             mode: "noop" as const,
             text: undefined,
             reanchored: ordinal === 1 || input.mode === "inline",
+            memoryChanged: false,
           };
 
     const isAnchorTurn = ordinal === 1 || awarenessResult.reanchored || input.mode === "inline";
@@ -160,7 +163,14 @@ const make = Effect.gen(function* () {
         scope,
         includeHotMemory: false,
       });
-      return [memoryDelta, awarenessResult.text].filter(Boolean).join("\n\n") || undefined;
+      const structuredHotMemoryDelta = awarenessResult.memoryChanged
+        ? yield* renderHotMemory(bot.id)
+        : undefined;
+      return (
+        [structuredHotMemoryDelta, memoryDelta, awarenessResult.text]
+          .filter(Boolean)
+          .join("\n\n") || undefined
+      );
     }
 
     const template =
@@ -241,6 +251,10 @@ const make = Effect.gen(function* () {
     const profile = yield* readUserProfilePrompt(sql);
     const userProfile = run ? profile : boundUserProfilePrompt(profile);
     const structuredHotMemory = yield* renderHotMemory(bot.id);
+    const structuredMemoryScopes =
+      isConversation || run
+        ? `Structured memory scopes for this Bot: own="${botStructuredMemoryScope(bot.id)}", global="${GLOBAL_STRUCTURED_MEMORY_SCOPE}".`
+        : undefined;
     const openUserTodos = isConversation || run ? yield* renderOpenTodos(bot.id) : undefined;
 
     return [
@@ -251,6 +265,7 @@ const make = Effect.gen(function* () {
       !run && !isOwnerDirect && (groupContext || template)
         ? "This conversation is not a scheduled or delegated Bot Run. Do not execute Run steps."
         : undefined,
+      structuredMemoryScopes,
       structuredHotMemory,
       openUserTodos,
       memoryContext

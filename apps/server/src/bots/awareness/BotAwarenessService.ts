@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as BotDatabase from "../BotDatabase.ts";
+import { readStructuredMemoryRevision } from "../memory/StructuredMemoryService.ts";
 import * as BotAwarenessStore from "./BotAwarenessStore.ts";
 import {
   compactAwarenessText,
@@ -202,6 +203,7 @@ const make = Effect.gen(function* () {
       inboxCountRows,
       openTodoCountRows,
       boardRows,
+      hotMemoryRevision,
       subagents,
     ] = yield* Effect.all(
       [
@@ -305,6 +307,7 @@ const make = Effect.gen(function* () {
           ORDER BY priority ASC, updated_at DESC, id DESC
           LIMIT 64
         `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<BoardAwarenessRow>)),
+        readStructuredMemoryRevision(sql, input.botId).pipe(Effect.orElseSucceed(() => undefined)),
         Option.match(projectionStore, {
           onNone: () => Effect.succeed([] as ReadonlyArray<OrchestrationV2Subagent>),
           onSome: (storeV2) =>
@@ -694,6 +697,7 @@ const make = Effect.gen(function* () {
         openUserTodos: openTodoCountRows[0]?.count ?? 0,
       },
       ...(boardSummary !== undefined ? { board: boardSummary } : {}),
+      ...(hotMemoryRevision !== undefined ? { hotMemoryRevision } : {}),
     } satisfies BotLiveAwarenessSnapshot;
   });
 
@@ -740,7 +744,8 @@ const make = Effect.gen(function* () {
 
     const delta = computeAwarenessDelta(cursor.snapshot, snapshot, snapshot.recentEvents);
     const text = renderAwarenessDelta(delta, DEFAULT_DELTA_BUDGET_CHARS);
-    if (text === undefined) {
+    const memoryChanged = cursor.snapshot.hotMemoryRevision !== snapshot.hotMemoryRevision;
+    if (text === undefined && !memoryChanged) {
       return {
         mode: "noop",
         text: undefined,
@@ -776,9 +781,10 @@ const make = Effect.gen(function* () {
     });
 
     return {
-      mode: "delta",
+      mode: text === undefined ? "noop" : "delta",
       text,
       reanchored: false,
+      ...(memoryChanged ? { memoryChanged: true } : {}),
     } satisfies BotAwarenessTurnResult;
   });
 

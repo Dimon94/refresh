@@ -356,9 +356,10 @@ it.effect("isListed exposes catalog entries in every mode but tools only as load
   }),
 );
 
-it("isListed exposes cross-project coordination tools directly for bots only", () => {
+it("isListed exposes cross-project coordination and bot memory tools directly for bots only", () => {
   const service = exposure([]);
   for (const name of [
+    "refresh_bots",
     "t3_project_list",
     "t3_thread_list",
     "t3_thread_launch",
@@ -371,3 +372,19 @@ it("isListed exposes cross-project coordination tools directly for bots only", (
     assert.isTrue(service.isListed("session-1", name, "deferred-proxy", true));
   }
 });
+
+it.effect("search discovers refresh_bots for memory and rules queries", () =>
+  Effect.gen(function* () {
+    const service = exposure([tool("refresh_bots", "Bot memory, rules, runs & groups.")]);
+    const byMemory = yield* service.search("session-1", "memory");
+    const byRules = yield* service.search("session-1", "rules");
+    assert.deepStrictEqual(
+      byMemory.map((entry) => entry.name),
+      ["refresh_bots"],
+    );
+    assert.deepStrictEqual(
+      byRules.map((entry) => entry.name),
+      ["refresh_bots"],
+    );
+  }),
+);

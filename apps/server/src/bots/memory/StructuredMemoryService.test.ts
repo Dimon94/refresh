@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
+import * as BotDatabase from "../BotDatabase.ts";
 import * as StructuredMemoryService from "./StructuredMemoryService.ts";
 
 const BASE_MS = Date.UTC(2026, 11, 29, 0, 0, 0);
@@ -16,8 +17,10 @@ const makeMemoryLayer = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "structured-memory-" });
   const configLayer = ServerConfig.layerTest(dir, dir);
-  return StructuredMemoryService.layer.pipe(
-    Layer.provide(Layer.merge(configLayer, NodeCrypto.layer)),
+  const dbLayer = BotDatabase.layer.pipe(Layer.provide(configLayer));
+  return Layer.merge(
+    dbLayer,
+    StructuredMemoryService.layer.pipe(Layer.provide(Layer.merge(configLayer, NodeCrypto.layer))),
   );
 });
 
@@ -147,6 +150,106 @@ describe("StructuredMemoryService", () => {
             }),
           );
           expect(secretFailure._tag).toBe("BotValidationError");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "prioritizes confirmed preference/decision standing rules over newer facts/episodes under tight hot memory budgets and updates/revokes immediately",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const layer = yield* makeMemoryLayer();
+        yield* Effect.gen(function* () {
+          const memory = yield* StructuredMemoryService.StructuredMemoryService;
+          const sql = yield* BotDatabase.BotDatabase;
+          const botId = BotId.make("bot-dispatcher");
+          const botScope = botStructuredMemoryScope(botId);
+
+          // Older bot-scoped preference and global decision standing rules.
+          yield* memory.confirm({
+            scope: botScope,
+            kind: "preference",
+            key: "dispatch_model_policy",
+            content:
+              "Always read the latest delivery-pipeline-setup before choosing dispatch models.",
+          });
+          yield* TestClock.adjust("5 seconds");
+          yield* memory.confirm({
+            scope: "global",
+            kind: "decision",
+            key: "pre_merge_gate",
+            content: "Require check:changed green before merging.",
+          });
+
+          // Flood with newer global facts and episodes to exceed a tight budget.
+          for (let i = 0; i < 15; i += 1) {
+            yield* TestClock.adjust("5 seconds");
+            yield* memory.confirm({
+              scope: "global",
+              kind: i % 2 === 0 ? "fact" : "episode",
+              key: `background_note_${i}`,
+              content: `Ordinary background note #${i}: `.padEnd(110, "x"),
+            });
+          }
+
+          const tightBudget = 650;
+          const block = yield* memory.renderHotMemoryBlock(botId, tightBudget);
+          expect(block).toBeDefined();
+          expect(block!.length).toBeLessThanOrEqual(tightBudget);
+          expect(block).toContain("standing_rules");
+          expect(block).toContain("dispatch_model_policy");
+          expect(block).toContain("pre_merge_gate");
+          expect(block!.indexOf("dispatch_model_policy")).toBeLessThan(
+            block!.indexOf("pre_merge_gate"),
+          );
+          expect(block).not.toContain("background_note_0");
+
+          // Active standing rules helper excludes facts/episodes and preserves priority order.
+          const activeRules = yield* StructuredMemoryService.listActiveStandingRules(sql, botId);
+          expect(activeRules).toEqual([
+            `[${botScope} | preference] dispatch_model_policy: Always read the latest delivery-pipeline-setup before choosing dispatch models.`,
+            "[global | decision] pre_merge_gate: Require check:changed green before merging.",
+          ]);
+
+          // Supersede replaces old rule text immediately.
+          yield* TestClock.adjust("5 seconds");
+          yield* memory.supersede({
+            scope: botScope,
+            key: "dispatch_model_policy",
+            content: "Read latest delivery-pipeline-setup and match exact role models.",
+          });
+          const afterSupersede = yield* memory.renderHotMemoryBlock(botId, tightBudget);
+          expect(afterSupersede).toContain(
+            "Read latest delivery-pipeline-setup and match exact role models.",
+          );
+          expect(afterSupersede).not.toContain(
+            "Always read the latest delivery-pipeline-setup before choosing dispatch models.",
+          );
+          const rulesAfterSupersede = yield* StructuredMemoryService.listActiveStandingRules(
+            sql,
+            botId,
+          );
+          expect(rulesAfterSupersede[0]).toContain(
+            "Read latest delivery-pipeline-setup and match exact role models.",
+          );
+
+          // Revoke removes the rule from standing_rules and listActiveStandingRules, and records it in retracted_keys.
+          yield* TestClock.adjust("5 seconds");
+          yield* memory.revoke({ scope: botScope, key: "dispatch_model_policy" });
+          const afterRevoke = yield* memory.renderHotMemoryBlock(botId, tightBudget);
+          expect(afterRevoke).not.toContain(
+            "Read latest delivery-pipeline-setup and match exact role models.",
+          );
+          expect(afterRevoke).toContain("retracted_keys");
+          expect(afterRevoke).toContain(`- ${botScope}:dispatch_model_policy`);
+          const rulesAfterRevoke = yield* StructuredMemoryService.listActiveStandingRules(
+            sql,
+            botId,
+          );
+          expect(rulesAfterRevoke).toEqual([
+            "[global | decision] pre_merge_gate: Require check:changed green before merging.",
+          ]);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

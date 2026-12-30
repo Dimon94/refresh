@@ -51,7 +51,13 @@ export function isClaimToolApproved(threadId: ThreadId, tool: string, args: unkn
     return false;
   if (tool !== "refresh_bots") return run.tools.includes(tool);
   if (!("action" in args)) return false;
-  if (args.action === "runStart" || args.action === "runFinish") return true;
+  if (
+    args.action === "runStart" ||
+    args.action === "runFinish" ||
+    args.action === "memory_list" ||
+    args.action === "memory_search"
+  )
+    return true;
   if (run.commitmentId !== undefined) {
     if (args.action === "commitments") return true;
     if (args.action === "fulfill" || args.action === "cancel")

@@ -27,6 +27,7 @@ const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 const BOT_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "refresh_bots",
   "t3_project_list",
   "t3_thread_list",
   "t3_thread_launch",

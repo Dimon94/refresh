@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -11,6 +12,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { BotId, botConversationThreadId, botStructuredMemoryScope } from "@t3tools/contracts/bots";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
@@ -20,6 +22,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
@@ -42,6 +46,10 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as BotDatabase from "../../../bots/BotDatabase.ts";
+import { BotThreadGuard } from "../../../bots/contract/services.ts";
+import { makeStructuredMemory } from "../../../bots/memory/StructuredMemoryService.ts";
+import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -74,6 +82,7 @@ const clientLaunchHarness = (input: {
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly botLayer?: Layer.Layer<BotDatabase.BotDatabase | BotThreadGuard>;
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
   readonly onDeleteProject?: (projectId: ProjectId) => void;
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
@@ -303,6 +312,7 @@ const clientLaunchHarness = (input: {
       ]),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+    ...(input.botLayer === undefined ? [] : [input.botLayer]),
   );
 
   return Effect.gen(function* () {
@@ -1354,4 +1364,92 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
       expect(Option.isSome(woken), "the caller hears that the resumed run ended").toBe(true);
     }).pipe(Effect.provide(makeServer(true)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "t3_thread_launch returns active standingRules for Bot callers and omits them for non-Bot callers or after revoke",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-launch-rules-" });
+      const configLayer = ServerConfig.layerTest(baseDir, baseDir);
+      const dbLayer = BotDatabase.layer.pipe(Layer.provide(configLayer));
+      const botId = BotId.make("bot-dispatcher");
+      const botThreadId = botConversationThreadId(botId, 1);
+      const ordinaryThreadId = ThreadId.make("thread:ordinary-caller");
+      const guardLayer = Layer.succeed(BotThreadGuard, {
+        actingBot: (threadId: ThreadId) => Effect.succeed(threadId === botThreadId ? botId : null),
+        recordLaunched: () => Effect.void,
+        check: () => Effect.void,
+        handTo: () => Effect.die("unused"),
+        attribution: () => Effect.succeed(null),
+        changes: Stream.empty,
+      } as unknown as BotThreadGuard["Service"]);
+      const botLayer = Layer.merge(dbLayer, guardLayer);
+
+      const builtBot = yield* Layer.build(botLayer);
+      const sql = Context.get(builtBot, BotDatabase.BotDatabase);
+      const memory = makeStructuredMemory(sql, yield* SecureRandom.SecureRandom);
+      yield* memory.confirm({
+        scope: botStructuredMemoryScope(botId),
+        kind: "preference",
+        key: "dispatch_model_policy",
+        content: "Read latest delivery-pipeline-setup before choosing dispatch models.",
+      });
+      yield* memory.confirm({
+        scope: "global",
+        kind: "fact",
+        key: "ordinary_fact",
+        content: "Should not appear in standingRules.",
+      });
+      yield* memory.confirm({
+        scope: "global",
+        kind: "decision",
+        key: "revoked_policy",
+        content: "Old revoked rule.",
+      });
+      yield* memory.revoke({ scope: "global", key: "revoked_policy" });
+
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const botHarness = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: liveThreadShell(botThreadId),
+        botLayer: Layer.succeedContext(builtBot),
+      });
+      const botLaunch = (yield* botHarness.call("t3_thread_launch", {
+        projectId: botHarness.projectId,
+        title: "Dispatch work",
+        message: "Run checks",
+      })).at(-1)?.result;
+      expect(botLaunch).toMatchObject({
+        standingRules: [
+          `[${botStructuredMemoryScope(botId)} | preference] dispatch_model_policy: Read latest delivery-pipeline-setup before choosing dispatch models.`,
+        ],
+      });
+
+      const ordinaryHarness = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: liveThreadShell(ordinaryThreadId),
+        botLayer: Layer.succeedContext(builtBot),
+      });
+      const ordinaryLaunch = (yield* ordinaryHarness.call("t3_thread_launch", {
+        projectId: ordinaryHarness.projectId,
+        title: "Ordinary work",
+        message: "Run checks",
+      })).at(-1)?.result;
+      expect(ordinaryLaunch).not.toHaveProperty("standingRules");
+
+      yield* memory.revoke({
+        scope: botStructuredMemoryScope(botId),
+        key: "dispatch_model_policy",
+      });
+      const botLaunchAfterRevoke = (yield* botHarness.call("t3_thread_launch", {
+        projectId: botHarness.projectId,
+        title: "Dispatch work after revoke",
+        message: "Run checks",
+      })).at(-1)?.result;
+      expect(botLaunchAfterRevoke).not.toHaveProperty("standingRules");
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );

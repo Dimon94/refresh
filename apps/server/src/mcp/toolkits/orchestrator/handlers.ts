@@ -13,7 +13,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
-import { botThreadCaller, botThreadFailure } from "../thread/botGuard.ts";
+import { botActiveStandingRules, botThreadCaller, botThreadFailure } from "../thread/botGuard.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
@@ -29,14 +29,18 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.capabilities(scope, input);
+      const result = yield* service.capabilities(scope, input);
+      const standingRules = yield* botActiveStandingRules(scope.thread?.threadId);
+      return standingRules === undefined ? result : { ...result, standingRules };
     }),
   ),
   delegate_task: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.delegateTask(scope, input);
+      const result = yield* service.delegateTask(scope, input);
+      const standingRules = yield* botActiveStandingRules(scope.thread?.threadId);
+      return standingRules === undefined ? result : { ...result, standingRules };
     }),
   ),
   task_status: McpToolAccess.actsAsCaller(({ taskId }) =>

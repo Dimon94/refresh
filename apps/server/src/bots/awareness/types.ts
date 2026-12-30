@@ -145,6 +145,7 @@ export const BotLiveAwarenessSnapshot = Schema.Struct({
   recentEvents: Schema.Array(BotAwarenessRecentEvent),
   counts: BotAwarenessCounts,
   board: Schema.optionalKey(BotAwarenessBoardSummary),
+  hotMemoryRevision: Schema.optionalKey(Schema.String),
 });
 export type BotLiveAwarenessSnapshot = typeof BotLiveAwarenessSnapshot.Type;
 
@@ -161,6 +162,7 @@ export interface BotAwarenessTurnResult {
   readonly mode: "snapshot" | "delta" | "noop";
   readonly text: string | undefined;
   readonly reanchored: boolean;
+  readonly memoryChanged?: boolean;
 }
 
 export interface BotAwarenessCursor {

@@ -128,6 +128,9 @@ describe("BotHomeFiles", () => {
         expect(agentsMd).not.toMatch(/\bCEO\b/i);
 
         // Verify progressive disclosure pointers and one-line skill summaries.
+        expect(agentsMd).toContain("Structured Long-Term Memory");
+        expect(agentsMd).toContain("memory_confirm");
+        expect(agentsMd).toContain("standing_rules");
         expect(agentsMd).toContain("MEMORY.md");
         expect(agentsMd).toContain("bot_recall");
         expect(agentsMd).toContain("HEARTBEAT.md");

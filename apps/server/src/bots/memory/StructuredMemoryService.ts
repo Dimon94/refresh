@@ -28,6 +28,9 @@ import * as BotDatabase from "../BotDatabase.ts";
 import { containsMemorySecret } from "./BotMemory.ts";
 
 const STRUCTURED_MEMORY_HOT_BUDGET = 2400;
+const STANDING_RULES_SUMMARY_MAX_ITEMS = 12;
+const STANDING_RULES_SUMMARY_MAX_ITEM_CHARS = 240;
+const STANDING_RULES_SUMMARY_BUDGET = 1600;
 const MAX_KEY_CHARS = 160;
 const MAX_CONTENT_CHARS = 4000;
 const MAX_SOURCE_CHARS = 200;
@@ -108,14 +111,107 @@ const nowIso = Effect.map(Clock.currentTimeMillis, (ms) =>
   IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(ms))),
 );
 
+const isStandingRuleKind = (kind: StructuredMemoryKind) =>
+  kind === "preference" || kind === "decision";
+
+const formatConfirmedLine = (
+  row: Pick<StructuredMemoryRow, "scope" | "kind" | "key" | "content">,
+) =>
+  `- [${sanitizeForPrompt(row.scope)} | ${row.kind}] ${sanitizeForPrompt(row.key)}: ${sanitizeForPrompt(row.content)}`;
+
+const fitSectionLines = (
+  sectionHeader: string,
+  rows: ReadonlyArray<Pick<StructuredMemoryRow, "scope" | "kind" | "key" | "content">>,
+  remainingBudget: number,
+): { readonly lines: ReadonlyArray<string>; readonly used: number } => {
+  if (rows.length === 0 || remainingBudget <= 1 + sectionHeader.length) {
+    return { lines: [], used: 0 };
+  }
+  let used = 1 + sectionHeader.length;
+  const entries: string[] = [];
+  for (const row of rows) {
+    const line = formatConfirmedLine(row);
+    if (used + 1 + line.length > remainingBudget) continue;
+    entries.push(line);
+    used += 1 + line.length;
+  }
+  if (entries.length === 0) return { lines: [], used: 0 };
+  return { lines: [sectionHeader, ...entries], used };
+};
+
+export const listActiveStandingRules = Effect.fn("StructuredMemoryService.listActiveStandingRules")(
+  function* (sql: SqlClient.SqlClient, botId: BotId) {
+    const scopes = [GLOBAL_STRUCTURED_MEMORY_SCOPE, botStructuredMemoryScope(botId)];
+    const rows = yield* sql<Pick<StructuredMemoryRow, "scope" | "kind" | "key" | "content">>`
+      SELECT scope, kind, key, content
+      FROM bot_structured_memories
+      WHERE scope IN ${sql.in(scopes)}
+        AND status = 'confirmed'
+        AND kind IN ('preference', 'decision')
+      ORDER BY
+        CASE kind WHEN 'preference' THEN 0 ELSE 1 END,
+        CASE WHEN scope = ${GLOBAL_STRUCTURED_MEMORY_SCOPE} THEN 0 ELSE 1 END,
+        updated_at DESC,
+        rowid DESC
+      LIMIT ${STANDING_RULES_SUMMARY_MAX_ITEMS}
+    `;
+    const rules: string[] = [];
+    let used = 0;
+    for (const row of rows) {
+      const raw = `[${sanitizeForPrompt(row.scope)} | ${row.kind}] ${sanitizeForPrompt(row.key)}: ${sanitizeForPrompt(row.content)}`;
+      const entry =
+        raw.length <= STANDING_RULES_SUMMARY_MAX_ITEM_CHARS
+          ? raw
+          : `${raw.slice(0, STANDING_RULES_SUMMARY_MAX_ITEM_CHARS - 1).trimEnd()}…`;
+      if (used + entry.length > STANDING_RULES_SUMMARY_BUDGET) continue;
+      rules.push(entry);
+      used += entry.length;
+    }
+    return rules as ReadonlyArray<string>;
+  },
+  Effect.orDie,
+);
+
+export const readStructuredMemoryRevision = Effect.fn(
+  "StructuredMemoryService.readStructuredMemoryRevision",
+)(function* (sql: SqlClient.SqlClient, botId: BotId) {
+  const scopes = [GLOBAL_STRUCTURED_MEMORY_SCOPE, botStructuredMemoryScope(botId)];
+  const [row] = yield* sql<{
+    readonly total: number;
+    readonly confirmed: number | null;
+    readonly revoked: number | null;
+    readonly max_updated_at: string | null;
+    readonly max_rowid: number | null;
+  }>`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
+      SUM(CASE WHEN status = 'revoked' THEN 1 ELSE 0 END) AS revoked,
+      MAX(updated_at) AS max_updated_at,
+      MAX(rowid) AS max_rowid
+    FROM bot_structured_memories
+    WHERE scope IN ${sql.in(scopes)}
+  `;
+  if (row === undefined || row.total === 0) return undefined;
+  return `${row.total}:${row.confirmed ?? 0}:${row.revoked ?? 0}:${row.max_updated_at ?? ""}:${row.max_rowid ?? 0}`;
+}, Effect.orDie);
+
 export const renderStructuredHotMemory = Effect.fn("StructuredMemoryService.renderHotMemoryBlock")(
   function* (sql: SqlClient.SqlClient, botId: BotId, budget = STRUCTURED_MEMORY_HOT_BUDGET) {
     const scopes = [GLOBAL_STRUCTURED_MEMORY_SCOPE, botStructuredMemoryScope(botId)];
     const confirmed = yield* sql<StructuredMemoryRow>`
     SELECT * FROM bot_structured_memories
     WHERE scope IN ${sql.in(scopes)} AND status = 'confirmed'
-    ORDER BY CASE WHEN scope = ${GLOBAL_STRUCTURED_MEMORY_SCOPE} THEN 0 ELSE 1 END,
-      updated_at DESC, rowid DESC
+    ORDER BY
+      CASE kind
+        WHEN 'preference' THEN 0
+        WHEN 'decision' THEN 1
+        WHEN 'fact' THEN 2
+        ELSE 3
+      END,
+      CASE WHEN scope = ${GLOBAL_STRUCTURED_MEMORY_SCOPE} THEN 0 ELSE 1 END,
+      updated_at DESC,
+      rowid DESC
   `;
 
     const retracted = yield* sql<{ readonly scope: string; readonly key: string }>`
@@ -151,22 +247,27 @@ export const renderStructuredHotMemory = Effect.fn("StructuredMemoryService.rend
       header.length + 1 + footer.length + (retractedBlock ? 1 + retractedBlock.length : 0);
     const remainingForConfirmed = Math.max(0, budget - fixedOverhead);
 
-    const confirmedLines: string[] = [];
-    if (confirmed.length > 0 && remainingForConfirmed > "confirmed:\n".length) {
-      let used = "confirmed:".length;
-      const entries: string[] = [];
-      for (const row of confirmed) {
-        const line = `- [${sanitizeForPrompt(row.scope)} | ${row.kind}] ${sanitizeForPrompt(row.key)}: ${sanitizeForPrompt(row.content)}`;
-        if (used + 1 + line.length > remainingForConfirmed) break;
-        entries.push(line);
-        used += 1 + line.length;
-      }
-      if (entries.length > 0) {
-        confirmedLines.push("confirmed:", ...entries);
-      }
-    }
+    const standingRuleRows = confirmed.filter((row) => isStandingRuleKind(row.kind));
+    const generalRows = confirmed.filter((row) => !isStandingRuleKind(row.kind));
 
-    const sections = [header, ...confirmedLines, ...retractedLines, footer];
+    const standingRulesSection = fitSectionLines(
+      "standing_rules (active owner-confirmed working rules & preferences; highest priority, follow on every task and before dispatching work):",
+      standingRuleRows,
+      remainingForConfirmed,
+    );
+    const generalSection = fitSectionLines(
+      "confirmed:",
+      generalRows,
+      remainingForConfirmed - standingRulesSection.used,
+    );
+
+    const sections = [
+      header,
+      ...standingRulesSection.lines,
+      ...generalSection.lines,
+      ...retractedLines,
+      footer,
+    ];
     return sections.join("\n");
   },
   Effect.orDie,

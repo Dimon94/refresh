@@ -1,4 +1,4 @@
-import { botThreadCaller } from "../thread/botGuard.ts";
+import { botActiveStandingRules, botThreadCaller } from "../thread/botGuard.ts";
 import {
   GitRefName,
   MessageId,
@@ -673,6 +673,7 @@ const launchesThread = McpToolAccess.startsThreads(
           runId: run.id,
           link: link ?? null,
         });
+      const standingRules = bot !== null ? yield* botActiveStandingRules(caller?.id) : undefined;
       return {
         threadId: thread.id,
         link,
@@ -680,6 +681,7 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(standingRules === undefined ? {} : { standingRules }),
       };
     }),
   // The launched thread carries the caller's link, if it has one.

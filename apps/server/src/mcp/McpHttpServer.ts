@@ -103,6 +103,7 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as BotsHandlers from "./toolkits/bots/handlers.ts";
+import { BotDatabase } from "../bots/BotDatabase.ts";
 import { BotGroups, BotThreadGuard, DelegatedTasks } from "../bots/contract/services.ts";
 import { DELEGATED_TASK_TOOLS } from "../bots/mail/BotMail.ts";
 import { botThreadCaller } from "./toolkits/thread/botGuard.ts";
@@ -2446,7 +2447,7 @@ export const layer = layerMcpTransport(
     layerPluginTools,
     layerExternalMcpTools,
   ).pipe(
-    Layer.provide(provideRegistrationServices<BotThreadGuard>().layer),
+    Layer.provide(provideRegistrationServices<BotThreadGuard | BotDatabase>().layer),
     Layer.provide(ToolFailures.layer),
   ),
 );
