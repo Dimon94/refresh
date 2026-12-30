@@ -729,43 +729,41 @@ it.effect("subscribeThreadInbox emits initial and live updates through decisions
   ),
 );
 
-it.effect(
-  "subscribeThreadInbox emits late board links to an inbox message",
-  () =>
-    withInbox(
-      Effect.gen(function* () {
-        const desk = yield* BuiltInDesk;
-        const bus = yield* TopicBus;
-        const sql = yield* BotDatabase;
-        const boardChanges = yield* BotBoardChanges;
-        yield* seedBot(botId, "Fixture", runThread);
-        const updates = yield* Queue.unbounded<readonly InboxItem[]>();
-        const fiber = yield* desk.subscribeThreadInbox(runThread).pipe(
-          Stream.runForEach((items) => Queue.offer(updates, items)),
-          Effect.forkChild({ startImmediately: true }),
-        );
+it.effect("subscribeThreadInbox emits late board links to an inbox message", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const sql = yield* BotDatabase;
+      const boardChanges = yield* BotBoardChanges;
+      yield* seedBot(botId, "Fixture", runThread);
+      const updates = yield* Queue.unbounded<readonly InboxItem[]>();
+      const fiber = yield* desk.subscribeThreadInbox(runThread).pipe(
+        Stream.runForEach((items) => Queue.offer(updates, items)),
+        Effect.forkChild({ startImmediately: true }),
+      );
 
-        expect(yield* Queue.take(updates)).toEqual([]);
-        const item = yield* publish(bus, "Late linked", {
-          kind: "plugin",
-          pluginId: "venture-os",
-        });
-        expect(yield* Queue.take(updates)).toEqual([]);
-        yield* sql`
+      expect(yield* Queue.take(updates)).toEqual([]);
+      const item = yield* publish(bus, "Late linked", {
+        kind: "plugin",
+        pluginId: "venture-os",
+      });
+      expect(yield* Queue.take(updates)).toEqual([]);
+      yield* sql`
           INSERT INTO bot_board_items
             (id, bot_id, title, linked_inbox_id, created_at, updated_at)
           VALUES
             ('late-linked-inbox-item', ${botId}, 'Late linked inbox', ${item.id},
               '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z')
         `;
-        yield* PubSub.publish(boardChanges, botId);
-        expect(yield* Queue.take(updates)).toMatchObject([
-          { message: { id: item.id }, decision: null },
-        ]);
-        yield* Fiber.interrupt(fiber);
-      }),
-      trigger(),
-    ),
+      yield* PubSub.publish(boardChanges, botId);
+      expect(yield* Queue.take(updates)).toMatchObject([
+        { message: { id: item.id }, decision: null },
+      ]);
+      yield* Fiber.interrupt(fiber);
+    }),
+    trigger(),
+  ),
 );
 
 it.effect("TopicBus guards host-only proposer fields and routed inbox fields", () =>

@@ -218,7 +218,7 @@ export function InboxConversationCard({
 }: {
   environmentId: EnvironmentId;
   item: InboxItem;
-  threadId?: ThreadId;
+  threadId?: ThreadId | undefined;
 }) {
   const m = useMessages();
   const headingId = useId();
@@ -487,7 +487,7 @@ export function InboxCardTimelineRow({
   threadId,
 }: {
   item: InboxItem;
-  threadId?: ThreadId;
+  threadId?: ThreadId | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   return (

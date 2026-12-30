@@ -2653,15 +2653,9 @@ it("InboxConversationCard renders proposedAction, supports adopt/reject, enforce
   expect(refreshSpy).toHaveBeenCalledWith(
     inboxEnvironment.forThread({ environmentId: env, input: { threadId: inboxThreadId } }),
   );
-  await expect
-    .element(screen.getByRole("button", { name: "Adopt", exact: true }))
-    .toBeDisabled();
-  await expect
-    .element(screen.getByRole("button", { name: "Reject", exact: true }))
-    .toBeDisabled();
-  await expect
-    .element(screen.getByRole("button", { name: "Dismiss", exact: true }))
-    .toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Adopt", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Reject", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Dismiss", exact: true })).toBeDisabled();
   refreshSpy.mockRestore();
 
   permissionSpy.mockReturnValue(Atom.make(false));
