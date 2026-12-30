@@ -513,15 +513,6 @@ export function BotAvatar3DCanvas({
       onPointerLeave={interactive ? handlePointerLeave : undefined}
       onClick={onClick}
     >
-      {motion && dancing && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute rounded-full bg-radial from-info/65 via-info/35 to-transparent to-70% ring-1 ring-info/50",
-            pixelSize > 64 ? "inset-3" : "inset-0",
-          )}
-        />
-      )}
       <div
         ref={bodyRef}
         className="pointer-events-none relative size-full"
