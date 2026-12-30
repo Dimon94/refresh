@@ -151,13 +151,15 @@ export function pointerGaze(
   y: number,
   width: number,
   height: number,
+  scale = 1,
+  bobY = 0,
 ) {
   const a = resolveAvatarFaceAnchor(shape);
   const center = projectLocalPointToCanvas(
     a.faceX,
     a.faceY,
     a.faceZ,
-    { bobY: 0, tiltX: 0, tiltY: 0, rollZ: 0, scaleX: 1, scaleY: 1, spinY: 0, showShadow },
+    { bobY, tiltX: 0, tiltY: 0, rollZ: 0, scaleX: scale, scaleY: scale, spinY: 0, showShadow },
     1,
   );
   const dx = x - center.x * width;

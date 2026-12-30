@@ -422,8 +422,13 @@ export const ChatHeader = memo(function ChatHeader({
         ) : null}
         <WorkspaceBreadcrumbItem
           current
-          className={conversation.isConversation ? "max-w-[44%] shrink-0" : "min-w-10 flex-1"}
+          className={
+            conversation.isConversation ? "max-w-[44%] shrink-0 gap-1" : "min-w-10 flex-1 gap-1"
+          }
         >
+          {bot && isServerThread && renamingTitle === null && (
+            <BotHeaderAvatar bot={bot} environmentId={activeThreadEnvironmentId} />
+          )}
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -461,7 +466,6 @@ export const ChatHeader = memo(function ChatHeader({
               }
               label={<div dir={textDirection(displayThreadTitle)}>{displayThreadTitle}</div>}
             >
-              {bot && <BotHeaderAvatar bot={bot} environmentId={activeThreadEnvironmentId} />}
               <h2 className="min-w-0" dir={textDirection(displayThreadTitle)}>
                 <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
               </h2>

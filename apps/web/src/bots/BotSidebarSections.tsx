@@ -1057,7 +1057,8 @@ export function SidebarPinnedBots({
                     : "once"
                 }
                 {...presenceToAvatarProps(entry)}
-                interactive
+                interactionLabel={`${bot.name} · ${m(botsMessages.avatar)}`}
+                className="z-10"
               />
               <div className="grid min-w-0 flex-1 gap-0.5">
                 <button

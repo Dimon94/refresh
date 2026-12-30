@@ -14,6 +14,7 @@ import {
   setBotAvatarPointerGaze,
   stepBotAvatarMotion,
   transitionBotAvatarMotion,
+  triggerBotAvatarBlink,
   triggerBotAvatarBounce,
   triggerBotAvatarIdlePulse,
   type Avatar3DShape,
@@ -26,6 +27,8 @@ import {
   type BotAvatarMotionState,
   type AvatarClockHandle,
 } from "../../../../../packages/client-runtime/src/botAvatarMotion";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { bindAvatarPress } from "./avatarPress";
 import { pointerGaze } from "./avatarFaceLayer";
 import { cn } from "../../lib/utils";
 import { getSharedAvatar3DRenderPool, type Avatar3DRenderPool } from "./Avatar3DRenderPool";
@@ -123,6 +126,7 @@ export interface BotAvatar3DCanvasProps {
   readonly motion?: "active" | "once";
   readonly showShadow?: boolean;
   readonly interactive?: boolean;
+  readonly interactionLabel?: string;
   readonly reducedMotion?: boolean;
   readonly force25D?: boolean;
   readonly pool?: Avatar3DRenderPool;
@@ -146,6 +150,7 @@ export function BotAvatar3DCanvas({
   backgroundRunning = false,
   showShadow,
   interactive = false,
+  interactionLabel,
   reducedMotion,
   force25D = false,
   pool,
@@ -173,8 +178,14 @@ export function BotAvatar3DCanvas({
     { activityState, seed },
   );
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const responds = interactionLabel !== undefined;
+  const Container = responds ? "button" : "div";
+  const containerRef = useRef<HTMLElement | null>(null);
+  const setContainer = (node: HTMLElement | null) => {
+    containerRef.current = node;
+  };
+  const bodyRef = useRef<HTMLSpanElement | null>(null);
+  const pressRef = useRef<ReturnType<typeof bindAvatarPress> | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const clockRef = useRef<AvatarClockHandle | null>(null);
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -183,6 +194,42 @@ export function BotAvatar3DCanvas({
   const isVisibleRef = useRef<boolean>(true);
   const dragOriginRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
 
+  const resetGaze = useStableCallback(() => {
+    pointerRef.current = null;
+    dragOriginRef.current = null;
+    const state = motionRef.current;
+    if (!state || (!state.hovered && !state.dragging)) return;
+    motionRef.current = setBotAvatarPointerGaze(setBotAvatarDragTilt(state, false), false);
+    if (isVisibleRef.current && !reducedMotionRef.current) clockRef.current?.wake();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the captured pointer across live activity changes
+  useEffect(() => {
+    const button = containerRef.current;
+    const body = bodyRef.current;
+    if (!responds || !button || !body) return;
+    const press = bindAvatarPress(button, body, {
+      visible: () => isVisibleRef.current && !button.ownerDocument.hidden,
+      reduced: () => reducedMotionRef.current,
+      resetGaze,
+      tilt: (lean) => {
+        if (!motionRef.current || !clockRef.current) return;
+        motionRef.current = setBotAvatarDragTilt(motionRef.current, true, lean * 0.38, 0.42);
+        clockRef.current.wake();
+      },
+      blink: () => {
+        if (!motionRef.current || !clockRef.current) return;
+        motionRef.current = triggerBotAvatarBlink(setBotAvatarDragTilt(motionRef.current, false));
+        clockRef.current.wake();
+      },
+    });
+    pressRef.current = press;
+    return () => {
+      press.dispose();
+      pressRef.current = null;
+    };
+  }, [responds, resetGaze]);
+
   const backgroundStep = activityState === "thinking" && backgroundRunning;
   const dancing = activityState === "working" || backgroundStep;
   const gesture = motion ? gestureFor(activityState) : null;
@@ -190,7 +237,7 @@ export function BotAvatar3DCanvas({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives offscreen WebGL2 canvas draws via shared rAF clock, IntersectionObserver, and visibilitychange
   useEffect(() => {
-    if (!useWebGL && !gesture) return;
+    if (!useWebGL && !gesture && !responds) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     const body = bodyRef.current;
@@ -230,9 +277,16 @@ export function BotAvatar3DCanvas({
           );
     motionRef.current = setBotAvatarExplicitGaze(nextState, explicitGaze, reducedMotionRef.current);
 
+    // Leave headroom for the raised bolt when the face turns up. The bitmap cache
+    // shares its framing with unscaled, non-interactive icons.
+    const frameBolt = responds && resolvedAccessory === "bolt";
+    const bodyScale = frameBolt ? 0.9 : 1;
+    const bodyOffset = frameBolt ? -0.055 : 0;
+
     const drawOutput = (output: BotAvatarMotionOutput) => {
       if (!canvas) return;
       const canUseStaticCache =
+        !frameBolt &&
         output.settled &&
         output.morphT === 0 &&
         output.tiltX === 0 &&
@@ -262,12 +316,12 @@ export function BotAvatar3DCanvas({
           blinkPhase: output.blinkPhase,
           eyeScaleX: output.eyeScaleX,
           eyeScaleY: output.eyeScaleY,
-          bobY: output.bobY,
+          bobY: output.bobY + bodyOffset,
           tiltX: output.tiltX,
           tiltY: output.tiltY,
           rollZ: output.rollZ,
-          scaleX: output.scaleX,
-          scaleY: output.scaleY,
+          scaleX: output.scaleX * bodyScale,
+          scaleY: output.scaleY * bodyScale,
           spinY: output.spinY,
           lightX: output.lightX,
           lightY: output.lightY,
@@ -286,7 +340,8 @@ export function BotAvatar3DCanvas({
     let timer: number | undefined;
     let animation: Animation | undefined;
     function playGesture(from?: string) {
-      if (!gesture || !body || reducedMotionRef.current || !visible()) return;
+      if (!gesture || !body || reducedMotionRef.current || !visible() || pressRef.current?.active())
+        return;
       animation?.cancel();
       const poses = backgroundStep
         ? [...BODY_GESTURES.working.poses.slice(0, -1), body.style.transform]
@@ -302,14 +357,24 @@ export function BotAvatar3DCanvas({
     function scheduleGesture() {
       if (!ownerWin || timer !== undefined || !visible() || reducedMotionRef.current) return;
       const dance = motion === "active" && dancing;
-      const idle = interactive && pixelSize >= 44 && activityState === "idle" && motion !== "once";
+      const idle =
+        (interactive || responds) &&
+        pixelSize >= 44 &&
+        activityState === "idle" &&
+        motion !== "once";
       if (!dance && !idle) return;
       timer = ownerWin.setTimeout(
         () => {
           timer = undefined;
           const state = motionRef.current;
           if (!state || !visible() || reducedMotionRef.current) return;
-          if (!state.dragging && !state.hovered && !state.morphActive && state.bounceTimer === 0) {
+          if (
+            !pressRef.current?.active() &&
+            !state.dragging &&
+            !state.hovered &&
+            !state.morphActive &&
+            state.bounceTimer === 0
+          ) {
             if (dance) playGesture();
             else {
               motionRef.current = triggerBotAvatarIdlePulse(state, Math.random() > 0.5 ? 1 : -1);
@@ -344,6 +409,8 @@ export function BotAvatar3DCanvas({
             pointer.y - rect.top,
             rect.width,
             rect.height,
+            bodyScale,
+            bodyOffset,
           );
           motionRef.current = setBotAvatarPointerGaze(motionRef.current, true, pos.x, pos.y);
         }
@@ -360,6 +427,7 @@ export function BotAvatar3DCanvas({
       animation?.cancel();
       ownerWin?.clearTimeout(timer);
       timer = undefined;
+      if (!visible() || reducedMotionRef.current) pressRef.current?.cancel();
       if (!visible() || !motionRef.current) {
         clock.park();
         return;
@@ -429,6 +497,7 @@ export function BotAvatar3DCanvas({
     dancing,
     gesture,
     interactive,
+    responds,
     activePool,
     appearanceMode,
     activityState,
@@ -445,14 +514,14 @@ export function BotAvatar3DCanvas({
     reducedMotion,
   ]);
 
-  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!interactive || !motionRef.current || reducedMotionRef.current || !isVisibleRef.current)
+  const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
+    if (!event.isPrimary || !motionRef.current || reducedMotionRef.current || !isVisibleRef.current)
       return;
     pointerRef.current = { x: event.clientX, y: event.clientY };
     clockRef.current?.wake();
   };
 
-  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+  const handlePointerDown = (event: PointerEvent<HTMLElement>) => {
     if (!interactive || !motionRef.current || reducedMotionRef.current) return;
     dragOriginRef.current = { x: event.clientX, y: event.clientY };
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -460,7 +529,7 @@ export function BotAvatar3DCanvas({
     clockRef.current?.wake();
   };
 
-  const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+  const handlePointerUp = (event: PointerEvent<HTMLElement>) => {
     if (!interactive || !motionRef.current) return;
     if (dragOriginRef.current) {
       dragOriginRef.current = null;
@@ -478,18 +547,11 @@ export function BotAvatar3DCanvas({
     }
   };
 
-  const handlePointerLeave = () => {
-    if (!interactive || !motionRef.current || reducedMotionRef.current) return;
-    pointerRef.current = null;
-    dragOriginRef.current = null;
-    motionRef.current = setBotAvatarDragTilt(motionRef.current, false, 0, 0, false);
-    motionRef.current = setBotAvatarPointerGaze(motionRef.current, false, 0, 0, false);
-    clockRef.current?.wake();
-  };
-
   return (
-    <div
-      ref={containerRef}
+    <Container
+      ref={setContainer}
+      type={responds ? "button" : undefined}
+      aria-label={interactionLabel}
       data-bot-avatar-3d
       data-bot-avatar-tier={useWebGL ? "webgl2" : "2.5d"}
       data-bot-avatar-shape={effective.shape}
@@ -501,19 +563,21 @@ export function BotAvatar3DCanvas({
       style={{ width: pixelSize, height: pixelSize }}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center select-none",
+        responds &&
+          "touch-manipulation cursor-pointer rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground [-webkit-app-region:no-drag] [-webkit-touch-callout:none]",
         interactive && "touch-none cursor-grab active:cursor-grabbing",
         className,
       )}
-      onPointerEnter={interactive ? handlePointerMove : undefined}
-      onPointerMove={interactive ? handlePointerMove : undefined}
+      onPointerEnter={interactive || responds ? handlePointerMove : undefined}
+      onPointerMove={interactive || responds ? handlePointerMove : undefined}
       onPointerDown={interactive ? handlePointerDown : undefined}
       onPointerUp={interactive ? handlePointerUp : undefined}
-      onPointerCancel={interactive ? handlePointerLeave : undefined}
-      onLostPointerCapture={interactive ? handlePointerLeave : undefined}
-      onPointerLeave={interactive ? handlePointerLeave : undefined}
+      onPointerCancel={interactive || responds ? resetGaze : undefined}
+      onLostPointerCapture={interactive ? resetGaze : undefined}
+      onPointerLeave={interactive || responds ? resetGaze : undefined}
       onClick={onClick}
     >
-      <div
+      <span
         ref={bodyRef}
         className="pointer-events-none relative size-full"
         style={{ transform: gesture?.poses.at(-1) }}
@@ -541,7 +605,7 @@ export function BotAvatar3DCanvas({
             showShadow={resolvedShowShadow}
           />
         )}
-      </div>
-    </div>
+      </span>
+    </Container>
   );
 }

@@ -46,7 +46,6 @@ import { useEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
-import { BotAvatar } from "./BotAvatar";
 import { BotHeaderAvatar } from "./BotHeaderAvatar";
 
 import {
@@ -364,6 +363,7 @@ function BotWorkbenchHeader({
         COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
       )}
     >
+      <BotHeaderAvatar bot={bot} environmentId={environmentId} />
       <Menu>
         <MenuTrigger
           render={
@@ -375,7 +375,6 @@ function BotWorkbenchHeader({
             />
           }
         >
-          <BotHeaderAvatar bot={bot} environmentId={environmentId} />
           <span className="truncate">{bot.name}</span>
           <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100" />
         </MenuTrigger>
@@ -1053,18 +1052,22 @@ function BotDraftStage({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-bot-draft-stage={bot.id}>
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-        <button
-          type="button"
-          disabled={!canUpdate}
-          aria-label={m(botsMessages.avatar)}
-          data-bot-draft-avatar-trigger
-          onClick={onCustomizeAvatar}
-          className="cursor-pointer rounded-2xl p-2 transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
-        >
-          <BotAvatar avatar={bot.avatar} size={88} interactive />
-        </button>
+        <div className="flex p-2">
+          <BotHeaderAvatar bot={bot} environmentId={environmentId} size={88} />
+        </div>
         <div className="space-y-1">
-          <h1 className="text-lg font-semibold text-foreground">{bot.name}</h1>
+          <h1 className="text-lg font-semibold text-foreground">
+            <button
+              type="button"
+              disabled={!canUpdate}
+              aria-label={`${bot.name} · ${m(botsMessages.avatarCustomize)}`}
+              data-bot-draft-avatar-trigger
+              onClick={onCustomizeAvatar}
+              className="cursor-pointer rounded-md hover:underline focus-visible:outline-2 disabled:cursor-default disabled:no-underline"
+            >
+              {bot.name}
+            </button>
+          </h1>
           <p className="max-w-md text-sm text-muted-foreground">{m(botsMessages.draftSubtitle)}</p>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
