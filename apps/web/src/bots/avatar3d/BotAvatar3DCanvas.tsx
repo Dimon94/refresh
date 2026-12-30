@@ -16,7 +16,6 @@ import {
   transitionBotAvatarMotion,
   triggerBotAvatarBounce,
   triggerBotAvatarIdlePulse,
-  resumeBotAvatarGesture,
   type Avatar3DShape,
   type AvatarAccessoryStyle,
   type AvatarAppearanceMode,
@@ -62,6 +61,52 @@ export function getActiveAvatar3DRafCount(): number {
   return sharedMotionClock.activeRafCount();
 }
 
+// The pooled renderer owns facial expression, lighting and perspective. Move its
+// finished pixels as a unit so even a long tool run can dance with the clock parked.
+const BODY_GESTURES = {
+  working: {
+    duration: 1240,
+    poses: [
+      "translateY(4%) scale(1.06, .88)",
+      "translate(-10%, -5%) rotate(-17deg) scale(.94, 1.04)",
+      "translate(-6%, 3%) rotate(-8deg) scale(1.04, .92)",
+      "translate(10%, -7%) rotate(16deg) scale(.93, 1.05)",
+      "translate(6%, 3%) rotate(8deg) scale(1.06, .91)",
+      "translate(-6%, -4%) rotate(-10deg)",
+      "translateY(2%) scale(1.03, .96)",
+      "rotate(5deg)",
+    ],
+  },
+  thinking: { duration: 1440, poses: ["translate(-4%, -6%) rotate(-15deg)", "rotate(-8deg)"] },
+  waiting: {
+    duration: 540,
+    poses: ["translateY(5%) scale(1.04, .88)", "translateY(2%) rotate(3deg) scale(1.02, .96)"],
+  },
+  done: {
+    duration: 620,
+    poses: [
+      "translateY(3%) scale(1.06, .9)",
+      "translateY(-10%) rotate(7deg)",
+      "translateY(3%) scale(1.08, .9)",
+      "translateY(-2%) scale(.98, 1.02)",
+    ],
+  },
+  error: {
+    duration: 510,
+    poses: [
+      "translateX(-6%) rotate(-9deg) scale(.9)",
+      "translateX(5%) rotate(8deg) scale(.9)",
+      "translateX(-3%) rotate(-5deg) scale(.91)",
+      "translateY(5%) scale(.95, .87)",
+    ],
+  },
+  idle: { duration: 420, poses: ["translateY(2%) scale(1.03, .96)", "none"] },
+} as const;
+
+function gestureFor(state: BotAvatarActivityState) {
+  return BODY_GESTURES[state === "unseen" ? "done" : state];
+}
+
 export interface BotAvatar3DCanvasProps {
   readonly shape: Avatar3DShape | string;
   readonly material?: AvatarMaterial | string;
@@ -74,6 +119,7 @@ export interface BotAvatar3DCanvasProps {
   readonly seed?: string;
   readonly activityState?: BotAvatarActivityState;
   readonly size?: BotAvatar3DSize;
+  readonly motion?: "active" | "once";
   readonly showShadow?: boolean;
   readonly interactive?: boolean;
   readonly reducedMotion?: boolean;
@@ -95,6 +141,7 @@ export function BotAvatar3DCanvas({
   seed,
   activityState = "idle",
   size = "md",
+  motion,
   showShadow,
   interactive = false,
   reducedMotion,
@@ -125,6 +172,7 @@ export function BotAvatar3DCanvas({
   );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const clockRef = useRef<AvatarClockHandle | null>(null);
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -133,16 +181,18 @@ export function BotAvatar3DCanvas({
   const isVisibleRef = useRef<boolean>(true);
   const dragOriginRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
 
+  const gesture = motion ? gestureFor(activityState) : null;
   const useWebGL = !force25D && tier === "webgl2";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives offscreen WebGL2 canvas draws via shared rAF clock, IntersectionObserver, and visibilitychange
   useEffect(() => {
-    if (!useWebGL) return;
+    if (!useWebGL && !gesture) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
-    if (!canvas || !container) return;
+    const body = bodyRef.current;
+    if (!body || !container) return;
 
-    const ownerDoc = canvas.ownerDocument;
+    const ownerDoc = container.ownerDocument;
     const ownerWin = ownerDoc.defaultView;
     const resolveReduced = () => reducedMotion ?? readReducedMotionPreference(ownerWin);
     reducedMotionRef.current = resolveReduced();
@@ -177,6 +227,7 @@ export function BotAvatar3DCanvas({
     motionRef.current = setBotAvatarExplicitGaze(nextState, explicitGaze, reducedMotionRef.current);
 
     const drawOutput = (output: BotAvatarMotionOutput) => {
+      if (!canvas) return;
       const canUseStaticCache =
         output.settled &&
         output.morphT === 0 &&
@@ -229,41 +280,41 @@ export function BotAvatar3DCanvas({
 
     const visible = () => isVisibleRef.current && !ownerDoc.hidden;
     let timer: number | undefined;
+    let animation: Animation | undefined;
+    function playGesture(from?: string) {
+      if (!gesture || !body || reducedMotionRef.current || !visible()) return;
+      animation?.cancel();
+      const frames = [from ?? body.style.transform, ...gesture.poses].map((transform, index) => ({
+        transform,
+        easing: "cubic-bezier(.35, 0, .2, 1)",
+        ...(activityState === "working"
+          ? { filter: index === 4 ? "brightness(1.3)" : "brightness(1)" }
+          : {}),
+      }));
+      animation = body.animate(frames, gesture.duration);
+    }
     function scheduleGesture() {
-      if (
-        !ownerWin ||
-        timer !== undefined ||
-        !interactive ||
-        pixelSize < 44 ||
-        !visible() ||
-        reducedMotionRef.current
-      )
-        return;
-      const delay =
-        activityState === "idle"
-          ? 8000 + Math.random() * 6000
-          : activityState === "waiting"
-            ? 3000 + Math.random() * 2300
-            : activityState === "thinking"
-              ? 600 + Math.random() * 1300
-              : activityState === "working"
-                ? 160 + Math.random() * 420
-                : null;
-      if (delay === null) return;
-      timer = ownerWin.setTimeout(() => {
-        timer = undefined;
-        const state = motionRef.current;
-        if (!state || !visible() || reducedMotionRef.current) return;
-        if (state.dragging || state.hovered || state.morphActive || state.bounceTimer > 0) {
+      if (!ownerWin || timer !== undefined || !visible() || reducedMotionRef.current) return;
+      const dance = motion === "active" && activityState === "working";
+      const idle = interactive && pixelSize >= 44 && activityState === "idle" && motion !== "once";
+      if (!dance && !idle) return;
+      timer = ownerWin.setTimeout(
+        () => {
+          timer = undefined;
+          const state = motionRef.current;
+          if (!state || !visible() || reducedMotionRef.current) return;
+          if (!state.dragging && !state.hovered && !state.morphActive && state.bounceTimer === 0) {
+            if (dance) playGesture();
+            else {
+              motionRef.current = triggerBotAvatarIdlePulse(state, Math.random() > 0.5 ? 1 : -1);
+              clock.wake(60);
+              return;
+            }
+          }
           scheduleGesture();
-          return;
-        }
-        motionRef.current =
-          activityState === "idle"
-            ? triggerBotAvatarIdlePulse(state, Math.random() > 0.5 ? 1 : -1)
-            : resumeBotAvatarGesture(state);
-        clock.wake(activityState === "idle" ? 60 : 30);
-      }, delay);
+        },
+        dance ? 7200 : 8000 + Math.random() * 6000,
+      );
     }
     const clock = sharedMotionClock.subscribe((dt) => {
       if (!visible() || !motionRef.current) return { active: false, desiredFps: 0 };
@@ -297,11 +348,19 @@ export function BotAvatar3DCanvas({
       if (stepped.output.settled) scheduleGesture();
       return { active: !stepped.output.settled, desiredFps: stepped.output.desiredFps };
     });
-    clockRef.current = clock;
+    clockRef.current = useWebGL ? clock : null;
+    let enter = activityState !== "idle" || (prev !== null && prev.activityState !== "idle");
     const refresh = () => {
+      animation?.cancel();
       ownerWin?.clearTimeout(timer);
       timer = undefined;
       if (!visible() || !motionRef.current) {
+        clock.park();
+        return;
+      }
+      if (enter) playGesture(prev ? gestureFor(prev.activityState).poses.at(-1) : "none");
+      enter = false;
+      if (!useWebGL) {
         clock.park();
         return;
       }
@@ -349,6 +408,7 @@ export function BotAvatar3DCanvas({
 
     return () => {
       ownerWin?.clearTimeout(timer);
+      animation?.cancel();
       clock.dispose();
       clockRef.current = null;
       resolution?.removeEventListener("change", handleResolution);
@@ -358,6 +418,8 @@ export function BotAvatar3DCanvas({
     };
   }, [
     useWebGL,
+    motion,
+    gesture,
     interactive,
     activePool,
     appearanceMode,
@@ -443,29 +505,44 @@ export function BotAvatar3DCanvas({
       onPointerLeave={interactive ? handlePointerLeave : undefined}
       onClick={onClick}
     >
-      {useWebGL ? (
-        <canvas
-          ref={canvasRef}
+      {motion && activityState === "working" && (
+        <span
           aria-hidden="true"
-          style={{ width: "100%", height: "100%" }}
-          className="block size-full"
-        />
-      ) : (
-        <BotAvatar25DSvg
-          shape={effective.shape}
-          material={effective.material}
-          color={color}
-          customColor={customColor}
-          eyes={resolvedEyes}
-          accessory={resolvedAccessory}
-          expression={resolvedExpression}
-          activityState={activityState}
-          gazeX={gazeXProp ?? 0}
-          gazeY={gazeYProp ?? 0}
-          pixelSize={pixelSize}
-          showShadow={resolvedShowShadow}
+          className={cn(
+            "pointer-events-none absolute rounded-full bg-radial from-info/65 via-info/35 to-transparent to-70% ring-1 ring-info/50",
+            pixelSize > 64 ? "inset-3" : "inset-0",
+          )}
         />
       )}
+      <div
+        ref={bodyRef}
+        className="pointer-events-none relative size-full"
+        style={{ transform: gesture?.poses.at(-1) }}
+      >
+        {useWebGL ? (
+          <canvas
+            ref={canvasRef}
+            aria-hidden="true"
+            style={{ width: "100%", height: "100%" }}
+            className="block size-full"
+          />
+        ) : (
+          <BotAvatar25DSvg
+            shape={effective.shape}
+            material={effective.material}
+            color={color}
+            customColor={customColor}
+            eyes={resolvedEyes}
+            accessory={resolvedAccessory}
+            expression={resolvedExpression}
+            activityState={activityState}
+            gazeX={gazeXProp ?? 0}
+            gazeY={gazeYProp ?? 0}
+            pixelSize={pixelSize}
+            showShadow={resolvedShowShadow}
+          />
+        )}
+      </div>
     </div>
   );
 }

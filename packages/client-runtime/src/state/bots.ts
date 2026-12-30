@@ -196,6 +196,18 @@ export interface BotIdlePresence {
 
 export type BotPresenceEntry = BotRunningPresence | BotTodoPresence | BotIdlePresence;
 
+export function presenceToAvatarState(entry: BotPresenceEntry | undefined) {
+  if (!entry) return "idle";
+  switch (entry.bucket) {
+    case "running":
+      return entry.activityPhase === "tool" ? "working" : "thinking";
+    case "todo":
+      return entry.todoKind;
+    case "idle":
+      return entry.bot.mail?.paused ? "error" : "idle";
+  }
+}
+
 export function resolveBotOpenThreadId(
   entry: BotPresenceEntry,
   shells: ReadonlyArray<BotConversationShellSummary>,

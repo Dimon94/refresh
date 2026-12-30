@@ -221,7 +221,6 @@ import {
   planSidebarGroupMove,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
-  resolveThreadLastVisitedAt,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -315,6 +314,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { useBotPresenceShells } from "../bots/BotHeaderAvatar";
 import { projectBotPresence } from "@t3tools/client-runtime/state/bots";
 import { SidebarBotInbox, SidebarBotsDock, SidebarPinnedBots } from "../bots/BotSidebarSections";
 import {
@@ -323,7 +323,7 @@ import {
   primaryRunningBotRunsAtom,
   useOpenBotConversation,
 } from "../bots/state";
-import { isBotHomeProject } from "@t3tools/contracts/bots";
+import { isBotHomeProject, parseBotConversationThreadId } from "@t3tools/contracts/bots";
 import { SidebarPluginsSection } from "../plugins/SidebarPluginsSection";
 
 declare module "@tanstack/react-router" {
@@ -1191,7 +1191,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
-  const threadLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -1305,22 +1304,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const botEnvironmentId = usePrimaryEnvironmentId();
   const botConversation = useOpenBotConversation(botEnvironmentId);
   const botsList = bots?._tag === "Success" ? bots.value : [];
-  const botShells =
-    botsList.length === 0
-      ? []
-      : allThreads
-          .filter((thread) => thread.environmentId === botEnvironmentId)
-          .map((thread) => {
-            const mergedLastVisitedAt = resolveThreadLastVisitedAt(
-              thread.lastVisitedAt,
-              threadLastVisitedAtById[
-                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-              ],
-            );
-            return mergedLastVisitedAt === thread.lastVisitedAt
-              ? thread
-              : { ...thread, lastVisitedAt: mergedLastVisitedAt };
-          });
+  const botShells = useBotPresenceShells(botsList.length ? botEnvironmentId : null, allThreads);
   const botProjection = projectBotPresence({
     bots: botsList,
     shells: botShells,
@@ -4071,7 +4055,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 environmentId={botEnvironmentId}
                 pinned={botProjection.pinned}
                 shells={botShells}
-                activeBotId={routeBotId}
+                activeBotId={
+                  routeBotId ??
+                  (routeTarget?.kind === "server" &&
+                  routeTarget.threadRef.environmentId === botEnvironmentId
+                    ? (parseBotConversationThreadId(routeTarget.threadRef.threadId)?.botId ?? null)
+                    : null)
+                }
               />
             ) : null}
             <SidebarBotInbox />

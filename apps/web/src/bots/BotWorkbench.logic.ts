@@ -13,8 +13,6 @@ import {
 } from "@t3tools/contracts/bots";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
-import type { BotAvatarActivityState } from "./botAvatarEngine";
-
 export type BotWorkbenchShellLike = Parameters<typeof isThreadWorking>[0] &
   ThreadListStatusInput &
   Pick<EnvironmentThreadShell, "id" | "projectId" | "deletedAt" | "archivedAt" | "activityPhase">;
@@ -70,46 +68,6 @@ export function shouldHideBotWorkbenchComposer(input: {
   readonly viewedShell: BotWorkbenchShellLike | undefined;
 }): boolean {
   return input.isViewingHistory && !isInteractiveBotViewedShell(input.viewedShell);
-}
-
-const ACTIVITY_PRIORITY: Record<BotAvatarActivityState, number> = {
-  idle: 0,
-  unseen: 1,
-  thinking: 2,
-  working: 3,
-  waiting: 4,
-  error: 5,
-};
-
-function maxActivityState(
-  left: BotAvatarActivityState,
-  right: BotAvatarActivityState,
-): BotAvatarActivityState {
-  return ACTIVITY_PRIORITY[right] > ACTIVITY_PRIORITY[left] ? right : left;
-}
-
-function shellActivityState(shell: BotWorkbenchShellLike | undefined): BotAvatarActivityState {
-  if (!shell) return "idle";
-  if (resolveThreadRequest(shell) !== null) return "waiting";
-  if (isThreadWorking(shell)) {
-    return shell.activityPhase === "tool" ? "working" : "thinking";
-  }
-  return "idle";
-}
-
-export function resolveBotWorkbenchHeaderActivityState(input: {
-  readonly activeShell: BotWorkbenchShellLike | undefined;
-  readonly runningRuns: ReadonlyArray<Pick<BotRun, "threadId" | "outcome">>;
-  readonly shellById: ReadonlyMap<ThreadId, BotWorkbenchShellLike>;
-}): BotAvatarActivityState {
-  let state = shellActivityState(input.activeShell);
-  for (const run of input.runningRuns) {
-    if (run.outcome.status !== "running") continue;
-    const runShell = run.threadId !== null ? input.shellById.get(run.threadId) : undefined;
-    const runState = maxActivityState("thinking", shellActivityState(runShell));
-    state = maxActivityState(state, runState);
-  }
-  return state;
 }
 
 export type BotLiveAlertKind = "wake_breaker" | "mail_tripped" | "undelivered_reports";

@@ -3,7 +3,6 @@ import {
   botConversationThreadId,
   botHomeProjectId,
   type Bot,
-  type BotRun,
 } from "@t3tools/contracts/bots";
 import {
   IsoDateTime,
@@ -18,7 +17,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   hasBotLiveStatusStripContent,
   resolveBotSelectedThreadOwnership,
-  resolveBotWorkbenchHeaderActivityState,
   shouldHideBotWorkbenchComposer,
   summarizeBotLiveStatus,
   type BotWorkbenchShellLike,
@@ -127,66 +125,6 @@ describe("BotWorkbench.logic", () => {
       loadingOwnership: true,
       isConversation: false,
     });
-  });
-
-  it("takes max(direct chat state, background run state) for header avatar activity", () => {
-    const convId = botConversationThreadId(botId, 1);
-    const runId = ThreadId.make("bg-run-active");
-    const idleConv = makeShell(convId);
-    const toolRunShell = makeShell(runId, {
-      activityPhase: "tool",
-      runtime: {
-        status: "running",
-        activeRunId: RunId.make("r-1"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: "Codex",
-        lastError: null,
-        updatedAt: "2026-12-16T00:00:00.000Z",
-      },
-    });
-    const waitingRunShell = makeShell(runId, { hasPendingApprovals: true });
-    const activeRun: Pick<BotRun, "threadId" | "outcome"> = {
-      threadId: runId,
-      outcome: { status: "running" },
-    };
-
-    expect(
-      resolveBotWorkbenchHeaderActivityState({
-        activeShell: idleConv,
-        runningRuns: [],
-        shellById: new Map([[convId, idleConv]]),
-      }),
-    ).toBe("idle");
-
-    expect(
-      resolveBotWorkbenchHeaderActivityState({
-        activeShell: idleConv,
-        runningRuns: [activeRun],
-        shellById: new Map([[convId, idleConv]]),
-      }),
-    ).toBe("thinking");
-
-    expect(
-      resolveBotWorkbenchHeaderActivityState({
-        activeShell: idleConv,
-        runningRuns: [activeRun],
-        shellById: new Map([
-          [convId, idleConv],
-          [runId, toolRunShell],
-        ]),
-      }),
-    ).toBe("working");
-
-    expect(
-      resolveBotWorkbenchHeaderActivityState({
-        activeShell: idleConv,
-        runningRuns: [activeRun],
-        shellById: new Map([
-          [convId, idleConv],
-          [runId, waitingRunShell],
-        ]),
-      }),
-    ).toBe("waiting");
   });
 
   it("shows live status strip only when a run is active or breaker/mail needs attention", () => {

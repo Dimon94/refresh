@@ -1040,12 +1040,8 @@ export function transitionBotAvatarMotion(
     nextMaterial === current.fromMaterial;
 
   return {
-    ...current,
+    ...(activityChanged ? resumeBotAvatarGesture(current) : current),
     activityState: nextActivity,
-    elapsed: activityChanged ? 0 : current.elapsed,
-    gestureSeed: activityChanged
-      ? (Math.imul(current.gestureSeed, 1664525) + 1013904223) >>> 0
-      : current.gestureSeed,
     pendingExpression: activityChanged
       ? expressionChanged
         ? nextExpression
@@ -1402,13 +1398,15 @@ export function stepBotAvatarMotion(
     targetScaleY -= beat * 0.066;
     targetScaleX += beat * 0.044;
     targetTiltX = 0.095 + beat * (side > 0 ? 0.15 : 0.08);
-    targetTiltY = side * (scan - 0.5) * 0.095;
+    targetTiltY = (scan - 0.5) * 0.5;
+    targetLightX = 0.85 * scan;
+    targetLightY = 0.38 * accent;
     targetGazeX = side * (-0.28 + 0.62 * scan + 0.1 * glance);
     targetGazeY = 0.18 + 0.11 * nod;
     targetEnergy = 1;
   } else if (current.activityState === "waiting") {
     targetBobY = 0.01 + 0.05 * nod;
-    targetTiltX = -0.04 - nod * 0.095;
+    targetTiltX = 0.14 + nod * 0.08;
     targetRollZ = -side * 0.05;
     targetGazeX = side * 0.13 * glance;
     targetGazeY = -0.08 - nod * 0.09;

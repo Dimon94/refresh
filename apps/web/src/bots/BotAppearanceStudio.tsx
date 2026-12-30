@@ -207,6 +207,7 @@ export function BotAppearanceStudio({
           {...value}
           seed={seed ?? "bot"}
           size={166}
+          motion="once"
           interactive
           activityState={activityState}
         />

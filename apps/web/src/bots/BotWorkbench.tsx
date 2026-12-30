@@ -47,12 +47,12 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { BotAvatar } from "./BotAvatar";
+import { BotHeaderAvatar } from "./BotHeaderAvatar";
 
 import {
   hasBotLiveStatusStripContent,
   isInteractiveBotViewedShell,
   resolveBotSelectedThreadOwnership,
-  resolveBotWorkbenchHeaderActivityState,
   shouldHideBotWorkbenchComposer,
   summarizeBotLiveStatus,
 } from "./BotWorkbench.logic";
@@ -221,7 +221,6 @@ function BotWorkbenchShell({
         activeThreadId={activeThreadId}
         viewedThreadId={viewedThreadId}
         isViewingHistory={isViewingHistory}
-        botRunningRuns={botRunningRuns}
         shellById={shellById}
       />
       {showLiveStatusStrip ? (
@@ -282,7 +281,6 @@ function BotWorkbenchHeader({
   activeThreadId,
   viewedThreadId,
   isViewingHistory,
-  botRunningRuns,
   shellById,
 }: {
   bot: Bot;
@@ -290,7 +288,6 @@ function BotWorkbenchHeader({
   activeThreadId: ThreadId | null;
   viewedThreadId: ThreadId | null;
   isViewingHistory: boolean;
-  botRunningRuns: ReadonlyArray<BotRun>;
   shellById: ReadonlyMap<ThreadId, ReturnType<typeof useQuietThreadShells>[number]>;
 }) {
   const m = useMessages();
@@ -304,12 +301,6 @@ function BotWorkbenchHeader({
   const canRunNow = useAtomValue(botEnvironment.runNow.permissionAtom(environmentId));
   const canUpdate = useAtomValue(botEnvironment.update.permissionAtom(environmentId));
 
-  const activeShell = activeThreadId ? shellById.get(activeThreadId) : undefined;
-  const headerActivityState = resolveBotWorkbenchHeaderActivityState({
-    activeShell,
-    runningRuns: botRunningRuns,
-    shellById,
-  });
   const viewedShell = viewedThreadId ? shellById.get(viewedThreadId) : undefined;
   const historyTitle = viewedShell?.title ?? viewedThreadId ?? "";
   const canStartNewChat =
@@ -380,11 +371,11 @@ function BotWorkbenchHeader({
               type="button"
               data-bot-header-menu-trigger
               aria-label={`${bot.name} · ${m(botsMessages.botActions)}`}
-              className="group inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
+              className="group inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-sm font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
             />
           }
         >
-          <BotAvatar avatar={bot.avatar} activityState={headerActivityState} small />
+          <BotHeaderAvatar bot={bot} environmentId={environmentId} />
           <span className="truncate">{bot.name}</span>
           <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100" />
         </MenuTrigger>

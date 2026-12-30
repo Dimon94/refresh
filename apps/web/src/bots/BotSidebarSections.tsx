@@ -17,6 +17,7 @@ import {
 import { botEnvironment } from "./state";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  presenceToAvatarState,
   projectBotPresence,
   resolveBotOpenThreadId,
   type BotPresenceEntry,
@@ -60,7 +61,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { cn } from "~/lib/utils";
 import { BotAvatar3DCanvas } from "./avatar3d/BotAvatar3DCanvas";
 import { BotAvatar } from "./BotAvatar";
-import type { BotAvatarActivityState } from "./botAvatarEngine";
 import { botsMessages } from "./messages";
 import {
   openBotDialog,
@@ -111,17 +111,6 @@ function prefersReducedMotion(): boolean {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
-}
-
-function presenceToAvatarState(entry: BotPresenceEntry): BotAvatarActivityState {
-  switch (entry.bucket) {
-    case "running":
-      return entry.activityPhase === "tool" ? "working" : "thinking";
-    case "todo":
-      return entry.todoKind;
-    case "idle":
-      return entry.bot.mail?.paused ? "error" : "idle";
-  }
 }
 
 function renderTodoStatusIcon(kind: BotTodoKind) {
@@ -1061,6 +1050,11 @@ export function SidebarPinnedBots({
                 {...bot.avatar}
                 seed={bot.id}
                 size="hero"
+                motion={
+                  activeBotId === bot.id || (activeBotId === null && pinned.length === 1)
+                    ? "active"
+                    : "once"
+                }
                 activityState={presenceToAvatarState(entry)}
                 interactive
               />

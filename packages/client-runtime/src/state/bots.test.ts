@@ -30,6 +30,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   isEmptyBotConversationThread,
+  presenceToAvatarState,
   projectBotPresence,
   reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
@@ -174,6 +175,53 @@ function makeRunSummary(
 }
 
 describe("projectBotPresence", () => {
+  it("shares the pinned avatar priority across direct chat and background runs", () => {
+    const bot = {
+      ...makeBot("orbit"),
+      homeProjectId: botHomeProjectId(BotId.make("orbit")),
+      pinnedAt: IsoDateTime.make("2026-12-16T00:00:00.000Z"),
+    };
+    const threadId = ThreadId.make("background");
+    const direct = makePresenceShell(bot);
+    const run = {
+      botId: bot.id,
+      threadId,
+      startedAt: IsoDateTime.make(direct.updatedAt),
+      outcome: { status: "running" as const },
+    };
+    const state = (shells: BotPresenceThreadShell[], runningRuns: (typeof run)[] = []) => {
+      const projection = projectBotPresence({
+        bots: [bot],
+        shells: [direct, ...shells],
+        runningRuns,
+      });
+      const entry = projection.byBotId.get(bot.id);
+      expect(projection.pinned[0]?.entry).toBe(entry);
+      return presenceToAvatarState(entry);
+    };
+    const tool = makePresenceShell(bot, {
+      id: threadId,
+      runtime: makeRuntime("running", "r"),
+      activityPhase: "tool",
+    });
+    const waiting = makePresenceShell(bot, { hasPendingApprovals: true });
+    const failed = makePresenceShell(bot, {
+      id: ThreadId.make("failed"),
+      runtime: makeRuntime("failed", null, "failed"),
+    });
+    const unseen = makePresenceShell(bot, {
+      id: ThreadId.make("unseen"),
+      latestRun: makeRunSummary("done", "completed", "2026-12-16T02:00:00.000Z"),
+      lastVisitedAt: null,
+    });
+    expect(state([])).toBe("idle");
+    expect(state([], [run])).toBe("thinking");
+    expect(state([tool, failed], [run])).toBe("working");
+    expect(state([tool, waiting], [run])).toBe("waiting");
+    expect(state([failed, unseen])).toBe("error");
+    expect(state([unseen])).toBe("unseen");
+  });
+
   it("keeps the failed result but clears the dated quota notification on visit", () => {
     const bot = makeBot("limited");
     const shell = makePresenceShell(bot, {

@@ -53,7 +53,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { BotAvatar } from "../../bots/BotAvatar";
+import { BotHeaderAvatar } from "../../bots/BotHeaderAvatar";
 import { botsMessages } from "../../bots/messages";
 import { openBotDialog, useBotConversation } from "../../bots/state";
 import { BotThreadActions } from "../../bots/BotThreadActions";
@@ -461,7 +461,7 @@ export const ChatHeader = memo(function ChatHeader({
               }
               label={<div dir={textDirection(displayThreadTitle)}>{displayThreadTitle}</div>}
             >
-              {bot && <BotAvatar avatar={bot.avatar} />}
+              {bot && <BotHeaderAvatar bot={bot} environmentId={activeThreadEnvironmentId} />}
               <h2 className="min-w-0" dir={textDirection(displayThreadTitle)}>
                 <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
