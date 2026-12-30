@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { createAvatarRunningLoop } from "./avatarRunningLoop";
 import {
   AVATAR_SDF_VERTEX_SHADER,
   BotAvatar25DSvg,
@@ -14,6 +15,32 @@ import {
 } from "./index";
 
 describe("BotAvatar3DCanvas", () => {
+  it("continues compositor playback past two full cycles without requesting another WebGL draw", async () => {
+    await using screen = await render(<canvas width={16} height={16} />, { router: false });
+    const host = screen.container;
+    const canvas = host.querySelector("canvas")!;
+    const loop = createAvatarRunningLoop(canvas, 16)!;
+    try {
+      let draws = 0;
+      const renderFrame = () => {
+        draws += 1;
+      };
+      for (let frame = 0; frame < 120; frame++) loop.draw(false, renderFrame);
+      const animation = host.querySelectorAll("canvas")[1]!.getAnimations()[0]!;
+      expect(animation.effect?.getTiming().iterations).toBe(Infinity);
+      animation.currentTime = 9000;
+      expect(loop.progress()).toBeCloseTo(0.25);
+      animation.currentTime = 11000;
+      expect(loop.progress()).toBeCloseTo(0.75);
+      expect(loop.draw(false, renderFrame)).toBe(false);
+      expect(draws).toBe(120);
+    } finally {
+      loop.dispose();
+    }
+    expect(host.querySelectorAll("canvas")).toHaveLength(1);
+    expect(canvas.hidden).toBe(false);
+  });
+
   it("parks a background run when hidden or reduced and cancels playback on opt-out", async () => {
     const pool = createAvatar3DRenderPool({
       allowSoftwareRenderer: true,
@@ -33,6 +60,14 @@ describe("BotAvatar3DCanvas", () => {
       const root = screen.container.querySelector("[data-bot-avatar-3d]")!;
       expect(root.getAttribute("data-bot-avatar-running-motion")).toBe("orbital-scan");
       expect(getActiveAvatar3DRafCount()).toBe(1);
+      const sheet = root.querySelectorAll("canvas")[1];
+      expect(sheet).toBeDefined();
+      await screen.rerender(
+        <BotAvatar3DCanvas {...props} activityState="working" backgroundRunning={false} />,
+      );
+      expect(root.querySelectorAll("canvas")[1]).toBe(sheet);
+      await screen.rerender(<BotAvatar3DCanvas {...props} />);
+      expect(root.querySelectorAll("canvas")[1]).toBe(sheet);
       const doc = root.ownerDocument;
       const hidden = Object.getOwnPropertyDescriptor(doc, "hidden");
       try {

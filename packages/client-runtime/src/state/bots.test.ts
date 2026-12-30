@@ -31,6 +31,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   isEmptyBotConversationThread,
   presenceToAvatarProps,
+  presenceToAvatarState,
   projectBotPresence,
   reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
@@ -39,6 +40,7 @@ import {
   type BotConversationShellSummary,
   type BotPresenceThreadShell,
 } from "./bots.ts";
+import { activeRunningMotion } from "../botRunningMotion.ts";
 import { resolveThreadListRowStatus, hasUnseenCompletion } from "./threadStatus.ts";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "./models.ts";
 
@@ -176,6 +178,53 @@ function makeRunSummary(
 }
 
 describe("projectBotPresence", () => {
+  it("keeps the selected loop through DM turns, background runs and assigned sessions without changing card counts", () => {
+    const assigned = ThreadId.make("external");
+    const bot = {
+      ...makeBot("orbit"),
+      pinnedAt: IsoDateTime.make("2026-12-16T00:00:00.000Z"),
+      assignedThreadIds: [assigned],
+    };
+    const direct = makePresenceShell(bot, {
+      runtime: makeRuntime("running", "turn"),
+      activityPhase: "thinking",
+    });
+    const external = { ...direct, id: assigned, projectId: ProjectId.make("workspace") };
+    const background = { ...direct, id: ThreadId.make("run") };
+    const run = {
+      botId: bot.id,
+      threadId: background.id,
+      startedAt: bot.pinnedAt,
+      outcome: { status: "running" as const },
+    };
+    const snapshot = (
+      shells: BotPresenceThreadShell[],
+      runningRuns: Parameters<typeof projectBotPresence>[0]["runningRuns"] = [],
+    ) => {
+      const result = projectBotPresence({ bots: [bot], shells, runningRuns });
+      const pinned = result.pinned[0]!;
+      const entry = result.byBotId.get(bot.id);
+      expect(pinned.entry).toBe(entry);
+      const props = presenceToAvatarProps(entry);
+      const motion = activeRunningMotion(props.activityState, props.backgroundRunning, "holo-grid");
+      return [motion, pinned.runningCount];
+    };
+    expect(snapshot([direct])).toEqual(["holo-grid", 0]);
+    expect(snapshot([{ ...direct, activityPhase: "tool" }])).toEqual(["holo-grid", 0]);
+    expect(snapshot([{ ...direct, activityPhase: null }])).toEqual(["holo-grid", 0]);
+    expect(snapshot([{ ...direct, runtime: null, remoteWorking: true }])).toEqual(["holo-grid", 0]);
+    expect(snapshot([background], [run])).toEqual(["holo-grid", 0]);
+    expect(snapshot([external])).toEqual(["holo-grid", 1]);
+    expect(snapshot([external, direct])).toEqual(["holo-grid", 1]);
+    expect(snapshot([external, { ...direct, hasPendingApprovals: true }])).toEqual([
+      "holo-grid",
+      1,
+    ]);
+    expect(snapshot([{ ...external, settledOverride: "settled" }])).toEqual([null, 0]);
+    expect(snapshot([{ ...direct, hasPendingApprovals: true }])).toEqual([null, 0]);
+    expect(snapshot([{ ...direct, runtime: makeRuntime("idle", null) }])).toEqual([null, 0]);
+  });
+
   it("shares the pinned avatar priority across direct chat and background runs", () => {
     const bot = {
       ...makeBot("orbit"),
@@ -234,11 +283,17 @@ describe("projectBotPresence", () => {
       expect(state([{ ...thinking, runtime: makeRuntime(status, null) }], [run])).toEqual(quiet);
     }
     expect(state([tool, failed], [run]).activityState).toBe("working");
-    expect(state([thinking, waiting], [run])).toEqual({
-      activityState: "waiting",
-      backgroundRunning: false,
-    });
-    expect(state([tool, waiting], [run]).activityState).toBe("waiting");
+    expect(state([waiting]).activityState).toBe("waiting");
+    for (const executing of [thinking, tool]) {
+      const concurrent = projectBotPresence({
+        bots: [bot],
+        shells: [waiting, executing],
+        runningRuns: [run],
+      });
+      const entry = concurrent.byBotId.get(bot.id);
+      expect(presenceToAvatarState(entry)).toBe("waiting");
+      expect(presenceToAvatarProps(entry).activityState).toBe("working");
+    }
     expect(state([failed, unseen])).toEqual({ activityState: "error", backgroundRunning: false });
     expect(state([unseen]).activityState).toBe("unseen");
   });

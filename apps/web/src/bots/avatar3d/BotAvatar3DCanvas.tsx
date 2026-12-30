@@ -152,7 +152,7 @@ export function BotAvatar3DCanvas({
   gaze,
   appearanceMode = "fixed",
   seed,
-  activityState = "idle",
+  activityState: status = "idle",
   size = "md",
   motion,
   runningMotion,
@@ -173,6 +173,10 @@ export function BotAvatar3DCanvas({
     activePool.getServerTier,
   );
 
+  const useWebGL = !force25D && tier === "webgl2";
+  const running = activeRunningMotion(status, backgroundRunning, runningMotion);
+  // A turn alternates between thinking and tools. Keep one pose and sheet across those updates.
+  const activityState = useWebGL && running !== null ? "working" : status;
   const pixelSize = resolveAvatar3DPixelSize(size);
   const resolvedShowShadow = showShadow ?? pixelSize >= 40;
   const resolvedEyes: AvatarEyeStyle = isAvatarEyeStyle(eyes) ? eyes : DEFAULT_AVATAR_EYES;
@@ -249,8 +253,6 @@ export function BotAvatar3DCanvas({
     };
   }, [responds, resetGaze]);
 
-  const useWebGL = !force25D && tier === "webgl2";
-  const running = activeRunningMotion(activityState, backgroundRunning, runningMotion);
   const preset = running === "none" ? null : running;
   const dancing = !useWebGL && preset !== null;
   const backgroundStep = dancing && activityState === "thinking";

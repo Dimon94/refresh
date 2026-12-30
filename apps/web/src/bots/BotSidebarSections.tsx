@@ -1213,7 +1213,7 @@ export function SidebarPinnedBots({
                 seed={bot.id}
                 size="hero"
                 motion={
-                  entry.bucket === "running" ||
+                  entry.hasExecutingRun ||
                   activeBotId === bot.id ||
                   (activeBotId === null && pinned.length === 1)
                     ? "active"
