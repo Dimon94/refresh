@@ -243,6 +243,7 @@ export const botsMessages = {
   avatarAutoSaveHint: msg("Changes save automatically"),
   avatarSaving: msg("Saving…"),
   avatarSaveFailed: msg("Could not save avatar."),
+  avatarUnknownShape: msg("Update Refresh to edit this avatar."),
   avatarReadOnly: msg("You don't have permission to edit this Bot."),
   avatarReadOnlyShort: msg("Read-only"),
   avatarRetry: msg("Retry"),

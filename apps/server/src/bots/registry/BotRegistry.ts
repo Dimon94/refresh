@@ -116,14 +116,16 @@ const decodeRow = Schema.decodeUnknownSync(
     created_by_json: creatorCodec,
   }),
 );
-const avatars = AvatarEyes.literals.flatMap((eyes) =>
-  AvatarShape.literals.flatMap((shape, index) =>
-    AvatarColor.literals.map((_, offset) => ({
-      shape,
-      eyes,
-      color: AvatarColor.literals[(index + offset) % AvatarColor.literals.length]!,
-    })),
-  ),
+export const defaultBotAvatars = AvatarEyes.literals.flatMap((eyes) =>
+  AvatarShape.literals
+    .filter((shape) => shape !== "refresh")
+    .flatMap((shape, index) =>
+      AvatarColor.literals.map((_, offset) => ({
+        shape,
+        eyes,
+        color: AvatarColor.literals[(index + offset) % AvatarColor.literals.length]!,
+      })),
+    ),
 );
 
 interface BotRow {
@@ -768,7 +770,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
         );
         const avatar =
           input.avatar ??
-          [template?.defaultAvatar, ...avatars].find(
+          [template?.defaultAvatar, ...defaultBotAvatars].find(
             (candidate) => candidate !== undefined && !occupied.has(avatarKey(candidate)),
           );
         if (!avatar) return yield* invalid("All Bot avatars are in use.");
@@ -794,7 +796,11 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
     return yield* get(id).pipe(Effect.catchTags({ BotNotFoundError: Effect.die }));
   });
 
-  const update = Effect.fn("BotRegistry.update")(function* (id: BotId, patch: BotPatch) {
+  const update = Effect.fn("BotRegistry.update")(function* (
+    id: BotId,
+    patch: BotPatch,
+    options?: { readonly preserveRefreshShape: boolean },
+  ) {
     yield* validate(patch);
     const { bot: updated, plan } = yield* write(
       Effect.gen(function* () {
@@ -814,11 +820,19 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
           pools && (patch.modelPools || plan)
             ? yield* projectPool(pools, plan?.schedules ?? bot.schedules)
             : (patch.modelSelection ?? bot.modelSelection);
-        // Older clients replace the whole avatar without sending a motion preference.
-        const avatar =
-          patch.avatar && !patch.avatar.runningMotion && bot.avatar.runningMotion
-            ? { ...patch.avatar, runningMotion: bot.avatar.runningMotion }
-            : (patch.avatar ?? bot.avatar);
+        const avatar = patch.avatar
+          ? {
+              ...patch.avatar,
+              ...(!patch.avatar.runningMotion && bot.avatar.runningMotion
+                ? { runningMotion: bot.avatar.runningMotion }
+                : {}),
+              ...(options?.preserveRefreshShape &&
+              bot.avatar.shape === "refresh" &&
+              patch.avatar.shape === "donut"
+                ? { shape: bot.avatar.shape }
+                : {}),
+            }
+          : bot.avatar;
         const nextPinnedAt =
           patch.pinned === undefined
             ? (bot.pinnedAt ?? null)

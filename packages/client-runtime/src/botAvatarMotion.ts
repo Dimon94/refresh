@@ -11,6 +11,7 @@ export const AVATAR_SHOWCASE_SHAPES = [
   "flower",
   "crescent",
   "twin",
+  "refresh",
 ] as const;
 
 export const AVATAR_LEGACY_EXTRA_SHAPES = [
@@ -45,6 +46,7 @@ export const AVATAR_SHAPE_IDS: Readonly<Record<Avatar3DShape, number>> = {
   cat: 15,
   hex: 16,
   bean: 17,
+  refresh: 18,
 };
 
 export const AVATAR_MATERIALS = [
@@ -555,6 +557,24 @@ export const AVATAR_FACE_ANCHORS: Readonly<Record<Avatar3DShape, AvatarFaceAncho
     svgEyeY: 31,
     svgEyeSpacing: 10.6,
     svgEyeScale: 0.9,
+  },
+  refresh: {
+    faceX: 0,
+    faceY: 0.045,
+    faceZ: 0.12,
+    eyeSpacing: 0.091,
+    eyeScale: 0.78,
+    gazeRangeX: 0.025,
+    gazeRangeY: 0.033,
+    visorZOffset: 0.075,
+    visorScale: 0.85,
+    boltPos: [0, 0.32, 0.06],
+    loupePos: [0.39, -0.19, 0.1],
+    quillPos: [0.39, 0.19, 0.1],
+    codePos: [0.39, -0.19, 0.1],
+    svgEyeY: 30,
+    svgEyeSpacing: 4.55,
+    svgEyeScale: 0.78,
   },
   pebble: {
     faceX: 0,

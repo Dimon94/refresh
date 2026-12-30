@@ -106,6 +106,7 @@ export class BotRegistry extends Context.Service<
     readonly update: (
       id: BotId,
       patch: BotPatch,
+      options?: { readonly preserveRefreshShape: boolean },
     ) => Effect.Effect<Bot, BotNotFoundError | BotValidationError>;
     readonly setEnabled: (id: BotId, enabled: boolean) => Effect.Effect<Bot, BotNotFoundError>;
     readonly setScheduleEnabled: (

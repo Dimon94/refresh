@@ -1,6 +1,11 @@
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { BotManagementWsRpcs, BotRunWsRpcs } from "@t3tools/contracts/refreshRpc";
-import { isBuiltInBotTemplateId } from "@t3tools/contracts/bots";
+import {
+  isBuiltInBotTemplateId,
+  type BotAvatar,
+  type BotMention,
+  type TemplateManifest,
+} from "@t3tools/contracts/bots";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -85,8 +90,23 @@ export const botWsLayer = Layer.mergeAll(
   botBoardLayer,
 );
 
+class SupportsRefreshAvatar extends Context.Reference<boolean>("t3/bots/SupportsRefreshAvatar", {
+  defaultValue: () => false,
+}) {}
+
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
   Effect.gen(function* () {
+    const refreshAvatar = yield* SupportsRefreshAvatar;
+    const forClient = (avatar: BotAvatar): BotAvatar =>
+      !refreshAvatar && avatar.shape === "refresh" ? { ...avatar, shape: "donut" } : avatar;
+    const presentBot = <T extends { readonly avatar: BotAvatar }>(bot: T) =>
+      refreshAvatar ? bot : { ...bot, avatar: forClient(bot.avatar) };
+    const presentMention = (mention: BotMention) =>
+      refreshAvatar ? mention : { ...mention, botAvatar: forClient(mention.botAvatar) };
+    const presentTemplate = (template: TemplateManifest) =>
+      refreshAvatar || !template.defaultAvatar
+        ? template
+        : { ...template, defaultAvatar: forClient(template.defaultAvatar) };
     const botSql = yield* BotDatabase.BotDatabase;
     const bots = yield* BotRegistry;
     const templates = yield* TemplateLoader;
@@ -104,10 +124,14 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     return {
       [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
         threadGuard.handTo(botId, threadId, { kind: "user" }),
-      [WS_METHODS.botThreadAttribution]: (input) => threadGuard.attribution(input),
-      [WS_METHODS.botsList]: () => bots.list(),
+      [WS_METHODS.botThreadAttribution]: (input) =>
+        threadGuard.attribution(input).pipe(Effect.map((bot) => bot && presentBot(bot))),
+      [WS_METHODS.botsList]: () => bots.list().pipe(Effect.map((rows) => rows.map(presentBot))),
       [WS_METHODS.botsSubscribe]: () =>
-        Stream.merge(bots.subscribe(), conversations.changes.pipe(Stream.mapEffect(bots.list))),
+        Stream.merge(
+          bots.subscribe(),
+          conversations.changes.pipe(Stream.mapEffect(bots.list)),
+        ).pipe(Stream.map((rows) => rows.map(presentBot))),
       [WS_METHODS.botRunsSubscribe]: ({ botId, page }) =>
         Stream.merge(
           runs.subscribe(botId).pipe(Stream.map(() => undefined)),
@@ -118,19 +142,25 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
           runs.subscribe().pipe(Stream.map(() => undefined)),
           Stream.succeed(undefined),
         ).pipe(Stream.mapEffect(() => runs.listRunning(includePending))),
-      [WS_METHODS.botsCreate]: (input) => bots.create(input, { kind: "user" }),
-      [WS_METHODS.botsUpdate]: ({ botId, patch }) => bots.update(botId, patch),
-      [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) => bots.setEnabled(botId, enabled),
+      [WS_METHODS.botsCreate]: (input) =>
+        bots.create(input, { kind: "user" }).pipe(Effect.map(presentBot)),
+      [WS_METHODS.botsUpdate]: ({ botId, patch }) =>
+        bots
+          .update(botId, patch, { preserveRefreshShape: !refreshAvatar })
+          .pipe(Effect.map(presentBot)),
+      [WS_METHODS.botsSetEnabled]: ({ botId, enabled }) =>
+        bots.setEnabled(botId, enabled).pipe(Effect.map(presentBot)),
       [WS_METHODS.botSchedulesSetEnabled]: ({ botId, scheduleId, enabled }) =>
-        bots.setScheduleEnabled(botId, scheduleId, enabled),
+        bots.setScheduleEnabled(botId, scheduleId, enabled).pipe(Effect.map(presentBot)),
       [WS_METHODS.botsRemove]: ({ botId }) => bots.remove(botId),
       [WS_METHODS.botsResetWakeBreaker]: ({ botId }) =>
-        runs.resetWakeBreaker(botId).pipe(Effect.andThen(bots.get(botId))),
-      [WS_METHODS.botTemplatesList]: () => templates.list(),
+        runs.resetWakeBreaker(botId).pipe(Effect.andThen(bots.get(botId)), Effect.map(presentBot)),
+      [WS_METHODS.botTemplatesList]: () =>
+        templates.list().pipe(Effect.map((rows) => rows.map(presentTemplate))),
       [WS_METHODS.botTemplatesGet]: ({ templateId }) =>
         templates.load(templateId).pipe(
           Effect.map(({ manifest, version, soul, prompt }) => ({
-            manifest,
+            manifest: presentTemplate(manifest),
             version,
             soul,
             prompt,
@@ -140,7 +170,9 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
           })),
         ),
       [WS_METHODS.botTemplatesImport]: ({ dir, syncExistingBots }) =>
-        bots.importTemplate(dir, syncExistingBots === undefined ? undefined : { syncExistingBots }),
+        bots
+          .importTemplate(dir, syncExistingBots === undefined ? undefined : { syncExistingBots })
+          .pipe(Effect.map(presentTemplate)),
       [WS_METHODS.botsOpenConversation]: ({ botId, initialMessage }) =>
         conversations.open(botId, initialMessage),
       [WS_METHODS.botsResetConversation]: ({ botId, expectedThreadId }) =>
@@ -174,10 +206,14 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botGroupsCancelQueue]: ({ groupId }) => groups.cancelQueue(groupId),
       [WS_METHODS.botGroupsClearContext]: ({ groupId }) => groups.clearContext(groupId),
       [WS_METHODS.botGroupsRevokeLegacyRelay]: ({ groupId }) => groups.revokeLegacyRelay(groupId),
-      [WS_METHODS.botMentionsSummon]: (input) => mentions.summon(input),
-      [WS_METHODS.botMentionsRetry]: (input) => mentions.retry(input),
-      [WS_METHODS.botMentionsListThread]: ({ threadId }) => mentions.listThread(threadId),
-      [WS_METHODS.botMentionsSubscribeThread]: ({ threadId }) => mentions.subscribeThread(threadId),
+      [WS_METHODS.botMentionsSummon]: (input) =>
+        mentions.summon(input).pipe(Effect.map(presentMention)),
+      [WS_METHODS.botMentionsRetry]: (input) =>
+        mentions.retry(input).pipe(Effect.map(presentMention)),
+      [WS_METHODS.botMentionsListThread]: ({ threadId }) =>
+        mentions.listThread(threadId).pipe(Effect.map((rows) => rows.map(presentMention))),
+      [WS_METHODS.botMentionsSubscribeThread]: ({ threadId }) =>
+        mentions.subscribeThread(threadId).pipe(Stream.map((rows) => rows.map(presentMention))),
       [WS_METHODS.botMemoryList]: ({ botId }) => botMemory.list(botId),
       [WS_METHODS.botMemorySetLocked]: ({ botId, factId, locked }) =>
         botMemory.setLocked(botId, factId, locked),
@@ -211,8 +247,10 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
 export const makeBotWsRpcLayer = (
   scopes: ReadonlyArray<string>,
   botServices?: Context.Context<BotWsServices>,
+  refreshAvatar = false,
 ) =>
   layerBotManagementWsRpc.pipe(
+    Layer.provide(Layer.succeed(SupportsRefreshAvatar, refreshAvatar)),
     Layer.provide(
       Layer.succeed(CanReadInboxSourceThread, scopes.includes(AuthOrchestrationReadScope)),
     ),

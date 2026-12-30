@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   IsoDateTime,
@@ -75,6 +76,7 @@ export const AvatarShape = Schema.Literals([
   "cushion",
   "crescent",
   "twin",
+  "refresh",
 ]);
 export type AvatarShape = typeof AvatarShape.Type;
 export const AvatarMaterial = Schema.Literals([
@@ -146,6 +148,27 @@ export const BotAvatar = Schema.Struct({
   runningMotion: Schema.optionalKey(AvatarRunningMotion),
 });
 export type BotAvatar = typeof BotAvatar.Type;
+
+const isAvatarShape = Schema.is(AvatarShape);
+const DisplayAvatar = Schema.Struct({
+  ...BotAvatar.fields,
+  unknownShape: Schema.optionalKey(Schema.String),
+});
+export const DisplayBotAvatar = Schema.Struct({
+  ...BotAvatar.fields,
+  shape: Schema.NonEmptyString,
+}).pipe(
+  Schema.decodeTo(
+    DisplayAvatar,
+    SchemaTransformation.transform({
+      decode: ({ shape, ...rest }): typeof DisplayAvatar.Type =>
+        isAvatarShape(shape)
+          ? { ...rest, shape }
+          : { ...rest, shape: "donut", unknownShape: shape },
+      encode: ({ unknownShape, ...avatar }) => ({ ...avatar, shape: unknownShape ?? avatar.shape }),
+    }),
+  ),
+);
 
 const ScheduleDefinition = Schema.Struct({
   cron: Schema.String,
@@ -367,7 +390,7 @@ export const Bot = Schema.Struct({
   assignedThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
   id: BotId,
   name: Schema.String,
-  avatar: BotAvatar,
+  avatar: DisplayBotAvatar,
   homeProjectId: ProjectId,
   conversationThreadId: Schema.NullOr(ThreadId),
   modelSelection: ModelSelection,
@@ -1661,7 +1684,7 @@ export class BotThreadRunningError extends Schema.TaggedError<BotThreadRunningEr
 export const BotThreadAttribution = Schema.Struct({
   id: BotId,
   name: Bot.fields.name,
-  avatar: BotAvatar,
+  avatar: DisplayBotAvatar,
 });
 export type BotThreadAttribution = typeof BotThreadAttribution.Type;
 
@@ -1961,7 +1984,7 @@ export const BotMention = Schema.Struct({
   afterMessageId: Schema.NullOr(MessageId),
   botId: BotId,
   botName: Schema.String,
-  botAvatar: BotAvatar,
+  botAvatar: DisplayBotAvatar,
   instruction: Schema.String,
   contextMessageCount: NonNegativeInt,
   contextTruncated: Schema.Boolean,

@@ -37,9 +37,10 @@ export function LiveBotAvatarCustomizer({
   const [failedAvatar, setFailedAvatar] = useState<BotAvatarContract | null>(null);
 
   const displayedAvatar = optimistic ?? bot.avatar;
+  const editable = canUpdate && !bot.avatar.unknownShape;
 
   const saveAvatar = async (next: BotAvatarContract) => {
-    if (!canUpdate) return;
+    if (!editable) return;
     setOptimistic(next);
     setSaving(true);
     setFailedAvatar(null);
@@ -73,18 +74,18 @@ export function LiveBotAvatarCustomizer({
           </Button>
         </div>
       ) : null}
-      {!canUpdate ? (
+      {!editable ? (
         <p className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
-          {m(botsMessages.avatarReadOnly)}
+          {m(canUpdate ? botsMessages.avatarUnknownShape : botsMessages.avatarReadOnly)}
         </p>
       ) : null}
       <BotAppearanceStudio
         seed={bot.id}
         value={displayedAvatar}
-        disabled={!canUpdate || saving}
+        disabled={!editable || saving}
         onChange={(next) => void saveAvatar(next)}
       />
-      {canUpdate ? (
+      {editable ? (
         <p className="text-xs text-muted-foreground">
           {m(saving ? botsMessages.avatarSaving : botsMessages.avatarAutoSaveHint)}
         </p>
