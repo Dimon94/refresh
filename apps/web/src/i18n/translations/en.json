@@ -13346,5 +13346,8 @@
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
   "8b050c111e864441": "Task title",
-  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " assigned session running"], "other": [["count"], " assigned sessions running"] }]]
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " assigned session running"], "other": [["count"], " assigned sessions running"] }]],
+  "28cb2d58fb050d3e": "Press and hold a section below sidebar search, then drag to move it.",
+  "375c353570cd3ea3": "Pinned Bots",
+  "bf580edf2ebea076": "Sidebar section order"
 }

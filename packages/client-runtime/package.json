@@ -34,6 +34,7 @@
     "./workspace-basename-lookup": "./src/workspaceBasenameLookup.ts",
     "./relative-time": "./src/relativeTime.ts",
     "./weekday-label": "./src/weekdayLabel.ts",
+    "./sidebar-top-order": "./src/sidebarTopOrder.ts",
     "./thread-row-layout": "./src/threadRowLayout.ts",
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
     "./saved-views": "./src/savedViews.ts",

@@ -13623,5 +13623,8 @@
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
   "8b050c111e864441": "Task title",
-  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " tilldelad session körs"], "other": [["count"], " tilldelade sessioner körs"] }]]
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " tilldelad session körs"], "other": [["count"], " tilldelade sessioner körs"] }]],
+  "28cb2d58fb050d3e": "Tryck och håll ned ett avsnitt under sökfältet i sidofältet och dra det för att flytta det.",
+  "375c353570cd3ea3": "Fästa botar",
+  "bf580edf2ebea076": "Ordning på sidofältets avsnitt"
 }

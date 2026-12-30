@@ -14720,5 +14720,8 @@
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
   "8b050c111e864441": "Task title",
-  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " przypisana sesja w toku"], "other": ["Przypisane sesje w toku: ", ["count"]] }]]
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " przypisana sesja w toku"], "other": ["Przypisane sesje w toku: ", ["count"]] }]],
+  "28cb2d58fb050d3e": "Naciśnij i przytrzymaj sekcję pod polem wyszukiwania na pasku bocznym, a następnie ją przeciągnij.",
+  "375c353570cd3ea3": "Przypięte boty",
+  "bf580edf2ebea076": "Kolejność sekcji paska bocznego"
 }

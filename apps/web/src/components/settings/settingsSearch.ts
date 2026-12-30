@@ -432,6 +432,12 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "sidebar-top-order",
+    title: msg("Sidebar section order"),
+    to: "/settings/appearance",
+    searchTerms: [msg("Home"), msg("Plugins"), msg("Bots")],
+  },
+  {
     id: "sidebar-row-layout",
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",
@@ -2040,6 +2046,7 @@ const SETTINGS_SUBSECTIONS = {
       "chat-width",
       "html-preview-width",
       "thread-details-items",
+      "sidebar-top-order",
       "sidebar-row-layout",
       "effort-display",
       "math-rendering",

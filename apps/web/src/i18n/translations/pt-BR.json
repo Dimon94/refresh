@@ -13867,5 +13867,8 @@
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
   "8b050c111e864441": "Task title",
-  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " sessão atribuída em execução"], "other": [["count"], " sessões atribuídas em execução"] }]]
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " sessão atribuída em execução"], "other": [["count"], " sessões atribuídas em execução"] }]],
+  "28cb2d58fb050d3e": "Pressione e segure uma seção abaixo da busca na barra lateral e arraste-a para movê-la.",
+  "375c353570cd3ea3": "Bots fixados",
+  "bf580edf2ebea076": "Ordem das seções da barra lateral"
 }

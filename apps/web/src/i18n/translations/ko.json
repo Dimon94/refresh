@@ -13115,5 +13115,8 @@
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
   "8b050c111e864441": "Task title",
-  "0d489aaa767055fd": [["count", "plural", { "other": ["할당된 세션 ", ["count"], "개 실행 중"] }]]
+  "0d489aaa767055fd": [["count", "plural", { "other": ["할당된 세션 ", ["count"], "개 실행 중"] }]],
+  "28cb2d58fb050d3e": "사이드바 검색창 아래의 섹션을 길게 누른 다음 드래그하여 이동하세요.",
+  "375c353570cd3ea3": "고정된 Bot",
+  "bf580edf2ebea076": "사이드바 섹션 순서"
 }

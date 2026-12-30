@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { T, msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -25,6 +25,7 @@ import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
@@ -366,6 +367,25 @@ export function AppearanceSettingsPanel() {
           }
         />
         <ThreadDetailsItemsRow />
+        <SettingsRow
+          {...searchableSetting("sidebar-top-order")}
+          description={gt`Press and hold a section below sidebar search, then drag to move it.`}
+          devicePreference
+          control={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full sm:w-40"
+              disabled={settings.sidebarTopOrder.length === 0}
+              onClick={() =>
+                updateSettings({ sidebarTopOrder: DEFAULT_UNIFIED_SETTINGS.sidebarTopOrder })
+              }
+            >
+              <T>Reset to default</T>
+            </Button>
+          }
+        />
         <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("effort-display")}

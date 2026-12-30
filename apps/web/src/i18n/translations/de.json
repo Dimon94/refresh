@@ -14174,5 +14174,8 @@
   "332e9d791482e439": "By project",
   "04486d3f7fa72a3f": "Describe the task to dispatch or queue…",
   "8b050c111e864441": "Task title",
-  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " zugewiesene Sitzung läuft"], "other": [["count"], " zugewiesene Sitzungen laufen"] }]]
+  "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " zugewiesene Sitzung läuft"], "other": [["count"], " zugewiesene Sitzungen laufen"] }]],
+  "28cb2d58fb050d3e": "Halte einen Bereich unter der Seitenleistensuche gedrückt und ziehe ihn an die gewünschte Position.",
+  "375c353570cd3ea3": "Angeheftete Bots",
+  "bf580edf2ebea076": "Reihenfolge der Seitenleistenbereiche"
 }

@@ -43,6 +43,7 @@ import {
   Settings2Icon,
   TerminalIcon,
 } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import {
@@ -140,6 +141,7 @@ export function SidebarBotsDock({
   activeGroupId,
   activeThreadId,
   jumpLabelByBotId,
+  listHost,
 }: {
   bots: ReadonlyArray<Bot>;
   groups?: ReadonlyArray<BotGroup>;
@@ -151,6 +153,7 @@ export function SidebarBotsDock({
   activeGroupId?: string | null;
   activeThreadId: ThreadId | null;
   jumpLabelByBotId?: ReadonlyMap<BotId, string>;
+  listHost?: HTMLUListElement | null;
 }) {
   const m = useMessages();
   const navigate = useNavigate();
@@ -200,7 +203,12 @@ export function SidebarBotsDock({
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const elements = container.querySelectorAll<HTMLElement>("[data-flip-bot]");
+    const elements = [
+      ...container.querySelectorAll<HTMLElement>("[data-flip-bot]"),
+      ...(listHost
+        ? (dockAnchorRef.current?.querySelectorAll<HTMLElement>("[data-flip-bot]") ?? [])
+        : []),
+    ];
     const nextRects = new Map<string, DOMRect>();
     for (const el of elements) {
       const key = el.dataset.flipBot;
@@ -276,15 +284,11 @@ export function SidebarBotsDock({
     return [entry];
   });
 
-  if (!groups?.length && projection.pinned.length === projection.byBotId.size) return null;
   const visibleTodos = todosExpanded ? projection.todos.all : projection.todos.visible;
 
-  return (
-    <li
-      ref={containerRef}
-      data-sidebar-bots
-      className="mt-1.5 flex min-w-0 list-none flex-col gap-1 px-1 pb-1"
-    >
+  // Only the status strip moves into the header. Triage and groups stay in the scrolling list.
+  const dock = (
+    <div className={listHost === undefined ? undefined : "mt-1.5 px-1"}>
       <div
         ref={dockAnchorRef}
         data-sidebar-bots-dock
@@ -439,7 +443,16 @@ export function SidebarBotsDock({
           )}
         </div>
       </div>
+    </div>
+  );
 
+  const list = (
+    <li
+      ref={containerRef}
+      data-sidebar-bots
+      className="mt-1.5 flex min-w-0 list-none flex-col gap-1 px-1 pb-1 empty:hidden"
+    >
+      {listHost === undefined ? dock : null}
       <Popover open={rosterOpen} onOpenChange={setRosterOpen}>
         <PopoverPopup
           anchor={dockAnchorRef}
@@ -915,6 +928,13 @@ export function SidebarBotsDock({
         </MenuPopup>
       </Menu>
     </li>
+  );
+  if (listHost === undefined) return list;
+  return (
+    <>
+      {dock}
+      {listHost && createPortal(list, listHost)}
+    </>
   );
 }
 

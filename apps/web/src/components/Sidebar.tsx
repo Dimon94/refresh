@@ -277,6 +277,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
+import { SidebarTopBlocks } from "./sidebar/SidebarTopBlocks";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -1295,6 +1296,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
+  const [botListHost, setBotListHost] = useState<HTMLUListElement | null>(null);
   const bots = useAtomValue(primaryBotsAtom);
   const botGroupsResult = useAtomValue(primaryBotGroupsAtom);
   const botGroupsList = botGroupsResult?._tag === "Success" ? botGroupsResult.value : [];
@@ -1317,6 +1319,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : {}),
     resolveMessage: messages,
   });
+  const showBotsDock =
+    showThreadList &&
+    botEnvironmentId !== null &&
+    botsList.length > 0 &&
+    (botGroupsList.length > 0 || botProjection.pinned.length !== botProjection.byBotId.size);
   const botsByProject = new Map(botsList.map((bot) => [bot.homeProjectId, bot] as const));
   const hasBotHistory =
     botsByProject.size > 0 ||
@@ -4056,22 +4063,61 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
-            {showThreadList && botEnvironmentId && botProjection.pinned.length > 0 ? (
-              <SidebarPinnedBots
-                environmentId={botEnvironmentId}
-                pinned={botProjection.pinned}
-                shells={botShells}
-                activeBotId={
-                  routeBotId ??
-                  (routeTarget?.kind === "server" &&
-                  routeTarget.threadRef.environmentId === botEnvironmentId
-                    ? (parseBotConversationThreadId(routeTarget.threadRef.threadId)?.botId ?? null)
-                    : null)
-                }
-              />
-            ) : null}
-            <SidebarBotInbox />
-            <SidebarPluginsSection showHeading={false} />
+            <SidebarPluginsSection showHeading={false}>
+              {(plugins) => (
+                <SidebarTopBlocks
+                  blocks={{
+                    pinned:
+                      showThreadList && botEnvironmentId && botProjection.pinned.length > 0 ? (
+                        <SidebarPinnedBots
+                          environmentId={botEnvironmentId}
+                          pinned={botProjection.pinned}
+                          shells={botShells}
+                          activeBotId={
+                            routeBotId ??
+                            (routeTarget?.kind === "server" &&
+                            routeTarget.threadRef.environmentId === botEnvironmentId
+                              ? (parseBotConversationThreadId(routeTarget.threadRef.threadId)
+                                  ?.botId ?? null)
+                              : null)
+                          }
+                        />
+                      ) : null,
+                    home: <SidebarBotInbox />,
+                    plugins,
+                    dock: showBotsDock ? (
+                      <SidebarBotsDock
+                        listHost={botListHost}
+                        bots={botsList}
+                        groups={botGroupsList}
+                        shells={botShells}
+                        projection={botProjection}
+                        environmentId={botEnvironmentId}
+                        activeBotId={routeBotId}
+                        activeGroupId={routeGroupId}
+                        activeThreadId={
+                          routeThreadRef?.environmentId === botEnvironmentId
+                            ? routeThreadRef.threadId
+                            : null
+                        }
+                        {...(showJumpHints
+                          ? {
+                              jumpLabelByBotId: new Map(
+                                botsList.flatMap((bot) => {
+                                  const label = jumpLabelByKey.get(
+                                    `bot:${botEnvironmentId}:${bot.id}`,
+                                  );
+                                  return label ? ([[bot.id, label]] as const) : [];
+                                }),
+                              ),
+                            }
+                          : {})}
+                      />
+                    ) : null,
+                  }}
+                />
+              )}
+            </SidebarPluginsSection>
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
@@ -4255,6 +4301,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 routeThreadKey={routeRowThreadKey}
                 snoozedThreadCount={snoozedThreads.length}
               >
+                {showBotsDock ? <ul ref={setBotListHost} role="presentation" /> : null}
                 <ul
                   ref={attachTreeRef}
                   // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
@@ -4419,37 +4466,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
-                      ...(botEnvironmentId === null || botsList.length === 0
-                        ? []
-                        : [
-                            <SidebarBotsDock
-                              key="bots-dock"
-                              bots={botsList}
-                              groups={botGroupsList}
-                              shells={botShells}
-                              projection={botProjection}
-                              environmentId={botEnvironmentId}
-                              activeBotId={routeBotId}
-                              activeGroupId={routeGroupId}
-                              activeThreadId={
-                                routeThreadRef?.environmentId === botEnvironmentId
-                                  ? routeThreadRef.threadId
-                                  : null
-                              }
-                              {...(showJumpHints
-                                ? {
-                                    jumpLabelByBotId: new Map(
-                                      botsList.flatMap((bot) => {
-                                        const label = jumpLabelByKey.get(
-                                          `bot:${botEnvironmentId}:${bot.id}`,
-                                        );
-                                        return label ? ([[bot.id, label]] as const) : [];
-                                      }),
-                                    ),
-                                  }
-                                : {})}
-                            />,
-                          ]),
                       emptyState,
                       <SidebarDraftBlock
                         key="draft-sessions"
