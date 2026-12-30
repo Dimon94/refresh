@@ -261,6 +261,8 @@ describe("BotConversationPrompt", () => {
             turn: { text: "status?", owner: true, messageId: "m-1" },
           });
           expect(turn1).toBeDefined();
+          expect(turn1).toContain("execute real tools and finish the task in the same turn");
+          expect(turn1).toContain("accountable partner, not a relay");
           expect(turn1).toContain("Never tell the user you remembered or saved a rule");
           expect(turn1).toContain("memory_confirm");
           expect(turn1).toContain("Before every task dispatch or delegation");

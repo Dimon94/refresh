@@ -4,7 +4,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { LEGACY_BOT_SYSTEM_RULES } from "../botRuntimeContext.ts";
+import { BOT_DEFAULT_SOUL, LEGACY_BOT_SYSTEM_RULES } from "../botRuntimeContext.ts";
+import { voice } from "../BotVoice.ts";
 import { BUILT_IN_BOT_SKILLS } from "./builtInSkills.ts";
 import {
   CLAUDE_BRIDGE_CONTENT,
@@ -380,6 +381,65 @@ describe("BotHomeFiles", () => {
           "bot-quality",
           "bot-reflect",
         ]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "seeds default 5-principle partner SOUL.md for new Bots, embeds partner voice rules, and never overwrites user-edited SOUL.md",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "bot-soul-defaults-" });
+        const newHome = path.join(root, "new-bot");
+        const customHome = path.join(root, "custom-bot");
+
+        // 1. Fresh manual Bot gets BOT_DEFAULT_SOUL seeded in SOUL.md and surfaced in AGENTS.md.
+        const fresh = yield* syncBotHome({
+          homeDir: newHome,
+          name: "Partner Bot",
+        });
+        const seededSoul = yield* fs.readFileString(fresh.soulPath);
+        expect(seededSoul).toBe(BOT_DEFAULT_SOUL);
+        expect(seededSoul).toContain("Act & rhythm");
+        expect(seededSoul).toContain("Verify before presenting");
+        expect(seededSoul).toContain("Thin router & own reversible calls");
+        expect(seededSoul).toContain("Human taste & direct accountability");
+        expect(seededSoul).toContain("Evidence over chitchat");
+
+        const freshAgents = yield* fs.readFileString(fresh.agentsPath);
+        expect(freshAgents).toContain("Thin router & delivery verification");
+        expect(freshAgents).toContain("Verify before presenting");
+
+        // 2. Voice protocols encode all 5 partner behaviors concisely across direct and run channels.
+        expect(voice.direct).toContain("execute real tools and finish the task in the same turn");
+        expect(voice.direct).toContain("accountable partner, not a relay");
+        expect(voice.direct).toContain("real visual captures");
+        expect(voice.direct).toContain("filler closing questions");
+        expect(voice.direct).toContain("voice-transcription slips");
+        expect(voice.run).toContain("routine wakes, intermediate steps, and duplicate receipts");
+
+        // 3. Existing user-customized SOUL.md must NEVER be overwritten on sync.
+        const customSoul = "# Soul\n\nDry humor, brutal brevity, zero emojis.\n";
+        yield* fs.makeDirectory(customHome, { recursive: true });
+        yield* fs.writeFileString(path.join(customHome, "SOUL.md"), customSoul);
+
+        const customSynced = yield* syncBotHome({
+          homeDir: customHome,
+          name: "Custom Persona Bot",
+        });
+        expect(yield* fs.readFileString(customSynced.soulPath)).toBe(customSoul);
+        expect(yield* fs.readFileString(customSynced.agentsPath)).toContain(
+          "Dry humor, brutal brevity, zero emojis.",
+        );
+
+        // Even a template sync must preserve a pre-existing user-edited SOUL.md on disk.
+        const templateSynced = yield* syncBotHome({
+          homeDir: customHome,
+          name: "Custom Persona Bot",
+          soul: "Template default persona",
+        });
+        expect(yield* fs.readFileString(templateSynced.soulPath)).toBe(customSoul);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import {
+  BOT_DEFAULT_SOUL,
   BOT_DISCLOSURE_POINTERS,
   BOT_EXCELLENCE_PRINCIPLES,
   BOT_HEARTBEAT_TEMPLATE,
@@ -503,6 +504,13 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
   yield* seedIfMissing(path.join(homeDir, "MEMORY.md"), "# Memory\n");
   yield* seedIfMissing(path.join(homeDir, "HEARTBEAT.md"), BOT_HEARTBEAT_TEMPLATE);
 
+  const soulPath = path.join(homeDir, "SOUL.md");
+  const initialSoul = input.soul?.trim() ? `${input.soul.trim()}\n` : BOT_DEFAULT_SOUL;
+  yield* seedIfMissing(soulPath, initialSoul);
+
+  const existingSoul = yield* readOptionalFileString(soulPath);
+  const resolvedSoul = input.soul?.trim() || existingSoul?.trim() || BOT_DEFAULT_SOUL.trim();
+
   const claudePath = path.join(homeDir, "CLAUDE.md");
   yield* seedIfMissing(claudePath, CLAUDE_BRIDGE_CONTENT);
 
@@ -530,10 +538,11 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
     return {
       agentsPath,
       claudePath,
+      soulPath,
       skills,
       managedBody: renderManagedAgentsBody({
         name: input.name,
-        soul: input.soul,
+        soul: resolvedSoul,
         prompt: input.prompt,
         skills,
       }),
@@ -542,7 +551,7 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
 
   const managedBody = renderManagedAgentsBody({
     name: input.name,
-    soul: input.soul,
+    soul: resolvedSoul,
     prompt: input.prompt,
     skills,
   });
@@ -554,6 +563,7 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
   return {
     agentsPath,
     claudePath,
+    soulPath,
     skills,
     managedBody,
   };
