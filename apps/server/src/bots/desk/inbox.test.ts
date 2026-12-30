@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
@@ -15,7 +16,7 @@ import { vi } from "vite-plus/test";
 import * as ServerConfig from "../../config.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { botHomeDirectory } from "../../project/ManagedProjectFolders.ts";
-import { BotDatabase, layer as botDatabaseLayer } from "../BotDatabase.ts";
+import { BotBoardChanges, BotDatabase, layer as botDatabaseLayer } from "../BotDatabase.ts";
 import {
   BotRunService,
   BuiltInDesk,
@@ -726,6 +727,45 @@ it.effect("subscribeThreadInbox emits initial and live updates through decisions
     }),
     trigger(),
   ),
+);
+
+it.effect(
+  "subscribeThreadInbox emits late board links to an inbox message",
+  () =>
+    withInbox(
+      Effect.gen(function* () {
+        const desk = yield* BuiltInDesk;
+        const bus = yield* TopicBus;
+        const sql = yield* BotDatabase;
+        const boardChanges = yield* BotBoardChanges;
+        yield* seedBot(botId, "Fixture", runThread);
+        const updates = yield* Queue.unbounded<readonly InboxItem[]>();
+        const fiber = yield* desk.subscribeThreadInbox(runThread).pipe(
+          Stream.runForEach((items) => Queue.offer(updates, items)),
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        expect(yield* Queue.take(updates)).toEqual([]);
+        const item = yield* publish(bus, "Late linked", {
+          kind: "plugin",
+          pluginId: "venture-os",
+        });
+        expect(yield* Queue.take(updates)).toEqual([]);
+        yield* sql`
+          INSERT INTO bot_board_items
+            (id, bot_id, title, linked_inbox_id, created_at, updated_at)
+          VALUES
+            ('late-linked-inbox-item', ${botId}, 'Late linked inbox', ${item.id},
+              '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z')
+        `;
+        yield* PubSub.publish(boardChanges, botId);
+        expect(yield* Queue.take(updates)).toMatchObject([
+          { message: { id: item.id }, decision: null },
+        ]);
+        yield* Fiber.interrupt(fiber);
+      }),
+      trigger(),
+    ),
 );
 
 it.effect("TopicBus guards host-only proposer fields and routed inbox fields", () =>

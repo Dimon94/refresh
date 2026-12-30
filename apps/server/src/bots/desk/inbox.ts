@@ -14,13 +14,15 @@ import {
 import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
-import { BotDatabase } from "../BotDatabase.ts";
+import { BotBoardChanges, BotDatabase } from "../BotDatabase.ts";
 import { TopicBus } from "../contract/services.ts";
 
 const inbox = "refresh.inbox";
@@ -197,6 +199,7 @@ export const make = Effect.gen(function* () {
   const bus = yield* TopicBus;
   const threads = yield* ThreadManagementService;
   const decisions = yield* PubSub.sliding<void>(1);
+  const boardChanges = yield* Effect.serviceOption(BotBoardChanges);
 
   const decide = Effect.fn("BuiltInDesk.decide")(function* (
     messageId: string,
@@ -271,11 +274,23 @@ export const make = Effect.gen(function* () {
   const subscribeThreadInbox = (threadId: ThreadId) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(decisions);
-        return Stream.merge(
-          Stream.concat(Stream.make(undefined), Stream.fromSubscription(subscription)),
-          bus.subscribe(inbox).pipe(Stream.as(undefined)),
-        ).pipe(
+        const decisionSub = yield* PubSub.subscribe(decisions);
+        const boardEvents = Option.isSome(boardChanges)
+          ? Stream.fromSubscription(yield* PubSub.subscribe(boardChanges.value)).pipe(
+              Stream.as(undefined),
+            )
+          : Stream.empty;
+        const busReady = yield* Deferred.make<void>();
+        const busEvents = bus
+          .subscribe(inbox, Deferred.succeed(busReady, undefined).pipe(Effect.asVoid))
+          .pipe(Stream.as(undefined));
+        const streams: Array<Stream.Stream<void>> = [
+          Stream.fromEffect(Deferred.await(busReady)),
+          Stream.fromSubscription(decisionSub),
+          busEvents,
+          boardEvents,
+        ];
+        return Stream.mergeAll(streams, { concurrency: "unbounded" }).pipe(
           Stream.mapEffect(() =>
             listInboxForThread(threadId).pipe(Effect.provideService(BotDatabase, sql)),
           ),
