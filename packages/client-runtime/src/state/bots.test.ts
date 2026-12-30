@@ -29,12 +29,15 @@ import * as Stream from "effect/Stream";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  BOT_AUTONOMY_MODES,
+  botAutonomyModeConfig,
   isEmptyBotConversationThread,
   presenceToAvatarProps,
   presenceToAvatarState,
   projectBotPresence,
   reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
+  resolveBotAutonomyMode,
   resolveBotOpenThreadId,
   resolvePinnedBotCardModel,
   type BotConversationShellSummary,
@@ -1133,5 +1136,17 @@ describe("reduceBotGroupRoomStream", () => {
       snapshot: { group, messages: [m1] },
     });
     expect(recreated).toEqual({ group, messages: [m1] });
+  });
+
+  it("resolves Bot autonomyMode with backward-compatible auto default and complete 3-tier metadata", () => {
+    expect(BOT_AUTONOMY_MODES).toEqual(["manual", "supervised", "auto"]);
+    expect(resolveBotAutonomyMode({})).toBe("auto");
+    expect(resolveBotAutonomyMode({ autonomyMode: "manual" })).toBe("manual");
+    expect(resolveBotAutonomyMode({ autonomyMode: "supervised" })).toBe("supervised");
+    expect(resolveBotAutonomyMode({ autonomyMode: "auto" })).toBe("auto");
+    for (const mode of BOT_AUTONOMY_MODES) {
+      expect(botAutonomyModeConfig[mode].label).toBeTruthy();
+      expect(botAutonomyModeConfig[mode].description).toBeTruthy();
+    }
   });
 });

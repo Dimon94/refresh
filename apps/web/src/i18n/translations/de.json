@@ -14179,5 +14179,12 @@
   "375c353570cd3ea3": "Angeheftete Bots",
   "bf580edf2ebea076": "Reihenfolge der Seitenleistenbereiche",
   "5cbff79a90ede327": "Hoher Kontext",
-  "97fb28ed50c6dc34": "Review blockiert"
+  "97fb28ed50c6dc34": "Review blockiert",
+  "d4b05f5ef4c35697": "Autonomiemodus",
+  "20eef00ce31efe33": "Manuell",
+  "91110694c10badcd": "Fragt vor dem Zuweisen von Aufgaben oder wichtigen Aktionen nach Bestätigung.",
+  "1f7b5209d136e04f": "Überwacht",
+  "053db1f05a20228e": "Führt Aufgaben automatisch aus und pausiert vor der finalen Freigabe.",
+  "9d2cd9e0426f1258": "Auto",
+  "30af0be81f76b30f": "Fährt eigenständig innerhalb deiner festen Regeln und Grenzen fort."
 }

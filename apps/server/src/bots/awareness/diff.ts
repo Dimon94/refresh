@@ -1,3 +1,4 @@
+import { DEFAULT_BOT_AUTONOMY_MODE } from "@t3tools/contracts/bots";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
@@ -155,6 +156,7 @@ function boardItemSignature(item: BotAwarenessBoardItem): string {
     item.blockerSummary,
     item.progressDone,
     item.progressTotal,
+    item.activeStage ?? null,
     item.activityLabel,
     item.linkedThreadId,
     item.stalled,
@@ -167,6 +169,7 @@ function describeBoardItemState(item: BotAwarenessBoardItem): string {
   if (item.blockerKind) parts.push(`blocker:${item.blockerKind}`);
   if (item.blockerSummary) parts.push(compactAwarenessText(item.blockerSummary, 60));
   if (item.progressTotal > 0) parts.push(`${item.progressDone}/${item.progressTotal}`);
+  if (item.activeStage) parts.push(`stage:${compactAwarenessText(item.activeStage, 40)}`);
   if (item.activityLabel) parts.push(compactAwarenessText(item.activityLabel, 50));
   if (item.contextHigh === true) {
     parts.push(
@@ -522,6 +525,9 @@ export function computeAwarenessDelta(
   const prevOpenTodos = prevSnapshot.counts.openUserTodos ?? 0;
   const nextOpenTodos = nextSnapshot.counts.openUserTodos ?? 0;
   const openUserTodosChanged = prevOpenTodos !== nextOpenTodos;
+  const prevAutonomy = prevSnapshot.autonomyMode ?? DEFAULT_BOT_AUTONOMY_MODE;
+  const nextAutonomy = nextSnapshot.autonomyMode ?? DEFAULT_BOT_AUTONOMY_MODE;
+  const autonomyModeChanged = prevAutonomy !== nextAutonomy;
   const prevBoardCounts = prevSnapshot.board?.counts;
   const nextBoardCounts = nextSnapshot.board?.counts;
   const boardNeedsChanged =
@@ -535,6 +541,7 @@ export function computeAwarenessDelta(
     openCommitmentsChanged ||
     pendingInboxChanged ||
     openUserTodosChanged ||
+    autonomyModeChanged ||
     boardNeedsChanged ||
     boardInProgressChanged ||
     boardBacklogChanged ||
@@ -561,6 +568,14 @@ export function computeAwarenessDelta(
                 openUserTodos: {
                   prev: prevOpenTodos,
                   next: nextOpenTodos,
+                },
+              }
+            : {}),
+          ...(autonomyModeChanged
+            ? {
+                autonomyMode: {
+                  prev: prevAutonomy,
+                  next: nextAutonomy,
                 },
               }
             : {}),
@@ -796,6 +811,7 @@ function formatBoardInProgressLine(item: BotAwarenessBoardItem): string {
     ...(progress ? [progress] : []),
     `"${compactAwarenessText(item.title, 56)}"`,
     ...(item.projectName ? [`repo=${compactAwarenessText(item.projectName, 24)}`] : []),
+    ...(item.activeStage ? [`stage=${compactAwarenessText(item.activeStage, 40)}`] : []),
     ...(item.activityLabel ? [`step=${compactAwarenessText(item.activityLabel, 48)}`] : []),
     ...(item.contextHigh === true
       ? [
@@ -827,6 +843,9 @@ export function renderAwarenessSnapshot(
     pointerParts.push(
       `openUserTodos=${snapshot.counts.openUserTodos} (use refresh_bots todo_list)`,
     );
+  }
+  if (snapshot.autonomyMode && snapshot.autonomyMode !== DEFAULT_BOT_AUTONOMY_MODE) {
+    pointerParts.push(`autonomy=${snapshot.autonomyMode}`);
   }
 
   const board = snapshot.board;
@@ -918,6 +937,11 @@ export function renderAwarenessDelta(
   if (delta.counts?.openUserTodos) {
     countLines.push(
       `- openUserTodos: ${delta.counts.openUserTodos.prev} -> ${delta.counts.openUserTodos.next} (use refresh_bots todo_list)`,
+    );
+  }
+  if (delta.counts?.autonomyMode) {
+    countLines.push(
+      `- autonomyMode: ${delta.counts.autonomyMode.prev} -> ${delta.counts.autonomyMode.next}`,
     );
   }
   if (delta.counts?.boardNeedsAction) {

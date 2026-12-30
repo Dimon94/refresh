@@ -569,7 +569,7 @@ export const layer = McpToolAccess.toLayer(
             case "board_claim": {
               const { action: _action, ...fields } = request;
               return yield* boardService
-                .claim({ ...fields, botId: actingBotId })
+                .claim({ ...fields, botId: actingBotId, actor: "bot" })
                 .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
             }
             case "board_update": {
@@ -593,7 +593,7 @@ export const layer = McpToolAccess.toLayer(
             case "board_complete": {
               const { action: _action, ...fields } = request;
               return yield* boardService
-                .complete({ ...fields, botId: actingBotId })
+                .complete({ ...fields, botId: actingBotId, actor: "bot" })
                 .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
             }
             case "board_archive": {

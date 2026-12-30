@@ -1,8 +1,10 @@
 import {
   applyBotGroupRoomStreamEvent,
+  DEFAULT_BOT_AUTONOMY_MODE,
   isBotConversationThread,
   isBotGroupThread,
   type Bot,
+  type BotAutonomyMode,
   type BotGroupRoomStreamEvent,
   type BotGroupSnapshot,
   type BotId,
@@ -17,7 +19,35 @@ import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type * as Atom from "effect/reactivity/Atom";
-import { mSource, msg, part, plural, type M } from "gt-i18n";
+import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
+
+export const BOT_AUTONOMY_MODES: readonly BotAutonomyMode[] = ["manual", "supervised", "auto"];
+
+export function resolveBotAutonomyMode(bot: Pick<Bot, "autonomyMode">): BotAutonomyMode {
+  return bot.autonomyMode ?? DEFAULT_BOT_AUTONOMY_MODE;
+}
+
+export const botAutonomyModeConfig: Record<
+  BotAutonomyMode,
+  { readonly label: string | Msg; readonly description: string | Msg }
+> = {
+  manual: {
+    label: msg({ context: "Bot autonomy mode" })`Manual`,
+    description: msg(
+      "Asks for your confirmation before dispatching work or running consequential actions.",
+    ),
+  },
+  supervised: {
+    label: msg({ context: "Bot autonomy mode" })`Supervised`,
+    description: msg(
+      "Executes work automatically, then pauses for your sign-off before final delivery.",
+    ),
+  },
+  auto: {
+    label: msg({ context: "Bot autonomy mode" })`Auto`,
+    description: msg("Advances autonomously within your standing rules and owner boundaries."),
+  },
+};
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { EnvironmentThreadShell } from "./models.ts";

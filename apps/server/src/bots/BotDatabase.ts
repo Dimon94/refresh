@@ -298,6 +298,9 @@ const make = Effect.gen(function* () {
       if (!botColumnsForControl.some(({ name }) => name === "runtime_mode")) {
         yield* sql`ALTER TABLE bots ADD COLUMN runtime_mode TEXT CHECK (runtime_mode IS NULL OR runtime_mode IN ('approval-required', 'auto-accept-edits', 'auto', 'full-access'))`;
       }
+      if (!botColumnsForControl.some(({ name }) => name === "autonomy_mode")) {
+        yield* sql`ALTER TABLE bots ADD COLUMN autonomy_mode TEXT CHECK (autonomy_mode IS NULL OR autonomy_mode IN ('manual', 'supervised', 'auto'))`;
+      }
       if (!botColumnsForControl.some(({ name }) => name === "pinned_at")) {
         yield* sql`ALTER TABLE bots ADD COLUMN pinned_at TEXT`;
       }

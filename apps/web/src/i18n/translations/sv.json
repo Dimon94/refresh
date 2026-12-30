@@ -13628,5 +13628,12 @@
   "375c353570cd3ea3": "Fästa botar",
   "bf580edf2ebea076": "Ordning på sidofältets avsnitt",
   "5cbff79a90ede327": "Hög kontext",
-  "97fb28ed50c6dc34": "Granskning blockerad"
+  "97fb28ed50c6dc34": "Granskning blockerad",
+  "d4b05f5ef4c35697": "Autonomiläge",
+  "20eef00ce31efe33": "Manuellt",
+  "91110694c10badcd": "Ber om din bekräftelse innan uppgifter tilldelas eller viktiga åtgärder körs.",
+  "1f7b5209d136e04f": "Övervakat",
+  "053db1f05a20228e": "Utför arbetet automatiskt och pausar för ditt godkännande före slutleverans.",
+  "9d2cd9e0426f1258": "Auto",
+  "30af0be81f76b30f": "Arbetar självständigt inom dina stående regler och gränser."
 }

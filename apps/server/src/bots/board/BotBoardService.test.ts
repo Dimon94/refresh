@@ -554,6 +554,117 @@ describe("BotBoardService", () => {
       ),
   );
 
+  it.effect(
+    "persists parallelGroup/stageSkill on steps and enforces manual/supervised/auto autonomyMode with approve and refresh.inbox",
+    () =>
+      withBoard(() =>
+        Effect.gen(function* () {
+          yield* seedBots();
+          const sql = yield* BotDatabase.BotDatabase;
+          const board = yield* BotBoardService.BotBoardService;
+
+          // 1. parallelGroup & stageSkill persist through create/update and surface in awarenessSummary.
+          const staged = yield* board.create(
+            {
+              botId: primaryBotId,
+              title: "Ship multi-stage pipeline",
+              lane: "in_progress",
+              steps: [
+                {
+                  text: "Implement server contracts",
+                  status: "completed",
+                  parallelGroup: "wave-1",
+                  stageSkill: "bot-dispatch",
+                },
+                {
+                  text: "Implement web UI",
+                  status: "running",
+                  parallelGroup: "wave-1",
+                  stageSkill: "bot-dispatch",
+                },
+                {
+                  text: "Run quality gate",
+                  status: "pending",
+                  parallelGroup: "gate",
+                  stageSkill: "bot-quality",
+                },
+              ],
+            },
+            "bot",
+          );
+          expect(staged.lane).toBe("in_progress");
+          expect(staged.steps[0]?.parallelGroup).toBe("wave-1");
+          expect(staged.steps[0]?.stageSkill).toBe("bot-dispatch");
+          expect(staged.steps[2]?.parallelGroup).toBe("gate");
+          expect(staged.steps[2]?.stageSkill).toBe("bot-quality");
+
+          const snapWithStages = yield* board.snapshot({ botId: primaryBotId });
+          expect(snapWithStages.awarenessSummary).toContain("stage=wave-1/bot-dispatch");
+
+          // 2. Manual autonomyMode parks bot-initiated dispatch in needs_action with linked refresh.inbox until owner approves.
+          yield* sql`UPDATE bots SET autonomy_mode = 'manual' WHERE id = ${primaryBotId}`;
+          const manualCreated = yield* board.create(
+            {
+              botId: primaryBotId,
+              title: "Run production migration",
+              lane: "in_progress",
+            },
+            "bot",
+          );
+          expect(manualCreated.lane).toBe("needs_action");
+          expect(manualCreated.blockerKind).toBe("approval");
+          expect(manualCreated.blockerSummary).toContain("Manual mode approval required");
+          expect(manualCreated.linkedInboxId).not.toBeNull();
+
+          const afterManualApprove = yield* board.approve({
+            botId: primaryBotId,
+            itemId: manualCreated.id,
+          });
+          const approvedManual = afterManualApprove.items.find(
+            (item) => item.id === manualCreated.id,
+          );
+          expect(approvedManual?.lane).toBe("in_progress");
+          expect(approvedManual?.blockerKind).toBeNull();
+
+          // 3. Supervised autonomyMode runs freely, then parks bot completion in needs_action for sign-off; approve finalizes to done.
+          yield* sql`UPDATE bots SET autonomy_mode = 'supervised' WHERE id = ${primaryBotId}`;
+          const supervisedItem = yield* board.create(
+            {
+              botId: primaryBotId,
+              title: "Publish release notes",
+              lane: "in_progress",
+            },
+            "bot",
+          );
+          expect(supervisedItem.lane).toBe("in_progress");
+
+          const parkedCompletion = yield* board.complete({
+            botId: primaryBotId,
+            itemId: supervisedItem.id,
+            outcomeSummary: "Draft verified and checks passed",
+            actor: "bot",
+          });
+          expect(parkedCompletion.lane).toBe("needs_action");
+          expect(parkedCompletion.blockerKind).toBe("approval");
+          expect(parkedCompletion.blockerSummary).toContain("Supervised sign-off required");
+          expect(parkedCompletion.outcomeSummary).toBe("Draft verified and checks passed");
+          expect(parkedCompletion.linkedInboxId).not.toBeNull();
+          expect(parkedCompletion.completedAt).toBeNull();
+
+          const afterSupervisedApprove = yield* board.approve({
+            botId: primaryBotId,
+            itemId: supervisedItem.id,
+          });
+          const finalized = afterSupervisedApprove.items.find(
+            (item) => item.id === supervisedItem.id,
+          );
+          expect(finalized?.lane).toBe("done");
+          expect(finalized?.completedAt).not.toBeNull();
+          expect(finalized?.outcomeSummary).toBe("Draft verified and checks passed");
+        }),
+      ),
+  );
+
   it.effect("ensures TopicBus layer resolves with BotBoardService", () =>
     withBoard(() =>
       Effect.gen(function* () {

@@ -6,6 +6,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  BotAutonomyMode,
   BotBoardBlockerKind,
   BotBoardItemId,
   BotBoardItemKind,
@@ -16,6 +17,7 @@ import {
   BotNotFoundError,
   BotRunId,
   BotValidationError,
+  DEFAULT_BOT_AUTONOMY_MODE,
   TaskReportArtifact,
   type BotBoardApproveInput,
   type BotBoardArchiveInput,
@@ -72,6 +74,9 @@ const encodeSteps = Schema.encodeSync(stepsCodec);
 const decodeSteps = Schema.decodeUnknownOption(stepsCodec);
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
+const decodeAutonomyMode = Schema.decodeUnknownOption(BotAutonomyMode);
+const MANUAL_APPROVAL_PREFIX = "Manual mode approval required:";
+const SUPERVISED_SIGNOFF_PREFIX = "Supervised sign-off required:";
 const decodeTriggerKind = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ kind: Schema.String })),
 );
@@ -132,11 +137,28 @@ function normalizeSteps(
   inputs: ReadonlyArray<BotBoardStepInput> | undefined,
 ): readonly BotBoardStep[] {
   if (!inputs || inputs.length === 0) return [];
-  return inputs.slice(0, 24).map((step, index) => ({
-    id: step.id ?? `step-${index + 1}`,
-    text: step.text,
-    status: step.status ?? "pending",
-  }));
+  return inputs.slice(0, 24).map((step, index) => {
+    const parallelGroup = step.parallelGroup?.trim();
+    const stageSkill = step.stageSkill?.trim();
+    return {
+      id: step.id ?? `step-${index + 1}`,
+      text: step.text,
+      status: step.status ?? "pending",
+      ...(parallelGroup ? { parallelGroup } : {}),
+      ...(stageSkill ? { stageSkill } : {}),
+    };
+  });
+}
+
+function formatBoardItemActiveStage(steps: ReadonlyArray<BotBoardStep>): string | null {
+  const target =
+    steps.find((step) => step.status === "running" && (step.parallelGroup || step.stageSkill)) ??
+    steps.find((step) => step.status === "pending" && (step.parallelGroup || step.stageSkill));
+  if (!target) return null;
+  const parts = [target.parallelGroup?.trim(), target.stageSkill?.trim()].filter(
+    (part): part is string => Boolean(part && part.length > 0),
+  );
+  return parts.length > 0 ? compactAwarenessText(parts.join("/"), 40) : null;
 }
 
 function extractPlanSteps(
@@ -266,9 +288,11 @@ function renderBoardSummaryText(
     lines.push("In Progress:");
     for (const item of inProgress) {
       const progress = item.progressTotal > 0 ? `[${item.progressDone}/${item.progressTotal}]` : "";
+      const activeStage = formatBoardItemActiveStage(item.steps);
       const parts = [
         `- #${item.id}${progress ? ` ${progress}` : ""} "${compactAwarenessText(item.title, 64)}"`,
         ...(item.projectName ? [`repo=${compactAwarenessText(item.projectName, 24)}`] : []),
+        ...(activeStage ? [`stage=${activeStage}`] : []),
         ...(item.activityLabel
           ? [`step=${compactAwarenessText(item.activityLabel, 48)}`]
           : item.activityPhase
@@ -338,6 +362,7 @@ export class BotBoardService extends Context.Service<
       readonly linkedThreadId?: ThreadId;
       readonly linkedDelegatedTaskId?: string;
       readonly linkedRunId?: BotRunId;
+      readonly actor?: "user" | "bot";
     }) => Effect.Effect<BotBoardItem, BotNotFoundError | BotValidationError>;
     readonly update: (
       input: BotBoardUpdateInput,
@@ -363,6 +388,7 @@ export class BotBoardService extends Context.Service<
       readonly artifacts?: ReadonlyArray<TaskReportArtifact>;
       readonly gateVerdict?: BotGateVerdict;
       readonly settleCommitment?: boolean;
+      readonly actor?: "user" | "bot";
     }) => Effect.Effect<BotBoardItem, BotNotFoundError | BotValidationError>;
     readonly move: (
       input: BotBoardMoveInput,
@@ -399,10 +425,37 @@ const make = Effect.gen(function* () {
     sql.afterCommit(PubSub.publish(boardChanges, botId).pipe(Effect.asVoid));
 
   const requireBot = Effect.fn("BotBoardService.requireBot")(function* (botId: BotId) {
-    const [row] = yield* sql<{ readonly id: BotId }>`
-      SELECT id FROM bots WHERE id = ${botId} AND status <> 'deleted'
+    const [row] = yield* sql<{ readonly id: BotId; readonly autonomy_mode: string | null }>`
+      SELECT id, autonomy_mode FROM bots WHERE id = ${botId} AND status <> 'deleted'
     `.pipe(Effect.orDie);
     if (!row) return yield* new BotNotFoundError({ botId });
+    return Option.getOrElse(decodeAutonomyMode(row.autonomy_mode), () => DEFAULT_BOT_AUTONOMY_MODE);
+  });
+
+  const emitBoardApprovalInbox = Effect.fn("BotBoardService.emitBoardApprovalInbox")(function* (
+    itemId: string,
+    title: string,
+    reason: string,
+    proposedAction: string,
+    nowMs: number,
+  ) {
+    if (Option.isNone(topicBus)) return null;
+    const emitted = yield* topicBus.value
+      .emit(
+        { kind: "host" },
+        {
+          topic: "refresh.inbox",
+          dedupeKey: `board:${itemId}:approval:${nowMs}`,
+          payload: {
+            title,
+            detail: reason,
+            basis: `board:${itemId}`,
+            proposedAction,
+          },
+        },
+      )
+      .pipe(Effect.orElseSucceed(() => null));
+    return emitted?.message.id ?? null;
   });
 
   const requireRow = Effect.fn("BotBoardService.requireRow")(function* (
@@ -1220,7 +1273,7 @@ const make = Effect.gen(function* () {
     input: BotBoardCreateInput,
     createdBy: "user" | "bot" | "system" = "user",
   ) {
-    yield* requireBot(input.botId);
+    const autonomyMode = yield* requireBot(input.botId);
     const title = input.title.trim();
     if (title.length === 0 || title.length > 500) {
       return yield* new BotValidationError({ message: "Title must be 1 to 500 characters." });
@@ -1239,11 +1292,28 @@ const make = Effect.gen(function* () {
     const rawUuid = yield* random.uuidV4().pipe(Effect.orDie);
     const shortId = `b_${rawUuid.replaceAll("-", "").slice(0, 8)}`;
     const kind: BotBoardItemKind = input.kind ?? "dispatch";
-    const lane =
+    const requestedLane =
       input.lane ??
       (input.linkedThreadId || input.linkedDelegatedTaskId || input.linkedRunId
         ? "in_progress"
         : "backlog");
+    const requiresManualApproval =
+      createdBy === "bot" && autonomyMode === "manual" && requestedLane === "in_progress";
+    const lane: BotBoardLane = requiresManualApproval ? "needs_action" : requestedLane;
+    const blockerKind: BotBoardBlockerKind | null = requiresManualApproval ? "approval" : null;
+    const blockerSummary: string | null = requiresManualApproval
+      ? `${MANUAL_APPROVAL_PREFIX} Confirm before dispatching "${compactAwarenessText(title, 80)}"`
+      : null;
+    let linkedInboxId: string | null = input.linkedInboxId ?? null;
+    if (requiresManualApproval && linkedInboxId === null) {
+      linkedInboxId = yield* emitBoardApprovalInbox(
+        shortId,
+        title,
+        blockerSummary!,
+        "Approve on Dispatch Board to start execution.",
+        nowMs,
+      );
+    }
     const priority = input.priority ?? 1;
     const stepsJson = encodeSteps(normalizeSteps(input.steps));
 
@@ -1253,6 +1323,7 @@ const make = Effect.gen(function* () {
           const rows = yield* sql<BoardRow>`
             INSERT INTO bot_board_items (
               id, bot_id, parent_item_id, kind, title, project_id, branch, lane, priority,
+              blocker_kind, blocker_summary,
               artifacts_json, steps_json,
               linked_thread_id, linked_delegated_task_id, linked_run_id,
               linked_commitment_id, linked_inbox_id, linked_todo_id,
@@ -1260,9 +1331,10 @@ const make = Effect.gen(function* () {
             ) VALUES (
               ${shortId}, ${input.botId}, ${input.parentItemId ?? null}, ${kind}, ${title},
               ${input.projectId ?? null}, ${input.branch ?? null}, ${lane}, ${priority},
+              ${blockerKind}, ${blockerSummary},
               ${"[]"}, ${stepsJson},
               ${input.linkedThreadId ?? null}, ${input.linkedDelegatedTaskId ?? null}, ${input.linkedRunId ?? null},
-              ${input.linkedCommitmentId ?? null}, ${input.linkedInboxId ?? null}, ${input.linkedTodoId ?? null},
+              ${input.linkedCommitmentId ?? null}, ${linkedInboxId}, ${input.linkedTodoId ?? null},
               ${dedupeKey}, ${createdBy}, ${nowIso}, ${nowIso}
             )
             RETURNING *
@@ -1282,11 +1354,44 @@ const make = Effect.gen(function* () {
     readonly linkedThreadId?: ThreadId;
     readonly linkedDelegatedTaskId?: string;
     readonly linkedRunId?: BotRunId;
+    readonly actor?: "user" | "bot";
   }) {
-    yield* requireBot(input.botId);
+    const autonomyMode = yield* requireBot(input.botId);
     const existing = yield* requireRow(input.botId, input.itemId);
     const nowMs = yield* Clock.currentTimeMillis;
     const nowIso = isoFromMillis(nowMs);
+    if (input.actor === "bot" && autonomyMode === "manual" && existing.lane !== "in_progress") {
+      const reason = `${MANUAL_APPROVAL_PREFIX} Confirm before claiming "${compactAwarenessText(existing.title, 80)}"`;
+      const linkedInboxId =
+        existing.linked_inbox_id ??
+        (yield* emitBoardApprovalInbox(
+          existing.id,
+          existing.title,
+          reason,
+          "Approve on Dispatch Board to start execution.",
+          nowMs,
+        ));
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE bot_board_items
+              SET lane = 'needs_action',
+                  blocker_kind = 'approval',
+                  blocker_summary = ${reason},
+                  linked_inbox_id = ${linkedInboxId},
+                  linked_thread_id = COALESCE(${input.linkedThreadId ?? null}, linked_thread_id),
+                  linked_delegated_task_id = COALESCE(${input.linkedDelegatedTaskId ?? null}, linked_delegated_task_id),
+                  linked_run_id = COALESCE(${input.linkedRunId ?? null}, linked_run_id),
+                  updated_at = ${nowIso}
+              WHERE id = ${existing.id} AND bot_id = ${input.botId}
+            `;
+            yield* notifyChanged(input.botId);
+          }),
+        )
+        .pipe(Effect.orDie);
+      return yield* readOneItem(input.botId, input.itemId);
+    }
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -1454,8 +1559,9 @@ const make = Effect.gen(function* () {
     readonly artifacts?: ReadonlyArray<TaskReportArtifact>;
     readonly gateVerdict?: BotGateVerdict;
     readonly settleCommitment?: boolean;
+    readonly actor?: "user" | "bot";
   }) {
-    yield* requireBot(input.botId);
+    const autonomyMode = yield* requireBot(input.botId);
     const existing = yield* requireRow(input.botId, input.itemId);
     const nowMs = yield* Clock.currentTimeMillis;
     const nowIso = isoFromMillis(nowMs);
@@ -1475,6 +1581,39 @@ const make = Effect.gen(function* () {
                   blocker_summary = ${blockerSummary},
                   outcome_summary = ${summary},
                   artifacts_json = ${artifactsJson},
+                  completed_at = NULL,
+                  updated_at = ${nowIso}
+              WHERE id = ${existing.id} AND bot_id = ${input.botId}
+            `;
+            yield* notifyChanged(input.botId);
+          }),
+        )
+        .pipe(Effect.orDie);
+      return yield* readOneItem(input.botId, input.itemId);
+    }
+
+    if (input.actor === "bot" && autonomyMode === "supervised") {
+      const blockerSummary = `${SUPERVISED_SIGNOFF_PREFIX} ${compactAwarenessText(summary, 140)}`;
+      const linkedInboxId =
+        existing.linked_inbox_id ??
+        (yield* emitBoardApprovalInbox(
+          existing.id,
+          existing.title,
+          blockerSummary,
+          "Approve on Dispatch Board to finalize delivery.",
+          nowMs,
+        ));
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE bot_board_items
+              SET lane = 'needs_action',
+                  blocker_kind = 'approval',
+                  blocker_summary = ${blockerSummary},
+                  outcome_summary = ${summary},
+                  artifacts_json = ${artifactsJson},
+                  linked_inbox_id = ${linkedInboxId},
                   completed_at = NULL,
                   updated_at = ${nowIso}
               WHERE id = ${existing.id} AND bot_id = ${input.botId}
@@ -1554,6 +1693,19 @@ const make = Effect.gen(function* () {
     const existing = yield* requireRow(input.botId, input.itemId);
     if (existing.linked_inbox_id && Option.isSome(desk)) {
       yield* desk.value.decide(existing.linked_inbox_id, { kind: "adopted" }).pipe(Effect.ignore);
+    }
+    if (
+      existing.blocker_kind === "approval" &&
+      existing.blocker_summary?.startsWith(SUPERVISED_SIGNOFF_PREFIX)
+    ) {
+      yield* complete({
+        botId: input.botId,
+        itemId: input.itemId,
+        outcomeSummary: existing.outcome_summary ?? input.resolution ?? "Approved",
+        settleCommitment: true,
+        actor: "user",
+      });
+      return yield* projectBoard({ botId: input.botId });
     }
     yield* unblock({
       botId: input.botId,

@@ -263,6 +263,7 @@ describe("BotConversationPrompt", () => {
           expect(turn1).toBeDefined();
           expect(turn1).toContain("execute real tools and finish the task in the same turn");
           expect(turn1).toContain("accountable partner, not a relay");
+          expect(turn1).toContain("Autonomy mode: auto (");
           expect(turn1).toContain("Never tell the user you remembered or saved a rule");
           expect(turn1).toContain("memory_confirm");
           expect(turn1).toContain("Before every task dispatch or delegation");
@@ -299,6 +300,7 @@ describe("BotConversationPrompt", () => {
           expect(agentsMd).toContain("- **bot-reflect**:");
           expect(agentsMd).toContain("- **bot-meditate**:");
           expect(agentsMd).toContain("- **bot-oops**:");
+          expect(agentsMd).toContain("- **bot-ruminate**:");
           expect(turn1).not.toContain("## 5. 2-Strike Failure Circuit Breaker");
           expect(yield* fs.readFileString(path.join(homeDir, "CLAUDE.md"))).toBe("@AGENTS.md\n");
 
@@ -428,7 +430,20 @@ describe("BotConversationPrompt", () => {
           });
           expect(settledTurn).toBeUndefined();
 
-          // 8. Fresh conversation after /clear receives the confirmed standing rule on turn 1.
+          // 7b. Switching autonomyMode mid-conversation emits a compact Live Runtime Delta.
+          yield* sql`UPDATE bots SET autonomy_mode = 'supervised' WHERE id = ${botId}`;
+          const afterAutonomySwitch = yield* prompt({
+            threadId,
+            ordinal: 10,
+            providerThreadId: "pt-3-acp",
+            latestCompactionItemId: "compaction-item-1",
+            driverKind: "codex",
+            turn: { text: "mode updated", owner: true, messageId: "m-10" },
+          });
+          expect(afterAutonomySwitch).toContain("[Live Runtime Delta]");
+          expect(afterAutonomySwitch).toContain("autonomyMode: auto -> supervised");
+
+          // 8. Fresh conversation after /clear receives the confirmed standing rule and updated autonomy mode on turn 1.
           const freshThreadId = botConversationThreadId(botId, 2);
           yield* sql`
             INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
@@ -442,6 +457,7 @@ describe("BotConversationPrompt", () => {
             driverKind: "codex",
             turn: { text: "new chat dispatch", owner: true, messageId: "m-fresh-1" },
           });
+          expect(freshTurn1).toContain("Autonomy mode: supervised (");
           expect(freshTurn1).toContain("standing_rules");
           expect(freshTurn1).toContain(
             "Read latest delivery-pipeline-setup before choosing dispatch models.",

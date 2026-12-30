@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { botAutonomyModeConfig, resolveBotAutonomyMode } from "@t3tools/client-runtime/state/bots";
 import type { Bot, BotId } from "@t3tools/contracts/bots";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
@@ -549,7 +550,13 @@ function BotDetails({
               <span className="tabular-nums">{bot.schedules.length}</span>,
             )}
             {row("runs", <HistoryIcon />)}
-            {row("advanced", <Settings2Icon />)}
+            {row(
+              "advanced",
+              <Settings2Icon />,
+              <span className="truncate">
+                {m(botAutonomyModeConfig[resolveBotAutonomyMode(bot)].label)}
+              </span>,
+            )}
           </SettingsGroup>
           <Button
             variant="ghost"

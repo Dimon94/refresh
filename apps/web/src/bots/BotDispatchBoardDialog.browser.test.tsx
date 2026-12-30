@@ -193,6 +193,56 @@ it("renders lanes, switches to By project view, toggles Agent view snapshot, and
   await expect.element(dialog.getByText("No matching tasks")).toBeVisible();
 });
 
+it("renders stage group badges only for cards whose steps declare parallelGroup or stageSkill", async () => {
+  const snapshot = makeSnapshot([
+    makeItem("brd-plain", {
+      title: "Plain card without stages",
+      lane: "in_progress",
+      steps: [{ id: "s1", text: "Do work", status: "running" }],
+      progressDone: NonNegativeInt.make(0),
+      progressTotal: NonNegativeInt.make(1),
+    }),
+    makeItem("brd-staged", {
+      title: "Multi-stage rollout",
+      lane: "in_progress",
+      steps: [
+        {
+          id: "st-1",
+          text: "Server schema",
+          status: "completed",
+          parallelGroup: "wave-1",
+          stageSkill: "bot-dispatch",
+        },
+        {
+          id: "st-2",
+          text: "Web settings",
+          status: "running",
+          parallelGroup: "wave-1",
+          stageSkill: "bot-dispatch",
+        },
+        {
+          id: "st-3",
+          text: "Quality gate",
+          status: "pending",
+          parallelGroup: "gate",
+          stageSkill: "bot-quality",
+        },
+      ],
+      progressDone: NonNegativeInt.make(1),
+      progressTotal: NonNegativeInt.make(3),
+    }),
+  ]);
+
+  const { ui } = setup(AsyncResult.success(snapshot));
+  await using _screen = await render(ui);
+
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("wave-1 · bot-dispatch")).toBeVisible();
+  await expect.element(dialog.getByText("1/2")).toBeVisible();
+  await expect.element(dialog.getByText("gate · bot-quality")).toBeVisible();
+  expect(document.querySelectorAll("[data-board-stage-groups]")).toHaveLength(1);
+});
+
 it("renders first-use empty state when the board has no items", async () => {
   const { ui } = setup(AsyncResult.success(makeSnapshot([])));
   await using screen = await render(ui);

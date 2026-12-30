@@ -6,6 +6,7 @@ import {
   formatBotBoardShortId,
   groupBotBoardByLane,
   groupBotBoardByProject,
+  summarizeBotBoardStepStages,
   type BotBoardFilterLane,
   type BotBoardViewMode,
 } from "@t3tools/client-runtime/state/bot-board";
@@ -277,6 +278,7 @@ function BotDispatchBoardDialogBody({
       item.progressTotal > 0
         ? Math.min(100, Math.round((item.progressDone / item.progressTotal) * 100))
         : 0;
+    const stageGroups = summarizeBotBoardStepStages(item.steps);
 
     return (
       <article
@@ -420,6 +422,33 @@ function BotDispatchBoardDialogBody({
             <span className="font-mono text-3xs tabular-nums text-muted-foreground">
               {item.progressDone}/{item.progressTotal}
             </span>
+          </div>
+        ) : null}
+
+        {stageGroups.length > 0 ? (
+          <div data-board-stage-groups className="flex flex-wrap items-center gap-1">
+            {stageGroups.map((stage) => (
+              <Badge
+                key={stage.key}
+                size="sm"
+                variant={
+                  stage.running > 0 ? "info" : stage.done === stage.total ? "success" : "outline"
+                }
+              >
+                <span className="inline-flex max-w-full items-center gap-1 font-mono">
+                  <span className="max-w-44 truncate">
+                    {[stage.parallelGroup, stage.skills.length > 0 ? stage.skills.join("+") : null]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                  {stage.total > 1 ? (
+                    <span className="shrink-0 tabular-nums">
+                      {stage.done}/{stage.total}
+                    </span>
+                  ) : null}
+                </span>
+              </Badge>
+            ))}
           </div>
         ) : null}
 

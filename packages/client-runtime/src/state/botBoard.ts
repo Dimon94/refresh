@@ -1,5 +1,10 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { BotBoardItem, BotBoardLane, BotBoardSnapshot } from "@t3tools/contracts/bots";
+import type {
+  BotBoardItem,
+  BotBoardLane,
+  BotBoardSnapshot,
+  BotBoardStep,
+} from "@t3tools/contracts/bots";
 
 export type BotBoardFilterLane = "all" | "needs_action" | "in_progress" | "backlog" | "done";
 
@@ -54,6 +59,67 @@ function laneSortOrder(lane: BotBoardLane): number {
   }
 }
 
+export interface BotBoardStageGroup {
+  readonly key: string;
+  readonly parallelGroup: string | null;
+  readonly done: number;
+  readonly running: number;
+  readonly total: number;
+  readonly skills: ReadonlyArray<string>;
+}
+
+export function summarizeBotBoardStepStages(
+  steps: ReadonlyArray<BotBoardStep>,
+): ReadonlyArray<BotBoardStageGroup> {
+  if (!steps.some((step) => step.parallelGroup || step.stageSkill)) {
+    return [];
+  }
+  const buckets = new Map<
+    string,
+    {
+      readonly parallelGroup: string | null;
+      done: number;
+      running: number;
+      total: number;
+      readonly skills: Array<string>;
+      readonly seenSkills: Set<string>;
+    }
+  >();
+  for (const step of steps) {
+    const group = step.parallelGroup?.trim() || null;
+    const skill = step.stageSkill?.trim() || null;
+    if (group === null && skill === null) continue;
+    const key = group !== null ? `group:${group}` : `step:${step.id}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        parallelGroup: group,
+        done: 0,
+        running: 0,
+        total: 0,
+        skills: [],
+        seenSkills: new Set(),
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.total += 1;
+    if (step.status === "completed") bucket.done += 1;
+    else if (step.status === "running") bucket.running += 1;
+    if (skill !== null && !bucket.seenSkills.has(skill)) {
+      bucket.seenSkills.add(skill);
+      bucket.skills.push(skill);
+    }
+  }
+  return Array.from(buckets.entries()).map(([key, bucket]) => ({
+    key,
+    parallelGroup: bucket.parallelGroup,
+    done: bucket.done,
+    running: bucket.running,
+    total: bucket.total,
+    skills: bucket.skills,
+  }));
+}
+
 export function sortBotBoardItems(items: ReadonlyArray<BotBoardItem>): ReadonlyArray<BotBoardItem> {
   return [...items].sort(
     (a, b) =>
@@ -90,6 +156,7 @@ export function filterBotBoardItems(
         item.activityLabel ?? "",
         item.executorLabel ?? "",
         item.outcomeSummary ?? "",
+        ...item.steps.flatMap((step) => [step.parallelGroup ?? "", step.stageSkill ?? ""]),
       ]
         .join(" ")
         .toLowerCase();

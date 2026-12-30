@@ -1,10 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  BOT_AUTONOMY_MODES,
+  botAutonomyModeConfig,
+  resolveBotAutonomyMode,
+} from "@t3tools/client-runtime/state/bots";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   BOT_MAX_RUNS_PER_HOUR_LIMIT,
   DEFAULT_BOT_RUNTIME_MODE,
   isBotCredentialReferenceName,
   type Bot,
+  type BotAutonomyMode,
   type BotModelPools,
 } from "@t3tools/contracts/bots";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -26,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
+import { Tabs, TabsList, TabsTab } from "../components/ui/tabs";
 import { toastManager } from "../components/ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
 
@@ -63,9 +70,11 @@ export function BotSettingsForm({
   const initialRefs = bot.credentialRefs.join(", ");
   const initialTopics = bot.allowedTopics.join(", ");
   const initialRuntimeMode = bot.runtimeMode ?? DEFAULT_BOT_RUNTIME_MODE;
+  const initialAutonomyMode = resolveBotAutonomyMode(bot);
   const [refs, setRefs] = useState(initialRefs);
   const [topics, setTopics] = useState(initialTopics);
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(initialRuntimeMode);
+  const [autonomyMode, setAutonomyMode] = useState<BotAutonomyMode>(initialAutonomyMode);
   const initialLimit = bot.wakeBreaker ? String(bot.wakeBreaker.maxRunsPerHour) : "";
   const [limit, setLimit] = useState(initialLimit);
   const maxRunsPerHour = Number(limit);
@@ -86,6 +95,7 @@ export function BotSettingsForm({
     refs !== initialRefs ||
     topics !== initialTopics ||
     runtimeMode !== initialRuntimeMode ||
+    autonomyMode !== initialAutonomyMode ||
     limit !== initialLimit;
 
   const openProviderSetup = (instanceId: ProviderInstanceId) => {
@@ -103,6 +113,7 @@ export function BotSettingsForm({
     setRefs(initialRefs);
     setTopics(initialTopics);
     setRuntimeMode(initialRuntimeMode);
+    setAutonomyMode(initialAutonomyMode);
     setLimit(initialLimit);
     setError(null);
   };
@@ -131,6 +142,7 @@ export function BotSettingsForm({
               ...(section === "identity" ? { name } : {}),
               ...(draftPools ? { modelPools: draftPools } : {}),
               ...(runtimeMode !== initialRuntimeMode ? { runtimeMode } : {}),
+              ...(autonomyMode !== initialAutonomyMode ? { autonomyMode } : {}),
               ...(limit !== initialLimit ? { maxRunsPerHour } : {}),
               ...(section === "advanced"
                 ? { credentialRefs, allowedTopics: commaList(topics) }
@@ -224,6 +236,39 @@ export function BotSettingsForm({
           ) : null}
 
           <SettingsSection title={m(botsMessages.settingsAccessSection)}>
+            <SettingsRow
+              title={m(botsMessages.autonomyMode)}
+              description={m(botAutonomyModeConfig[autonomyMode].description)}
+              control={
+                <Tabs
+                  value={autonomyMode}
+                  onValueChange={(value) => {
+                    if (!canUpdate || busy) return;
+                    if (value === "manual" || value === "supervised" || value === "auto") {
+                      setAutonomyMode(value);
+                    }
+                  }}
+                >
+                  <TabsList
+                    variant="segmented"
+                    size="sm"
+                    aria-label={m(botsMessages.autonomyMode)}
+                    data-bot-autonomy-mode-tabs
+                  >
+                    {BOT_AUTONOMY_MODES.map((mode) => (
+                      <TabsTab
+                        key={mode}
+                        value={mode}
+                        disabled={!canUpdate || busy}
+                        data-bot-autonomy-mode={mode}
+                      >
+                        {m(botAutonomyModeConfig[mode].label)}
+                      </TabsTab>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              }
+            />
             <SettingsRow
               title={m(botsMessages.runtimeMode)}
               description={m(botsMessages.runtimeModeHint)}

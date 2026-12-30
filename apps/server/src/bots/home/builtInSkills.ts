@@ -36,8 +36,9 @@ Assess scope before launching execution:
 ## 3. Focus and Dependency Sequencing
 
 - Finish the highest-priority active board item or plan end-to-end instead of scattering half-finished threads across unrelated work.
-- Parallelize sub-tasks only when they touch independent files/packages with no shared mutable contract.
+- Parallelize sub-tasks only when they touch independent files/packages with no shared mutable contract; tag concurrent board steps with \`parallelGroup\` and \`stageSkill\` (via \`board_create\` / \`board_update\`) so stages stay visible.
 - Serialize stages whenever one step's output (types, schemas, APIs, artifacts) feeds the next.
+- Honor the Bot's \`autonomyMode\`: in \`manual\` mode confirm or park in \`needs_action\` before dispatching; in \`supervised\` mode execute and park final delivery for owner sign-off; in \`auto\` mode advance within standing rules and owner boundaries.
 
 ## 4. Front-Load Context and Failure Handoff
 
@@ -261,6 +262,40 @@ Challenge high-risk, architectural, or large diffs (200+ lines or 5+ files) with
 - Emit the final gate decision using \`gateVerdict: "pass"\` (when no blocking defects remain) or \`gateVerdict: "block"\` (parking the board item under \`review_rejected\` with numbered accepted findings and remediation steps).
 `;
 
+const BOT_RUMINATE_SKILL = `---
+name: bot-ruminate
+description: Mine past Refresh conversations by frequency and impact to distill recurring owner corrections and preferences into clean standing-rule candidates without storing noisy logs.
+---
+
+# Bot Ruminate
+
+Run on demand (or periodically on a light schedule) to uncover recurring owner corrections, visual/engineering taste, and uncaptured working rules from recent Refresh conversations.
+
+## 1. Load Existing Baselines First
+
+- Call \`refresh_bots\` \`memory_list\` (both \`bot:<id>\` and \`global\`, including confirmed and revoked entries) so you never re-propose already-recorded \`standing_rules\` or previously retracted rules (\`retracted_keys\`).
+- Use \`t3_thread_search\` and targeted \`t3_thread_read\` calls over recent past sessions where the owner corrected direction, aesthetic quality, workflow, or model/tool usage.
+
+## 2. Frequency x Impact Filter (Strict Signal Bar)
+
+Score each candidate pattern before keeping it:
+
+- **Keep** only if it passes at least one bar:
+  - **Recurring (frequency >= 2)**: The owner corrected or restated the same preference/boundary across 2 or more distinct conversations or tasks.
+  - **High-impact red line (impact = high)**: Even a single explicit owner boundary whose violation wastes substantial work, breaks isolation/safety, or violates clear product taste.
+- **Discard** immediately:
+  - One-off situational instructions tied to a single ticket or branch.
+  - Casual chat, transient status updates, and passive chronological summaries.
+  - Any credential, token, secret, or personal data.
+
+## 3. Deduplicate and Route Candidates
+
+- Merge overlapping findings into one crisp, actionable imperative rule (1-2 sentences max, naming the trigger condition and concrete behavior).
+- **Explicit recurring owner rules**: Persist cleanly via \`refresh_bots\` \`memory_confirm\` or \`memory_supersede\` (\`kind: "preference"\` or \`"decision"\`, stable \`key\`, \`bot:<id>\` unless owner asked for \`global\`).
+- **Inferred / ambiguous taste candidates**: Do not silently promote into hard rules; surface a short ranked list via \`propose_inference\` or a concise \`refresh.inbox\` item so the owner can adopt or reject cleanly.
+- If fewer than 1 high-signal candidate survives filtering, stop quietly (\`runFinish\` with \`quiet: true\` in background runs) and write nothing.
+`;
+
 export const BUILT_IN_BOT_SKILLS: ReadonlyArray<BuiltInBotSkill> = [
   { dirName: "bot-adversarial-review", content: BOT_ADVERSARIAL_REVIEW_SKILL },
   { dirName: "bot-dispatch", content: BOT_DISPATCH_SKILL },
@@ -268,4 +303,5 @@ export const BUILT_IN_BOT_SKILLS: ReadonlyArray<BuiltInBotSkill> = [
   { dirName: "bot-oops", content: BOT_OOPS_SKILL },
   { dirName: "bot-quality", content: BOT_QUALITY_SKILL },
   { dirName: "bot-reflect", content: BOT_REFLECT_SKILL },
+  { dirName: "bot-ruminate", content: BOT_RUMINATE_SKILL },
 ];

@@ -188,7 +188,7 @@ describe("BotHomeFiles", () => {
   );
 
   it.effect(
-    "syncs the 6 built-in orchestration skills for new and upgraded Bots with progressive disclosure and runtime guardrails",
+    "syncs the 7 built-in orchestration skills for new and upgraded Bots with progressive disclosure and runtime guardrails",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -210,6 +210,7 @@ describe("BotHomeFiles", () => {
           "bot-oops",
           "bot-quality",
           "bot-reflect",
+          "bot-ruminate",
         ];
 
         for (const homeDir of [freshHome, legacyHome]) {
@@ -253,7 +254,7 @@ describe("BotHomeFiles", () => {
           expect(agentsMd).not.toContain("## 3. Synthesize and Render Lead Judgment");
         }
 
-        // Verify essential protocol content inside the 6 built-in skill definitions.
+        // Verify essential protocol content inside the 7 built-in skill definitions.
         const byDir = new Map(BUILT_IN_BOT_SKILLS.map((skill) => [skill.dirName, skill.content]));
         expect(byDir.get("bot-dispatch")).toContain("standing_rules");
         expect(byDir.get("bot-dispatch")).toContain("Plan-first");
@@ -261,6 +262,9 @@ describe("BotHomeFiles", () => {
         expect(byDir.get("bot-dispatch")).toContain("runtime_transient");
         expect(byDir.get("bot-dispatch")).toContain("quality_rejected");
         expect(byDir.get("bot-dispatch")).toContain("context_high");
+        expect(byDir.get("bot-dispatch")).toContain("parallelGroup");
+        expect(byDir.get("bot-dispatch")).toContain("stageSkill");
+        expect(byDir.get("bot-dispatch")).toContain("autonomyMode");
         expect(byDir.get("bot-reflect")).toContain("Encode Lessons in Structure");
         expect(byDir.get("bot-reflect")).toContain("memory_confirm");
         expect(byDir.get("bot-meditate")).toContain("Early-Exit Gate");
@@ -271,6 +275,9 @@ describe("BotHomeFiles", () => {
         expect(byDir.get("bot-quality")).toContain("gateVerdict");
         expect(byDir.get("bot-adversarial-review")).toContain("Lead Judgment");
         expect(byDir.get("bot-adversarial-review")).toContain("Skeptic");
+        expect(byDir.get("bot-ruminate")).toContain("Frequency x Impact");
+        expect(byDir.get("bot-ruminate")).toContain("retracted_keys");
+        expect(byDir.get("bot-ruminate")).toContain("memory_confirm");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -380,6 +387,7 @@ describe("BotHomeFiles", () => {
           "bot-oops",
           "bot-quality",
           "bot-reflect",
+          "bot-ruminate",
         ]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

@@ -17,6 +17,9 @@ import { ScheduleChecks } from "./scheduledTask.ts";
 
 export { ScheduleChecks };
 export const DEFAULT_BOT_RUNTIME_MODE: RuntimeMode = "approval-required";
+export const BotAutonomyMode = Schema.Literals(["manual", "supervised", "auto"]);
+export type BotAutonomyMode = typeof BotAutonomyMode.Type;
+export const DEFAULT_BOT_AUTONOMY_MODE: BotAutonomyMode = "auto";
 
 const UNSUPPORTED_BOT_PROVIDERS = new Set(["devReplay", "replay", "t3code_no_provider"]);
 
@@ -358,6 +361,7 @@ export const Bot = Schema.Struct({
   mail: Schema.optionalKey(DelegatedTaskSender),
   wakeBreaker: Schema.optionalKey(BotWakeBreaker),
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  autonomyMode: Schema.optionalKey(BotAutonomyMode),
   pinnedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   /** Refresh session thread IDs launched by, handed to, or actively delegated by this Bot. */
   assignedThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
@@ -402,11 +406,13 @@ export const BotPatch = Schema.Struct({
   mail: Schema.optionalKey(DelegatedTaskAction),
   maxRunsPerHour: Schema.optionalKey(BotMaxRunsPerHour),
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  autonomyMode: Schema.optionalKey(BotAutonomyMode),
   pinned: Schema.optionalKey(Schema.Boolean),
 });
 export type BotPatch = typeof BotPatch.Type;
 export const CreateBotInput = Schema.Struct({
   ...BotSettings.fields,
+  autonomyMode: Schema.optionalKey(BotAutonomyMode),
   from: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("template"), templateId: Schema.String }),
     Schema.Struct({ kind: Schema.Literal("manual"), prompt: Schema.String }),
@@ -417,6 +423,7 @@ export type CreateBotInput = typeof CreateBotInput.Type;
 export const TemplateManifest = Schema.Struct({
   autoApprovedTools: Schema.optionalKey(BotAutoApprovedTools),
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  autonomyMode: Schema.optionalKey(BotAutonomyMode),
   defaultModelPools: Schema.optionalKey(BotModelPools),
   defaultPinned: Schema.optionalKey(Schema.Boolean),
   topicSubscriptions: subscriptions,
@@ -1149,6 +1156,8 @@ export const BotBoardStep = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
   status: BotBoardStepStatus,
+  parallelGroup: Schema.optionalKey(TrimmedNonEmptyString),
+  stageSkill: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type BotBoardStep = typeof BotBoardStep.Type;
 
@@ -1156,6 +1165,8 @@ export const BotBoardStepInput = Schema.Struct({
   id: Schema.optionalKey(TrimmedNonEmptyString),
   text: TrimmedNonEmptyString,
   status: Schema.optionalKey(BotBoardStepStatus),
+  parallelGroup: Schema.optionalKey(TrimmedNonEmptyString),
+  stageSkill: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type BotBoardStepInput = typeof BotBoardStepInput.Type;
 

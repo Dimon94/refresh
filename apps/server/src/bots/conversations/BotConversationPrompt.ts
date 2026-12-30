@@ -1,8 +1,10 @@
 import { voice } from "../BotVoice.ts";
 import {
   Bot,
+  BotAutonomyMode,
   BotDeletedError,
   BotRunTrigger,
+  DEFAULT_BOT_AUTONOMY_MODE,
   GLOBAL_STRUCTURED_MEMORY_SCOPE,
   botStructuredMemoryScope,
   runMessageId,
@@ -65,10 +67,22 @@ const decodeBot = Schema.decodeUnknownSync(
     id: Bot.fields.id,
     name: Bot.fields.name,
     status: Bot.fields.status,
+    autonomy_mode: Schema.NullOr(BotAutonomyMode),
     source_json: Schema.fromJsonString(Bot.fields.source),
     manual_prompt: Schema.NullOr(Schema.String),
   }),
 );
+
+function formatAutonomyModeDirective(mode: BotAutonomyMode): string {
+  switch (mode) {
+    case "manual":
+      return "Autonomy mode: manual (confirm with the owner or park in needs_action / refresh.inbox before dispatching work or running consequential actions).";
+    case "supervised":
+      return "Autonomy mode: supervised (execute autonomously, then park in needs_action / refresh.inbox for owner approval before final merge, external delivery, or high-risk writes).";
+    case "auto":
+      return "Autonomy mode: auto (advance autonomously within standing rules and owner boundaries).";
+  }
+}
 
 function boundUserProfilePrompt(prompt: string | undefined): string | undefined {
   if (prompt === undefined) return undefined;
@@ -102,7 +116,7 @@ const make = Effect.gen(function* () {
     if (isRun && (ordinal !== 1 || !turn?.messageId)) return undefined;
     const [run] = isRun
       ? yield* sql<{ run_id: BotRunId; trigger_json: string; input: string | null }>`
-      SELECT b.id, b.name, b.status, b.source_json, b.manual_prompt, r.id AS run_id, r.trigger_json, r.input
+      SELECT b.id, b.name, b.status, b.autonomy_mode, b.source_json, b.manual_prompt, r.id AS run_id, r.trigger_json, r.input
       FROM bot_runs r JOIN bots b ON b.id = r.bot_id WHERE r.thread_id = ${threadId}
     `.pipe(Effect.orDie)
       : [];
@@ -111,12 +125,12 @@ const make = Effect.gen(function* () {
       ? [run]
       : isConversation
         ? yield* sql`
-          SELECT b.id, b.name, b.status, b.source_json, b.manual_prompt
+          SELECT b.id, b.name, b.status, b.autonomy_mode, b.source_json, b.manual_prompt
           FROM bot_thread_links l JOIN bots b ON b.id = l.bot_id
           WHERE l.thread_id = ${threadId} AND l.relation = 'conversation'
         `.pipe(Effect.orDie)
         : yield* sql`
-          SELECT b.id, b.name, b.status, b.source_json, b.manual_prompt
+          SELECT b.id, b.name, b.status, b.autonomy_mode, b.source_json, b.manual_prompt
           FROM bot_group_members m JOIN bots b ON b.id = m.bot_id
           WHERE m.group_id = ${parsedGroup!.groupId} AND m.bot_id = ${parsedGroup!.botId} AND m.thread_id = ${threadId}
         `.pipe(Effect.orDie);
@@ -255,6 +269,10 @@ const make = Effect.gen(function* () {
       isConversation || run
         ? `Structured memory scopes for this Bot: own="${botStructuredMemoryScope(bot.id)}", global="${GLOBAL_STRUCTURED_MEMORY_SCOPE}".`
         : undefined;
+    const autonomyDirective =
+      isConversation || run
+        ? formatAutonomyModeDirective(bot.autonomy_mode ?? DEFAULT_BOT_AUTONOMY_MODE)
+        : undefined;
     const openUserTodos = isConversation || run ? yield* renderOpenTodos(bot.id) : undefined;
 
     return [
@@ -265,6 +283,7 @@ const make = Effect.gen(function* () {
       !run && !isOwnerDirect && (groupContext || template)
         ? "This conversation is not a scheduled or delegated Bot Run. Do not execute Run steps."
         : undefined,
+      autonomyDirective,
       structuredMemoryScopes,
       structuredHotMemory,
       openUserTodos,

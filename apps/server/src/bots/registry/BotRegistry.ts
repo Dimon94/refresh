@@ -4,6 +4,7 @@ import {
   AvatarShape,
   DELEGATED_TASK_MOUNT_ID,
   Bot,
+  BotAutonomyMode,
   BotId,
   BotModelPools,
   BotAutoApprovedTools,
@@ -12,6 +13,7 @@ import {
   BotValidationError,
   TopicSubscriptions,
   isBotProviderDriver,
+  DEFAULT_BOT_AUTONOMY_MODE,
   DEFAULT_BOT_RUNTIME_MODE,
   ScheduleId,
   type BotRunId,
@@ -109,6 +111,7 @@ const decodeRow = Schema.decodeUnknownSync(
     source_json: sourceCodec,
     status: Bot.fields.status,
     runtime_mode: Schema.NullOr(RuntimeMode),
+    autonomy_mode: Schema.NullOr(BotAutonomyMode),
     pinned_at: Schema.NullOr(IsoDateTime),
     created_by_json: creatorCodec,
   }),
@@ -125,6 +128,7 @@ const avatars = AvatarEyes.literals.flatMap((eyes) =>
 
 interface BotRow {
   runtime_mode: RuntimeMode | null;
+  autonomy_mode: BotAutonomyMode | null;
   pinned_at: string | null;
   id: string;
   name: string;
@@ -777,9 +781,9 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
             ? DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis))
             : null;
         yield* sql`
-        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, runtime_mode, pinned_at, auto_approved_tools_json,
+        INSERT INTO bots (id, name, avatar_json, home_project_id, model_selection_json, model_pools_json, runtime_mode, autonomy_mode, pinned_at, auto_approved_tools_json,
           credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json)
-        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${template?.runtimeMode ?? null}, ${pinnedAt}, ${encodeTools(template?.autoApprovedTools ?? [])},
+        VALUES (${id}, ${name}, ${encodeAvatar(avatar)}, ${projectId}, ${encodeModel(modelSelection)}, ${pools ? encodePools(pools) : null}, ${template?.runtimeMode ?? null}, ${input.autonomyMode ?? template?.autonomyMode ?? null}, ${pinnedAt}, ${encodeTools(template?.autoApprovedTools ?? [])},
           ${encodeCredentials(credentialRefs)}, ${encodeTopics(allowedTopics)}, ${encodeSource(source)},
           ${from.kind === "manual" ? from.prompt : null}, 'disabled', ${encodeCreator(by)})
       `.pipe(Effect.orDie);
@@ -824,6 +828,7 @@ export const make = Effect.fn("BotRegistry.make")(function* (templates: {
               : null;
         yield* sql`
         UPDATE bots SET runtime_mode = COALESCE(${patch.runtimeMode ?? null}, runtime_mode),
+          autonomy_mode = COALESCE(${patch.autonomyMode ?? null}, autonomy_mode),
           pinned_at = ${nextPinnedAt},
           name = ${patch.name?.trim() ?? bot.name},
           avatar_json = ${encodeAvatar(avatar)},
@@ -1321,6 +1326,7 @@ function botFromRow(row: BotRow): Bot {
     ...(decoded.model_pools_json ? { modelPools: decoded.model_pools_json } : {}),
     credentialRefs: decoded.credential_refs_json,
     runtimeMode: decoded.runtime_mode ?? DEFAULT_BOT_RUNTIME_MODE,
+    autonomyMode: decoded.autonomy_mode ?? DEFAULT_BOT_AUTONOMY_MODE,
     pinnedAt: decoded.pinned_at,
     allowedTopics: decoded.allowed_topics_json,
     topicSubscriptions: decodeSubscriptions(row.subscriptions),

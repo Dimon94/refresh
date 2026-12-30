@@ -1,5 +1,5 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { BotId } from "@t3tools/contracts/bots";
+import { BotAutonomyMode, DEFAULT_BOT_AUTONOMY_MODE, type BotId } from "@t3tools/contracts/bots";
 import {
   orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2Subagent,
@@ -150,10 +150,30 @@ const decodeBoardSteps = Schema.decodeUnknownOption(
     Schema.Array(
       Schema.Struct({
         status: Schema.String,
+        parallelGroup: Schema.optionalKey(Schema.String),
+        stageSkill: Schema.optionalKey(Schema.String),
       }),
     ),
   ),
 );
+const decodeAutonomyMode = Schema.decodeUnknownOption(BotAutonomyMode);
+
+function formatActiveStepStage(
+  steps: ReadonlyArray<{
+    readonly status: string;
+    readonly parallelGroup?: string | undefined;
+    readonly stageSkill?: string | undefined;
+  }>,
+): string | null {
+  const target =
+    steps.find((step) => step.status === "running" && (step.parallelGroup || step.stageSkill)) ??
+    steps.find((step) => step.status === "pending" && (step.parallelGroup || step.stageSkill));
+  if (!target) return null;
+  const parts = [target.parallelGroup?.trim(), target.stageSkill?.trim()].filter(
+    (part): part is string => Boolean(part && part.length > 0),
+  );
+  return parts.length > 0 ? compactAwarenessText(parts.join("/"), 40) : null;
+}
 
 function startOfUtcDayIso(nowMs: number): string {
   const parts = DateTime.toPartsUtc(DateTime.makeUnsafe(nowMs));
@@ -207,6 +227,7 @@ const make = Effect.gen(function* () {
       inboxCountRows,
       openTodoCountRows,
       boardRows,
+      botAutonomyRows,
       hotMemoryRevision,
       subagents,
     ] = yield* Effect.all(
@@ -312,6 +333,13 @@ const make = Effect.gen(function* () {
           ORDER BY priority ASC, updated_at DESC, id DESC
           LIMIT 64
         `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<BoardAwarenessRow>)),
+        sql<{ readonly autonomy_mode: string | null }>`
+          SELECT autonomy_mode FROM bots WHERE id = ${input.botId} LIMIT 1
+        `.pipe(
+          Effect.orElseSucceed(
+            () => [] as ReadonlyArray<{ readonly autonomy_mode: string | null }>,
+          ),
+        ),
         readStructuredMemoryRevision(sql, input.botId).pipe(Effect.orElseSucceed(() => undefined)),
         Option.match(projectionStore, {
           onNone: () => Effect.succeed([] as ReadonlyArray<OrchestrationV2Subagent>),
@@ -661,6 +689,7 @@ const make = Effect.gen(function* () {
       const steps = Option.getOrElse(decodeBoardSteps(row.steps_json), () => []);
       const progressDone = steps.filter((s) => s.status === "completed").length;
       const progressTotal = steps.length;
+      const activeStage = formatActiveStepStage(steps);
       const createdAtMs = parseIsoMillis(row.created_at, nowMs);
       const updatedAtMs = shell
         ? DateTime.toEpochMillis(shell.updatedAt)
@@ -715,6 +744,7 @@ const make = Effect.gen(function* () {
         blockerSummary: blockerSummary ? compactAwarenessText(blockerSummary, 80) : null,
         progressDone,
         progressTotal,
+        ...(activeStage !== null ? { activeStage } : {}),
         activityLabel: shell?.activityLabel ? compactAwarenessText(shell.activityLabel, 60) : null,
         linkedThreadId: row.linked_thread_id,
         elapsedSec: Math.max(0, Math.floor((nowMs - createdAtMs) / 1000)),
@@ -749,6 +779,11 @@ const make = Effect.gen(function* () {
         }
       : undefined;
 
+    const resolvedAutonomyMode = Option.getOrElse(
+      decodeAutonomyMode(botAutonomyRows[0]?.autonomy_mode),
+      () => DEFAULT_BOT_AUTONOMY_MODE,
+    );
+
     return {
       capturedAt,
       activeDelegatedTasks: activeDelegatedTasks.slice(0, MAX_ACTIVE_DELEGATED_TASKS),
@@ -761,6 +796,9 @@ const make = Effect.gen(function* () {
         pendingInbox: inboxCountRows[0]?.count ?? 0,
         openUserTodos: openTodoCountRows[0]?.count ?? 0,
       },
+      ...(resolvedAutonomyMode !== DEFAULT_BOT_AUTONOMY_MODE
+        ? { autonomyMode: resolvedAutonomyMode }
+        : {}),
       ...(boardSummary !== undefined ? { board: boardSummary } : {}),
       ...(hotMemoryRevision !== undefined ? { hotMemoryRevision } : {}),
     } satisfies BotLiveAwarenessSnapshot;

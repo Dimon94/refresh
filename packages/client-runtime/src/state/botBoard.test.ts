@@ -16,6 +16,7 @@ import {
   groupBotBoardByProject,
   sortBotBoardItems,
   summarizeBotBoardCounts,
+  summarizeBotBoardStepStages,
 } from "./botBoard.ts";
 
 const now = IsoDateTime.make("2026-12-29T10:00:00.000Z");
@@ -256,5 +257,66 @@ describe("botBoard pure helpers", () => {
     expect(formatBotBoardShortId("run:b1a2c3d4-e5f6-7890-abcd-ef1234567890")).toBe("run:567890");
     expect(formatBotBoardShortId("abcdef1234567890fedcba")).toBe("#abcd…fedcba");
     expect(formatBotBoardShortId("   ")).toBe("");
+  });
+
+  it("summarizes parallelGroup and stageSkill step groups and matches them in board search", () => {
+    expect(
+      summarizeBotBoardStepStages([
+        { id: "s1", text: "Plain step", status: "completed" },
+        { id: "s2", text: "Another plain step", status: "pending" },
+      ]),
+    ).toEqual([]);
+
+    const stagedSteps = [
+      {
+        id: "s1",
+        text: "Contracts",
+        status: "completed" as const,
+        parallelGroup: "wave-1",
+        stageSkill: "bot-dispatch",
+      },
+      {
+        id: "s2",
+        text: "Web UI",
+        status: "running" as const,
+        parallelGroup: "wave-1",
+        stageSkill: "bot-dispatch",
+      },
+      {
+        id: "s3",
+        text: "Quality gate",
+        status: "pending" as const,
+        stageSkill: "bot-quality",
+      },
+    ];
+    expect(summarizeBotBoardStepStages(stagedSteps)).toEqual([
+      {
+        key: "group:wave-1",
+        parallelGroup: "wave-1",
+        done: 1,
+        running: 1,
+        total: 2,
+        skills: ["bot-dispatch"],
+      },
+      {
+        key: "step:s3",
+        parallelGroup: null,
+        done: 0,
+        running: 0,
+        total: 1,
+        skills: ["bot-quality"],
+      },
+    ]);
+
+    const items = [
+      makeItem("staged-1", { lane: "in_progress", steps: stagedSteps }),
+      makeItem("plain-2", { lane: "in_progress", steps: [] }),
+    ];
+    expect(filterBotBoardItems(items, { lane: "all", query: "wave-1" }).map((i) => i.id)).toEqual([
+      "staged-1",
+    ]);
+    expect(
+      filterBotBoardItems(items, { lane: "all", query: "bot-quality" }).map((i) => i.id),
+    ).toEqual(["staged-1"]);
   });
 });

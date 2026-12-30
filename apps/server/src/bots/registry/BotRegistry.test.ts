@@ -612,3 +612,51 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "persists autonomyMode with backward-compatible auto default and protects existing Bots during template re-import",
+  () =>
+    withRegistry(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const registry = yield* Contract.BotRegistry;
+        const source = yield* fs.makeTempDirectoryScoped({ prefix: "autonomy-mode-" });
+
+        const manualBot = yield* registry.create(
+          { from: { kind: "manual", prompt: "Default autonomy bot" }, name: "Default Auto" },
+          by,
+        );
+        expect(manualBot.autonomyMode).toBe("auto");
+
+        const supervised = yield* registry.update(manualBot.id, { autonomyMode: "supervised" });
+        expect(supervised.autonomyMode).toBe("supervised");
+
+        const renamed = yield* registry.update(manualBot.id, { name: "Renamed Supervised" });
+        expect(renamed.autonomyMode).toBe("supervised");
+
+        const strict = yield* registry.update(manualBot.id, { autonomyMode: "manual" });
+        expect(strict.autonomyMode).toBe("manual");
+
+        const v1: TemplateManifest = {
+          id: "trust-template",
+          displayName: "Trust Template",
+          autonomyMode: "supervised",
+          allowedTopics: [],
+          defaultSchedules: [],
+          credentialRefs: [],
+        };
+        yield* writeTemplateDir(source, v1, "Soul", "Prompt");
+        yield* registry.importTemplate(source);
+        const fromTemplate = yield* registry.create(
+          { from: { kind: "template", templateId: "trust-template" } },
+          by,
+        );
+        expect(fromTemplate.autonomyMode).toBe("supervised");
+
+        // Re-importing template with a looser autonomyMode must not override existing Bot setting.
+        yield* writeTemplateDir(source, { ...v1, autonomyMode: "auto" }, "Soul v2", "Prompt v2");
+        yield* registry.importTemplate(source, { syncExistingBots: true });
+        expect((yield* registry.get(fromTemplate.id)).autonomyMode).toBe("supervised");
+      }),
+    ),
+);

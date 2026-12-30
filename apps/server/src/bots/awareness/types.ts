@@ -1,5 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { BotId } from "@t3tools/contracts/bots";
+import { BotAutonomyMode, type BotId } from "@t3tools/contracts/bots";
 import * as Schema from "effect/Schema";
 
 export const DEFAULT_SNAPSHOT_BUDGET_CHARS = 2400;
@@ -114,6 +114,7 @@ export const BotAwarenessBoardItem = Schema.Struct({
   blockerSummary: Schema.NullOr(Schema.String),
   progressDone: Schema.Number,
   progressTotal: Schema.Number,
+  activeStage: Schema.optionalKey(Schema.NullOr(Schema.String)),
   activityLabel: Schema.NullOr(Schema.String),
   linkedThreadId: Schema.NullOr(Schema.String),
   elapsedSec: Schema.Number,
@@ -149,6 +150,7 @@ export const BotLiveAwarenessSnapshot = Schema.Struct({
   activeSubagents: Schema.Array(BotAwarenessSubagent),
   recentEvents: Schema.Array(BotAwarenessRecentEvent),
   counts: BotAwarenessCounts,
+  autonomyMode: Schema.optionalKey(BotAutonomyMode),
   board: Schema.optionalKey(BotAwarenessBoardSummary),
   hotMemoryRevision: Schema.optionalKey(Schema.String),
 });
@@ -199,6 +201,7 @@ export interface BotAwarenessCountDelta {
   readonly openCommitments?: { readonly prev: number; readonly next: number };
   readonly pendingInbox?: { readonly prev: number; readonly next: number };
   readonly openUserTodos?: { readonly prev: number; readonly next: number };
+  readonly autonomyMode?: { readonly prev: BotAutonomyMode; readonly next: BotAutonomyMode };
   readonly boardNeedsAction?: { readonly prev: number; readonly next: number };
   readonly boardInProgress?: { readonly prev: number; readonly next: number };
   readonly boardBacklog?: { readonly prev: number; readonly next: number };

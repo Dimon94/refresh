@@ -342,6 +342,7 @@ export const botsMessages = {
   topicsHint: msg("Comma-separated topics this Bot may emit to."),
   autoApprovedTools: msg("Auto-approved tools"),
   autoApprovedToolsHint: msg("Tools allowed without confirmation during delegated runs."),
+  autonomyMode: msg("Autonomy mode"),
   runtimeMode: msg("Permission mode"),
   runtimeModeHint: msg(
     "Controls whether this Bot asks for approval before running commands or editing files.",
