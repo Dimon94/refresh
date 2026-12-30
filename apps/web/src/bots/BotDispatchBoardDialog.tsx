@@ -42,6 +42,7 @@ import {
 } from "../components/ui/empty";
 import { Input } from "../components/ui/input";
 import { ScrollArea } from "../components/ui/scroll-area";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs";
 import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
@@ -61,6 +62,18 @@ function formatElapsedShort(seconds: number): string {
   const hours = Math.floor(minutes / 60);
   const rem = minutes % 60;
   return rem === 0 ? `${hours}h` : `${hours}h${rem}m`;
+}
+
+function formatShortBoardItemId(id: string): string {
+  const segments = id.split(":");
+  if (segments.length >= 2) {
+    const rawPrefix = segments[0] ?? "";
+    const prefix = rawPrefix === "work_session" ? "session" : rawPrefix;
+    const tail = segments.at(-1) ?? "";
+    const shortTail = tail.length > 8 ? tail.slice(0, 8) : tail;
+    return prefix ? `${prefix}:${shortTail}` : shortTail;
+  }
+  return id.length > 16 ? `${id.slice(0, 12)}…` : id;
 }
 
 function blockerVariant(kind: BotBoardItem["blockerKind"]) {
@@ -276,15 +289,10 @@ function BotDispatchBoardDialogBody({
       <article
         key={item.id}
         data-board-card={item.id}
-        className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5 text-xs"
+        className="flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-border bg-card p-2.5 text-xs"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            {projectLabel ? (
-              <Badge size="sm" variant="secondary">
-                {projectLabel}
-              </Badge>
-            ) : null}
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center gap-1">
             {item.lane === "needs_action" ? (
               <Badge size="sm" variant={blockerVariant(item.blockerKind)}>
                 {item.blockerKind === "approval"
@@ -304,21 +312,46 @@ function BotDispatchBoardDialogBody({
                 {gt`Done`}
               </Badge>
             ) : null}
+          </div>
+          <SharedTooltipTrigger
+            label={`#${item.id}`}
+            render={
+              <span
+                data-board-card-id={item.id}
+                className="min-w-0 flex-1 truncate text-end font-mono text-3xs text-muted-foreground"
+              />
+            }
+          >
+            #{formatShortBoardItemId(item.id)}
+          </SharedTooltipTrigger>
+        </div>
+
+        {projectLabel || item.branch ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {projectLabel ? (
+              <Badge size="sm" variant="secondary">
+                <span className="max-w-36 truncate">{projectLabel}</span>
+              </Badge>
+            ) : null}
             {item.branch ? (
               <Badge size="sm" variant="outline">
-                <span className="font-mono">{item.branch}</span>
+                <SharedTooltipTrigger
+                  label={item.branch}
+                  render={<span className="max-w-44 truncate font-mono" />}
+                >
+                  {item.branch}
+                </SharedTooltipTrigger>
               </Badge>
             ) : null}
           </div>
-          <span className="shrink-0 font-mono text-3xs text-muted-foreground">#{item.id}</span>
-        </div>
+        ) : null}
 
-        <p dir="auto" className="text-xs font-medium leading-snug text-foreground">
+        <p dir="auto" className="break-words text-xs font-medium leading-snug text-foreground">
           {item.title}
         </p>
 
         {item.blockerSummary ? (
-          <p className="rounded-md bg-muted/60 px-2 py-1 text-2xs leading-relaxed text-muted-foreground">
+          <p className="break-words rounded-md bg-muted/60 px-2 py-1 text-2xs leading-relaxed text-muted-foreground">
             {item.blockerSummary}
           </p>
         ) : null}
@@ -778,11 +811,16 @@ function BotDispatchBoardDialogBody({
                   className="overflow-hidden rounded-xl border border-border bg-muted/30"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs">
-                    <div className="flex items-center gap-2 font-medium text-foreground">
-                      <span>{group.projectName}</span>
+                    <div className="flex min-w-0 items-center gap-2 font-medium text-foreground">
+                      <span className="truncate">{group.projectName}</span>
                       {group.branch ? (
                         <Badge size="sm" variant="outline">
-                          <span className="font-mono">{group.branch}</span>
+                          <SharedTooltipTrigger
+                            label={group.branch}
+                            render={<span className="max-w-48 truncate font-mono" />}
+                          >
+                            {group.branch}
+                          </SharedTooltipTrigger>
                         </Badge>
                       ) : null}
                     </div>
