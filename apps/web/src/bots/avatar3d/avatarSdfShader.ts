@@ -1232,9 +1232,9 @@ void main() {
   }
   if(uPress.y>0.){
     float margin = uAccessory>1 ? .30 : uAccessory==1 ? .22 : .045;
-    if(uMaterialA==4 || uMaterialB==4) margin=max(margin,.19);
+    bool spikes=uMaterialA==4 || uMaterialB==4;
     if(uShapeB==0 && (uAccessory==2 || uAccessory==4)) margin+=.125*uPress.z;
-    fov*=1.-margin*uPress.y;
+    fov*=1.-(spikes ? max(margin,.19)*sqrt(uPress.y) : margin*uPress.y);
   }
   vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
 
