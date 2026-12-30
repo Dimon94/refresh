@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AvatarEyeStyle } from "../../../../../packages/client-runtime/src/botAvatarMotion";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -387,6 +387,33 @@ describe("BotAvatar3DCanvas", () => {
     }
   });
 
+  it("parks after a press and uses only brightness when motion is reduced", async () => {
+    const pool = createAvatar3DRenderPool({
+      allowSoftwareRenderer: true,
+      slowFrameThresholdMs: Infinity,
+    });
+    const props = { shape: "refresh", color: "blue", size: 48, interactionLabel: "Ring", pool };
+    try {
+      await using screen = await render(<BotAvatar3DCanvas {...props} reducedMotion />, {
+        router: false,
+      });
+      const button = screen.container.querySelector("button")!;
+      button.click();
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+      const frames = (
+        button.firstElementChild!.getAnimations()[0]!.effect as KeyframeEffect
+      ).getKeyframes();
+      expect(frames.some((frame) => frame.filter === "brightness(1.18)")).toBe(true);
+      expect(frames.every((frame) => !frame.transform || frame.transform === "none")).toBe(true);
+      await screen.rerender(<BotAvatar3DCanvas {...props} />);
+      button.click();
+      expect(getActiveAvatar3DRafCount()).toBe(1);
+      await vi.waitFor(() => expect(getActiveAvatar3DRafCount()).toBe(0), { timeout: 6000 });
+    } finally {
+      pool.dispose();
+    }
+  });
+
   it("ignores document pointer moves while covered by an inert modal layer and resumes after", async () => {
     const pool = createAvatar3DRenderPool({
       allowSoftwareRenderer: true,
@@ -425,6 +452,7 @@ describe("BotAvatar3DCanvas", () => {
       for (const attr of ["inert", "aria-hidden"] as const) {
         shell.setAttribute(attr, attr === "aria-hidden" ? "true" : "");
         move(200, 180);
+        shell.querySelector("button")!.click();
         expect(getActiveAvatar3DRafCount()).toBe(0);
         shell.removeAttribute(attr);
       }

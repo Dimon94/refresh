@@ -1,3 +1,4 @@
+import { createAvatarPressPlayer, pressMoves } from "./botAvatarPress.ts";
 import { botAvatarIconSvg } from "./botAvatarIcon.ts";
 import { AvatarRunningMotion, AvatarShape, RefreshBotsRequest } from "@t3tools/contracts/bots";
 import { activeRunningMotion, runningMotionFrame } from "./botRunningMotion.ts";
@@ -45,6 +46,68 @@ import {
 const isBotRequest = Schema.is(RefreshBotsRequest);
 
 describe("botAvatarMotion", () => {
+  it("gives each shape a distinct repertoire and shares rounds across entry points", () => {
+    const sidebar = createAvatarPressPlayer(() => 0, "test-rounds");
+    const header = createAvatarPressPlayer(() => 0.999, "test-rounds");
+    const names = new Set<string>();
+    const tracks = new Set<string>();
+    for (const shape of AVATAR_3D_SHAPES) {
+      const moves = pressMoves[shape];
+      expect(moves.length).toBeGreaterThanOrEqual(5);
+      for (const move of moves) {
+        names.add(move.name);
+        tracks.add(JSON.stringify([0.2, 0.37, 0.58, 0.8].map(move.sample)));
+      }
+      let previous;
+      for (let round = 0; round < 3; round++) {
+        const order = new Set();
+        for (let i = 0; i < moves.length; i++) {
+          const next = (round % 2 === 0 ? sidebar : header).start(shape);
+          expect(next).not.toBe(previous);
+          order.add(next.name);
+          previous = next;
+        }
+        expect(order).toEqual(new Set(moves.map((m) => m.name)));
+      }
+    }
+    const total = Object.values(pressMoves).reduce((n, moves) => n + moves.length, 0);
+    expect(names.size).toBe(total);
+    expect(tracks.size).toBe(total);
+  });
+
+  it("interrupts the displayed pose without a queue and releases the clock at rest", () => {
+    for (const shape of AVATAR_3D_SHAPES) {
+      const player = createAvatarPressPlayer(() => 0);
+      for (const move of pressMoves[shape]) {
+        const before = player.step(0);
+        expect(player.start(shape)).toBe(move);
+        if (before) expect(player.step(0)).toEqual(before);
+        const pose = player.step(move.ms * 0.43)!;
+        expect(Math.hypot(...pose.rotation)).toBeCloseTo(1, 8);
+        expect(player.active()).toBe(true);
+      }
+      const last = player.start(shape);
+      expect(player.step(last.ms - 1)?.weight).toBeLessThan(0.001);
+      expect(player.step(1)).toBeUndefined();
+      expect(player.active()).toBe(false);
+    }
+  });
+  it("turns the horizontal wheel clockwise about world up, accelerating then slowing", () => {
+    const wheel = pressMoves.circle.find((move) => move.name === "flywheel")!;
+    const angles = Array.from({ length: 101 }, (_, i) => {
+      const [x, y, z, w] = wheel.sample(0.22 + (0.56 * i) / 100).rotation!;
+      expect(2 * (y * z - x * w)).toBeCloseTo(1, 8);
+      return Math.atan2(2 * (x * z - y * w), 1 - 2 * (y * y + z * z));
+    });
+    const speed = angles
+      .slice(1)
+      .map((a, i) => Math.atan2(Math.sin(a - angles[i]!), Math.cos(a - angles[i]!)));
+    expect(Math.min(...speed)).toBeGreaterThan(0);
+    expect(speed.reduce((sum, n) => sum + n, 0)).toBeCloseTo(Math.PI * 4);
+    expect(speed[49]).toBeGreaterThan(speed[10]!);
+    expect(speed[50]).toBeGreaterThan(speed[90]!);
+  });
+
   it("keeps the shared mobile and Nitro mention icon stable across animation preferences", () => {
     const avatar = { shape: "donut", color: "violet", eyes: "oval", accessory: "visor" } as const;
     const legacy = botAvatarIconSvg(avatar);

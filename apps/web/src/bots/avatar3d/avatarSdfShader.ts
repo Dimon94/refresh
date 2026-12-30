@@ -19,6 +19,7 @@ uniform float uBobY;
 uniform vec3 uRotation;     // x: tiltX, y: tiltY + spinY, z: rollZ
 uniform vec3 uScale;
 uniform vec4 uOrientation;
+uniform vec2 uDetail; // articulated parts, opacity loss
 uniform vec4 uPress;        // horizontal travel, influence, two shape-specific deformations
 uniform vec2 uLightOffset;  // subtle cursor-driven light shift
 uniform float uEnergy;      // 0..1 activity intensity
@@ -85,6 +86,8 @@ float sdHexPrism(vec3 p, vec2 h) {
 // --- Analytic 3D Bot Character Shapes ---
 
 float evalShape(vec3 p, int shapeId) {
+  vec3 motion = shapeId==uShapeB ? vec3(uPress.zw,uDetail.x) : vec3(0.);
+  float flex=motion.x, twist=motion.y, part=motion.z;
   // 0: circle (plump sphere)
   if (shapeId == 0) {
     float sphere=length(p)-.50;
@@ -101,46 +104,68 @@ float evalShape(vec3 p, int shapeId) {
     q.xz *= rot2(0.42);
     q.yz *= rot2(0.34);
     q.xy *= rot2(-0.18);
-    return sdRoundBox(q, vec3(0.285), 0.115);
+    if(flex!=0.) q.xz*=rot2(flex*smoothstep(-.13,.13,q.y));
+    if(part>0.){
+      vec3 lid=q-vec3(0.,.205,-.26);
+      lid.yz*=rot2(1.18*part);
+      float top=sdRoundBox(lid-vec3(0.,.09,.26),vec3(.32,.018,.32),.08);
+      float box=sdRoundBox(q+vec3(0.,.095,0.),vec3(.285,.19,.285),.115);
+      return mix(sdRoundBox(q,vec3(.285),.115),min(top,box),smoothstep(0.,.28,part));
+    }
+    return sdRoundBox(q, vec3(0.285-.084*twist), 0.115+.13*twist);
   }
   // 2: donut (iconic plump upright 3D torus tilted gently toward viewer)
   if (shapeId == 2) {
     vec3 q = p;
     q.xz *= rot2(-0.18);
     q.yz *= rot2(0.24);
-    return sdTorusZ(q, vec2(0.325, 0.195));
+    q.yz*=rot2(twist*q.x*2.7);
+    return sdTorusZ(q, vec2(0.325-.072*flex, 0.195+.065*flex));
   }
   // 3: pill (tilted plump capsule)
   if (shapeId == 3) {
     vec3 q = p;
     q.xy *= rot2(-0.32);
     q.xz *= rot2(-0.18);
-    return sdCapsule(q, vec3(0.0, -0.21, 0.0), vec3(0.0, 0.21, 0.0), 0.245);
+    float halfLength=.21+.148*flex;
+    q.z-=twist*q.y*.45;
+    return sdCapsule(q, vec3(0.,-halfLength,0.),vec3(0.,halfLength,0.),.245);
   }
   // 4: blob (soft plump organic pebble-cushion)
   if (shapeId == 4) {
     vec3 q = p;
     q.xz *= rot2(0.18);
+    q.x-=flex*(q.y*q.y*1.08-.055);
+    q.y-=.085*max(twist,0.)*cos(6.*q.x);
+    q.xz*=1.-.49*min(part,0.)*smoothstep(-.38,.03,q.y);
+    q.yz*=1.-min(twist,0.)*1.54*(1.-smoothstep(.0,.25,abs(q.x)));
     float base = sdEllipsoid(q, vec3(0.49, 0.46, 0.37));
     float organic = 0.025 * sin(q.x * 5.2 + 0.6) * cos(q.y * 4.8);
+    if(part>0.) base=smin(base,sdCapsule(q,vec3(.28,0.,0.),vec3(.32+.34*part,.25*part,.06),.095),.085);
     return base + organic;
   }
   // 5: drop (sculpted plump 3D teardrop)
   if (shapeId == 5) {
     vec3 q = p - vec3(0.0, -0.05, 0.0);
+    q.x+=twist*.24*smoothstep(-.12,.49,q.y);
+    q.xz*=1.+flex*(.49-.94*smoothstep(-.21,.32,q.y));
     float t = clamp((q.y + 0.32) / 0.88, 0.0, 1.0);
     float pinch = mix(1.0, 0.34, t * t);
     vec3 s = vec3(q.x / pinch, (q.y - 0.06) * 0.92, q.z / pinch);
     float body = (length(s) - 0.38) * 0.62;
     float baseSphere = length(q - vec3(0.0, -0.10, 0.0)) - 0.355;
     float tip = sdCapsule(q, vec3(0.0, 0.0, 0.0), vec3(0.0, 0.42, 0.0), mix(0.26, 0.065, clamp((q.y) / 0.42, 0.0, 1.0)));
-    return smin(baseSphere, min(body, tip), 0.14);
+    float drop=smin(baseSphere,min(body,tip),.14);
+    if(part>0.) drop=smin(drop,length(q-vec3(.155*twist,.32+.37*part,.035))-.085*part,.045);
+    return drop;
   }
   // 6: tri (sculpted rounded 3D triangular cushion / pyramid)
   if (shapeId == 6) {
     vec3 q = p - vec3(0.0, -0.05, 0.0);
     q.xz *= rot2(-0.20);
     q.yz *= rot2(0.14);
+    q.z-=max(0.,flex)*max(.0,.28-.72*length(q.xy))-.28*twist*smoothstep(.04,.42,abs(q.x));
+    q.y+=min(flex,0.)*.16*(1.-smoothstep(.03,.33,abs(q.x)));
     vec2 k = vec2(0.8660254, 0.5);
     vec2 a = vec2(abs(q.x), q.y + 0.06);
     float d2 = smax(dot(a,k)-0.205,-a.y-0.21,0.115);
@@ -154,6 +179,8 @@ float evalShape(vec3 p, int shapeId) {
     q.xy *= rot2(PI * 0.25);
     q.xz *= rot2(0.20);
     q.yz *= rot2(0.18);
+    q.z+=flex*.19*(1.-smoothstep(.02,.41,length(q.xy)))+twist*q.x*q.y*1.62+min(0.,part)*q.x*q.x*1.78;
+    q.x+=max(part,0.)*q.y*q.y*.64;
     float box = sdRoundBox(q, vec3(0.27, 0.27, 0.17), 0.145);
     return box - 0.025 * (1.0 - smoothstep(0.0, 0.42, length(q.xy)));
   }
@@ -184,6 +211,12 @@ float evalShape(vec3 p, int shapeId) {
     for (int i = 0; i < 5; i++) {
       float a = float(i) * (TAU / 5.0) + PI * 0.5;
       vec3 c = vec3(cos(a) * 0.285, sin(a) * 0.285, 0.0);
+      float open=max(flex,0.)*smoothstep(-.7,.57,part+float(i)*.34-.59);
+      float wind=min(flex,0.)*sin(part*3.+c.x*6.);
+      float fold=max(twist,0.);
+      c.xy*=1.+.22*open-.48*fold+.17*wind;
+      c.z+=.19*fold-.126*open+.138*wind;
+      if(i==0) c.y-=min(twist,0.)*.184;
       float petal = sdEllipsoid(q - c, vec3(0.215, 0.215, 0.185));
       d = smin(d, petal, 0.055);
     }
@@ -196,35 +229,45 @@ float evalShape(vec3 p, int shapeId) {
     vec3 q = p - vec3(0.0, -0.08, 0.0);
     q.xy *= rot2(-0.16);
     q.yz *= rot2(0.18);
-    vec2 sc = vec2(sin(1.24), cos(1.24));
+    q.z+=part*q.x*.73;
+    float spread=1.24-.48*flex;
+    vec2 sc = vec2(sin(spread),cos(spread));
     vec2 p2 = vec2(abs(q.x), q.y);
     float k = (sc.y * p2.x > sc.x * p2.y) ? dot(p2, sc) : length(p2);
     float dArc = sqrt(max(0.0, dot(p2, p2) + 0.35 * 0.35 - 2.0 * 0.35 * k));
     float taper = mix(0.23, 0.16, smoothstep(0.,0.48,abs(q.x)));
-    return length(vec2(dArc, q.z)) - taper;
+    float moon=length(vec2(dArc,q.z))-taper;
+    return mix(moon,length(q-vec3(0.,.07,0.))-.48,twist);
   }
   // 11: twin (two softly fused plump spheres)
   if (shapeId == 11) {
     vec3 q = p;
     q.xy *= rot2(-0.22);
     q.xz *= rot2(0.16);
-    float a = length(q - vec3(-0.21, 0.04, 0.02)) - 0.31;
-    float b = length(q - vec3(0.22, -0.05, -0.02)) - 0.295;
-    return smin(a, b, 0.10);
+    vec3 shift=vec3(.096*flex,-.124*part,.045*part);
+    float a = length(q+shift-vec3(-.21,.04,.02))-.31-.093*twist;
+    float b = length(q-shift-vec3(.22,-.05,-.02))-.295+.093*twist;
+    float pair=smin(a,b,.10);
+    if(flex>0.) pair=smin(pair,sdCapsule(q,-shift,shift,.134),.068*flex);
+    return pair;
   }
   // 12: pebble (smooth asymmetric river stone)
   if (shapeId == 12) {
     vec3 q = p;
     q.xy *= rot2(0.25);
     q.xz *= rot2(-0.20);
+    q.z+=twist*.57*q.x*q.x;
+    q.y+=flex*.31*q.x;
     return sdEllipsoid(q, vec3(0.51, 0.38, 0.34));
   }
   // 13: cloud (fluffy multi-lobe 3D cloud)
   if (shapeId == 13) {
     vec3 q = p - vec3(0.0, -0.04, 0.0);
-    float c1 = length(q - vec3(-0.23, -0.03, 0.0)) - 0.23;
-    float c2 = length(q - vec3(0.23, -0.03, 0.0)) - 0.22;
-    float c3 = length(q - vec3(-0.04, 0.13, 0.02)) - 0.27;
+    q.x+=min(flex,0.)*.6*q.y;
+    q.y+=min(part,0.)*.088*cos(q.x*11.);
+    float c1=length(q-vec3(-.23+.11*min(twist,0.),-.03,0.))-.23-.087*max(flex,0.);
+    float c2=length(q-vec3(.23-.11*min(twist,0.),-.03,0.))-.22-.08*max(part,0.);
+    float c3=length(q-vec3(-.04,.13-.103*min(twist,0.),.02))-.27-.092*max(twist,0.);
     float c4 = length(q - vec3(0.12, 0.09, -0.02)) - 0.21;
     float base = sdCapsule(q, vec3(-0.24, -0.08, 0.0), vec3(0.24, -0.08, 0.0), 0.185);
     return smin(smin(smin(c1, c2, 0.10), smin(c3, c4, 0.10), 0.10), base, 0.09);
@@ -232,6 +275,11 @@ float evalShape(vec3 p, int shapeId) {
   // 14: ghost (cute dome body with gentle scalloped bottom)
   if (shapeId == 14) {
     vec3 q = p;
+    float hem=1.-smoothstep(-.39,.04,q.y);
+    q.x+=part*.135*sin(6.*q.y);
+    q.xz*=1.+.34*flex*hem-.28*twist*hem;
+    q.z-=twist*.22*hem;
+    q.y-=.23*twist*hem;
     float dome = sdCapsule(q, vec3(0.0, -0.14, 0.0), vec3(0.0, 0.15, 0.0), 0.34);
     float wave = 0.045 * cos(q.x * 16.0) * (1.-smoothstep(-0.35,0.05,q.y));
     return dome + wave;
@@ -251,19 +299,38 @@ float evalShape(vec3 p, int shapeId) {
     vec3 q = p;
     q.xz *= rot2(-0.24);
     q.yz *= rot2(0.22);
+    q.xy+=mat2(twist,part,part,-twist)*q.xy*.22;
+    q.z+=sign(q.z)*flex*.145*smoothstep(.18,.47,length(q.xy));
     return sdHexPrism(q, vec2(0.38, 0.18)) - 0.09;
   }
   if (shapeId == 18) {
     vec3 offset = vec3(0.165, 0., 0.);
     vec2 ring = vec2(0.29, 0.087);
-    float rings = smin(sdTorusZ(p - offset, ring), sdTorusZ(p + offset, ring), 0.035);
+    vec3 shift=offset+vec3(.148*flex,0.,.083*sin(PI*flex));
+    vec3 l=p+shift,r=p-shift;
+    l.xz*=rot2(1.48*twist);
+    r.yz*=rot2(-1.55*min(twist,0.));
+    if(twist<0.) l.yz*=rot2(part);
+    if(twist>0. && part>0.){
+      l.xy*=rot2(part);
+      r.xy*=rot2(-part);
+      l.x*=1.+.29*twist;
+      r.x*=1.+.29*twist;
+    }else if(twist==0.){
+      l.xy*=1.-min(0.,part)*.47;
+      r.xy*=1.+max(0.,part)*.47;
+    }
+    float rings = smin(sdTorusZ(r, ring), sdTorusZ(l, ring), 0.035);
     return smin(rings, sdEllipsoid(p, vec3(0.177, 0.247, 0.144)), 0.045);
   }
   // 17: bean (curved plump 3D kidney bean)
   vec3 q = p;
   q.xy *= rot2(-0.25);
+  q.x+=flex*q.y*q.y*1.06+twist*.093*sin(q.y*8.);
   q.x += 0.11 * sin(q.y * 3.8);
-  return sdCapsule(q, vec3(-0.04, -0.22, 0.0), vec3(-0.04, 0.22, 0.0), 0.245);
+  float bean=sdCapsule(q,vec3(-.04,-.22,0.),vec3(-.04,.22,0.),.245);
+  if(part>0.) bean=smin(bean,sdCapsule(q,vec3(.06,0.,0.),vec3(.12+.28*part,.25*part,.03),.093),.06);
+  return bean;
 }
 
 vec3 rotateBy(vec4 q, vec3 p){
@@ -1232,6 +1299,7 @@ void main() {
   }
   if(uPress.y>0.){
     float margin = uAccessory>1 ? .30 : uAccessory==1 ? .22 : .045;
+    if(uShapeB!=0 && uShapeB!=8 && uShapeB!=15) margin=max(margin,.135);
     bool spikes=uMaterialA==4 || uMaterialB==4;
     if(uShapeB==0 && (uAccessory==2 || uAccessory==4)) margin+=.125*uPress.z;
     fov*=1.-(spikes ? max(margin,.19)*sqrt(uPress.y) : margin*uPress.y);
@@ -1266,7 +1334,7 @@ void main() {
   float disc = bSphere * bSphere - cSphere;
 
   if (disc < 0.0) {
-    fragColor = shadowRgba;
+    fragColor = shadowRgba*(1.-uDetail.y);
     return;
   }
 
@@ -1303,7 +1371,7 @@ void main() {
   if(!hit && minDist>px*0.62){
     if(uAccessory!=0) wear(shadowRgba,origin,ray,5.,px);
     if(shadowRgba.a>0.) shadowRgba.rgb=pow(acesToneMap(shadowRgba.rgb/shadowRgba.a*1.06),vec3(1./2.2))*shadowRgba.a;
-    fragColor=shadowRgba;
+    fragColor=shadowRgba*(1.-uDetail.y);
     return;
   }
 
@@ -1340,6 +1408,6 @@ void main() {
   vec4 rgba=vec4(color*objAlpha,objAlpha)+shadowRgba*(1.-objAlpha);
   if(uAccessory!=0) wear(rgba,origin,ray,hit?t:5.,px);
   if(rgba.a>0.) rgba.rgb=pow(acesToneMap(rgba.rgb/rgba.a*1.06),vec3(1./2.2))*rgba.a;
-  fragColor=rgba;
+  fragColor=rgba*(1.-uDetail.y);
 }
 `;

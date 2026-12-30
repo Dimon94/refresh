@@ -24,11 +24,11 @@ export function bindAvatarPress(
   let response: Animation | undefined;
 
   function play(poses: Keyframe[], duration: number, hold = false) {
-    const { transform, filter } = win.getComputedStyle(body);
+    const { transform, filter, opacity } = win.getComputedStyle(body);
     // Sample the actual pose before replacing a dance or an unfinished rebound.
     for (const animation of body.getAnimations()) animation.cancel();
     response = body.animate(
-      [{ transform, filter }, ...poses].map((frame) => ({
+      [{ transform, filter, opacity }, ...poses].map((frame) => ({
         easing: "cubic-bezier(.25,.75,.3,1)",
         filter: "none",
         ...frame,
@@ -73,6 +73,7 @@ export function bindAvatarPress(
           const height = (frame.height ?? 1) * (1 - 0.68 * x * x);
           return {
             transform: `translate(${(frame.x ?? 0) * 55}%,${(frame.y ?? 0) * -55}%) rotate(${angle}rad) scale(${width},${height})`,
+            opacity: 1 - (frame.fade ?? 0),
             easing: "linear",
           };
         });
@@ -84,20 +85,15 @@ export function bindAvatarPress(
     if (options.interactive) return;
     play(
       [
-        ...(long
-          ? []
-          : [
-              { transform: `translateY(5%) rotate(${lean * 6}deg) scale(1.09, .83)`, offset: 0.14 },
-            ]),
         {
           transform: `translateY(-9%) rotate(${-lean * 9}deg) scale(.96, 1.1)`,
           filter: "brightness(1.14)",
-          offset: long ? 0.31 : 0.45,
+          offset: 0.31,
         },
         { transform: "translateY(2%) scale(1.04, .95)", offset: 0.72 },
         {},
       ],
-      long ? 340 : 440,
+      340,
     );
   }
 

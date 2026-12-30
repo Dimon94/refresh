@@ -95,6 +95,7 @@ interface UniformLocations {
   readonly baseColor: WebGLUniformLocation | null;
   readonly bobY: WebGLUniformLocation | null;
   readonly rotation: WebGLUniformLocation | null;
+  readonly detail: WebGLUniformLocation | null;
   readonly orientation: WebGLUniformLocation | null;
   readonly press: WebGLUniformLocation | null;
   readonly scale: WebGLUniformLocation | null;
@@ -167,6 +168,7 @@ function queryUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Unifo
     baseColor: gl.getUniformLocation(program, "uBaseColor"),
     bobY: gl.getUniformLocation(program, "uBobY"),
     rotation: gl.getUniformLocation(program, "uRotation"),
+    detail: gl.getUniformLocation(program, "uDetail"),
     orientation: gl.getUniformLocation(program, "uOrientation"),
     press: gl.getUniformLocation(program, "uPress"),
     scale: gl.getUniformLocation(program, "uScale"),
@@ -444,6 +446,7 @@ export function createAvatar3DRenderPool(
     gl.uniform3f(uniforms.rotation, params.tiltX, params.tiltY + params.spinY, params.rollZ);
     const press = params.press;
     gl.uniform3f(uniforms.scale, params.scaleX, params.scaleY, press?.depth ?? 1);
+    gl.uniform2f(uniforms.detail, press?.detail ?? 0, press?.fade ?? 0);
     if (press) {
       gl.uniform4f(uniforms.orientation, ...press.rotation);
       gl.uniform4f(uniforms.press, press.x, press.weight, press.flex, press.twist);
