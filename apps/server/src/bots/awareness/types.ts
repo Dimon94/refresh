@@ -15,6 +15,9 @@ export const MAX_ACTIVE_WORK_SESSIONS = 12;
 export const MAX_ACTIVE_BACKGROUND_RUNS = 8;
 export const MAX_ACTIVE_SUBAGENTS = 12;
 export const MAX_RECENT_EVENTS = 8;
+export const MAX_BOARD_NEEDS_ACTION = 6;
+export const MAX_BOARD_IN_PROGRESS = 8;
+export const MAX_BOARD_BACKLOG = 4;
 
 export const BotAwarenessDelegatedTask = Schema.Struct({
   taskId: Schema.String,
@@ -98,6 +101,41 @@ export const BotAwarenessCounts = Schema.Struct({
 });
 export type BotAwarenessCounts = typeof BotAwarenessCounts.Type;
 
+export const BotAwarenessBoardItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  lane: Schema.Literals(["backlog", "needs_action", "in_progress", "done"]),
+  priority: Schema.Number,
+  projectName: Schema.NullOr(Schema.String),
+  blockerKind: Schema.NullOr(Schema.String),
+  blockerSummary: Schema.NullOr(Schema.String),
+  progressDone: Schema.Number,
+  progressTotal: Schema.Number,
+  activityLabel: Schema.NullOr(Schema.String),
+  linkedThreadId: Schema.NullOr(Schema.String),
+  elapsedSec: Schema.Number,
+  stalled: Schema.Boolean,
+});
+export type BotAwarenessBoardItem = typeof BotAwarenessBoardItem.Type;
+
+export const BotAwarenessBoardCounts = Schema.Struct({
+  needsAction: Schema.Number,
+  inProgress: Schema.Number,
+  backlog: Schema.Number,
+  doneToday: Schema.Number,
+  stalled: Schema.Number,
+});
+export type BotAwarenessBoardCounts = typeof BotAwarenessBoardCounts.Type;
+
+export const BotAwarenessBoardSummary = Schema.Struct({
+  counts: BotAwarenessBoardCounts,
+  needsAction: Schema.Array(BotAwarenessBoardItem),
+  inProgress: Schema.Array(BotAwarenessBoardItem),
+  backlog: Schema.Array(BotAwarenessBoardItem),
+  recentDone: Schema.Array(BotAwarenessBoardItem),
+});
+export type BotAwarenessBoardSummary = typeof BotAwarenessBoardSummary.Type;
+
 export const BotLiveAwarenessSnapshot = Schema.Struct({
   capturedAt: Schema.String,
   activeDelegatedTasks: Schema.Array(BotAwarenessDelegatedTask),
@@ -106,6 +144,7 @@ export const BotLiveAwarenessSnapshot = Schema.Struct({
   activeSubagents: Schema.Array(BotAwarenessSubagent),
   recentEvents: Schema.Array(BotAwarenessRecentEvent),
   counts: BotAwarenessCounts,
+  board: Schema.optionalKey(BotAwarenessBoardSummary),
 });
 export type BotLiveAwarenessSnapshot = typeof BotLiveAwarenessSnapshot.Type;
 
@@ -138,7 +177,8 @@ export type BotAwarenessDeltaCategory =
   | "delegated_task"
   | "work_session"
   | "background_run"
-  | "subagent";
+  | "subagent"
+  | "board_item";
 
 export interface BotAwarenessDeltaItem {
   readonly category: BotAwarenessDeltaCategory;
@@ -152,6 +192,10 @@ export interface BotAwarenessCountDelta {
   readonly openCommitments?: { readonly prev: number; readonly next: number };
   readonly pendingInbox?: { readonly prev: number; readonly next: number };
   readonly openUserTodos?: { readonly prev: number; readonly next: number };
+  readonly boardNeedsAction?: { readonly prev: number; readonly next: number };
+  readonly boardInProgress?: { readonly prev: number; readonly next: number };
+  readonly boardBacklog?: { readonly prev: number; readonly next: number };
+  readonly boardDoneToday?: { readonly prev: number; readonly next: number };
 }
 
 export interface BotAwarenessDelta {

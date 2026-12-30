@@ -4,6 +4,7 @@ import { IsoDateTime, type EnvironmentId, type ThreadId } from "@t3tools/contrac
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react";
+import { LayoutGridIcon } from "lucide-react";
 import { useState } from "react";
 
 import { CatalogCombobox } from "../components/settings/CatalogCombobox";
@@ -25,7 +26,7 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { BotAvatar } from "./BotAvatar";
-import { botEnvironment } from "./state";
+import { botEnvironment, openBotBoardDialog } from "./state";
 
 function BotSettledBanner({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
@@ -179,6 +180,44 @@ function BotHandoffControl({ bot, environmentId }: { bot: Bot; environmentId: En
   );
 }
 
+function BotBoardIconTrigger({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const boardResult = useAtomValue(
+    botEnvironment.board.subscribe({ environmentId, input: { botId: bot.id } }),
+  );
+  const counts = AsyncResult.isSuccess(boardResult) ? boardResult.value.counts : null;
+  const needsAction = counts?.needsAction ?? 0;
+  const inProgress = counts?.inProgress ?? 0;
+  const label =
+    needsAction > 0 || inProgress > 0
+      ? gt`Dispatch board · ${{ needs: needsAction }} needs action · ${{ active: inProgress }} active · ⌘⇧K`
+      : gt`Dispatch board · ⌘⇧K`;
+
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          data-bot-thread-board-trigger
+          aria-label={gt`Dispatch board`}
+          onClick={() => openBotBoardDialog({ environmentId, botId: bot.id })}
+        />
+      }
+    >
+      <LayoutGridIcon />
+      {needsAction > 0 ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1.5 end-1.5 size-1.5 rounded-full bg-warning ring-2 ring-background"
+        />
+      ) : null}
+    </SharedTooltipTrigger>
+  );
+}
+
 export function BotThreadActions({
   threadRef,
   bot,
@@ -189,6 +228,9 @@ export function BotThreadActions({
   return bot === undefined ? (
     <BotSettledBanner key={threadRef.threadId} threadRef={threadRef} />
   ) : (
-    <BotHandoffControl key={bot.id} bot={bot} environmentId={threadRef.environmentId} />
+    <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      <BotHandoffControl key={bot.id} bot={bot} environmentId={threadRef.environmentId} />
+      <BotBoardIconTrigger bot={bot} environmentId={threadRef.environmentId} />
+    </div>
   );
 }

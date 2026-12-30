@@ -766,6 +766,7 @@ export function createBotEnvironmentAtoms<R, E>(
     groups: createBotGroupsEnvironmentAtoms(runtime),
     mentions: createBotMentionsEnvironmentAtoms(runtime),
     todos: createBotTodosEnvironmentAtoms(runtime),
+    board: createBotBoardEnvironmentAtoms(runtime),
   };
 }
 
@@ -885,6 +886,58 @@ function createBotGroupsEnvironmentAtoms<R, E>(
     cancelQueue,
     clearContext,
     revokeLegacyRelay,
+  };
+}
+
+function createBotBoardEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  const subscribe = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:bot-board:subscribe",
+    tag: WS_METHODS.botBoardSubscribe,
+  });
+  const snapshot = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bot-board:snapshot",
+    tag: WS_METHODS.botBoardSnapshot,
+  });
+  const create = createEnvironmentRpcCommand(runtime, {
+    label: "bot-board:create",
+    tag: WS_METHODS.botBoardCreate,
+  });
+  const update = createEnvironmentRpcCommand(runtime, {
+    label: "bot-board:update",
+    tag: WS_METHODS.botBoardUpdate,
+  });
+  const move = createEnvironmentRpcCommand(runtime, {
+    label: "bot-board:move",
+    tag: WS_METHODS.botBoardMove,
+  });
+  const approve = createEnvironmentRpcCommand(runtime, {
+    label: "bot-board:approve",
+    tag: WS_METHODS.botBoardApprove,
+  });
+  const dismiss = createEnvironmentRpcCommand(runtime, {
+    label: "bot-board:dismiss",
+    tag: WS_METHODS.botBoardDismiss,
+  });
+  const archive = createEnvironmentRpcCommand(runtime, {
+    label: "bot-board:archive",
+    tag: WS_METHODS.botBoardArchive,
+  });
+  const restore = createEnvironmentRpcCommand(runtime, {
+    label: "bot-board:restore",
+    tag: WS_METHODS.botBoardRestore,
+  });
+  return {
+    subscribe,
+    snapshot,
+    create,
+    update,
+    move,
+    approve,
+    dismiss,
+    archive,
+    restore,
   };
 }
 

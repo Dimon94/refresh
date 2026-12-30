@@ -9,6 +9,16 @@ import {
   AlreadyDecidedError,
   AlreadyUndoneError,
   Bot,
+  BotBoardApproveInput,
+  BotBoardArchiveInput,
+  BotBoardCreateInput,
+  BotBoardDismissInput,
+  BotBoardItem,
+  BotBoardMoveInput,
+  BotBoardRestoreInput,
+  BotBoardSnapshot,
+  BotBoardSnapshotInput,
+  BotBoardUpdateInput,
   BotBusyError,
   BotCircuitBreakerError,
   BotConversation,
@@ -136,6 +146,15 @@ export const BOT_WS_METHODS = {
   botTodosDismiss: "botTodos.dismiss",
   delegatedTasksChain: "delegatedTasks.chain",
   delegatedTasksList: "delegatedTasks.list",
+  botBoardSubscribe: "botBoard.subscribe",
+  botBoardSnapshot: "botBoard.snapshot",
+  botBoardCreate: "botBoard.create",
+  botBoardUpdate: "botBoard.update",
+  botBoardMove: "botBoard.move",
+  botBoardApprove: "botBoard.approve",
+  botBoardDismiss: "botBoard.dismiss",
+  botBoardArchive: "botBoard.archive",
+  botBoardRestore: "botBoard.restore",
 } as const;
 
 export const BotManagementWsRpcs = [
@@ -471,6 +490,52 @@ export const BotManagementWsRpcs = [
     payload: DelegatedTaskListFilter,
     success: Schema.Array(DelegatedTaskChainNode),
     error: EnvironmentAuthorizationError,
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardSubscribe, {
+    payload: BotBoardSnapshotInput,
+    success: BotBoardSnapshot,
+    error: Schema.Union([BotNotFoundError, EnvironmentAuthorizationError]),
+    stream: true,
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardSnapshot, {
+    payload: BotBoardSnapshotInput,
+    success: BotBoardSnapshot,
+    error: Schema.Union([BotNotFoundError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardCreate, {
+    payload: BotBoardCreateInput,
+    success: BotBoardItem,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardUpdate, {
+    payload: BotBoardUpdateInput,
+    success: BotBoardItem,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardMove, {
+    payload: BotBoardMoveInput,
+    success: BotBoardItem,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardApprove, {
+    payload: BotBoardApproveInput,
+    success: BotBoardSnapshot,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardDismiss, {
+    payload: BotBoardDismissInput,
+    success: BotBoardSnapshot,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardArchive, {
+    payload: BotBoardArchiveInput,
+    success: BotBoardItem,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botBoardRestore, {
+    payload: BotBoardRestoreInput,
+    success: BotBoardItem,
+    error: Schema.Union([BotNotFoundError, BotValidationError, EnvironmentAuthorizationError]),
   }),
 ] as const;
 

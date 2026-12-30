@@ -79,6 +79,22 @@ export function openBotGroupDialog(state: BotGroupDialogState) {
 
 export const closeBotGroupDialog = () => appAtomRegistry.set(botGroupDialog, null);
 
+export interface BotBoardDialogState {
+  readonly environmentId: EnvironmentId;
+  readonly botId: BotId;
+}
+
+export const botBoardDialog = Atom.make<BotBoardDialogState | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("bots:board-dialog"),
+);
+
+export function openBotBoardDialog(state: BotBoardDialogState) {
+  appAtomRegistry.set(botBoardDialog, state);
+}
+
+export const closeBotBoardDialog = () => appAtomRegistry.set(botBoardDialog, null);
+
 export const inboxEnvironment = botEnvironment.inbox;
 
 const primaryInboxPendingCountAtom = Atom.make((get) => {

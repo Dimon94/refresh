@@ -9,6 +9,7 @@ import {
   DEFAULT_WORK_SESSION_STALLED_MS,
   MAX_RECENT_EVENTS,
   type BotAwarenessBackgroundRun,
+  type BotAwarenessBoardItem,
   type BotAwarenessCountDelta,
   type BotAwarenessDelegatedTask,
   type BotAwarenessDelta,
@@ -143,6 +144,30 @@ function subagentSignature(subagent: BotAwarenessSubagent): string {
     subagent.stalled,
     subagent.stalledReason,
   ]);
+}
+
+function boardItemSignature(item: BotAwarenessBoardItem): string {
+  return JSON.stringify([
+    item.lane,
+    item.priority,
+    item.blockerKind,
+    item.blockerSummary,
+    item.progressDone,
+    item.progressTotal,
+    item.activityLabel,
+    item.linkedThreadId,
+    item.stalled,
+  ]);
+}
+
+function describeBoardItemState(item: BotAwarenessBoardItem): string {
+  const parts: Array<string> = [item.lane];
+  if (item.blockerKind) parts.push(`blocker:${item.blockerKind}`);
+  if (item.blockerSummary) parts.push(compactAwarenessText(item.blockerSummary, 60));
+  if (item.progressTotal > 0) parts.push(`${item.progressDone}/${item.progressTotal}`);
+  if (item.activityLabel) parts.push(compactAwarenessText(item.activityLabel, 50));
+  if (item.stalled && !item.blockerKind) parts.push("stalled");
+  return parts.join(" | ");
 }
 
 function describeDelegatedTaskState(task: BotAwarenessDelegatedTask): string {
@@ -424,14 +449,82 @@ export function computeAwarenessDelta(
     });
   }
 
+  const prevBoardActive = new Map<string, BotAwarenessBoardItem>();
+  for (const item of [
+    ...(prevSnapshot.board?.needsAction ?? []),
+    ...(prevSnapshot.board?.inProgress ?? []),
+    ...(prevSnapshot.board?.backlog ?? []),
+  ]) {
+    prevBoardActive.set(item.id, item);
+  }
+  const nextBoardActive = new Map<string, BotAwarenessBoardItem>();
+  for (const item of [
+    ...(nextSnapshot.board?.needsAction ?? []),
+    ...(nextSnapshot.board?.inProgress ?? []),
+    ...(nextSnapshot.board?.backlog ?? []),
+  ]) {
+    nextBoardActive.set(item.id, item);
+  }
+  const nextBoardDoneById = new Map(
+    (nextSnapshot.board?.recentDone ?? []).map((item) => [item.id, item]),
+  );
+
+  for (const item of nextBoardActive.values()) {
+    const label = `#${item.id} ${compactAwarenessText(item.title, 48)}`;
+    const prev = prevBoardActive.get(item.id);
+    if (prev === undefined) {
+      added.push({
+        category: "board_item",
+        id: item.id,
+        label,
+        detail: describeBoardItemState(item),
+        threadId: item.linkedThreadId,
+      });
+    } else if (boardItemSignature(prev) !== boardItemSignature(item)) {
+      changed.push({
+        category: "board_item",
+        id: item.id,
+        label,
+        detail: `${prev.lane} -> ${describeBoardItemState(item)}`,
+        threadId: item.linkedThreadId,
+      });
+    }
+  }
+  for (const prev of prevBoardActive.values()) {
+    if (nextBoardActive.has(prev.id)) continue;
+    const doneItem = nextBoardDoneById.get(prev.id);
+    resolved.push({
+      category: "board_item",
+      id: prev.id,
+      label: `#${prev.id} ${compactAwarenessText(prev.title, 48)}`,
+      detail: doneItem ? "done" : "closed/archived",
+      threadId: prev.linkedThreadId,
+    });
+  }
+
   const openCommitmentsChanged =
     prevSnapshot.counts.openCommitments !== nextSnapshot.counts.openCommitments;
   const pendingInboxChanged = prevSnapshot.counts.pendingInbox !== nextSnapshot.counts.pendingInbox;
   const prevOpenTodos = prevSnapshot.counts.openUserTodos ?? 0;
   const nextOpenTodos = nextSnapshot.counts.openUserTodos ?? 0;
   const openUserTodosChanged = prevOpenTodos !== nextOpenTodos;
+  const prevBoardCounts = prevSnapshot.board?.counts;
+  const nextBoardCounts = nextSnapshot.board?.counts;
+  const boardNeedsChanged =
+    (prevBoardCounts?.needsAction ?? 0) !== (nextBoardCounts?.needsAction ?? 0);
+  const boardInProgressChanged =
+    (prevBoardCounts?.inProgress ?? 0) !== (nextBoardCounts?.inProgress ?? 0);
+  const boardBacklogChanged = (prevBoardCounts?.backlog ?? 0) !== (nextBoardCounts?.backlog ?? 0);
+  const boardDoneChanged = (prevBoardCounts?.doneToday ?? 0) !== (nextBoardCounts?.doneToday ?? 0);
+
   const counts: BotAwarenessCountDelta | null =
-    openCommitmentsChanged || pendingInboxChanged || openUserTodosChanged
+    openCommitmentsChanged ||
+    pendingInboxChanged ||
+    openUserTodosChanged ||
+    boardNeedsChanged ||
+    boardInProgressChanged ||
+    boardBacklogChanged ||
+    boardDoneChanged
       ? {
           ...(openCommitmentsChanged
             ? {
@@ -454,6 +547,38 @@ export function computeAwarenessDelta(
                 openUserTodos: {
                   prev: prevOpenTodos,
                   next: nextOpenTodos,
+                },
+              }
+            : {}),
+          ...(boardNeedsChanged
+            ? {
+                boardNeedsAction: {
+                  prev: prevBoardCounts?.needsAction ?? 0,
+                  next: nextBoardCounts?.needsAction ?? 0,
+                },
+              }
+            : {}),
+          ...(boardInProgressChanged
+            ? {
+                boardInProgress: {
+                  prev: prevBoardCounts?.inProgress ?? 0,
+                  next: nextBoardCounts?.inProgress ?? 0,
+                },
+              }
+            : {}),
+          ...(boardBacklogChanged
+            ? {
+                boardBacklog: {
+                  prev: prevBoardCounts?.backlog ?? 0,
+                  next: nextBoardCounts?.backlog ?? 0,
+                },
+              }
+            : {}),
+          ...(boardDoneChanged
+            ? {
+                boardDoneToday: {
+                  prev: prevBoardCounts?.doneToday ?? 0,
+                  next: nextBoardCounts?.doneToday ?? 0,
                 },
               }
             : {}),
@@ -630,6 +755,32 @@ function formatDeltaItemLine(item: BotAwarenessDeltaItem): string {
   return `- ${parts.join(" ")}`;
 }
 
+function formatBoardNeedsLine(item: BotAwarenessBoardItem): string {
+  const parts = [
+    `#${item.id}`,
+    `[${item.blockerKind ?? (item.stalled ? "stalled" : "decision")}]`,
+    `"${compactAwarenessText(item.title, 56)}"`,
+    ...(item.projectName ? [`repo=${compactAwarenessText(item.projectName, 24)}`] : []),
+    ...(item.blockerSummary ? [`reason=${compactAwarenessText(item.blockerSummary, 60)}`] : []),
+    ...(item.linkedThreadId ? [`thread=${item.linkedThreadId}`] : []),
+  ];
+  return `- ${parts.join(" ")}`;
+}
+
+function formatBoardInProgressLine(item: BotAwarenessBoardItem): string {
+  const progress = item.progressTotal > 0 ? `[${item.progressDone}/${item.progressTotal}]` : null;
+  const parts = [
+    `#${item.id}`,
+    ...(progress ? [progress] : []),
+    `"${compactAwarenessText(item.title, 56)}"`,
+    ...(item.projectName ? [`repo=${compactAwarenessText(item.projectName, 24)}`] : []),
+    ...(item.activityLabel ? [`step=${compactAwarenessText(item.activityLabel, 48)}`] : []),
+    `elapsed=${formatDuration(item.elapsedSec)}`,
+    ...(item.linkedThreadId ? [`thread=${item.linkedThreadId}`] : []),
+  ];
+  return `- ${parts.join(" ")}`;
+}
+
 export function renderAwarenessSnapshot(
   snapshot: BotLiveAwarenessSnapshot,
   budgetChars = DEFAULT_SNAPSHOT_BUDGET_CHARS,
@@ -649,7 +800,37 @@ export function renderAwarenessSnapshot(
     );
   }
 
+  const board = snapshot.board;
+  const boardHasActivity =
+    board !== undefined &&
+    (board.counts.needsAction > 0 ||
+      board.counts.inProgress > 0 ||
+      board.counts.backlog > 0 ||
+      board.counts.doneToday > 0);
+  const boardLines: Array<string> = [];
+  if (boardHasActivity && board) {
+    boardLines.push(
+      `- counts: needs_action=${board.counts.needsAction} | in_progress=${board.counts.inProgress}${board.counts.stalled > 0 ? ` (${board.counts.stalled} stalled)` : ""} | backlog=${board.counts.backlog} | done_today=${board.counts.doneToday}`,
+    );
+    for (const item of board.needsAction) boardLines.push(formatBoardNeedsLine(item));
+    for (const item of board.inProgress) boardLines.push(formatBoardInProgressLine(item));
+    if (board.backlog.length > 0) {
+      const backlogSummary = board.backlog
+        .map((item) => `#${item.id}[P${item.priority}] "${compactAwarenessText(item.title, 40)}"`)
+        .join(" · ");
+      const more =
+        board.counts.backlog > board.backlog.length
+          ? ` (+${board.counts.backlog - board.backlog.length} via board_list)`
+          : "";
+      boardLines.push(`- backlog: ${backlogSummary}${more}`);
+    }
+  }
+
   const sections: Array<RenderSection> = [
+    {
+      heading: "Dispatch Board",
+      lines: boardLines,
+    },
     {
       heading: "Active Delegated Tasks",
       lines: snapshot.activeDelegatedTasks.map(formatDelegatedTaskLine),
@@ -708,6 +889,26 @@ export function renderAwarenessDelta(
   if (delta.counts?.openUserTodos) {
     countLines.push(
       `- openUserTodos: ${delta.counts.openUserTodos.prev} -> ${delta.counts.openUserTodos.next} (use refresh_bots todo_list)`,
+    );
+  }
+  if (delta.counts?.boardNeedsAction) {
+    countLines.push(
+      `- board.needs_action: ${delta.counts.boardNeedsAction.prev} -> ${delta.counts.boardNeedsAction.next}`,
+    );
+  }
+  if (delta.counts?.boardInProgress) {
+    countLines.push(
+      `- board.in_progress: ${delta.counts.boardInProgress.prev} -> ${delta.counts.boardInProgress.next}`,
+    );
+  }
+  if (delta.counts?.boardBacklog) {
+    countLines.push(
+      `- board.backlog: ${delta.counts.boardBacklog.prev} -> ${delta.counts.boardBacklog.next}`,
+    );
+  }
+  if (delta.counts?.boardDoneToday) {
+    countLines.push(
+      `- board.done_today: ${delta.counts.boardDoneToday.prev} -> ${delta.counts.boardDoneToday.next}`,
     );
   }
 

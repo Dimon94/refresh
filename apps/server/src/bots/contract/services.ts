@@ -67,6 +67,7 @@ import { forkParked } from "../../serverActivation.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as BotAwarenessService from "../awareness/BotAwarenessService.ts";
+import * as BotBoard from "../board/BotBoardService.ts";
 import * as BotDatabase from "../BotDatabase.ts";
 import * as TopicBusLive from "../bus/TopicBus.ts";
 import * as ConversationPrompt from "../conversations/BotConversationPrompt.ts";
@@ -89,6 +90,7 @@ export { parseCredentialRef } from "../credentials/parseCredentialRef.ts";
 export { BotMemoryService } from "../memory/BotMemoryService.ts";
 export { StructuredMemoryService } from "../memory/StructuredMemoryService.ts";
 export { BotUserTodosService } from "../todos/BotUserTodosService.ts";
+export { BotBoardService } from "../board/BotBoardService.ts";
 
 // DD-780
 export class BotRegistry extends Context.Service<
@@ -525,6 +527,9 @@ export const builtInDeskLayer = Layer.provide(Desk.layer(BuiltInDesk), topicBusL
 export const botMemoryLayer = MemoryService.layer;
 export const structuredMemoryLayer = StructuredMemory.layer;
 export const botUserTodosLayer = UserTodos.layer;
+export const botBoardLayer = BotBoard.layer.pipe(
+  Layer.provide(Layer.mergeAll(topicBusLayer, builtInDeskLayer)),
+);
 
 export const layer = Layer.mergeAll(
   botManagementLayer,
@@ -539,4 +544,5 @@ export const layer = Layer.mergeAll(
   botMemoryLayer,
   structuredMemoryLayer,
   botUserTodosLayer,
+  botBoardLayer,
 );

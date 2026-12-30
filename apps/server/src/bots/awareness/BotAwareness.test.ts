@@ -826,4 +826,88 @@ describe("BotAwarenessService integration", () => {
       }),
     ),
   );
+
+  it.effect(
+    "injects budgeted [Dispatch Board] snapshot, skips noop turns at 0 tokens, and emits delta on board lane transitions",
+    () =>
+      withAwareness(() =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(BASE_MS + 3_600_000);
+          yield* seedBots();
+          const sql = yield* BotDatabase.BotDatabase;
+          const awareness = yield* BotAwarenessService.BotAwarenessService;
+
+          yield* sql`
+            INSERT INTO bot_board_items (
+              id, bot_id, title, lane, kind, priority,
+              blocker_kind, blocker_summary,
+              steps_json,
+              created_by, created_at, updated_at, completed_at
+            )
+            VALUES
+              (
+                'brd-need', ${primaryBotId}, 'Approve release build', 'needs_action', 'dispatch', 0,
+                'approval', 'Waiting for sign-off', '[]',
+                'bot', ${isoAt(3_540_000)}, ${isoAt(3_540_000)}, NULL
+              ),
+              (
+                'brd-run', ${primaryBotId}, 'Run E2E suite', 'in_progress', 'dispatch', 1,
+                NULL, NULL, '[{"id":"s1","text":"Build","status":"completed"},{"id":"s2","text":"Tests","status":"running"}]',
+                'bot', ${isoAt(3_570_000)}, ${isoAt(3_570_000)}, NULL
+              ),
+              (
+                'brd-done', ${primaryBotId}, 'Publish changelog', 'done', 'dispatch', 1,
+                NULL, NULL, '[]',
+                'bot', ${isoAt(3_480_000)}, ${isoAt(3_590_000)}, ${isoAt(3_590_000)}
+              )
+          `;
+
+          const turn1 = yield* awareness.renderForTurn({
+            botId: primaryBotId,
+            threadId: convThreadId,
+            providerThreadId: "pth-board",
+            latestCompactionItemId: null,
+            ordinal: 1,
+          });
+          expect(turn1.mode).toBe("snapshot");
+          expect(turn1.text).toContain("Dispatch Board:");
+          expect(turn1.text).toContain("needs_action=1");
+          expect(turn1.text).toContain("done_today=1");
+          expect(turn1.text).toContain("[1/2]");
+          expect(turn1.text).toContain("Approve release build");
+          expect(turn1.text).toContain("Run E2E suite");
+          // Done today items stay count-only in initial snapshot to save tokens.
+          expect(turn1.text).not.toContain("Publish changelog");
+
+          // Unchanged turn -> 0-token noop.
+          yield* TestClock.adjust(Duration.seconds(45));
+          const turn2 = yield* awareness.renderForTurn({
+            botId: primaryBotId,
+            threadId: convThreadId,
+            providerThreadId: "pth-board",
+            latestCompactionItemId: null,
+            ordinal: 2,
+          });
+          expect(turn2).toEqual({ mode: "noop", text: undefined, reanchored: false });
+
+          // Transition brd-need -> in_progress -> emits delta.
+          yield* sql`
+            UPDATE bot_board_items
+            SET lane = 'in_progress', blocker_kind = NULL, blocker_summary = NULL, updated_at = ${isoAt(3_645_000)}
+            WHERE id = 'brd-need'
+          `;
+          const turn3 = yield* awareness.renderForTurn({
+            botId: primaryBotId,
+            threadId: convThreadId,
+            providerThreadId: "pth-board",
+            latestCompactionItemId: null,
+            ordinal: 3,
+          });
+          expect(turn3.mode).toBe("delta");
+          expect(turn3.text).toContain("[board_item]");
+          expect(turn3.text).toContain("needs_action -> in_progress");
+          expect(turn3.text).toContain("Approve release build");
+        }),
+      ),
+  );
 });

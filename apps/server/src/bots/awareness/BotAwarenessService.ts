@@ -33,8 +33,13 @@ import {
   MAX_ACTIVE_DELEGATED_TASKS,
   MAX_ACTIVE_SUBAGENTS,
   MAX_ACTIVE_WORK_SESSIONS,
+  MAX_BOARD_BACKLOG,
+  MAX_BOARD_IN_PROGRESS,
+  MAX_BOARD_NEEDS_ACTION,
   MAX_RECENT_EVENTS,
   type BotAwarenessBackgroundRun,
+  type BotAwarenessBoardItem,
+  type BotAwarenessBoardSummary,
   type BotAwarenessDelegatedTask,
   type BotAwarenessRecentEvent,
   type BotAwarenessSubagent,
@@ -120,6 +125,42 @@ interface CountRow {
   readonly count: number;
 }
 
+interface BoardAwarenessRow {
+  readonly id: string;
+  readonly title: string;
+  readonly lane: "backlog" | "needs_action" | "in_progress" | "done" | "archived";
+  readonly priority: number;
+  readonly project_id: string | null;
+  readonly blocker_kind: string | null;
+  readonly blocker_summary: string | null;
+  readonly steps_json: string;
+  readonly linked_thread_id: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly completed_at: string | null;
+}
+
+const decodeBoardSteps = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        status: Schema.String,
+      }),
+    ),
+  ),
+);
+
+function startOfUtcDayIso(nowMs: number): string {
+  const parts = DateTime.toPartsUtc(DateTime.makeUnsafe(nowMs));
+  return DateTime.formatIso(
+    DateTime.makeUnsafe({
+      year: parts.year,
+      month: parts.month,
+      day: parts.day,
+    }),
+  );
+}
+
 export class BotAwarenessService extends Context.Service<
   BotAwarenessService,
   {
@@ -149,6 +190,8 @@ const make = Effect.gen(function* () {
       input.recentSinceIso ?? isoFromMillis(nowMs - DEFAULT_INITIAL_RECENT_WINDOW_MS);
     const recentSinceMs = parseIsoMillis(recentSinceIso, nowMs - DEFAULT_INITIAL_RECENT_WINDOW_MS);
 
+    const todayStartIso = startOfUtcDayIso(nowMs);
+
     const [
       activeTaskRows,
       recentTaskRows,
@@ -158,6 +201,7 @@ const make = Effect.gen(function* () {
       commitmentCountRows,
       inboxCountRows,
       openTodoCountRows,
+      boardRows,
       subagents,
     ] = yield* Effect.all(
       [
@@ -248,6 +292,19 @@ const make = Effect.gen(function* () {
           FROM bot_user_todos
           WHERE bot_id = ${input.botId} AND status IN ('in_progress', 'waiting', 'pending')
         `.pipe(Effect.orDie),
+        sql<BoardAwarenessRow>`
+          SELECT
+            id, title, lane, priority, project_id, blocker_kind, blocker_summary,
+            steps_json, linked_thread_id, created_at, updated_at, completed_at
+          FROM bot_board_items
+          WHERE bot_id = ${input.botId}
+            AND (
+              lane IN ('needs_action', 'in_progress', 'backlog')
+              OR (lane = 'done' AND COALESCE(completed_at, updated_at) >= ${todayStartIso})
+            )
+          ORDER BY priority ASC, updated_at DESC, id DESC
+          LIMIT 64
+        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<BoardAwarenessRow>)),
         Option.match(projectionStore, {
           onNone: () => Effect.succeed([] as ReadonlyArray<OrchestrationV2Subagent>),
           onSome: (storeV2) =>
@@ -271,6 +328,7 @@ const make = Effect.gen(function* () {
     for (const row of workSessionLinks) collectCandidateThread(row.thread_id);
     for (const row of activeTaskRows) collectCandidateThread(row.executor_thread_id);
     for (const row of activeRunRows) collectCandidateThread(row.thread_id);
+    for (const row of boardRows) collectCandidateThread(row.linked_thread_id);
 
     const shellEntries = Option.isSome(projectionStore)
       ? yield* Effect.forEach(
@@ -529,6 +587,100 @@ const make = Effect.gen(function* () {
       )
       .slice(0, MAX_RECENT_EVENTS);
 
+    const boardNeedsAction: Array<BotAwarenessBoardItem> = [];
+    const boardInProgress: Array<BotAwarenessBoardItem> = [];
+    const boardBacklog: Array<BotAwarenessBoardItem> = [];
+    const boardDoneToday: Array<BotAwarenessBoardItem> = [];
+    let boardStalledCount = 0;
+
+    for (const row of boardRows) {
+      if (row.lane === "archived") continue;
+      const shell = row.linked_thread_id
+        ? (shellsByThreadId.get(row.linked_thread_id) ?? null)
+        : null;
+      const steps = Option.getOrElse(decodeBoardSteps(row.steps_json), () => []);
+      const progressDone = steps.filter((s) => s.status === "completed").length;
+      const progressTotal = steps.length;
+      const createdAtMs = parseIsoMillis(row.created_at, nowMs);
+      const updatedAtMs = shell
+        ? DateTime.toEpochMillis(shell.updatedAt)
+        : parseIsoMillis(row.updated_at, nowMs);
+      let effectiveLane: "backlog" | "needs_action" | "in_progress" | "done" = row.lane;
+      let blockerKind = row.blocker_kind;
+      let blockerSummary = row.blocker_summary;
+      let stalled = row.blocker_kind === "stalled";
+
+      if (effectiveLane === "in_progress" && shell !== null) {
+        const pendingRequestKind = shell.pendingRuntimeRequest?.kind ?? null;
+        const stall = detectStalled({
+          kind: "work_session",
+          activeRunId: shell.activeRunId,
+          status: shell.status,
+          pendingRequestKind,
+          updatedAtMs,
+          nowMs,
+        });
+        if (pendingRequestKind !== null) {
+          effectiveLane = "needs_action";
+          blockerKind =
+            pendingRequestKind === "permission" ||
+            pendingRequestKind === "command" ||
+            pendingRequestKind === "file-change"
+              ? "approval"
+              : "decision";
+          blockerSummary = blockerSummary ?? `waiting:${pendingRequestKind}`;
+          stalled = true;
+        } else if (stall.stalled) {
+          effectiveLane = "needs_action";
+          blockerKind = blockerKind ?? "stalled";
+          blockerSummary = blockerSummary ?? "no_progress";
+          stalled = true;
+        }
+      }
+      if (stalled) boardStalledCount += 1;
+
+      const mapped: BotAwarenessBoardItem = {
+        id: row.id,
+        title: compactAwarenessText(row.title, 80),
+        lane: effectiveLane,
+        priority: row.priority,
+        projectName: row.project_id ?? (shell?.projectId ? String(shell.projectId) : null),
+        blockerKind,
+        blockerSummary: blockerSummary ? compactAwarenessText(blockerSummary, 80) : null,
+        progressDone,
+        progressTotal,
+        activityLabel: shell?.activityLabel ? compactAwarenessText(shell.activityLabel, 60) : null,
+        linkedThreadId: row.linked_thread_id,
+        elapsedSec: Math.max(0, Math.floor((nowMs - createdAtMs) / 1000)),
+        stalled,
+      };
+      if (effectiveLane === "needs_action") boardNeedsAction.push(mapped);
+      else if (effectiveLane === "in_progress") boardInProgress.push(mapped);
+      else if (effectiveLane === "backlog") boardBacklog.push(mapped);
+      else boardDoneToday.push(mapped);
+    }
+
+    const hasBoardContent =
+      boardNeedsAction.length > 0 ||
+      boardInProgress.length > 0 ||
+      boardBacklog.length > 0 ||
+      boardDoneToday.length > 0;
+    const boardSummary: BotAwarenessBoardSummary | undefined = hasBoardContent
+      ? {
+          counts: {
+            needsAction: boardNeedsAction.length,
+            inProgress: boardInProgress.length,
+            backlog: boardBacklog.length,
+            doneToday: boardDoneToday.length,
+            stalled: boardStalledCount,
+          },
+          needsAction: boardNeedsAction.slice(0, MAX_BOARD_NEEDS_ACTION),
+          inProgress: boardInProgress.slice(0, MAX_BOARD_IN_PROGRESS),
+          backlog: boardBacklog.slice(0, MAX_BOARD_BACKLOG),
+          recentDone: boardDoneToday.slice(0, 2),
+        }
+      : undefined;
+
     return {
       capturedAt,
       activeDelegatedTasks: activeDelegatedTasks.slice(0, MAX_ACTIVE_DELEGATED_TASKS),
@@ -541,6 +693,7 @@ const make = Effect.gen(function* () {
         pendingInbox: inboxCountRows[0]?.count ?? 0,
         openUserTodos: openTodoCountRows[0]?.count ?? 0,
       },
+      ...(boardSummary !== undefined ? { board: boardSummary } : {}),
     } satisfies BotLiveAwarenessSnapshot;
   });
 

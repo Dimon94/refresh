@@ -1084,6 +1084,201 @@ export const BotUserTodoDismissInput = Schema.Struct({
 });
 export type BotUserTodoDismissInput = typeof BotUserTodoDismissInput.Type;
 
+export const BotBoardItemId = TrimmedNonEmptyString.pipe(Schema.brand("BotBoardItemId"));
+export type BotBoardItemId = typeof BotBoardItemId.Type;
+
+export const BotBoardLane = Schema.Literals([
+  "backlog",
+  "needs_action",
+  "in_progress",
+  "done",
+  "archived",
+]);
+export type BotBoardLane = typeof BotBoardLane.Type;
+
+export const BotBoardItemKind = Schema.Literals(["outcome", "dispatch"]);
+export type BotBoardItemKind = typeof BotBoardItemKind.Type;
+
+export const BotBoardPriority = Schema.Literals([0, 1, 2]);
+export type BotBoardPriority = typeof BotBoardPriority.Type;
+
+export const BotBoardBlockerKind = Schema.Literals([
+  "approval",
+  "decision",
+  "error",
+  "stalled",
+  "dependency",
+]);
+export type BotBoardBlockerKind = typeof BotBoardBlockerKind.Type;
+
+export const BotBoardStepStatus = Schema.Literals(["pending", "running", "completed"]);
+export type BotBoardStepStatus = typeof BotBoardStepStatus.Type;
+
+export const BotBoardStep = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  text: TrimmedNonEmptyString,
+  status: BotBoardStepStatus,
+});
+export type BotBoardStep = typeof BotBoardStep.Type;
+
+export const BotBoardStepInput = Schema.Struct({
+  id: Schema.optionalKey(TrimmedNonEmptyString),
+  text: TrimmedNonEmptyString,
+  status: Schema.optionalKey(BotBoardStepStatus),
+});
+export type BotBoardStepInput = typeof BotBoardStepInput.Type;
+
+export const BotBoardSource = Schema.Literals([
+  "explicit",
+  "delegated_task",
+  "work_session",
+  "background_run",
+  "inbox",
+  "commitment",
+]);
+export type BotBoardSource = typeof BotBoardSource.Type;
+
+export const BotBoardItem = Schema.Struct({
+  id: BotBoardItemId,
+  botId: BotId,
+  parentItemId: Schema.NullOr(BotBoardItemId),
+  kind: BotBoardItemKind,
+  source: BotBoardSource,
+  readOnly: Schema.Boolean,
+  title: Schema.String,
+  projectId: Schema.NullOr(ProjectId),
+  projectName: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  lane: BotBoardLane,
+  priority: BotBoardPriority,
+  blockerKind: Schema.NullOr(BotBoardBlockerKind),
+  blockerSummary: Schema.NullOr(Schema.String),
+  outcomeSummary: Schema.NullOr(Schema.String),
+  artifacts: Schema.Array(TaskReportArtifact),
+  steps: Schema.Array(BotBoardStep),
+  progressDone: NonNegativeInt,
+  progressTotal: NonNegativeInt,
+  activityPhase: Schema.NullOr(Schema.Literals(["thinking", "tool"])),
+  activityLabel: Schema.NullOr(Schema.String),
+  executorLabel: Schema.NullOr(Schema.String),
+  linkedThreadId: Schema.NullOr(ThreadId),
+  linkedDelegatedTaskId: Schema.NullOr(Schema.String),
+  linkedRunId: Schema.NullOr(BotRunId),
+  linkedCommitmentId: Schema.NullOr(Schema.String),
+  linkedInboxId: Schema.NullOr(Schema.String),
+  linkedTodoId: Schema.NullOr(Schema.String),
+  elapsedSec: NonNegativeInt,
+  idleSec: NonNegativeInt,
+  stalled: Schema.Boolean,
+  createdBy: Schema.Literals(["user", "bot", "system"]),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  completedAt: Schema.NullOr(IsoDateTime),
+  archivedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotBoardItem = typeof BotBoardItem.Type;
+
+export const BotBoardCounts = Schema.Struct({
+  backlog: NonNegativeInt,
+  needsAction: NonNegativeInt,
+  inProgress: NonNegativeInt,
+  doneToday: NonNegativeInt,
+  stalled: NonNegativeInt,
+  archived: NonNegativeInt,
+});
+export type BotBoardCounts = typeof BotBoardCounts.Type;
+
+export const BotBoardSnapshot = Schema.Struct({
+  botId: BotId,
+  capturedAt: IsoDateTime,
+  items: Schema.Array(BotBoardItem),
+  counts: BotBoardCounts,
+  awarenessSummary: Schema.String,
+  awarenessMode: Schema.Literals(["snapshot", "delta", "noop"]),
+  awarenessChars: NonNegativeInt,
+  awarenessBudgetChars: PositiveInt,
+});
+export type BotBoardSnapshot = typeof BotBoardSnapshot.Type;
+
+export const BotBoardSnapshotInput = Schema.Struct({
+  botId: BotId,
+  includeArchived: Schema.optionalKey(Schema.Boolean),
+});
+export type BotBoardSnapshotInput = typeof BotBoardSnapshotInput.Type;
+
+export const BotBoardCreateInput = Schema.Struct({
+  botId: BotId,
+  title: TrimmedNonEmptyString,
+  kind: Schema.optionalKey(BotBoardItemKind),
+  lane: Schema.optionalKey(Schema.Literals(["backlog", "in_progress"])),
+  projectId: Schema.optionalKey(ProjectId),
+  branch: Schema.optionalKey(TrimmedNonEmptyString),
+  parentItemId: Schema.optionalKey(BotBoardItemId),
+  priority: Schema.optionalKey(BotBoardPriority),
+  steps: Schema.optionalKey(Schema.Array(BotBoardStepInput)),
+  linkedThreadId: Schema.optionalKey(ThreadId),
+  linkedDelegatedTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+  linkedRunId: Schema.optionalKey(BotRunId),
+  linkedCommitmentId: Schema.optionalKey(TrimmedNonEmptyString),
+  linkedInboxId: Schema.optionalKey(TrimmedNonEmptyString),
+  linkedTodoId: Schema.optionalKey(TrimmedNonEmptyString),
+  dedupeKey: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotBoardCreateInput = typeof BotBoardCreateInput.Type;
+
+export const BotBoardUpdateInput = Schema.Struct({
+  botId: BotId,
+  itemId: BotBoardItemId,
+  title: Schema.optionalKey(TrimmedNonEmptyString),
+  priority: Schema.optionalKey(BotBoardPriority),
+  projectId: Schema.optionalKey(Schema.NullOr(ProjectId)),
+  branch: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  parentItemId: Schema.optionalKey(Schema.NullOr(BotBoardItemId)),
+  steps: Schema.optionalKey(Schema.Array(BotBoardStepInput)),
+  linkedThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+  linkedDelegatedTaskId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  linkedRunId: Schema.optionalKey(Schema.NullOr(BotRunId)),
+  linkedTodoId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type BotBoardUpdateInput = typeof BotBoardUpdateInput.Type;
+
+export const BotBoardMoveInput = Schema.Struct({
+  botId: BotId,
+  itemId: BotBoardItemId,
+  lane: Schema.Literals(["backlog", "needs_action", "in_progress", "done"]),
+  reason: Schema.optionalKey(TrimmedNonEmptyString),
+  blockerKind: Schema.optionalKey(BotBoardBlockerKind),
+});
+export type BotBoardMoveInput = typeof BotBoardMoveInput.Type;
+
+export const BotBoardApproveInput = Schema.Struct({
+  botId: BotId,
+  itemId: BotBoardItemId,
+  resolution: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotBoardApproveInput = typeof BotBoardApproveInput.Type;
+
+export const BotBoardDismissInput = Schema.Struct({
+  botId: BotId,
+  itemId: BotBoardItemId,
+  reason: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotBoardDismissInput = typeof BotBoardDismissInput.Type;
+
+export const BotBoardArchiveInput = Schema.Struct({
+  botId: BotId,
+  itemId: BotBoardItemId,
+  reason: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotBoardArchiveInput = typeof BotBoardArchiveInput.Type;
+
+export const BotBoardRestoreInput = Schema.Struct({
+  botId: BotId,
+  itemId: BotBoardItemId,
+  targetLane: Schema.optionalKey(Schema.Literals(["backlog", "in_progress", "needs_action"])),
+});
+export type BotBoardRestoreInput = typeof BotBoardRestoreInput.Type;
+
 export const RefreshBotsRequest = Schema.Union([
   ...BotControlRequest.members,
   Schema.Struct({ action: Schema.Literal("bot_recall"), text: TrimmedNonEmptyString }),
@@ -1216,6 +1411,86 @@ export const RefreshBotsRequest = Schema.Union([
     action: Schema.Literal("createGroup"),
     name: TrimmedNonEmptyString,
     memberBotIds: Schema.Array(BotId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_list"),
+    lane: Schema.optionalKey(BotBoardLane),
+    projectId: Schema.optionalKey(ProjectId),
+    kind: Schema.optionalKey(BotBoardItemKind),
+    query: Schema.optionalKey(TrimmedNonEmptyString),
+    includeDoneSince: Schema.optionalKey(IsoDateTime),
+    includeArchived: Schema.optionalKey(Schema.Boolean),
+    limit: Schema.optionalKey(PositiveInt),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_create"),
+    title: TrimmedNonEmptyString,
+    kind: Schema.optionalKey(BotBoardItemKind),
+    lane: Schema.optionalKey(Schema.Literals(["backlog", "in_progress"])),
+    projectId: Schema.optionalKey(ProjectId),
+    branch: Schema.optionalKey(TrimmedNonEmptyString),
+    parentItemId: Schema.optionalKey(BotBoardItemId),
+    priority: Schema.optionalKey(BotBoardPriority),
+    steps: Schema.optionalKey(Schema.Array(BotBoardStepInput)),
+    linkedThreadId: Schema.optionalKey(ThreadId),
+    linkedDelegatedTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+    linkedRunId: Schema.optionalKey(BotRunId),
+    linkedCommitmentId: Schema.optionalKey(TrimmedNonEmptyString),
+    linkedInboxId: Schema.optionalKey(TrimmedNonEmptyString),
+    linkedTodoId: Schema.optionalKey(TrimmedNonEmptyString),
+    dedupeKey: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_claim"),
+    itemId: BotBoardItemId,
+    linkedThreadId: Schema.optionalKey(ThreadId),
+    linkedDelegatedTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+    linkedRunId: Schema.optionalKey(BotRunId),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_update"),
+    itemId: BotBoardItemId,
+    title: Schema.optionalKey(TrimmedNonEmptyString),
+    priority: Schema.optionalKey(BotBoardPriority),
+    projectId: Schema.optionalKey(Schema.NullOr(ProjectId)),
+    branch: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+    parentItemId: Schema.optionalKey(Schema.NullOr(BotBoardItemId)),
+    steps: Schema.optionalKey(Schema.Array(BotBoardStepInput)),
+    linkedThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+    linkedDelegatedTaskId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+    linkedRunId: Schema.optionalKey(Schema.NullOr(BotRunId)),
+    linkedTodoId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_block"),
+    itemId: BotBoardItemId,
+    blockerKind: BotBoardBlockerKind,
+    reason: TrimmedNonEmptyString,
+    proposedAction: Schema.optionalKey(TrimmedNonEmptyString),
+    emitInbox: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_unblock"),
+    itemId: BotBoardItemId,
+    targetLane: Schema.optionalKey(Schema.Literals(["in_progress", "backlog"])),
+    resolution: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_complete"),
+    itemId: BotBoardItemId,
+    outcomeSummary: Schema.optionalKey(TrimmedNonEmptyString),
+    artifacts: Schema.optionalKey(Schema.Array(TaskReportArtifact)),
+    settleCommitment: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_archive"),
+    itemId: BotBoardItemId,
+    reason: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("board_restore"),
+    itemId: BotBoardItemId,
+    targetLane: Schema.optionalKey(Schema.Literals(["backlog", "in_progress", "needs_action"])),
   }),
   Schema.Struct({
     action: Schema.Literal("sendGroupMessage"),

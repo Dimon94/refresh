@@ -18,6 +18,7 @@ import { part, plural, useGT, useLocale, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
   HistoryIcon,
+  LayoutGridIcon,
   PaletteIcon,
   PlayIcon,
   PlusIcon,
@@ -27,10 +28,11 @@ import {
   SquareMenuIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import ChatView from "../components/ChatView";
 import { RelativeTime } from "../components/RelativeTime";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
@@ -60,7 +62,13 @@ import {
   summarizeBotLiveStatus,
 } from "./BotWorkbench.logic";
 import { botRunTriggerMessage, botsMessages } from "./messages";
-import { botEnvironment, openBotDialog } from "./state";
+import {
+  botBoardDialog,
+  botEnvironment,
+  closeBotBoardDialog,
+  openBotBoardDialog,
+  openBotDialog,
+} from "./state";
 import { BotWakeBreakerResetDialog } from "./BotWakeBreakerStrip";
 
 const RUNS_LIMIT = 15;
@@ -207,9 +215,29 @@ function BotWorkbenchShell({
   const hasDraftTodos =
     viewedThreadId === null &&
     AsyncResult.getOrElse(botTodosResult, () => []).some((todo) => todo.status !== "cancelled");
+  const boardResult = useAtomValue(
+    botEnvironment.board.subscribe({ environmentId, input: { botId: bot.id } }),
+  );
+  const boardCounts = AsyncResult.isSuccess(boardResult) ? boardResult.value.counts : null;
   const botRunningRuns = AsyncResult.getOrElse(runningRunsResult, () => []).filter(
     (run) => run.botId === bot.id && run.outcome.status === "running",
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Cmd/Ctrl+Shift+K shortcut to toggle the active Bot's dispatch board dialog.
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        const current = appAtomRegistry.get(botBoardDialog);
+        if (current && current.botId === bot.id && current.environmentId === environmentId) {
+          closeBotBoardDialog();
+        } else {
+          openBotBoardDialog({ environmentId, botId: bot.id });
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [bot.id, environmentId]);
   const shellById = new Map(envShells.map((shell) => [shell.id, shell] as const));
   const viewedShell = viewedThreadId === null ? undefined : shellById.get(viewedThreadId);
   const isInteractiveViewed = isInteractiveBotViewedShell(viewedShell);
@@ -235,6 +263,8 @@ function BotWorkbenchShell({
         showDraftDetailsToggle={hasDraftTodos}
         draftDetailsOpen={draftDetailsOpen}
         onToggleDraftDetails={() => setDraftDetailsOpen((open) => !open)}
+        boardNeedsAction={boardCounts?.needsAction ?? 0}
+        boardInProgress={boardCounts?.inProgress ?? 0}
       />
       {showLiveStatusStrip ? (
         <BotLiveStatusStrip
@@ -311,6 +341,8 @@ function BotWorkbenchHeader({
   showDraftDetailsToggle,
   draftDetailsOpen,
   onToggleDraftDetails,
+  boardNeedsAction,
+  boardInProgress,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
@@ -321,6 +353,8 @@ function BotWorkbenchHeader({
   showDraftDetailsToggle: boolean;
   draftDetailsOpen: boolean;
   onToggleDraftDetails: () => void;
+  boardNeedsAction: number;
+  boardInProgress: number;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -428,6 +462,19 @@ function BotWorkbenchHeader({
             <span className="flex-1">{m(botsMessages.runNow)}</span>
           </MenuItem>
           <MenuItem
+            data-bot-header-board-menu-item
+            onClick={() => openBotBoardDialog({ environmentId, botId: bot.id })}
+          >
+            <LayoutGridIcon />
+            <span className="flex-1">{gt`Dispatch board`}</span>
+            {boardNeedsAction > 0 ? (
+              <Badge size="sm" variant="warning">
+                <span className="tabular-nums">{boardNeedsAction}</span>
+              </Badge>
+            ) : null}
+            <span className="font-mono text-xs text-muted-foreground">⌘⇧K</span>
+          </MenuItem>
+          <MenuItem
             disabled={!canUpdate}
             onClick={() =>
               openBotDialog("manage", { botId: bot.id, environmentId, tab: "appearance" })
@@ -469,19 +516,47 @@ function BotWorkbenchHeader({
           </span>
         </>
       )}
-      {showDraftDetailsToggle ? (
-        <div className="ms-auto hidden shrink-0 items-center lg:flex [-webkit-app-region:no-drag]">
+      <div className="ms-auto flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                data-bot-header-board-trigger
+                aria-label={gt`Dispatch board`}
+                onClick={() => openBotBoardDialog({ environmentId, botId: bot.id })}
+              />
+            }
+          >
+            <LayoutGridIcon />
+            {boardNeedsAction > 0 ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1.5 end-1.5 size-1.5 rounded-full bg-warning ring-2 ring-background"
+              />
+            ) : null}
+          </TooltipTrigger>
+          <TooltipPopup side="bottom" align="end">
+            {boardNeedsAction > 0 || boardInProgress > 0
+              ? gt`Dispatch board · ${{ needs: boardNeedsAction }} needs action · ${{ active: boardInProgress }} active · ⌘⇧K`
+              : gt`Dispatch board · ⌘⇧K`}
+          </TooltipPopup>
+        </Tooltip>
+        {showDraftDetailsToggle ? (
           <Toggle
             pressed={draftDetailsOpen}
             onPressedChange={onToggleDraftDetails}
             aria-label={gt`Toggle thread details panel`}
             variant="ghost"
             size="sm"
+            className="hidden lg:inline-flex"
           >
             <SquareMenuIcon className="size-4" />
           </Toggle>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </header>
   );
 }
@@ -894,6 +969,15 @@ function BotLiveStatusStrip({
             {hasAlerts && primaryThreadId !== null ? (
               <span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-border/70" />
             ) : null}
+            <Button
+              type="button"
+              size="micro"
+              variant="ghost-muted"
+              data-bot-live-strip-board-trigger
+              onClick={() => openBotBoardDialog({ environmentId, botId: bot.id })}
+            >
+              {gt`Board`}
+            </Button>
             {primaryThreadId === null || primaryThreadId !== viewedThreadId ? (
               <Button
                 type="button"

@@ -14,6 +14,7 @@ import {
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -263,6 +264,7 @@ export const layer = McpToolAccess.toLayer(
       | FileSystem.FileSystem
       | Path.Path
     >();
+    const boardServiceOpt = yield* Effect.serviceOption(BotServices.BotBoardService);
     const config = yield* Effect.serviceOption(ServerConfig);
     const path = yield* Path.Path;
     const db = yield* BotDatabase;
@@ -514,6 +516,88 @@ export const layer = McpToolAccess.toLayer(
             Effect.flatMap(result),
           );
         }
+        case "board_list":
+        case "board_create":
+        case "board_claim":
+        case "board_update":
+        case "board_block":
+        case "board_unblock":
+        case "board_complete":
+        case "board_archive":
+        case "board_restore": {
+          if (Option.isNone(boardServiceOpt)) {
+            return yield* BotNotImplementedError.stub;
+          }
+          const boardService = boardServiceOpt.value;
+          if (!thread) return yield* denied;
+          const group = parseBotGroupThreadId(thread.threadId);
+          const actingBotId = group?.botId ?? (yield* guard.actingBot(thread.threadId));
+          if (actingBotId === null) return yield* denied;
+          const mapBoardError = (error: { readonly _tag: string; readonly message?: string }) =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                error._tag === "BotNotFoundError"
+                  ? "The Bot was not found."
+                  : (error.message ?? "Board operation failed."),
+            });
+          switch (request.action) {
+            case "board_list": {
+              const { action: _action, ...filter } = request;
+              return yield* boardService
+                .list(actingBotId, filter)
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_create": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .create({ ...fields, botId: actingBotId }, "bot")
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_claim": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .claim({ ...fields, botId: actingBotId })
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_update": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .update({ ...fields, botId: actingBotId })
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_block": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .block({ ...fields, botId: actingBotId })
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_unblock": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .unblock({ ...fields, botId: actingBotId })
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_complete": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .complete({ ...fields, botId: actingBotId })
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_archive": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .archive({ ...fields, botId: actingBotId })
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+            case "board_restore": {
+              const { action: _action, ...fields } = request;
+              return yield* boardService
+                .restore({ ...fields, botId: actingBotId })
+                .pipe(Effect.mapError(mapBoardError), Effect.flatMap(result));
+            }
+          }
+        }
         case "task_chain": {
           const targetId = request.rootTaskId ?? request.taskId;
           if (targetId === undefined) {
@@ -661,7 +745,8 @@ export const layer = McpToolAccess.toLayer(
           action === "listInbox" ||
           action === "listGroups" ||
           action === "commitments" ||
-          action === "task_chain",
+          action === "task_chain" ||
+          action === "board_list",
         McpToolAccess.reads((request: RefreshBotsRequest) =>
           request.action === "commitments"
             ? commitment(request).pipe(Effect.provide(services))
@@ -676,6 +761,14 @@ export const layer = McpToolAccess.toLayer(
             action === "memory_revoke" ||
             action === "todo_upsert" ||
             action === "todo_complete" ||
+            action === "board_create" ||
+            action === "board_claim" ||
+            action === "board_update" ||
+            action === "board_block" ||
+            action === "board_unblock" ||
+            action === "board_complete" ||
+            action === "board_archive" ||
+            action === "board_restore" ||
             action === "emit" ||
             action === "runStart" ||
             action === "runFinish" ||
@@ -691,6 +784,14 @@ export const layer = McpToolAccess.toLayer(
               case "memory_revoke":
               case "todo_upsert":
               case "todo_complete":
+              case "board_create":
+              case "board_claim":
+              case "board_update":
+              case "board_block":
+              case "board_unblock":
+              case "board_complete":
+              case "board_archive":
+              case "board_restore":
                 return restricted(request);
               case "emit":
                 return dispatchWrite(request).pipe(Effect.provide(services));

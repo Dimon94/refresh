@@ -30,6 +30,10 @@ export class BotUserTodoChanges extends Context.Service<BotUserTodoChanges, PubS
   "t3/bots/BotDatabase/BotUserTodoChanges",
 ) {}
 
+export class BotBoardChanges extends Context.Service<BotBoardChanges, PubSub.PubSub<BotId>>()(
+  "t3/bots/BotDatabase/BotBoardChanges",
+) {}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`PRAGMA busy_timeout = 500`;
@@ -698,6 +702,48 @@ const make = Effect.gen(function* () {
         ON bot_user_todos (bot_id, completed_at DESC)
         WHERE status = 'completed'
     `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_board_items (
+        id TEXT PRIMARY KEY NOT NULL,
+        bot_id TEXT NOT NULL REFERENCES bots(id),
+        parent_item_id TEXT REFERENCES bot_board_items(id),
+        kind TEXT NOT NULL DEFAULT 'dispatch' CHECK (kind IN ('outcome', 'dispatch')),
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 500),
+        project_id TEXT,
+        branch TEXT,
+        lane TEXT NOT NULL DEFAULT 'backlog' CHECK (lane IN ('backlog', 'needs_action', 'in_progress', 'done', 'archived')),
+        priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
+        blocker_kind TEXT CHECK (blocker_kind IS NULL OR blocker_kind IN ('approval', 'decision', 'error', 'stalled', 'dependency')),
+        blocker_summary TEXT,
+        outcome_summary TEXT,
+        artifacts_json TEXT NOT NULL DEFAULT '[]',
+        steps_json TEXT NOT NULL DEFAULT '[]',
+        linked_thread_id TEXT,
+        linked_delegated_task_id TEXT,
+        linked_run_id TEXT,
+        linked_commitment_id TEXT,
+        linked_inbox_id TEXT,
+        linked_todo_id TEXT,
+        dedupe_key TEXT,
+        created_by TEXT NOT NULL DEFAULT 'bot' CHECK (created_by IN ('user', 'bot', 'system')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT,
+        archived_at TEXT
+      )
+    `;
+      yield* sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS bot_board_items_dedupe
+        ON bot_board_items (bot_id, dedupe_key) WHERE dedupe_key IS NOT NULL
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_board_items_by_bot_lane
+        ON bot_board_items (bot_id, lane, priority ASC, updated_at DESC)
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_board_items_by_linked_thread
+        ON bot_board_items (bot_id, linked_thread_id) WHERE linked_thread_id IS NOT NULL
+    `;
     }),
   );
   return sql;
@@ -717,6 +763,7 @@ const layerFromHome = (baseDir: string) =>
         Layer.effect(DelegatedTaskWake, PubSub.sliding<BotId>(16)),
         Layer.effect(BotMailChanges, PubSub.sliding<void>(1)),
         Layer.effect(BotUserTodoChanges, PubSub.sliding<BotId>(32)),
+        Layer.effect(BotBoardChanges, PubSub.sliding<BotId>(16)),
       );
     }),
   );

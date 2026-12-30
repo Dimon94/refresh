@@ -35,6 +35,7 @@ import {
   ChevronUpIcon,
   EllipsisIcon,
   HomeIcon,
+  LayoutGridIcon,
   MoreHorizontalIcon,
   PlusIcon,
   SearchIcon,
@@ -64,6 +65,7 @@ import { BotAvatar3DCanvas } from "./avatar3d/BotAvatar3DCanvas";
 import { BotAvatar } from "./BotAvatar";
 import { botsMessages } from "./messages";
 import {
+  openBotBoardDialog,
   openBotDialog,
   openBotGroupDialog,
   primaryPendingBadgeCountAtom,
@@ -1092,7 +1094,17 @@ export function SidebarPinnedBots({
                     {status}
                   </button>
                 ) : (
-                  <span className="truncate text-xs text-sidebar-muted-foreground">{status}</span>
+                  <button
+                    type="button"
+                    data-pinned-bot-board-trigger={bot.id}
+                    className="relative z-10 w-fit max-w-full cursor-pointer truncate text-start text-xs text-sidebar-muted-foreground underline-offset-2 transition-colors hover:text-sidebar-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={() => {
+                      closeMobile();
+                      openBotBoardDialog({ environmentId, botId: bot.id });
+                    }}
+                  >
+                    {status}
+                  </button>
                 )}
               </div>
             </div>
@@ -1157,6 +1169,16 @@ export function SidebarPinnedBots({
                   >
                     <PlayIcon />
                     {m(botsMessages.runNow)}
+                  </MenuItem>
+                  <MenuItem
+                    data-pinned-bot-board-menu-item={bot.id}
+                    onClick={() => {
+                      closeMobile();
+                      openBotBoardDialog({ environmentId, botId: bot.id });
+                    }}
+                  >
+                    <LayoutGridIcon />
+                    {gt`Dispatch board`}
                   </MenuItem>
                   <MenuSeparator />
                   <MenuItem

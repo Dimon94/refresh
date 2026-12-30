@@ -50,6 +50,13 @@ export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botUserProfileSet]: AuthSettingsWriteScope,
   [WS_METHODS.botTodosToggle]: AuthOrchestrationOperateScope,
   [WS_METHODS.botTodosDismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botBoardCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botBoardUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botBoardMove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botBoardApprove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botBoardDismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botBoardArchive]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botBoardRestore]: AuthOrchestrationOperateScope,
 } as const;
 
 /** Incremental client enforcement; the server still authorizes every request. */

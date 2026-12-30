@@ -11,6 +11,8 @@ import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
 
 import * as BotDatabase from "./BotDatabase.ts";
 import {
+  BotBoardService,
+  botBoardLayer,
   BotConversations,
   botConversationsLayer,
   BotGroups,
@@ -46,7 +48,8 @@ export type BotWsServices =
   | BotThreadGuard
   | BotMemoryService
   | StructuredMemoryService
-  | BotUserTodosService;
+  | BotUserTodosService
+  | BotBoardService;
 
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
@@ -79,6 +82,7 @@ export const botWsLayer = Layer.mergeAll(
   botMemoryLayer,
   structuredMemoryLayer,
   botUserTodosLayer,
+  botBoardLayer,
 );
 
 const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
@@ -96,6 +100,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
     const botMemory = yield* BotMemoryService;
     const structuredMemory = yield* StructuredMemoryService;
     const userTodos = yield* BotUserTodosService;
+    const botBoard = yield* BotBoardService;
     return {
       [WS_METHODS.botsHandTo]: ({ botId, threadId }) =>
         threadGuard.handTo(botId, threadId, { kind: "user" }),
@@ -190,6 +195,15 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botTodosDismiss]: (input) => userTodos.dismiss(input),
       [WS_METHODS.delegatedTasksChain]: ({ taskId }) => readDelegatedTaskChain(botSql, taskId),
       [WS_METHODS.delegatedTasksList]: (filter) => listDelegatedTasks(botSql, filter),
+      [WS_METHODS.botBoardSubscribe]: (input) => botBoard.subscribe(input),
+      [WS_METHODS.botBoardSnapshot]: (input) => botBoard.snapshot(input),
+      [WS_METHODS.botBoardCreate]: (input) => botBoard.create(input, "user"),
+      [WS_METHODS.botBoardUpdate]: (input) => botBoard.update(input),
+      [WS_METHODS.botBoardMove]: (input) => botBoard.move(input),
+      [WS_METHODS.botBoardApprove]: (input) => botBoard.approve(input),
+      [WS_METHODS.botBoardDismiss]: (input) => botBoard.dismiss(input),
+      [WS_METHODS.botBoardArchive]: (input) => botBoard.archive(input),
+      [WS_METHODS.botBoardRestore]: (input) => botBoard.restore(input),
     };
   }),
 );
@@ -216,5 +230,6 @@ export const readBotWsServices = Effect.gen(function* () {
     Context.add(BotMemoryService, yield* BotMemoryService),
     Context.add(StructuredMemoryService, yield* StructuredMemoryService),
     Context.add(BotUserTodosService, yield* BotUserTodosService),
+    Context.add(BotBoardService, yield* BotBoardService),
   );
 });

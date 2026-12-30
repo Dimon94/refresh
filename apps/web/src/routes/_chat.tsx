@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
+import { BotDispatchBoardDialog } from "../bots/BotDispatchBoardDialog";
 import { BotGroupDialog } from "../bots/BotGroupDialog";
 import { BotManagementDialog } from "../bots/BotManagementDialog";
 import { ThreadRouteView } from "../components/ThreadRouteView";
@@ -30,6 +31,7 @@ function ChatRouteLayout() {
       <GlobalVoiceInputIndicator hidden={modalOpen} />
       <BotManagementDialog />
       <BotGroupDialog />
+      <BotDispatchBoardDialog />
     </>
   );
 }
