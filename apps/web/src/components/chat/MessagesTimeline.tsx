@@ -2275,7 +2275,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "bot-mention" ? <BotMentionTimelineRow mention={row.mention} /> : null}
       {row.kind === "inbox-card" ? (
-        <InboxCardTimelineRow item={row.item} threadId={row.threadId} />
+        <InboxCardTimelineRow item={row.item} earlier={row.earlier} threadId={row.threadId} />
       ) : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
     </div>

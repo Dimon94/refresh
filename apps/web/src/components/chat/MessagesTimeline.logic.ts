@@ -777,6 +777,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       threadId: ThreadId;
       item: InboxItem;
+      earlier: ReadonlyArray<InboxItem>;
     }
   | {
       kind: "home-widget";
@@ -2848,6 +2849,7 @@ export function deriveMessagesTimelineRows(
         createdAt: timelineEntry.createdAt,
         threadId: timelineEntry.threadId,
         item: timelineEntry.item,
+        earlier: timelineEntry.earlier,
       });
       continue;
     }
@@ -3546,7 +3548,13 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "inbox-card": {
       const bi = b as typeof a;
-      return a.createdAt === bi.createdAt && a.threadId === bi.threadId && a.item === bi.item;
+      return (
+        a.createdAt === bi.createdAt &&
+        a.threadId === bi.threadId &&
+        a.item === bi.item &&
+        a.earlier.length === bi.earlier.length &&
+        a.earlier.every((item, index) => item === bi.earlier[index])
+      );
     }
 
     case "sent-message": {

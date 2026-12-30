@@ -154,6 +154,7 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly threadId: ThreadId;
       readonly item: InboxItem;
+      readonly earlier: ReadonlyArray<InboxItem>;
     }
   | {
       readonly id: string;

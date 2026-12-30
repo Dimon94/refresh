@@ -4,7 +4,7 @@ Refresh 服务运行时，插件可通过 `activate(ctx)` 里的 `ctx.bus` 和 `
 
 ## ctx.bus
 
-- `publish(topic, payload, { dedupeKey? })` 校验主题和 JSON 负载，单条消息上限为 64 KB。来源为 `{ kind: "plugin", pluginId }`。同一插件、主题和去重键重复发布会返回首条消息。省略去重键时，宿主按规范化的 JSON 内容计算。
+- `publish(topic, payload, { dedupeKey? })` 校验主题和 JSON 负载，单条消息上限为 64 KB。来源为 `{ kind: "plugin", pluginId }`。同一插件、主题和去重键重复发布会返回首条消息。省略去重键时，宿主按规范化的 JSON 内容计算。向 `refresh.inbox` 反复提报同一事项时，去重键以 `:<次数>` 结尾（如 `deploy:site-a:2`）。对话会把去掉次数后相同的已处理旧卡折叠到最新一张下，待决定的卡始终展示。数字编号代表不同事项时，不要放在去重键末尾。
 - `subscribe(topic, handler)` 只推送订阅后落库的消息，返回取消函数。处理函数可返回 Promise。抛出异常或 Promise 被拒绝时，宿主会记录警告，其他订阅者和后续消息仍照常处理。
 - `read(topic, { afterSeq?, limit? })` 按 `seq` 升序读取历史，默认最多返回 100 条。插件可保存最后处理成功的 `seq`，重启后用 `afterSeq` 补读。
 

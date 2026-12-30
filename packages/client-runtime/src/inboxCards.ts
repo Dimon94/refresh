@@ -79,11 +79,39 @@ export function isAlreadyDecidedRpcError(error: unknown): boolean {
   return false;
 }
 
+// A plugin that retries one matter ends each card's dedupeKey with ":<attempt>". Other sources
+// use trailing numbers for identifiers such as PR numbers, so only plugin cards group.
+function retrySeriesKey({ message }: InboxItem): string | null {
+  if (message.source.kind !== "plugin") return null;
+  const series = /^(.+):\d+$/.exec(message.dedupeKey)?.[1];
+  return series === undefined ? null : JSON.stringify([message.source.pluginId, series]);
+}
+
+/** Folds decided cards under the newest card of their retry series. Expects ascending seq. */
+function foldRetrySeries(cards: ReadonlyArray<InboxItem>) {
+  const newest = new Map<string, InboxItem>();
+  for (const item of cards) {
+    const key = retrySeriesKey(item);
+    if (key !== null) newest.set(key, item);
+  }
+  const earlierByCard = new Map<InboxItem, InboxItem[]>();
+  const visible = cards.filter((item) => {
+    const key = retrySeriesKey(item);
+    const head = key === null ? undefined : newest.get(key);
+    if (head === undefined || head === item || item.decision === null) return true;
+    const earlier = earlierByCard.get(head);
+    if (earlier) earlier.push(item);
+    else earlierByCard.set(head, [item]);
+    return false;
+  });
+  return { visible, earlierByCard };
+}
+
 export function mergeInboxCardsIntoTimeline<Entry, Placed>(input: {
   readonly entries: ReadonlyArray<Entry>;
   readonly items: ReadonlyArray<InboxItem>;
   readonly createdAtOf: (entry: Entry) => string;
-  readonly place: (item: InboxItem) => Placed;
+  readonly place: (item: InboxItem, earlier: ReadonlyArray<InboxItem>) => Placed;
 }): Array<Entry | Placed> {
   const { entries, items, createdAtOf, place } = input;
   if (items.length === 0) return [...entries];
@@ -97,8 +125,9 @@ export function mergeInboxCardsIntoTimeline<Entry, Placed>(input: {
   }
   if (cards.length === 0) return [...entries];
   cards.sort((left, right) => left.message.seq - right.message.seq);
+  const { visible, earlierByCard } = foldRetrySeries(cards);
   const cardsBeforeIndex = new Map<number, InboxItem[]>();
-  for (const item of cards) {
+  for (const item of visible) {
     const createdAt = Date.parse(item.message.createdAt);
     let index = 0;
     while (index < entries.length && Date.parse(createdAtOf(entries[index]!)) <= createdAt) {
@@ -110,7 +139,9 @@ export function mergeInboxCardsIntoTimeline<Entry, Placed>(input: {
   }
   const merged: Array<Entry | Placed> = [];
   for (let index = 0; index <= entries.length; index += 1) {
-    for (const item of cardsBeforeIndex.get(index) ?? []) merged.push(place(item));
+    for (const item of cardsBeforeIndex.get(index) ?? []) {
+      merged.push(place(item, earlierByCard.get(item) ?? []));
+    }
     if (index < entries.length) merged.push(entries[index]!);
   }
   return merged;

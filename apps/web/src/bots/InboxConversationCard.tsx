@@ -484,17 +484,42 @@ export function InboxConversationCard({
 
 export function InboxCardTimelineRow({
   item,
+  earlier,
   threadId,
 }: {
   item: InboxItem;
+  earlier: ReadonlyArray<InboxItem>;
   threadId?: ThreadId | undefined;
 }) {
-  const ctx = use(TimelineRowCtx);
+  const m = useMessages();
+  const environmentId = use(TimelineRowCtx).activeThreadEnvironmentId;
+  const [open, setOpen] = useState(false);
+  const card = (
+    <InboxConversationCard environmentId={environmentId} item={item} threadId={threadId} />
+  );
+  if (earlier.length === 0) return card;
   return (
-    <InboxConversationCard
-      environmentId={ctx.activeThreadEnvironmentId}
-      item={item}
-      threadId={threadId}
-    />
+    <div className="grid gap-2">
+      {card}
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost-muted" />}>
+          {open ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
+          {m(botsMessages.inboxEarlierDecisions)}{" "}
+          <span className="tabular-nums">{earlier.length}</span>
+        </CollapsibleTrigger>
+        <CollapsiblePanel animate={false}>
+          <div className="grid gap-2 pt-2">
+            {earlier.map((entry) => (
+              <InboxConversationCard
+                key={entry.message.id}
+                environmentId={environmentId}
+                item={entry}
+                threadId={threadId}
+              />
+            ))}
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
   );
 }

@@ -188,6 +188,7 @@ export const botsMessages = {
   inboxSourceLabel: msg("Source"),
   inboxShowDetails: msg("Show details"),
   inboxHideDetails: msg("Hide details"),
+  inboxEarlierDecisions: msg("Earlier decisions"),
   inboxReasonLabel: msg("Reason"),
   inboxDismissedNote: msg("Dismissed · No further follow-up."),
   inboxSubmittingAdopt: msg("Adopting…"),

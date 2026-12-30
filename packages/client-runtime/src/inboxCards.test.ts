@@ -31,6 +31,7 @@ function makeItem(input: {
   readonly payload?: unknown;
   readonly createdAt?: string;
   readonly decision?: InboxItem["decision"];
+  readonly dedupeKey?: string;
   readonly proposerName?: string;
 }): InboxItem {
   const id = input.id ?? "message-1";
@@ -40,7 +41,7 @@ function makeItem(input: {
       seq: input.seq ?? 1,
       topic: "refresh.inbox",
       source: input.source ?? { kind: "user" },
-      dedupeKey: `dedupe:${id}`,
+      dedupeKey: input.dedupeKey ?? `dedupe:${id}`,
       payload: "payload" in input ? input.payload : basePayload,
       createdAt: input.createdAt ?? "2026-01-01T00:00:01Z",
     },
@@ -212,6 +213,36 @@ describe("mergeInboxCardsIntoTimeline", () => {
       place,
     });
     expect(merged.map(({ id }) => id)).toEqual(["m1", "inbox:a", "inbox:b"]);
+  });
+
+  it("folds decided retries under the newest card but keeps pending and unrelated cards", () => {
+    const plugin = { kind: "plugin", pluginId: "ops" } as const;
+    const adopted = { kind: "adopted", at: "2026-01-01T00:00:09Z" } as const;
+    const retry = (
+      id: string,
+      seq: number,
+      decision: InboxItem["decision"],
+      source: MessageSource,
+    ) => makeItem({ id, seq, decision, source, dedupeKey: `deploy:site:${seq}` });
+    const merged = mergeInboxCardsIntoTimeline({
+      entries: [],
+      items: [
+        retry("r1", 1, adopted, plugin),
+        retry("r2", 2, null, plugin),
+        retry("r3", 3, adopted, plugin),
+        retry("r4", 4, null, plugin),
+        retry("pr5", 5, adopted, { kind: "user" }),
+        retry("pr6", 6, adopted, { kind: "user" }),
+      ],
+      createdAtOf: () => "",
+      place: (item, earlier) => [item.message.id, earlier.map(({ message }) => message.id)],
+    });
+    expect(merged).toEqual([
+      ["r2", []],
+      ["r4", ["r1", "r3"]],
+      ["pr5", []],
+      ["pr6", []],
+    ]);
   });
 
   it("returns entries unchanged when there are no items", () => {
