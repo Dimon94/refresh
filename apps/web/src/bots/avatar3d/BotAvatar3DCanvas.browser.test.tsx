@@ -386,4 +386,78 @@ describe("BotAvatar3DCanvas", () => {
       ).toBe(style);
     }
   });
+
+  it("ignores document pointer moves while covered by an inert modal layer and resumes after", async () => {
+    const pool = createAvatar3DRenderPool({
+      allowSoftwareRenderer: true,
+      slowFrameThresholdMs: Infinity,
+    });
+    try {
+      await using screen = await render(
+        <div data-modal-shell="">
+          <BotAvatar3DCanvas
+            shape="blob"
+            material="plush"
+            color="amber"
+            activityState="idle"
+            size="hero"
+            interactionLabel="Pinned bot"
+            pool={pool}
+          />
+        </div>,
+        { router: false },
+      );
+
+      const shell = screen.container.querySelector<HTMLElement>("[data-modal-shell]")!;
+      const doc = shell.ownerDocument;
+      const move = (clientX: number, clientY: number) =>
+        doc.dispatchEvent(
+          new PointerEvent("pointermove", {
+            pointerType: "mouse",
+            clientX,
+            clientY,
+            bubbles: true,
+          }),
+        );
+
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+
+      for (const attr of ["inert", "aria-hidden"] as const) {
+        shell.setAttribute(attr, attr === "aria-hidden" ? "true" : "");
+        move(200, 180);
+        expect(getActiveAvatar3DRafCount()).toBe(0);
+        shell.removeAttribute(attr);
+      }
+
+      shell.setAttribute("aria-hidden", "true");
+      await screen.rerender(
+        <div data-modal-shell="" aria-hidden="true">
+          <BotAvatar3DCanvas
+            shape="blob"
+            material="plush"
+            color="blue"
+            activityState="idle"
+            size="hero"
+            interactionLabel="Pinned bot"
+            pool={pool}
+          />
+        </div>,
+      );
+      move(230, 195);
+      expect(getActiveAvatar3DRafCount()).toBe(0);
+      const canvas = screen.container.querySelector("canvas")!;
+      const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let bluePixels = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3]! > 20 && pixels[i + 2]! > pixels[i]!) bluePixels += 1;
+      }
+      expect(bluePixels).toBeGreaterThan(100);
+      shell.removeAttribute("aria-hidden");
+
+      move(260, 220);
+      expect(getActiveAvatar3DRafCount()).toBe(1);
+    } finally {
+      pool.dispose();
+    }
+  });
 });

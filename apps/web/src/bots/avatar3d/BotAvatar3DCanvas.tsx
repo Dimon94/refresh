@@ -56,6 +56,12 @@ export function resolveAvatar3DPixelSize(size: BotAvatar3DSize | undefined): num
   return SIZE_PIXELS[size ?? "md"];
 }
 
+const INERT_ANCESTOR_SELECTOR = '[inert], [aria-hidden="true"]';
+
+function isAvatarInert(element: Element | null): boolean {
+  return element !== null && element.closest(INERT_ANCESTOR_SELECTOR) !== null;
+}
+
 function readReducedMotionPreference(ownerWindow: Window | null): boolean {
   const win = ownerWindow ?? (typeof window !== "undefined" ? window : null);
   if (!win || typeof win.matchMedia !== "function") return false;
@@ -213,7 +219,8 @@ export function BotAvatar3DCanvas({
     const state = motionRef.current;
     if (!state || (!state.hovered && !state.dragging)) return;
     motionRef.current = setBotAvatarPointerGaze(setBotAvatarDragTilt(state, false), false);
-    if (isVisibleRef.current && !reducedMotionRef.current) clockRef.current?.wake();
+    if (isVisibleRef.current && !reducedMotionRef.current && !isAvatarInert(containerRef.current))
+      clockRef.current?.wake();
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the captured pointer across live activity changes
@@ -222,7 +229,7 @@ export function BotAvatar3DCanvas({
     const body = bodyRef.current;
     if (!responds || !button || !body) return;
     const press = bindAvatarPress(button, body, {
-      visible: () => isVisibleRef.current && !button.ownerDocument.hidden,
+      visible: () => isVisibleRef.current && !button.ownerDocument.hidden && !isAvatarInert(button),
       reduced: () => reducedMotionRef.current,
       resetGaze,
       tilt: (lean) => {
@@ -242,7 +249,13 @@ export function BotAvatar3DCanvas({
         press.cancel();
         return;
       }
-      if (!clockRef.current || reducedMotionRef.current || !isVisibleRef.current) return;
+      if (
+        !clockRef.current ||
+        reducedMotionRef.current ||
+        !isVisibleRef.current ||
+        isAvatarInert(button)
+      )
+        return;
       pointerRef.current = point;
       clockRef.current.wake();
     });
@@ -408,6 +421,7 @@ export function BotAvatar3DCanvas({
           const state = motionRef.current;
           if (!state || !visible() || reducedMotionRef.current) return;
           if (
+            !isAvatarInert(container) &&
             !pressRef.current?.active() &&
             !state.dragging &&
             (responds || !state.hovered) &&
@@ -593,7 +607,13 @@ export function BotAvatar3DCanvas({
   ]);
 
   const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
-    if (!event.isPrimary || !motionRef.current || reducedMotionRef.current || !isVisibleRef.current)
+    if (
+      !event.isPrimary ||
+      !motionRef.current ||
+      reducedMotionRef.current ||
+      !isVisibleRef.current ||
+      isAvatarInert(event.currentTarget)
+    )
       return;
     pointerRef.current = { x: event.clientX, y: event.clientY };
     clockRef.current?.wake();
