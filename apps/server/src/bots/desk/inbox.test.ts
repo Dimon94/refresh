@@ -1,4 +1,4 @@
-import { BotId, BotRunId, type MessageSource } from "@t3tools/contracts/bots";
+import { BotId, BotRunId, type InboxItem, type MessageSource } from "@t3tools/contracts/bots";
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -88,6 +88,26 @@ const seedSourceRun = Effect.fnUntraced(function* () {
   `;
 });
 
+const otherBotId = BotId.make("other-inbox-bot");
+const otherThread = ThreadId.make("other-conversation");
+const linkedBotId = BotId.make("linked-inbox-bot");
+const linkedThread = ThreadId.make("linked-conversation");
+
+const seedBot = Effect.fnUntraced(function* (
+  id: BotId,
+  name: string,
+  conversationThreadId: ThreadId | null,
+) {
+  const sql = yield* BotDatabase;
+  yield* sql`
+    INSERT INTO bots (id, name, avatar_json, home_project_id, conversation_thread_id,
+      model_selection_json, credential_refs_json, allowed_topics_json, source_json, status,
+      created_by_json)
+    VALUES (${id}, ${name}, '{}', ${ProjectId.make("inbox-fixture")}, ${conversationThreadId},
+      '{}', '[]', '["refresh.inbox"]', '{"kind":"manual"}', 'enabled', '{"kind":"user"}')
+  `;
+});
+
 it.effect(
   "S14/S5 commits adoption and preset rejection once, publishes notices, and updates the pending count",
   () => {
@@ -113,7 +133,7 @@ it.effect(
           yield* Effect.flip(publish(bus, "Too large", { kind: "user" }, "x".repeat(65_537))),
         ).toMatchObject({ _tag: "PayloadInvalidError" });
         expect(yield* desk.listInbox("pending", page)).toEqual([
-          { message: second, decision: null },
+          { message: second, decision: null, proposerName: "Fixture" },
           { message: first, decision: null },
         ]);
         expect(yield* desk.listInbox("pending", { beforeSeq: second.seq, limit: 1 })).toEqual([
@@ -203,7 +223,10 @@ it.effect(
         ]);
         expect(yield* bus.read(decidedTopic, page)).toEqual(received);
         expect(yield* desk.listInbox("pending", page)).toEqual([]);
-        expect(yield* desk.listInbox("decided", page)).toEqual([rejected, adopted]);
+        expect(yield* desk.listInbox("decided", page)).toEqual([
+          { ...rejected, proposerName: "Fixture" },
+          adopted,
+        ]);
         expect(yield* fs.readFile(memory)).toEqual(memoryBefore);
         expect(yield* sql`SELECT id FROM bot_runs`).toEqual([{ id: runId }]);
         expect(triggerRun).not.toHaveBeenCalled();
@@ -518,6 +541,248 @@ it.effect("S5 rebuilds pre-dismissal decision tables and keeps their rows", () =
       expect(yield* desk.decide(fresh.id, { kind: "dismissed" })).toMatchObject({
         decision: { kind: "dismissed" },
       });
+    }),
+    trigger(),
+  ),
+);
+
+it.effect(
+  "listInboxForThread matches bot runs, thread sources, routed plugins, and board links",
+  () =>
+    withInbox(
+      Effect.gen(function* () {
+        const desk = yield* BuiltInDesk;
+        const bus = yield* TopicBus;
+        const sql = yield* BotDatabase;
+        yield* seedSourceRun();
+        yield* sql`UPDATE bots SET conversation_thread_id = ${runThread} WHERE id = ${botId}`;
+        yield* seedBot(otherBotId, "Other", otherThread);
+
+        const fromRun = yield* publish(bus, "Run item", {
+          kind: "bot_run",
+          botId,
+          botRunId: runId,
+        });
+        const fromThread = yield* publish(bus, "Thread item", {
+          kind: "thread",
+          threadId: runThread,
+        });
+        const anchored = yield* bus
+          .emit(
+            { kind: "plugin", pluginId: "venture-os" },
+            {
+              topic: inbox,
+              payload: {
+                title: "Anchored",
+                detail: "Details",
+                basis: "Reviewed evidence",
+                proposedAction: "Proceed",
+                anchorThreadId: runThread,
+              },
+            },
+          )
+          .pipe(Effect.map(({ message }) => message));
+        const targeted = yield* bus
+          .emit(
+            { kind: "plugin", pluginId: "venture-os" },
+            {
+              topic: inbox,
+              payload: {
+                title: "Targeted",
+                detail: "Details",
+                basis: "Reviewed evidence",
+                proposedAction: "Proceed",
+                targetBotId: otherBotId,
+              },
+            },
+          )
+          .pipe(Effect.map(({ message }) => message));
+        const linked = yield* publish(bus, "Linked", { kind: "plugin", pluginId: "venture-os" });
+        yield* sql`
+          INSERT INTO bot_board_items
+            (id, bot_id, title, linked_inbox_id, created_at, updated_at)
+          VALUES
+            ('linked-inbox-item', ${otherBotId}, 'Linked inbox', ${linked.id},
+              '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z')
+        `;
+
+        expect(
+          (yield* desk.listInboxForThread(runThread)).map(({ message }) => message.id),
+        ).toEqual([fromRun.id, fromThread.id, anchored.id]);
+        expect(
+          (yield* desk.listInboxForThread(otherThread)).map(({ message }) => message.id),
+        ).toEqual([targeted.id, linked.id]);
+      }),
+      trigger(),
+    ),
+);
+
+it.effect("listInboxForThread excludes unrouted plugin items from bot conversations", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const sql = yield* BotDatabase;
+      yield* seedSourceRun();
+      yield* sql`UPDATE bots SET conversation_thread_id = ${runThread} WHERE id = ${botId}`;
+      yield* seedBot(otherBotId, "Other", otherThread);
+      const unrouted = yield* publish(bus, "Unrouted", {
+        kind: "plugin",
+        pluginId: "venture-os",
+      });
+
+      expect(yield* desk.listInboxForThread(runThread)).toEqual([]);
+      expect(yield* desk.listInboxForThread(otherThread)).toEqual([]);
+      const pending = yield* desk.listInbox("pending", page);
+      expect(pending.map(({ message }) => message.id)).toEqual([unrouted.id]);
+    }),
+    trigger(),
+  ),
+);
+
+it.effect("listInbox projects proposer names for bot runs, threads, links, and host runs", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const sql = yield* BotDatabase;
+      yield* seedSourceRun();
+      yield* sql`UPDATE bots SET conversation_thread_id = ${runThread} WHERE id = ${botId}`;
+      yield* seedBot(otherBotId, "Other Bot", otherThread);
+      yield* seedBot(linkedBotId, "Linked Bot", null);
+      yield* sql`
+        INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+        VALUES (${linkedBotId}, ${linkedThread}, 'conversation', '2026-12-09T00:00:00.000Z')
+      `;
+
+      const fromRun = yield* publish(bus, "Run", { kind: "bot_run", botId, botRunId: runId });
+      const fromThread = yield* publish(bus, "Thread", {
+        kind: "thread",
+        threadId: runThread,
+      });
+      const fromLink = yield* publish(bus, "Link", {
+        kind: "thread",
+        threadId: linkedThread,
+      });
+      const fromHost = yield* bus
+        .emit(
+          { kind: "host", run: { botId: otherBotId, runId } },
+          {
+            topic: inbox,
+            payload: {
+              title: "Host",
+              detail: "Details",
+              basis: "Reviewed evidence",
+              proposedAction: "Proceed",
+            },
+          },
+        )
+        .pipe(Effect.map(({ message }) => message));
+      const fromPlugin = yield* publish(bus, "Plugin", {
+        kind: "plugin",
+        pluginId: "venture-os",
+      });
+
+      const byId = new Map(
+        (yield* desk.listInbox("pending", page)).map((item) => [item.message.id, item]),
+      );
+      expect(byId.get(fromRun.id)?.proposerName).toBe("Fixture");
+      expect(byId.get(fromThread.id)?.proposerName).toBe("Fixture");
+      expect(byId.get(fromLink.id)?.proposerName).toBe("Linked Bot");
+      expect(byId.get(fromHost.id)?.proposerName).toBe("Other Bot");
+      expect(Object.hasOwn(byId.get(fromPlugin.id)!, "proposerName")).toBe(false);
+    }),
+    trigger(),
+  ),
+);
+
+it.effect("subscribeThreadInbox emits initial and live updates through decisions", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const desk = yield* BuiltInDesk;
+      const bus = yield* TopicBus;
+      const updates = yield* Queue.unbounded<readonly InboxItem[]>();
+      const fiber = yield* desk.subscribeThreadInbox(runThread).pipe(
+        Stream.runForEach((items) => Queue.offer(updates, items)),
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      expect(yield* Queue.take(updates)).toEqual([]);
+      yield* Effect.yieldNow;
+      const item = yield* publish(bus, "Live", { kind: "thread", threadId: runThread });
+      expect(yield* Queue.take(updates)).toMatchObject([
+        { message: { id: item.id }, decision: null },
+      ]);
+
+      yield* desk.decide(item.id, { kind: "adopted" });
+      expect(yield* Queue.take(updates)).toMatchObject([
+        { message: { id: item.id }, decision: { kind: "adopted" } },
+      ]);
+      yield* Fiber.interrupt(fiber);
+    }),
+    trigger(),
+  ),
+);
+
+it.effect("TopicBus guards host-only proposer fields and routed inbox fields", () =>
+  withInbox(
+    Effect.gen(function* () {
+      const bus = yield* TopicBus;
+      yield* seedSourceRun();
+      const base = {
+        title: "Guarded",
+        detail: "Details",
+        basis: "Reviewed evidence",
+        proposedAction: "Proceed",
+      };
+      const nonHostSources: readonly MessageSource[] = [
+        { kind: "plugin", pluginId: "venture-os" },
+        { kind: "thread", threadId: runThread },
+        { kind: "bot_run", botId, botRunId: runId },
+        { kind: "user" },
+      ];
+
+      for (const payload of [
+        { ...base, proposerBotId: botId },
+        { ...base, proposerName: "Fixture" },
+      ]) {
+        for (const source of nonHostSources) {
+          expect(
+            yield* Effect.flip(bus.emit(source, { topic: inbox, payload })),
+          ).toMatchObject({ _tag: "PayloadInvalidError" });
+        }
+      }
+
+      const routedNonPluginSources: readonly MessageSource[] = [
+        { kind: "thread", threadId: runThread },
+        { kind: "bot_run", botId, botRunId: runId },
+        { kind: "user" },
+      ];
+      for (const payload of [
+        { ...base, targetBotId: botId },
+        { ...base, anchorThreadId: runThread },
+      ]) {
+        for (const source of routedNonPluginSources) {
+          expect(
+            yield* Effect.flip(bus.emit(source, { topic: inbox, payload })),
+          ).toMatchObject({ _tag: "PayloadInvalidError" });
+        }
+        const pluginResult = yield* bus.emit(
+          { kind: "plugin", pluginId: "venture-os" },
+          { topic: inbox, payload },
+        );
+        expect(pluginResult.duplicate).toBe(false);
+        expect(pluginResult.message.payload).toMatchObject(payload);
+        const hostResult = yield* bus.emit({ kind: "host" }, { topic: inbox, payload });
+        expect(hostResult.duplicate).toBe(false);
+        expect(hostResult.message.payload).toMatchObject(payload);
+      }
+
+      const hostResult = yield* bus.emit(
+        { kind: "host" },
+        { topic: inbox, payload: { ...base, proposerBotId: botId, proposerName: "Fixture" } },
+      );
+      expect(hostResult.duplicate).toBe(false);
     }),
     trigger(),
   ),

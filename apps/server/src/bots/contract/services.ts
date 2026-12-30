@@ -310,6 +310,8 @@ export class BuiltInDesk extends Context.Service<
     readonly activityRevision: () => Stream.Stream<number>;
     // DD-787
     readonly listInbox: (state: InboxState, page: DeskPage) => Effect.Effect<readonly InboxItem[]>;
+    readonly listInboxForThread: (threadId: ThreadId) => Effect.Effect<readonly InboxItem[]>;
+    readonly subscribeThreadInbox: (threadId: ThreadId) => Stream.Stream<readonly InboxItem[]>;
     readonly decide: (
       messageId: string,
       decision: DecideInboxInput,
