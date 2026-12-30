@@ -17,6 +17,7 @@ import {
 import { botEnvironment } from "./state";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  presenceToAvatarProps,
   presenceToAvatarState,
   projectBotPresence,
   resolveBotOpenThreadId,
@@ -1055,7 +1056,7 @@ export function SidebarPinnedBots({
                     ? "active"
                     : "once"
                 }
-                activityState={presenceToAvatarState(entry)}
+                {...presenceToAvatarProps(entry)}
                 interactive
               />
               <div className="grid min-w-0 flex-1 gap-0.5">

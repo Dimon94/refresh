@@ -62,7 +62,7 @@ export function getActiveAvatar3DRafCount(): number {
 }
 
 // The pooled renderer owns facial expression, lighting and perspective. Move its
-// finished pixels as a unit so even a long tool run can dance with the clock parked.
+// finished pixels as a unit so even a long run can dance with the clock parked.
 const BODY_GESTURES = {
   working: {
     duration: 1240,
@@ -119,6 +119,7 @@ export interface BotAvatar3DCanvasProps {
   readonly seed?: string;
   readonly activityState?: BotAvatarActivityState;
   readonly size?: BotAvatar3DSize;
+  readonly backgroundRunning?: boolean;
   readonly motion?: "active" | "once";
   readonly showShadow?: boolean;
   readonly interactive?: boolean;
@@ -142,6 +143,7 @@ export function BotAvatar3DCanvas({
   activityState = "idle",
   size = "md",
   motion,
+  backgroundRunning = false,
   showShadow,
   interactive = false,
   reducedMotion,
@@ -181,6 +183,8 @@ export function BotAvatar3DCanvas({
   const isVisibleRef = useRef<boolean>(true);
   const dragOriginRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
 
+  const backgroundStep = activityState === "thinking" && backgroundRunning;
+  const dancing = activityState === "working" || backgroundStep;
   const gesture = motion ? gestureFor(activityState) : null;
   const useWebGL = !force25D && tier === "webgl2";
 
@@ -284,18 +288,20 @@ export function BotAvatar3DCanvas({
     function playGesture(from?: string) {
       if (!gesture || !body || reducedMotionRef.current || !visible()) return;
       animation?.cancel();
-      const frames = [from ?? body.style.transform, ...gesture.poses].map((transform, index) => ({
+      const poses = backgroundStep
+        ? [...BODY_GESTURES.working.poses.slice(0, -1), body.style.transform]
+        : gesture.poses;
+      const peak = backgroundStep ? "brightness(1.24)" : "brightness(1.3)";
+      const frames = [from ?? body.style.transform, ...poses].map((transform, index) => ({
         transform,
         easing: "cubic-bezier(.35, 0, .2, 1)",
-        ...(activityState === "working"
-          ? { filter: index === 4 ? "brightness(1.3)" : "brightness(1)" }
-          : {}),
+        ...(dancing ? { filter: index === 4 ? peak : "brightness(1)" } : {}),
       }));
-      animation = body.animate(frames, gesture.duration);
+      animation = body.animate(frames, backgroundStep ? 1540 : gesture.duration);
     }
     function scheduleGesture() {
       if (!ownerWin || timer !== undefined || !visible() || reducedMotionRef.current) return;
-      const dance = motion === "active" && activityState === "working";
+      const dance = motion === "active" && dancing;
       const idle = interactive && pixelSize >= 44 && activityState === "idle" && motion !== "once";
       if (!dance && !idle) return;
       timer = ownerWin.setTimeout(
@@ -419,6 +425,8 @@ export function BotAvatar3DCanvas({
   }, [
     useWebGL,
     motion,
+    backgroundStep,
+    dancing,
     gesture,
     interactive,
     activePool,
@@ -505,7 +513,7 @@ export function BotAvatar3DCanvas({
       onPointerLeave={interactive ? handlePointerLeave : undefined}
       onClick={onClick}
     >
-      {motion && activityState === "working" && (
+      {motion && dancing && (
         <span
           aria-hidden="true"
           className={cn(

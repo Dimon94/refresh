@@ -30,7 +30,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   isEmptyBotConversationThread,
-  presenceToAvatarState,
+  presenceToAvatarProps,
   projectBotPresence,
   reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
@@ -189,7 +189,10 @@ describe("projectBotPresence", () => {
       startedAt: IsoDateTime.make(direct.updatedAt),
       outcome: { status: "running" as const },
     };
-    const state = (shells: BotPresenceThreadShell[], runningRuns: (typeof run)[] = []) => {
+    const state = (
+      shells: BotPresenceThreadShell[],
+      runningRuns: Parameters<typeof projectBotPresence>[0]["runningRuns"] = [],
+    ) => {
       const projection = projectBotPresence({
         bots: [bot],
         shells: [direct, ...shells],
@@ -197,7 +200,7 @@ describe("projectBotPresence", () => {
       });
       const entry = projection.byBotId.get(bot.id);
       expect(projection.pinned[0]?.entry).toBe(entry);
-      return presenceToAvatarState(entry);
+      return presenceToAvatarProps(entry);
     };
     const tool = makePresenceShell(bot, {
       id: threadId,
@@ -214,12 +217,29 @@ describe("projectBotPresence", () => {
       latestRun: makeRunSummary("done", "completed", "2026-12-16T02:00:00.000Z"),
       lastVisitedAt: null,
     });
-    expect(state([])).toBe("idle");
-    expect(state([], [run])).toBe("thinking");
-    expect(state([tool, failed], [run])).toBe("working");
-    expect(state([tool, waiting], [run])).toBe("waiting");
-    expect(state([failed, unseen])).toBe("error");
-    expect(state([unseen])).toBe("unseen");
+    const thinking = { ...tool, activityPhase: "thinking" as const };
+    const quiet = { activityState: "thinking", backgroundRunning: false };
+    expect(state([]).activityState).toBe("idle");
+    expect(state([thinking])).toEqual(quiet);
+    expect(state([thinking], [run])).toEqual({ ...quiet, backgroundRunning: true });
+    expect(state([], [run])).toEqual(quiet);
+    const started = { ...run, startReceivedAt: run.startedAt };
+    expect(state([], [started]).backgroundRunning).toBe(true);
+    expect(state([], [{ ...started, threadState: "deleted" }])).toEqual(quiet);
+    expect(state([thinking], [{ ...started, finishReceivedAt: run.startedAt }])).toEqual(quiet);
+    expect(state([{ ...thinking, blockedOnThreadWait: true }], [started])).toEqual(quiet);
+    expect(state([{ ...tool, runtime: makeRuntime("queued", null) }], [started])).toEqual(quiet);
+    for (const status of ["queued", "preparing", "waiting", "failed"] as const) {
+      expect(state([{ ...thinking, runtime: makeRuntime(status, null) }], [run])).toEqual(quiet);
+    }
+    expect(state([tool, failed], [run]).activityState).toBe("working");
+    expect(state([thinking, waiting], [run])).toEqual({
+      activityState: "waiting",
+      backgroundRunning: false,
+    });
+    expect(state([tool, waiting], [run]).activityState).toBe("waiting");
+    expect(state([failed, unseen])).toEqual({ activityState: "error", backgroundRunning: false });
+    expect(state([unseen]).activityState).toBe("unseen");
   });
 
   it("keeps the failed result but clears the dated quota notification on visit", () => {

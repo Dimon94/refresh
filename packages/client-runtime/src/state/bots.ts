@@ -171,6 +171,7 @@ export type BotPresenceThreadShell = BotConversationShellSummary &
 
 export interface BotRunningPresence {
   readonly bucket: "running";
+  readonly hasExecutingRun: boolean;
   readonly bot: Bot;
   readonly activityPhase: ActivityPhase;
   readonly activityLabel: string | null;
@@ -206,6 +207,15 @@ export function presenceToAvatarState(entry: BotPresenceEntry | undefined) {
     case "idle":
       return entry.bot.mail?.paused ? "error" : "idle";
   }
+}
+
+export function presenceToAvatarProps(entry: BotPresenceEntry | undefined) {
+  const activityState = presenceToAvatarState(entry);
+  return {
+    activityState,
+    backgroundRunning:
+      activityState === "thinking" && entry?.bucket === "running" && entry.hasExecutingRun,
+  } as const;
 }
 
 export function resolveBotOpenThreadId(
@@ -327,12 +337,13 @@ function resolveBotHealthError(
   return null;
 }
 
+type PresenceRun = Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome"> &
+  Partial<Pick<BotRun, "id" | "threadState" | "startReceivedAt" | "finishReceivedAt">>;
+
 export function projectBotPresence(input: {
   readonly bots: ReadonlyArray<Bot>;
   readonly shells: ReadonlyArray<BotPresenceThreadShell>;
-  readonly runningRuns?: ReadonlyArray<
-    Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome"> & Partial<Pick<BotRun, "id">>
-  >;
+  readonly runningRuns?: ReadonlyArray<PresenceRun>;
   readonly options?: ProjectBotPresenceOptions;
   readonly resolveMessage?: M;
 }): BotPresenceProjection {
@@ -352,14 +363,8 @@ export function projectBotPresence(input: {
     else shellsByProject.set(shell.projectId, [shell]);
   }
 
-  const activeRunByBotId = new Map<
-    BotId,
-    Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">
-  >();
-  const activeRunsByBotId = new Map<
-    BotId,
-    Array<Pick<BotRun, "botId" | "threadId" | "startedAt" | "outcome">>
-  >();
+  const activeRunByBotId = new Map<BotId, PresenceRun>();
+  const activeRunsByBotId = new Map<BotId, Array<PresenceRun>>();
   const pendingByBot = new Map<BotId, NonNullable<BotPinnedPresence["pendingRun"]>>();
   for (const run of input.runningRuns ?? []) {
     if (
@@ -447,7 +452,11 @@ export function projectBotPresence(input: {
       };
       if (!isPinned) todos.push(entry);
     } else if (runningShells.length > 0 || activeRun !== undefined) {
-      const toolShell = runningShells.find((shell) => shell.activityPhase === "tool");
+      const toolShell = runningShells.find(
+        (shell) =>
+          shell.activityPhase === "tool" &&
+          (shell.runtime?.status === "running" || (!shell.runtime && shell.remoteWorking)),
+      );
       const primary = toolShell ?? newestShell(runningShells);
       const activityPhase: ActivityPhase = toolShell ? "tool" : "thinking";
       const activityLabel =
@@ -456,6 +465,22 @@ export function projectBotPresence(input: {
         null;
       entry = {
         bucket: "running",
+        hasExecutingRun: activeRuns.some((run) => {
+          if (
+            !run.threadId ||
+            run.finishReceivedAt != null ||
+            (run.threadState && run.threadState !== "opened")
+          ) {
+            return false;
+          }
+          const shell = shellsById.get(run.threadId);
+          // A run row can precede execution. Only trust a start receipt until its shell arrives.
+          return shell
+            ? shell.runtime?.status === "running" &&
+                !shell.blockedOnThreadWait &&
+                resolveThreadRequest(shell) === null
+            : run.startReceivedAt != null;
+        }),
         bot,
         activityPhase,
         activityLabel,

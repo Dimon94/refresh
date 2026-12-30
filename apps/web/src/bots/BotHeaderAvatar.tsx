@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { presenceToAvatarState, projectBotPresence } from "@t3tools/client-runtime/state/bots";
+import { presenceToAvatarProps, projectBotPresence } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Bot } from "@t3tools/contracts/bots";
 import { resolveThreadLastVisitedAt } from "../components/Sidebar.logic";
@@ -51,7 +51,7 @@ export function BotHeaderAvatar({
       seed={bot.id}
       size={24}
       motion="active"
-      activityState={presenceToAvatarState(presence.byBotId.get(bot.id))}
+      {...presenceToAvatarProps(presence.byBotId.get(bot.id))}
     />
   );
 }
