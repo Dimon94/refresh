@@ -10,6 +10,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 const isInboxPayload = Schema.is(InboxPayload);
+const isAlreadyDecided = Schema.is(AlreadyDecidedError);
 
 export const INBOX_PRESET_DEFAULT_REASONS: Partial<Record<InboxRejectionCode, string>> = {
   wrong_timing: "Not right now",
@@ -46,8 +47,7 @@ export function parseInboxCardPayload(item: InboxItem): InboxCardModel | null {
     proposedAction: payload.proposedAction,
     tried: payload.tried ?? null,
     diagnostic: payload.diagnostic ?? null,
-    anchorThreadId:
-      payload.anchorThreadId ?? (source.kind === "thread" ? source.threadId : null),
+    anchorThreadId: payload.anchorThreadId ?? (source.kind === "thread" ? source.threadId : null),
     targetBotId: payload.targetBotId ?? (source.kind === "bot_run" ? source.botId : null),
     proposerBotId: payload.proposerBotId ?? (source.kind === "bot_run" ? source.botId : null),
     proposerName: item.proposerName ?? payload.proposerName ?? null,
@@ -67,7 +67,7 @@ export function isAlreadyDecidedRpcError(error: unknown): boolean {
   let current: unknown = error;
   while (typeof current === "object" && current !== null && !seen.has(current)) {
     seen.add(current);
-    if (Schema.is(AlreadyDecidedError)(current)) return true;
+    if (isAlreadyDecided(current)) return true;
     const record = current as {
       readonly _tag?: unknown;
       readonly name?: unknown;
@@ -101,10 +101,7 @@ export function mergeInboxCardsIntoTimeline<Entry, Placed>(input: {
   for (const item of cards) {
     const createdAt = Date.parse(item.message.createdAt);
     let index = 0;
-    while (
-      index < entries.length &&
-      Date.parse(createdAtOf(entries[index]!)) <= createdAt
-    ) {
+    while (index < entries.length && Date.parse(createdAtOf(entries[index]!)) <= createdAt) {
       index += 1;
     }
     const placed = cardsBeforeIndex.get(index);

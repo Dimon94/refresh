@@ -41,7 +41,7 @@ function makeItem(input: {
       topic: "refresh.inbox",
       source: input.source ?? { kind: "user" },
       dedupeKey: `dedupe:${id}`,
-      payload: input.payload ?? basePayload,
+      payload: "payload" in input ? input.payload : basePayload,
       createdAt: input.createdAt ?? "2026-01-01T00:00:01Z",
     },
     decision: input.decision ?? null,
@@ -128,7 +128,12 @@ describe("isInboxDecisionInputValid", () => {
   });
 
   it("accepts preset rejections even without a custom reason", () => {
-    for (const reasonCode of ["wrong_timing", "insufficient_basis", "risk_too_high", "out_of_scope"] as const) {
+    for (const reasonCode of [
+      "wrong_timing",
+      "insufficient_basis",
+      "risk_too_high",
+      "out_of_scope",
+    ] as const) {
       expect(isInboxDecisionInputValid({ kind: "rejected", reasonCode, reason: "" })).toBe(true);
       expect(INBOX_PRESET_DEFAULT_REASONS[reasonCode]).toBeTruthy();
     }
@@ -195,7 +200,11 @@ describe("mergeInboxCardsIntoTimeline", () => {
       entries: [entry("m1", 1)],
       items: [
         card("b", 2, 2),
-        makeItem({ id: "bad", payload: { title: "missing fields" }, createdAt: "2026-01-01T00:00:02Z" }),
+        makeItem({
+          id: "bad",
+          payload: { title: "missing fields" },
+          createdAt: "2026-01-01T00:00:02Z",
+        }),
         card("a", 1, 2),
         card("a", 1, 2),
       ],

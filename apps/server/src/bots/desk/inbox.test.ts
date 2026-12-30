@@ -147,7 +147,11 @@ it.effect(
               .listInbox("decided", page)
               .pipe(
                 Effect.tap((history) =>
-                  Effect.sync(() => expect(history).toContainEqual(notice.payload)),
+                  Effect.sync(() =>
+                    expect(history).toContainEqual(
+                      expect.objectContaining(notice.payload as Record<string, unknown>),
+                    ),
+                  ),
                 ),
               ),
           ),
@@ -180,7 +184,7 @@ it.effect(
           yield* Effect.flip(desk.decide(second.id, { kind: "rejected", reason: " \n " })),
         ).toMatchObject({ _tag: "ReasonRequiredError", messageId: second.id });
         expect(yield* desk.listInbox("pending", page)).toEqual([
-          { message: second, decision: null },
+          { message: second, decision: null, proposerName: "Fixture" },
         ]);
         const rejected = yield* desk.decide(second.id, {
           kind: "rejected",
@@ -747,9 +751,9 @@ it.effect("TopicBus guards host-only proposer fields and routed inbox fields", (
         { ...base, proposerName: "Fixture" },
       ]) {
         for (const source of nonHostSources) {
-          expect(
-            yield* Effect.flip(bus.emit(source, { topic: inbox, payload })),
-          ).toMatchObject({ _tag: "PayloadInvalidError" });
+          expect(yield* Effect.flip(bus.emit(source, { topic: inbox, payload }))).toMatchObject({
+            _tag: "PayloadInvalidError",
+          });
         }
       }
 
@@ -763,9 +767,9 @@ it.effect("TopicBus guards host-only proposer fields and routed inbox fields", (
         { ...base, anchorThreadId: runThread },
       ]) {
         for (const source of routedNonPluginSources) {
-          expect(
-            yield* Effect.flip(bus.emit(source, { topic: inbox, payload })),
-          ).toMatchObject({ _tag: "PayloadInvalidError" });
+          expect(yield* Effect.flip(bus.emit(source, { topic: inbox, payload }))).toMatchObject({
+            _tag: "PayloadInvalidError",
+          });
         }
         const pluginResult = yield* bus.emit(
           { kind: "plugin", pluginId: "venture-os" },

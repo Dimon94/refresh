@@ -32,7 +32,7 @@ const presetReasons: Record<Exclude<InboxRejectionCode, "other">, string> = {
 };
 const decodeMessage = Schema.decodeUnknownSync(TopicMessage);
 const decodeSource = Schema.decodeSync(Schema.fromJsonString(MessageSource));
-const decodeInboxPayload = Schema.decodeUnknownOption(InboxPayload);
+const decodeInboxPayloadJson = Schema.decodeUnknownOption(Schema.fromJsonString(InboxPayload));
 
 export class CanReadInboxSourceThread extends Context.Reference<boolean>(
   "t3/bots/CanReadInboxSourceThread",
@@ -295,7 +295,7 @@ export const make = Effect.gen(function* () {
     `.pipe(Effect.orDie);
     if (row === undefined) return { kind: "none" };
     const source = decodeSource(row.source_json);
-    const decodedPayload = decodeInboxPayload(JSON.parse(row.payload_json));
+    const decodedPayload = decodeInboxPayloadJson(row.payload_json);
     const payload = decodedPayload._tag === "Some" ? decodedPayload.value : undefined;
 
     let threadId: ThreadId | null = payload?.anchorThreadId ?? null;
