@@ -321,7 +321,7 @@ function size(scale: number) {
   return { width: scale, height: scale, depth: scale };
 }
 function steps(t: number, count: number) {
-  let n = t * count;
+  const n = t * count;
   return Math.floor(n) + ease(n % 1, 0, 0.74);
 }
 
@@ -480,9 +480,9 @@ const drop: Repertoire = [
     };
   }),
   move("ripple", 1330, (t, p) => ({
-    flex: -pulse(t, 0, 0.35, 0.84),
+    flex: -0.45 * pulse(t, 0, 0.35, 0.84),
     height: 1 - 0.49 * p,
-    width: 1 + 0.34 * p,
+    width: 1 + 0.23 * p,
     y: -0.17 * p,
     rotation: orient(-0.38 * p, 0.29 * p, 0),
     twist: 0.47 * p * sin(3 * tau * t),
@@ -777,7 +777,7 @@ const ghost: Repertoire = [
 ];
 const hex: Repertoire = [
   move("ratchet", 1670, (t) => {
-    const lock = steps(t, 6);
+    const lock = steps(t * ease(t, 0, 0.115), 6);
     return {
       rotation: orient(
         -0.24 * sin(Math.PI * lock) ** 2,
@@ -841,18 +841,15 @@ const bean: Repertoire = [
 ];
 const refresh: Repertoire = [
   move("mesh", 1490, (_, p, a) => ({
-    detail: tau * p,
     rotation: orient(-0.39 * p, 0.32 * sin(a), -0.21 * p),
-    twist: 0.31 * p,
+    twist: p,
   })),
   move("thread-ring", 1620, (_, p, a) => ({
     flex: -p,
-    twist: p,
     rotation: orient(0.29 * p, 0.65 * sin(a), 0.32 * p),
   })),
   move("orrery", 1810, (_, p, a) => ({
     twist: -p,
-    detail: tau * p,
     rotation: orient(0.67 * p, -0.58 * p, -0.27 * sin(a)),
   })),
   move("relink", 1480, (_, p, a) => ({

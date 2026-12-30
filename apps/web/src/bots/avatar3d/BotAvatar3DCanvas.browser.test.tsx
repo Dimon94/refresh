@@ -1,5 +1,14 @@
 import { useState } from "react";
-import type { AvatarEyeStyle } from "../../../../../packages/client-runtime/src/botAvatarMotion";
+import {
+  createAvatarPressPlayer,
+  type AvatarPressPose,
+} from "../../../../../packages/client-runtime/src/botAvatarPress";
+import {
+  createBotAvatarMotionState,
+  stepBotAvatarMotion,
+  type Avatar3DShape,
+  type AvatarEyeStyle,
+} from "../../../../../packages/client-runtime/src/botAvatarMotion";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -274,7 +283,8 @@ describe("BotAvatar3DCanvas", () => {
       gl.useProgram(program);
       gl.uniform1i(gl.getUniformLocation(program, "uShapeA"), 2);
       gl.uniform4f(gl.getUniformLocation(program, "uFace"), -0.012, 0.298, 0.112, 0.74);
-      gl.uniform2f(gl.getUniformLocation(program, "uScale"), 1, 1);
+      gl.uniform3f(gl.getUniformLocation(program, "uScale"), 1, 1, 1);
+      gl.uniform4f(gl.getUniformLocation(program, "uOrientation"), 0, 0, 0, 1);
       const data = new Float32Array(14);
       gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, buffer);
       gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, data.byteLength, gl.STREAM_READ);
@@ -384,6 +394,57 @@ describe("BotAvatar3DCanvas", () => {
           .querySelector("[data-bot-avatar-25d-eyes]")
           ?.getAttribute("data-bot-avatar-25d-eyes") ?? "none",
       ).toBe(style);
+    }
+  });
+
+  it("keeps the rendered rings continuous on interruption and the spreading drop inside its frame", () => {
+    const pool = createAvatar3DRenderPool({
+      allowSoftwareRenderer: true,
+      slowFrameThresholdMs: Infinity,
+    });
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    const size = 96;
+    function silhouette(shape: Avatar3DShape, press: AvatarPressPose) {
+      const state = createBotAvatarMotionState({ shape, material: "clay", activityState: "idle" });
+      const { output } = stepBotAvatarMotion(state, 0, true);
+      expect(
+        pool.renderToCanvas(canvas, size, {
+          ...output,
+          shapeA: shape,
+          shapeB: shape,
+          materialA: "clay",
+          materialB: "clay",
+          colorHex: "#4f8cff",
+          showShadow: false,
+          press,
+          bobY: press.y,
+          scaleX: press.width,
+          scaleY: press.height,
+        }),
+      ).toBe(true);
+      return ctx.getImageData(0, 0, size, size).data.filter((_, i) => i % 4 === 3);
+    }
+    try {
+      const draws = [0.9, 0.6, 0.3];
+      const player = createAvatarPressPlayer(() => draws.shift()!);
+      const relay = player.start("refresh");
+      expect(relay.name).toBe("relay");
+      const before = silhouette("refresh", player.step(relay.ms * 0.65)!);
+      expect(player.start("refresh").name).toBe("orrery");
+      const after = silhouette("refresh", player.step(0.5)!);
+      const change = after.reduce((sum, n, i) => sum + Math.abs(n - before[i]!), 0);
+      expect(change / (255 * after.length)).toBeLessThan(0.005);
+
+      player.reset();
+      const ripple = player.start("drop");
+      expect(ripple.name).toBe("ripple");
+      const drop = silhouette("drop", player.step(ripple.ms * 0.4)!);
+      expect(drop.some((alpha) => alpha === 255)).toBe(true);
+      const edges = drop.filter((_, i) => i % size === 0 || i % size === size - 1);
+      expect(Math.max(...edges)).toBeLessThan(10);
+    } finally {
+      pool.dispose();
     }
   });
 

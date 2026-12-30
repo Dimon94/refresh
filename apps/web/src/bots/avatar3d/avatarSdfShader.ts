@@ -105,14 +105,15 @@ float evalShape(vec3 p, int shapeId) {
     q.yz *= rot2(0.34);
     q.xy *= rot2(-0.18);
     if(flex!=0.) q.xz*=rot2(flex*smoothstep(-.13,.13,q.y));
+    float bevel=sdRoundBox(q, vec3(0.285-.084*twist), 0.115+.13*twist);
     if(part>0.){
       vec3 lid=q-vec3(0.,.205,-.26);
       lid.yz*=rot2(1.18*part);
       float top=sdRoundBox(lid-vec3(0.,.09,.26),vec3(.32,.018,.32),.08);
       float box=sdRoundBox(q+vec3(0.,.095,0.),vec3(.285,.19,.285),.115);
-      return mix(sdRoundBox(q,vec3(.285),.115),min(top,box),smoothstep(0.,.28,part));
+      return mix(bevel,min(top,box),smoothstep(0.,.28,part));
     }
-    return sdRoundBox(q, vec3(0.285-.084*twist), 0.115+.13*twist);
+    return bevel;
   }
   // 2: donut (iconic plump upright 3D torus tilted gently toward viewer)
   if (shapeId == 2) {
@@ -308,18 +309,17 @@ float evalShape(vec3 p, int shapeId) {
     vec2 ring = vec2(0.29, 0.087);
     vec3 shift=offset+vec3(.148*flex,0.,.083*sin(PI*flex));
     vec3 l=p+shift,r=p-shift;
-    l.xz*=rot2(1.48*twist);
-    r.yz*=rot2(-1.55*min(twist,0.));
-    if(twist<0.) l.yz*=rot2(part);
-    if(twist>0. && part>0.){
-      l.xy*=rot2(part);
-      r.xy*=rot2(-part);
-      l.x*=1.+.29*twist;
-      r.x*=1.+.29*twist;
-    }else if(twist==0.){
-      l.xy*=1.-min(0.,part)*.47;
-      r.xy*=1.+max(0.,part)*.47;
-    }
+    // Independent axes keep a partially compressed ring continuous when a spin interrupts it.
+    float mesh=max(twist,0.), orbit=max(-twist,0.);
+    l.xz*=rot2(1.48*(.31*mesh-orbit-min(flex,0.)));
+    r.yz*=rot2(1.55*orbit);
+    l.yz*=rot2(TAU*orbit);
+    l.xy*=rot2(TAU*mesh);
+    r.xy*=rot2(-TAU*mesh);
+    l.x*=1.+.09*mesh;
+    r.x*=1.+.09*mesh;
+    l.xy*=1.-min(0.,part)*.47;
+    r.xy*=1.+max(0.,part)*.47;
     float rings = smin(sdTorusZ(r, ring), sdTorusZ(l, ring), 0.035);
     return smin(rings, sdEllipsoid(p, vec3(0.177, 0.247, 0.144)), 0.045);
   }
@@ -354,16 +354,26 @@ vec3 toWorld(vec3 p){
   return p;
 }
 
+// Keep a single SDF evaluation site per loop. Some WebGL drivers inline the whole
+// shape library at every call, including both morph endpoints and all normal probes.
 float baseField(vec3 p){
-  float d=evalShape(p,uShapeA);
-  if(uShapeA!=uShapeB && uMorphT>0.) d=mix(d,evalShape(p,uShapeB),uMorphT);
+  float d=0.;
+  int count=uShapeA!=uShapeB && uMorphT>0. ? 2 : 1;
+  for(int i=0;i<count;i++){
+    float sampleD=evalShape(p,i==0 ? uShapeA : uShapeB);
+    d=i==0 ? sampleD : mix(d,sampleD,uMorphT);
+  }
   return d;
 }
 
+const vec3 probes[4]=vec3[4](vec3(1,-1,-1),vec3(-1,-1,1),vec3(-1,1,-1),vec3(1,1,1));
 vec3 baseNormal(vec3 p){
-  vec2 e=vec2(0.0015,-0.0015);
-  return normalize(e.xyy*baseField(p+e.xyy)+e.yyx*baseField(p+e.yyx)+
-                   e.yxy*baseField(p+e.yxy)+e.xxx*baseField(p+e.xxx));
+  vec3 n=vec3(0.);
+  for(int i=0;i<4;i++){
+    vec3 offset=probes[i]*0.0015;
+    n+=offset*baseField(p+offset);
+  }
+  return normalize(n);
 }
 `;
 
@@ -665,13 +675,12 @@ float mapScene(vec3 worldP) {
 }
 
 vec3 calcNormal(vec3 p) {
-  vec2 e = vec2(0.0022, -0.0022);
-  return normalize(
-    e.xyy * mapScene(p + e.xyy) +
-    e.yyx * mapScene(p + e.yyx) +
-    e.yxy * mapScene(p + e.yxy) +
-    e.xxx * mapScene(p + e.xxx)
-  );
+  vec3 n=vec3(0.);
+  for(int i=0;i<4;i++){
+    vec3 offset=probes[i]*0.0022;
+    n+=offset*mapScene(p+offset);
+  }
+  return normalize(n);
 }
 
 // 4-step analytic SDF ambient occlusion for deep donut-hole & wool-crevice richness.
@@ -1302,7 +1311,11 @@ void main() {
     if(uShapeB!=0 && uShapeB!=8 && uShapeB!=15) margin=max(margin,.135);
     bool spikes=uMaterialA==4 || uMaterialB==4;
     if(uShapeB==0 && (uAccessory==2 || uAccessory==4)) margin+=.125*uPress.z;
-    fov*=1.-(spikes ? max(margin,.19)*sqrt(uPress.y) : margin*uPress.y);
+    if(uShapeB==6) margin=max(margin,.265);
+    if(uShapeB==7 && uAccessory==1) margin=.275;
+    float zoom=(spikes || uShapeB==6 || uShapeB==16) ? sqrt(uPress.y) : uPress.y;
+    if(uAccessory>1 && (uShapeB==6 || uShapeB==16)){ margin=.41; zoom=sqrt(zoom); }
+    fov*=1.-(spikes ? max(margin,.19) : margin)*zoom;
   }
   vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
 
