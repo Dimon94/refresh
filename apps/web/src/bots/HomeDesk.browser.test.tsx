@@ -38,7 +38,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Cause from "effect/Cause";
-import { useRef } from "react";
+import { useRef, type ComponentProps } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
@@ -72,7 +72,8 @@ import {
   deskLedgerAtom,
   inboxEnvironment,
 } from "./state";
-import { InboxConversationCard } from "./InboxConversationCard";
+import { InboxCardTimelineRow, InboxConversationCard } from "./InboxConversationCard";
+import { TimelineRowCtx } from "../components/chat/timelineRowContext";
 import { HomeDesk } from "./InboxPage";
 import { readThreadShell } from "../state/entities";
 import {
@@ -2927,6 +2928,26 @@ it("InboxConversationCard renders proposedAction, supports adopt/reject, enforce
   await expect
     .element(adoptedScreen.getByRole("button", { name: "Dismiss", exact: true }))
     .not.toBeInTheDocument();
+
+  {
+    const rowContext = { activeThreadEnvironmentId: env } as ComponentProps<
+      typeof TimelineRowCtx
+    >["value"];
+    const latest = { ...pendingItem, message: { ...pendingItem.message, id: "retry", seq: 2 } };
+    await using foldedScreen = await render(
+      <RegistryContext value={registry}>
+        <TimelineRowCtx value={rowContext}>
+          <InboxCardTimelineRow item={latest} earlier={[adoptedItem]} threadId={inboxThreadId} />
+        </TimelineRowCtx>
+      </RegistryContext>,
+    );
+    const cards = () => foldedScreen.container.querySelectorAll("[data-inbox-card]");
+    expect(cards()).toHaveLength(1);
+    await foldedScreen.getByRole("button", { name: "Earlier decisions 1" }).click();
+    expect(cards()).toHaveLength(2);
+    await foldedScreen.getByRole("button", { name: "Earlier decisions 1" }).click();
+    expect(cards()).toHaveLength(1);
+  }
 
   const rejectedItem: InboxItem = {
     ...pendingItem,

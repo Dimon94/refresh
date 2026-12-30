@@ -92,12 +92,13 @@ export function ThreadTimeline({
           entries: entriesWithMentions,
           items: inboxItems,
           createdAtOf: (entry) => entry.createdAt,
-          place: (item) => ({
+          place: (item, earlier) => ({
             id: `inbox-card:${item.message.id}`,
             kind: "inbox-card",
             createdAt: item.message.createdAt,
             threadId: threadDetailRef.threadId,
             item,
+            earlier,
           }),
         });
   return (
