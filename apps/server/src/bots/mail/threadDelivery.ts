@@ -55,6 +55,11 @@ export const formatTaskReport = (
       : report.status === "needs_input"
         ? "Needs input"
         : "Failed";
+  const metaTags = [
+    ...(report.gateVerdict !== undefined ? [`Gate: ${report.gateVerdict.toUpperCase()}`] : []),
+    ...(report.failureClass !== undefined ? [`Class: ${report.failureClass}`] : []),
+  ];
+  const headerStatus = metaTags.length > 0 ? `${status} · ${metaTags.join(" · ")}` : status;
   const taskLineParts = [
     report.rootTaskId === report.taskId
       ? `Task \`${report.taskId}\``
@@ -80,7 +85,7 @@ export const formatTaskReport = (
         }`
       : report.summary;
   const sections = [
-    `**Task Report** from ${executorName} · ${status}\n${taskLineParts.join(" · ")}`,
+    `**Task Report** from ${executorName} · ${headerStatus}\n${taskLineParts.join(" · ")}`,
     summary,
   ];
   if (report.questions.length > 0) {

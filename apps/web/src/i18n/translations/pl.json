@@ -14723,5 +14723,7 @@
   "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " przypisana sesja w toku"], "other": ["Przypisane sesje w toku: ", ["count"]] }]],
   "28cb2d58fb050d3e": "Naciśnij i przytrzymaj sekcję pod polem wyszukiwania na pasku bocznym, a następnie ją przeciągnij.",
   "375c353570cd3ea3": "Przypięte boty",
-  "bf580edf2ebea076": "Kolejność sekcji paska bocznego"
+  "bf580edf2ebea076": "Kolejność sekcji paska bocznego",
+  "5cbff79a90ede327": "Wysoki kontekst",
+  "97fb28ed50c6dc34": "Recenzja zablokowana"
 }

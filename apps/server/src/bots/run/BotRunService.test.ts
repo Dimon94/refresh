@@ -3627,3 +3627,90 @@ it.effect("clearScheduleGate removes the wake gate while preserving precheck", (
     ),
   ),
 );
+
+it.effect(
+  "run_yield preserves delivered summary when a run crashes or times out during trailing cleanup, and classifies unyielded failures",
+  () =>
+    withFixture(({ opened, endThread }) =>
+      Effect.gen(function* () {
+        const registry = yield* BotRegistry;
+        const runs = yield* BotRunService;
+        const sql = yield* BotDatabase;
+
+        const bot = yield* registry.create(
+          {
+            name: "YieldBot",
+            from: { kind: "manual", prompt: "Deliver and clean up" },
+          },
+          { kind: "user" },
+        );
+        yield* registry.setEnabled(bot.id, true);
+
+        // 1. Run calls yieldRun before trailing thread failure -> preserved as succeeded with deliverable intact.
+        const yieldedRun = yield* runs.trigger(bot.id, manual, "run with yield");
+        const yieldedThread = yield* Queue.take(opened);
+        const receipt = yield* runs.yieldRun(
+          yieldedRun.id,
+          "PR #42 verified and ready for review",
+          {
+            artifacts: [{ url: "https://example.com/pr/42", title: "PR #42" }],
+            gateVerdict: "pass",
+          },
+        );
+        expect(receipt.botRunId).toBe(yieldedRun.id);
+
+        yield* endThread(yieldedThread, "failed", "cleanup hook crashed");
+        const preservedOutcome = yield* runs.awaitOutcome(yieldedRun.id);
+        expect(preservedOutcome.outcome).toEqual({
+          status: "succeeded",
+          summary: "PR #42 verified and ready for review",
+        });
+        expect(preservedOutcome.yieldSummary).toBe("PR #42 verified and ready for review");
+        expect(preservedOutcome.failureClass).toBeUndefined();
+
+        // 2. Unyielded run failing with auth error persists structured failureClass = runtime_fatal.
+        const failedRun = yield* runs.trigger(bot.id, manual, "run without yield");
+        const failedThread = yield* Queue.take(opened);
+        yield* endThread(failedThread, "failed", "API key unauthorized");
+        const failedOutcome = yield* runs.awaitOutcome(failedRun.id);
+        expect(failedOutcome.outcome).toEqual({
+          status: "errored",
+          reason: "API key unauthorized",
+        });
+        expect(failedOutcome.failureClass).toBe("runtime_fatal");
+
+        // 3. Blocking gateVerdict on finish records quality_rejected and parks linked board item under review_rejected.
+        const reviewRun = yield* runs.trigger(bot.id, manual, "quality gate check");
+        const reviewThread = yield* Queue.take(opened);
+        yield* sql`
+          INSERT INTO bot_board_items (
+            id, bot_id, kind, title, lane, priority, linked_run_id, created_by, created_at, updated_at
+          )
+          VALUES (
+            'b_gate_1', ${bot.id}, 'dispatch', 'Quality gate target', 'in_progress', 1,
+            ${reviewRun.id}, 'bot', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z'
+          )
+        `;
+        yield* runs.finish(reviewRun.id, "Found 2 blocking test gaps", {
+          report: {
+            status: "completed",
+            gateVerdict: "block",
+            artifacts: [],
+            questions: [],
+          },
+        });
+        yield* endThread(reviewThread, "completed");
+        const blockedOutcome = yield* runs.awaitOutcome(reviewRun.id);
+        expect(blockedOutcome.failureClass).toBe("quality_rejected");
+
+        const [boardRow] = yield* sql<{
+          readonly lane: string;
+          readonly blocker_kind: string | null;
+          readonly blocker_summary: string | null;
+        }>`SELECT lane, blocker_kind, blocker_summary FROM bot_board_items WHERE id = 'b_gate_1'`;
+        expect(boardRow?.lane).toBe("needs_action");
+        expect(boardRow?.blocker_kind).toBe("review_rejected");
+        expect(boardRow?.blocker_summary).toContain("[quality_rejected]");
+      }),
+    ),
+);

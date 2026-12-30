@@ -295,7 +295,9 @@ function BotDispatchBoardDialogBody({
                       ? gt`Stalled`
                       : item.blockerKind === "error"
                         ? gt`Failed`
-                        : gt`Needs decision`}
+                        : item.blockerKind === "review_rejected"
+                          ? gt`Review blocked`
+                          : gt`Needs decision`}
                 </Badge>
               </span>
             ) : item.lane === "in_progress" ? (
@@ -317,6 +319,13 @@ function BotDispatchBoardDialogBody({
                   <span dir="auto" className="block max-w-[7.5rem] truncate">
                     {projectLabel}
                   </span>
+                </Badge>
+              </span>
+            ) : null}
+            {item.lane === "in_progress" && item.contextHigh === true ? (
+              <span className="shrink-0">
+                <Badge size="sm" variant="warning">
+                  {gt`Context high`}
                 </Badge>
               </span>
             ) : null}

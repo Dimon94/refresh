@@ -48,6 +48,8 @@ export const BotAwarenessWorkSession = Schema.Struct({
   idleSec: Schema.Number,
   stalled: Schema.Boolean,
   stalledReason: Schema.NullOr(Schema.String),
+  contextUsagePct: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  contextHigh: Schema.optionalKey(Schema.Boolean),
   lastError: Schema.NullOr(Schema.String),
 });
 export type BotAwarenessWorkSession = typeof BotAwarenessWorkSession.Type;
@@ -88,6 +90,7 @@ export const BotAwarenessRecentEvent = Schema.Struct({
   kind: BotAwarenessRecentEventKind,
   entityId: Schema.String,
   status: Schema.String,
+  failureClass: Schema.optionalKey(Schema.NullOr(Schema.String)),
   summary: Schema.String,
   threadId: Schema.NullOr(Schema.String),
   occurredAt: Schema.String,
@@ -115,6 +118,8 @@ export const BotAwarenessBoardItem = Schema.Struct({
   linkedThreadId: Schema.NullOr(Schema.String),
   elapsedSec: Schema.Number,
   stalled: Schema.Boolean,
+  contextUsagePct: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  contextHigh: Schema.optionalKey(Schema.Boolean),
 });
 export type BotAwarenessBoardItem = typeof BotAwarenessBoardItem.Type;
 

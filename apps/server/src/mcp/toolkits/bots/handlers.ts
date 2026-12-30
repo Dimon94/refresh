@@ -128,7 +128,11 @@ const dispatchWrite = Effect.fn("mcp.refreshBots.dispatchWrite")(function* (
 });
 
 const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: RefreshBotsRequest) {
-  if (request.action !== "runStart" && request.action !== "runFinish") {
+  if (
+    request.action !== "runStart" &&
+    request.action !== "runFinish" &&
+    request.action !== "run_yield"
+  ) {
     return yield* unavailable(request);
   }
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
@@ -142,20 +146,28 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
   const receipt =
     request.action === "runStart"
       ? runs.start(id)
-      : runs
-          .finish(id, request.summary, {
-            ...(request.quiet === undefined ? {} : { quiet: request.quiet }),
-            ...(request.status === undefined
-              ? {}
-              : {
-                  report: {
-                    status: request.status,
-                    artifacts: request.artifacts ?? [],
-                    questions: request.questions ?? [],
-                  },
-                }),
+      : request.action === "run_yield"
+        ? runs.yieldRun(id, request.summary, {
+            ...(request.artifacts === undefined ? {} : { artifacts: request.artifacts }),
+            ...(request.gateVerdict === undefined ? {} : { gateVerdict: request.gateVerdict }),
           })
-          .pipe(Effect.as({}));
+        : runs
+            .finish(id, request.summary, {
+              ...(request.quiet === undefined ? {} : { quiet: request.quiet }),
+              ...(request.status === undefined && request.gateVerdict === undefined
+                ? {}
+                : {
+                    report: {
+                      status: request.status ?? "completed",
+                      ...(request.gateVerdict === undefined
+                        ? {}
+                        : { gateVerdict: request.gateVerdict }),
+                      artifacts: request.artifacts ?? [],
+                      questions: request.questions ?? [],
+                    },
+                  }),
+            })
+            .pipe(Effect.as({}));
   return yield* receipt.pipe(
     Effect.catchTags({
       BotRunNotFoundError: missingRun,
@@ -771,6 +783,7 @@ export const layer = McpToolAccess.toLayer(
             action === "board_restore" ||
             action === "emit" ||
             action === "runStart" ||
+            action === "run_yield" ||
             action === "runFinish" ||
             action === "promise" ||
             action === "fulfill" ||

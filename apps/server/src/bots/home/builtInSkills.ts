@@ -47,9 +47,16 @@ Assess scope before launching execution:
   2. What approach was already attempted and why it failed.
   3. Concrete constraints or guardrails for the new attempt.
 
-## 5. 2-Strike Failure Circuit Breaker
+## 5. 2-Strike Failure Circuit Breaker & Failure-Class Policy
 
 - Never blindly re-dispatch the same task with the same prompt a 3rd time.
+- Route recovery by the structured \`failureClass\` surfaced in \`<bot_live_awareness>\` or board blockers:
+  - \`runtime_transient\`: Retry with bounded backoff (at most 2 attempts) and pass the exact prior error context.
+  - \`dispatch_invalid\`: Fix the brief, target paths, schema parameters, or model selection before retrying; never resend unchanged parameters.
+  - \`quality_rejected\`: Keep the original scope/thread context and dispatch targeted rework addressing every listed review finding, then re-run \`bot-quality\`.
+  - \`stalled\`: Inspect runtime state first via \`bot-oops\` (pending approvals, \`context_high >= 80%\`, or dead worker) before splitting or re-dispatching.
+  - \`runtime_fatal\`: Do not burn retry attempts; block the board item (\`board_block\`) or escalate immediately via \`refresh.inbox\` with root-cause evidence and the required credential/config fix.
+- When an active work session shows \`context_high\` (\`>= 80%\`), finish/checkpoint deliverables early (\`run_yield\` in background runs) or split remaining work into a fresh session with front-loaded conclusions.
 - After **2 consecutive failures** on the same item or sub-task:
   1. Stop retrying and inspect root cause via \`bot-oops\`.
   2. Split the task into smaller independently verifiable steps, or change approach/model.
@@ -187,9 +194,78 @@ Check layers in strict sequence; stop as soon as the root cause is proven:
 - After confirming the fix, scan sibling files, active board items, or related delegated tasks for the same failure pattern so the incident does not immediately recur elsewhere.
 `;
 
+const BOT_QUALITY_SKILL = `---
+name: bot-quality
+description: Post-execution 5-step fail-fast quality gate that validates scope, checks, standing rules, test evidence, and runtime proof, emitting an explicit pass or block verdict.
+---
+
+# Bot Quality
+
+Independently verify completed implementation or research work before advancing or closing a board item.
+
+## Cross-Provider Preference
+
+- Whenever a heterogeneous provider/model is available (and allowed by active \`standing_rules\`), prefer reviewing with a different model family than the one that authored the work.
+
+## 5-Step Fail-Fast Assessment Pipeline
+
+Run in strict order; stop early and emit \`gateVerdict: "block"\` on any high-severity finding:
+
+1. **Scope Check**:
+   - Inspect changed files (\`git diff --stat\`, \`git log --oneline\`, or produced artifacts) against the assigned brief.
+   - Flag unrequested edits, missing deliverables, or out-of-scope churn.
+2. **Automated Quality Checks**:
+   - Confirm formatting, lint, typecheck, and relevant build/test commands actually ran and passed on the latest revision.
+3. **Standing Rules and Principle Compliance**:
+   - Verify active \`standing_rules\` in \`<refresh_memory_hot>\`, architecture boundaries, and zero silent backwards-compat hacks.
+4. **Test and Proof Evidence**:
+   - Confirm behavioral changes have targeted verification covering core paths and edge cases, asserting real outcomes rather than brittle internals.
+5. **Runtime Verification**:
+   - Confirm runtime or end-to-end proof when behavior affects execution or UI; "it compiles" is not verification.
+
+## Verdict Contract (\`pass\` / \`block\`)
+
+- **Pass**: Call \`refresh_bots\` \`board_complete\` or \`runFinish\` with \`gateVerdict: "pass"\` and a concise summary of verified evidence. For long background runs, checkpoint early with \`run_yield\` once deliverables are verified.
+- **Block**: Call \`refresh_bots\` \`board_complete\` (with \`gateVerdict: "block"\`), \`board_block\` (\`blockerKind: "review_rejected"\`), or \`runFinish\` (\`gateVerdict: "block"\`). Include numbered findings with exact file paths, failing checks, and concrete remediation steps so the coordinator can dispatch targeted rework.
+`;
+
+const BOT_ADVERSARIAL_REVIEW_SKILL = `---
+name: bot-adversarial-review
+description: Cross-model adversarial review for high-risk or large changes using independent Skeptic, Architect, and Minimalist lenses, followed by a synthesized Lead Judgment.
+---
+
+# Bot Adversarial Review
+
+Challenge high-risk, architectural, or large diffs (200+ lines or 5+ files) with independent opposing-model critique before accepting the change.
+
+## 1. Establish Intent and Scope
+
+- State the author's concrete intent and acceptance criteria before dispatching reviewers.
+- Size the review team by blast radius:
+  - **Small (<50 lines, 1-2 files)**: 1 lens (**Skeptic** - failure modes, edge cases, hidden assumptions).
+  - **Medium (50-200 lines, 3-5 files)**: 2 lenses (**Skeptic** + **Architect** - boundaries, coupling, state ownership).
+  - **Large (200+ lines or 5+ files)**: 3 lenses (**Skeptic** + **Architect** + **Minimalist** - over-engineering, dead code, unnecessary abstractions).
+
+## 2. Dispatch Heterogeneous Reviewers
+
+- Respect active \`standing_rules\` first.
+- Prefer launching opposing-model / cross-provider read-only review helpers (\`delegate_task\` or read-only \`t3_thread_launch\`) so reviewers do not share the author's blind spots.
+- Front-load the stated intent, diff summary, file paths, and applicable rules into each reviewer prompt. Reviewers do not edit code; findings are the deliverable.
+
+## 3. Synthesize and Render Lead Judgment
+
+- Collect all reviewer outputs, deduplicate overlapping points, and note any reviewer that failed to return rather than skipping it silently.
+- Apply **Lead Judgment**:
+  - **Accept** findings backed by concrete code paths, invariants, or reproducible failure modes.
+  - **Reject** false positives, style nits, or speculative overreach, stating briefly why.
+- Emit the final gate decision using \`gateVerdict: "pass"\` (when no blocking defects remain) or \`gateVerdict: "block"\` (parking the board item under \`review_rejected\` with numbered accepted findings and remediation steps).
+`;
+
 export const BUILT_IN_BOT_SKILLS: ReadonlyArray<BuiltInBotSkill> = [
+  { dirName: "bot-adversarial-review", content: BOT_ADVERSARIAL_REVIEW_SKILL },
   { dirName: "bot-dispatch", content: BOT_DISPATCH_SKILL },
   { dirName: "bot-meditate", content: BOT_MEDITATE_SKILL },
   { dirName: "bot-oops", content: BOT_OOPS_SKILL },
+  { dirName: "bot-quality", content: BOT_QUALITY_SKILL },
   { dirName: "bot-reflect", content: BOT_REFLECT_SKILL },
 ];

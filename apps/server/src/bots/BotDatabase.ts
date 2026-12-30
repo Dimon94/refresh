@@ -79,10 +79,14 @@ const make = Effect.gen(function* () {
         finish_received_at TEXT,
         finish_summary TEXT,
         finish_report_json TEXT,
+        yield_received_at TEXT,
+        yield_summary TEXT,
+        yield_report_json TEXT,
         follow_up_text TEXT,
         ended_at TEXT,
         status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'silent_failure', 'errored', 'timed_out', 'skipped_precheck', 'skipped_gate')),
         error_reason TEXT,
+        failure_class TEXT,
         output_count INTEGER NOT NULL DEFAULT 0 CHECK (output_count >= 0),
         start_receipt_json TEXT,
         finish_deadline_ms INTEGER,
@@ -278,6 +282,14 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE bot_runs ADD COLUMN coalesced_count INTEGER NOT NULL DEFAULT 1`;
       if (!runColumns.some(({ name }) => name === "finish_report_json"))
         yield* sql`ALTER TABLE bot_runs ADD COLUMN finish_report_json TEXT`;
+      if (!runColumns.some(({ name }) => name === "yield_received_at"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN yield_received_at TEXT`;
+      if (!runColumns.some(({ name }) => name === "yield_summary"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN yield_summary TEXT`;
+      if (!runColumns.some(({ name }) => name === "yield_report_json"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN yield_report_json TEXT`;
+      if (!runColumns.some(({ name }) => name === "failure_class"))
+        yield* sql`ALTER TABLE bot_runs ADD COLUMN failure_class TEXT`;
       if (!runColumns.some(({ name }) => name === "follow_up_text"))
         yield* sql`ALTER TABLE bot_runs ADD COLUMN follow_up_text TEXT`;
       if (!botColumnsForControl.some(({ name }) => name === "can_manage_bots")) {
@@ -396,6 +408,7 @@ const make = Effect.gen(function* () {
           created_at TEXT NOT NULL,
           completed_at TEXT,
           failure_reason TEXT,
+          failure_class TEXT,
           attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
           lease_owner TEXT,
           lease_expires_at TEXT,
@@ -459,6 +472,8 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE delegated_tasks ADD COLUMN metadata TEXT`;
       if (!delegatedTaskColumns.some(({ name }) => name === "report_json"))
         yield* sql`ALTER TABLE delegated_tasks ADD COLUMN report_json TEXT`;
+      if (!delegatedTaskColumns.some(({ name }) => name === "failure_class"))
+        yield* sql`ALTER TABLE delegated_tasks ADD COLUMN failure_class TEXT`;
       yield* sql`UPDATE delegated_tasks SET root_task_id = id WHERE root_task_id IS NULL`;
       yield* sql`
         CREATE UNIQUE INDEX IF NOT EXISTS delegated_tasks_dedupe
@@ -718,7 +733,7 @@ const make = Effect.gen(function* () {
         branch TEXT,
         lane TEXT NOT NULL DEFAULT 'backlog' CHECK (lane IN ('backlog', 'needs_action', 'in_progress', 'done', 'archived')),
         priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
-        blocker_kind TEXT CHECK (blocker_kind IS NULL OR blocker_kind IN ('approval', 'decision', 'error', 'stalled', 'dependency')),
+        blocker_kind TEXT CHECK (blocker_kind IS NULL OR blocker_kind IN ('approval', 'decision', 'error', 'stalled', 'dependency', 'review_rejected')),
         blocker_summary TEXT,
         outcome_summary TEXT,
         artifacts_json TEXT NOT NULL DEFAULT '[]',
@@ -737,6 +752,48 @@ const make = Effect.gen(function* () {
         archived_at TEXT
       )
     `;
+      const [boardSchema] = yield* sql<{ sql: string }>`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bot_board_items'
+      `;
+      if (boardSchema !== undefined && !boardSchema.sql.includes("'review_rejected'")) {
+        yield* sql`ALTER TABLE bot_board_items RENAME TO bot_board_items_legacy`;
+        yield* sql`
+          CREATE TABLE bot_board_items (
+            id TEXT PRIMARY KEY NOT NULL,
+            bot_id TEXT NOT NULL REFERENCES bots(id),
+            parent_item_id TEXT REFERENCES bot_board_items(id),
+            kind TEXT NOT NULL DEFAULT 'dispatch' CHECK (kind IN ('outcome', 'dispatch')),
+            title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 500),
+            project_id TEXT,
+            branch TEXT,
+            lane TEXT NOT NULL DEFAULT 'backlog' CHECK (lane IN ('backlog', 'needs_action', 'in_progress', 'done', 'archived')),
+            priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
+            blocker_kind TEXT CHECK (blocker_kind IS NULL OR blocker_kind IN ('approval', 'decision', 'error', 'stalled', 'dependency', 'review_rejected')),
+            blocker_summary TEXT,
+            outcome_summary TEXT,
+            artifacts_json TEXT NOT NULL DEFAULT '[]',
+            steps_json TEXT NOT NULL DEFAULT '[]',
+            linked_thread_id TEXT,
+            linked_delegated_task_id TEXT,
+            linked_run_id TEXT,
+            linked_commitment_id TEXT,
+            linked_inbox_id TEXT,
+            linked_todo_id TEXT,
+            dedupe_key TEXT,
+            created_by TEXT NOT NULL DEFAULT 'bot' CHECK (created_by IN ('user', 'bot', 'system')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT,
+            archived_at TEXT
+          )
+        `;
+        const legacyBoardColumns = yield* sql<{ name: string }>`
+          PRAGMA table_info(bot_board_items_legacy)
+        `;
+        const boardNames = sql.csv(legacyBoardColumns.map(({ name }) => sql`${sql(name)}`));
+        yield* sql`INSERT INTO bot_board_items (${boardNames}) SELECT ${boardNames} FROM bot_board_items_legacy`;
+        yield* sql`DROP TABLE bot_board_items_legacy`;
+      }
       yield* sql`
       CREATE UNIQUE INDEX IF NOT EXISTS bot_board_items_dedupe
         ON bot_board_items (bot_id, dedupe_key) WHERE dedupe_key IS NOT NULL

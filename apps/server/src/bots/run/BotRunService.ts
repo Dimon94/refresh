@@ -2,6 +2,8 @@ import { runPool, decodeAttempts } from "./modelPools.ts";
 import { registerBotRunOpening } from "./BotRunPresentation.ts";
 import {
   Bot,
+  BotFailureClass,
+  BotGateVerdict,
   BotModelPools,
   BotAutoApprovedTools,
   BotBusyError,
@@ -93,6 +95,11 @@ import {
   type BotScheduleRunInput,
 } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { markBotRunThreadClosed, registerBotRunThread } from "./botRunEnv.ts";
+import {
+  classifyBotFailure,
+  formatFailureSummaryWithClass,
+  parseBotFailureClass,
+} from "../failureTaxonomy.ts";
 
 const FINISH_GRACE_MS = 5_000;
 const DELEGATED_TASK_FINISH_GRACE_MS = 3_000;
@@ -133,13 +140,19 @@ const decodeBot = Schema.decodeUnknownSync(
 
 type FinishReport = {
   readonly status: TaskReportStatus;
+  readonly gateVerdict?: BotGateVerdict;
   readonly artifacts: ReadonlyArray<TaskReportArtifact>;
   readonly questions: ReadonlyArray<string>;
 };
 
 const encodeFinishReport = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeReportStatus = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ status: TaskReportStatus })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: TaskReportStatus,
+      gateVerdict: Schema.optionalKey(BotGateVerdict),
+    }),
+  ),
 );
 
 interface RunRow {
@@ -156,10 +169,14 @@ interface RunRow {
   readonly finish_received_at: string | null;
   readonly finish_summary: string | null;
   readonly finish_report_json: string | null;
+  readonly yield_received_at?: string | null;
+  readonly yield_summary?: string | null;
+  readonly yield_report_json?: string | null;
   readonly finish_deadline_ms: number | null;
   readonly ended_at: string | null;
   readonly status: BotRunOutcome["status"];
   readonly error_reason: string | null;
+  readonly failure_class?: string | null;
   readonly output_count: number;
   readonly coalesced_count: number;
   readonly quiet?: number | null;
@@ -175,6 +192,7 @@ function toRun(row: RunRow): BotRun {
           row.status === "skipped_gate"
         ? { status: row.status, reason: row.error_reason! }
         : { status: row.status };
+  const failureClass = parseBotFailureClass(row.failure_class);
   return {
     id: row.id,
     botId: row.bot_id,
@@ -189,6 +207,11 @@ function toRun(row: RunRow): BotRun {
     finishReceivedAt: row.finish_received_at,
     endedAt: row.ended_at,
     outcome,
+    ...(failureClass !== null ? { failureClass } : {}),
+    ...(row.yield_received_at != null
+      ? { yieldedAt: IsoDateTime.make(row.yield_received_at) }
+      : {}),
+    ...(row.yield_summary != null ? { yieldSummary: row.yield_summary } : {}),
     outputCount: row.output_count,
     ...(row.coalesced_count > 1 ? { coalescedCount: row.coalesced_count } : {}),
     ...(row.quiet === 1 ? { quiet: true } : row.quiet === 0 ? { quiet: false } : {}),
@@ -198,11 +221,12 @@ function toRun(row: RunRow): BotRun {
   };
 }
 
-/** A failed Run, or one that asked something, keeps its thread open for the user. */
+/** A failed Run, or one that asked something or blocked a gate, keeps its thread open for the user. */
 const runThreadIsDone = (row: Pick<RunRow, "status" | "finish_report_json">) => {
   if (row.status === "silent_failure") return true;
   if (row.status !== "succeeded") return false;
   const report = Option.getOrUndefined(decodeReportStatus(row.finish_report_json));
+  if (report?.gateVerdict === "block") return false;
   return report === undefined || report.status === "completed";
 };
 
@@ -576,16 +600,35 @@ export const make = Effect.gen(function* () {
       readonly status: Exclude<BotRunOutcome["status"], "running">;
       readonly now: number;
       readonly reason?: string;
+      readonly failureClass?: BotFailureClass;
       readonly clearThread?: boolean;
       readonly inboxAlerted?: boolean;
     }) {
       const [existing] = yield* sql<{
+        readonly bot_id: BotId;
+        readonly thread_id: ThreadId | null;
         readonly quiet: number | null;
         readonly finish_summary: string | null;
+        readonly finish_report_json: string | null;
+        readonly failure_class: string | null;
       }>`
-        SELECT quiet, finish_summary FROM bot_runs WHERE id = ${input.id} AND status = 'running'
+        SELECT bot_id, thread_id, quiet, finish_summary, finish_report_json, failure_class
+        FROM bot_runs WHERE id = ${input.id} AND status = 'running'
       `.pipe(Effect.orDie);
       if (existing === undefined) return undefined;
+      const reportMeta = Option.getOrUndefined(decodeReportStatus(existing.finish_report_json));
+      const resolvedFailureClass: BotFailureClass | null =
+        input.failureClass ??
+        parseBotFailureClass(existing.failure_class) ??
+        (reportMeta?.gateVerdict === "block"
+          ? "quality_rejected"
+          : isFailureRunStatus(input.status)
+            ? classifyBotFailure({
+                status: input.status,
+                reason: input.reason,
+                gateVerdict: reportMeta?.gateVerdict,
+              })
+            : null);
       const disposition = yield* computeNotificationDisposition(
         input.status,
         existing.quiet,
@@ -595,11 +638,31 @@ export const make = Effect.gen(function* () {
       const [row] = yield* sql<RunRow>`
       UPDATE bot_runs SET status = ${input.status}, ended_at = ${isoTime(input.now)},
         error_reason = ${input.reason ?? null},
+        failure_class = ${resolvedFailureClass},
         notification_disposition = ${disposition},
         thread_id = CASE WHEN ${input.clearThread ? 1 : 0} = 1 THEN NULL ELSE thread_id END
       WHERE id = ${input.id} AND status = 'running' RETURNING *
     `.pipe(Effect.orDie);
       if (row !== undefined) {
+        if (reportMeta?.gateVerdict === "block") {
+          const blockSummary = formatFailureSummaryWithClass(
+            "quality_rejected",
+            existing.finish_summary?.trim() || "Blocked by quality gate",
+          );
+          yield* sql`
+            UPDATE bot_board_items
+            SET lane = 'needs_action',
+                blocker_kind = 'review_rejected',
+                blocker_summary = ${blockSummary},
+                updated_at = ${isoTime(input.now)}
+            WHERE bot_id = ${existing.bot_id}
+              AND lane = 'in_progress'
+              AND (
+                linked_run_id = ${input.id}
+                OR (${existing.thread_id} IS NOT NULL AND linked_thread_id = ${existing.thread_id})
+              )
+          `.pipe(Effect.orDie);
+        }
         const { outcome } = toRun(row);
         if (outcome.status === "running")
           return yield* Effect.die(new Error("Bot Run did not reach a terminal state."));
@@ -671,6 +734,41 @@ export const make = Effect.gen(function* () {
     (effect) => sql.withTransaction(effect).pipe(Effect.orDie),
   );
 
+  const preserveYieldedRun = Effect.fn("BotRunService.preserveYieldedRun")(function* (
+    id: BotRunId,
+    now: number,
+  ) {
+    const [current] = yield* sql<RunRow>`
+      SELECT * FROM bot_runs WHERE id = ${id} AND status = 'running'
+    `.pipe(Effect.orDie);
+    if (
+      current === undefined ||
+      current.yield_received_at == null ||
+      current.yield_summary == null ||
+      current.yield_summary.trim().length === 0
+    ) {
+      return undefined;
+    }
+    const yieldReport = Option.getOrUndefined(
+      decodeReportStatus(current.yield_report_json ?? null),
+    );
+    const yieldFailureClass =
+      yieldReport?.gateVerdict === "block" ? ("quality_rejected" as const) : undefined;
+    yield* sql`
+      UPDATE bot_runs
+      SET finish_received_at = COALESCE(finish_received_at, yield_received_at),
+          finish_summary = COALESCE(finish_summary, yield_summary),
+          finish_report_json = COALESCE(finish_report_json, yield_report_json)
+      WHERE id = ${id} AND status = 'running'
+    `.pipe(Effect.orDie);
+    return yield* end({
+      id,
+      status: "succeeded",
+      now,
+      ...(yieldFailureClass === undefined ? {} : { failureClass: yieldFailureClass }),
+    });
+  });
+
   const judgeCompleted = Effect.fn("BotRunService.judgeCompleted")(function* (
     row: RunRow,
     now: number,
@@ -681,6 +779,10 @@ export const make = Effect.gen(function* () {
       row.finish_received_at !== null &&
       DateTime.toEpochMillis(DateTime.makeUnsafe(row.finish_received_at)) < deadline;
     if (!finishedInTime && now < deadline) return row;
+    if (!finishedInTime) {
+      const preserved = yield* preserveYieldedRun(row.id, now);
+      if (preserved !== undefined) return preserved;
+    }
     if (!finishedInTime && row.thread_id !== null) {
       const projection = yield* threads
         .getThreadRecords(row.thread_id, ["runs", "messages"])
@@ -750,13 +852,19 @@ export const make = Effect.gen(function* () {
           reason: "Bot Run reached its 60-minute limit.",
         });
         if (result.type !== "already_terminal") {
-          yield* end({ id, status: "timed_out", now: yield* Clock.currentTimeMillis });
+          const timeoutNow = yield* Clock.currentTimeMillis;
+          const preserved = yield* preserveYieldedRun(id, timeoutNow);
+          if (preserved === undefined) {
+            yield* end({ id, status: "timed_out", now: timeoutNow });
+          }
           return;
         }
         run = result.run;
       }
       const now = yield* Clock.currentTimeMillis;
       if (run?.status !== "completed") {
+        const preserved = yield* preserveYieldedRun(id, now);
+        if (preserved !== undefined) return;
         const shell = yield* threads.getThreadShell(threadId);
         const status = run !== null && isTerminalRunStatus(run.status) ? run.status : "unavailable";
         yield* end({
@@ -792,10 +900,13 @@ export const make = Effect.gen(function* () {
       effect.pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const preserved = yield* preserveYieldedRun(row.id, now);
+            if (preserved !== undefined) return;
             yield* end({
               id: row.id,
               status: "errored",
-              now: yield* Clock.currentTimeMillis,
+              now,
               reason: error.message,
             });
           }),
@@ -1270,6 +1381,51 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.catchTags({ SqlError: Effect.die }));
   });
 
+  const yieldRun = Effect.fn("BotRunService.yieldRun")(function* (
+    id: BotRunId,
+    summary: string,
+    options?: {
+      readonly artifacts?: ReadonlyArray<TaskReportArtifact>;
+      readonly gateVerdict?: BotGateVerdict;
+    },
+  ) {
+    const trimmed = summary.trim();
+    const reportJson =
+      options?.artifacts !== undefined || options?.gateVerdict !== undefined
+        ? encodeFinishReport({
+            status: "completed",
+            ...(options.gateVerdict === undefined ? {} : { gateVerdict: options.gateVerdict }),
+            artifacts: options.artifacts ?? [],
+            questions: [],
+          } satisfies FinishReport)
+        : null;
+    const yieldedAt = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const row = yield* readRow(id);
+          if (row.status !== "running") return null;
+          const now = yield* Clock.currentTimeMillis;
+          const judged = yield* judgeCompleted(row, now);
+          if (judged.status !== "running") return null;
+          const at = isoTime(now);
+          const [updated] = yield* sql<RunRow>`
+            UPDATE bot_runs
+            SET yield_received_at = ${at},
+                yield_summary = ${trimmed},
+                yield_report_json = COALESCE(${reportJson}, yield_report_json)
+            WHERE id = ${id} AND status = 'running'
+            RETURNING *
+          `;
+          if (updated === undefined) return null;
+          yield* publish(updated);
+          return at;
+        }),
+      )
+      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+    if (yieldedAt === null) return yield* new BotRunEndedError({ botRunId: id });
+    return { botRunId: id, yieldedAt };
+  });
+
   const finish = Effect.fn("BotRunService.finish")(function* (
     id: BotRunId,
     summary: string,
@@ -1277,6 +1433,8 @@ export const make = Effect.gen(function* () {
   ) {
     const quietFlag = options?.quiet === true || isNoReplyText(summary) ? 1 : 0;
     const reportJson = options?.report === undefined ? null : encodeFinishReport(options.report);
+    const failureClass =
+      options?.report?.gateVerdict === "block" ? ("quality_rejected" as const) : null;
     const result = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -1288,7 +1446,8 @@ export const make = Effect.gen(function* () {
           if (row.finish_received_at !== null) return true;
           const [received] = yield* sql<RunRow>`
         UPDATE bot_runs SET finish_received_at = ${isoTime(now)}, finish_summary = ${summary},
-          finish_report_json = ${reportJson}, quiet = ${quietFlag}
+          finish_report_json = ${reportJson}, quiet = ${quietFlag},
+          failure_class = COALESCE(${failureClass}, failure_class)
         WHERE id = ${id} RETURNING *
       `;
           if (quietFlag === 1 && received?.thread_id != null) {
@@ -1553,12 +1712,16 @@ export const make = Effect.gen(function* () {
             return;
           }
         }
-        yield* end({
-          id: row.id,
-          status: "errored",
-          now: yield* Clock.currentTimeMillis,
-          reason: "The Bot Run thread was unavailable after restart.",
-        });
+        const restoreNow = yield* Clock.currentTimeMillis;
+        const preserved = yield* preserveYieldedRun(row.id, restoreNow);
+        if (preserved === undefined) {
+          yield* end({
+            id: row.id,
+            status: "errored",
+            now: restoreNow,
+            reason: "The Bot Run thread was unavailable after restart.",
+          });
+        }
       }),
     { discard: true },
   );
@@ -1958,6 +2121,7 @@ export const make = Effect.gen(function* () {
     requestWake,
     resetWakeBreaker,
     start,
+    yieldRun,
     finish,
     get,
     listForBot,

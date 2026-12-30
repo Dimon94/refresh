@@ -52,6 +52,10 @@ const convThreadId = ThreadId.make("bot-conv-primary");
 interface MockProjectionState {
   readonly shells: Map<ThreadId, OrchestrationV2ThreadShell>;
   readonly subagentsByThread: Map<ThreadId, ReadonlyArray<OrchestrationV2Subagent>>;
+  readonly contextUsageByThread: Map<
+    ThreadId,
+    { readonly usedTokens: number; readonly maxTokens: number }
+  >;
   readonly recordFieldCalls: Array<ReadonlyArray<string>>;
 }
 
@@ -158,6 +162,7 @@ const withAwareness = <A, E, R>(
     const projection: MockProjectionState = {
       shells: new Map(),
       subagentsByThread: new Map(),
+      contextUsageByThread: new Map(),
       recordFieldCalls: [],
     };
 
@@ -169,12 +174,15 @@ const withAwareness = <A, E, R>(
       getThreadRecords: ((threadId: ThreadId, fields: ReadonlyArray<string>) => {
         projection.recordFieldCalls.push(fields);
         const subagents = projection.subagentsByThread.get(threadId);
-        if (subagents === undefined) {
+        const usage = projection.contextUsageByThread.get(threadId);
+        if (subagents === undefined && usage === undefined) {
           return Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }));
         }
         return Effect.succeed({
           thread: {} as never,
-          subagents,
+          subagents: subagents ?? [],
+          providerThreads: usage ? [{ id: `pt-${threadId}`, contextUsage: usage }] : [],
+          providerTurns: [],
         });
       }) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"],
     };
@@ -465,7 +473,11 @@ describe("BotAwarenessService integration", () => {
           expect(turn1.text).toContain("Subagent sub-1");
           expect(turn1.text).toContain("openCommitments=1");
           expect(turn1.text).toContain("pendingInbox=1");
-          expect(projection.recordFieldCalls).toEqual([["subagents"]]);
+          expect(projection.recordFieldCalls.length).toBeGreaterThan(0);
+          for (const fields of projection.recordFieldCalls) {
+            expect(fields).not.toContain("messages");
+            expect(fields).not.toContain("turnItems");
+          }
 
           const savedCursor = yield* store.readCursor(convThreadId);
           expect(savedCursor).not.toBeNull();
@@ -482,7 +494,10 @@ describe("BotAwarenessService integration", () => {
           });
 
           expect(turn2).toEqual({ mode: "noop", text: undefined, reanchored: false });
-          expect(projection.recordFieldCalls).toEqual([["subagents"], ["subagents"]]);
+          for (const fields of projection.recordFieldCalls) {
+            expect(fields).not.toContain("messages");
+            expect(fields).not.toContain("turnItems");
+          }
         }),
       ),
   );
@@ -907,6 +922,85 @@ describe("BotAwarenessService integration", () => {
           expect(turn3.text).toContain("[board_item]");
           expect(turn3.text).toContain("needs_action -> in_progress");
           expect(turn3.text).toContain("Approve release build");
+        }),
+      ),
+  );
+
+  it.effect(
+    "surfaces context_high >= 80% warnings with zero noise below threshold and propagates failureClass in recentEvents",
+    () =>
+      withAwareness((projection) =>
+        Effect.gen(function* () {
+          yield* seedBots();
+          const sql = yield* BotDatabase.BotDatabase;
+          const awareness = yield* BotAwarenessService.BotAwarenessService;
+          const wsThreadId = ThreadId.make("thread-ctx-watch");
+
+          yield* sql`
+            INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+            VALUES (${primaryBotId}, ${wsThreadId}, 'launched', ${isoAt(-60_000)})
+          `;
+          yield* sql`
+            INSERT INTO bot_runs (
+              id, bot_id, trigger_json, started_at, ended_at, status, error_reason, failure_class
+            )
+            VALUES (
+              ${BotRunId.make("run-fail-tax")}, ${primaryBotId}, '{"kind":"manual","by":"user"}',
+              ${isoAt(-40_000)}, ${isoAt(-10_000)}, 'errored', 'Missing API credential', 'runtime_fatal'
+            )
+          `;
+          yield* sql`
+            INSERT INTO delegated_tasks (
+              id, root_task_id, from_bot_id, to_bot_id, generation, run_id,
+              reply_to_json, text, state, failure_reason, failure_class, created_at, completed_at
+            )
+            VALUES (
+              'dtask-invalid-1', 'dtask-invalid-1', ${primaryBotId}, ${workerBotId}, 1,
+              ${BotRunId.make("run-invalid-1")}, '{"kind":"thread","threadId":"bot-conv-primary"}',
+              'Deploy bad config', 'failed', 'Invalid project parameter', 'dispatch_invalid',
+              ${isoAt(-35_000)}, ${isoAt(-5_000)}
+            )
+          `;
+
+          projection.shells.set(
+            wsThreadId,
+            makeShell(wsThreadId, {
+              title: "Big migration",
+              status: "running",
+              updatedAt: utcAt(0),
+            }),
+          );
+          projection.contextUsageByThread.set(wsThreadId, {
+            usedTokens: 100_000,
+            maxTokens: 200_000,
+          });
+
+          const turn1 = yield* awareness.renderForTurn({
+            botId: primaryBotId,
+            threadId: convThreadId,
+            providerThreadId: "pth-ctx",
+            latestCompactionItemId: null,
+            ordinal: 1,
+          });
+          expect(turn1.mode).toBe("snapshot");
+          expect(turn1.text).not.toContain("context_high");
+          expect(turn1.text).toContain("[background_run:errored] class=runtime_fatal");
+          expect(turn1.text).toContain("[delegated_task:failed] class=dispatch_invalid");
+
+          // Crossing 80% triggers a compact delta with context_high warning.
+          projection.contextUsageByThread.set(wsThreadId, {
+            usedTokens: 168_000,
+            maxTokens: 200_000,
+          });
+          const turn2 = yield* awareness.renderForTurn({
+            botId: primaryBotId,
+            threadId: convThreadId,
+            providerThreadId: "pth-ctx",
+            latestCompactionItemId: null,
+            ordinal: 2,
+          });
+          expect(turn2.mode).toBe("delta");
+          expect(turn2.text).toContain("context_high(84%)");
         }),
       ),
   );

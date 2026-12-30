@@ -187,7 +187,7 @@ describe("BotHomeFiles", () => {
   );
 
   it.effect(
-    "syncs the 4 built-in orchestration skills for new and upgraded Bots with progressive disclosure and runtime guardrails",
+    "syncs the 6 built-in orchestration skills for new and upgraded Bots with progressive disclosure and runtime guardrails",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -202,6 +202,15 @@ describe("BotHomeFiles", () => {
           `${LEGACY_BOT_SYSTEM_RULES}\n`,
         );
 
+        const expectedBuiltIns = [
+          "bot-adversarial-review",
+          "bot-dispatch",
+          "bot-meditate",
+          "bot-oops",
+          "bot-quality",
+          "bot-reflect",
+        ];
+
         for (const homeDir of [freshHome, legacyHome]) {
           const synced = yield* syncBotHome({
             homeDir,
@@ -213,8 +222,8 @@ describe("BotHomeFiles", () => {
           expect(agentsMd).toContain("Front-load already-read conclusions");
           expect(agentsMd).toContain("Never run bare `sleep` commands");
 
-          // All 4 built-in skills are synced to both .agents/skills and .claude/skills and indexed as 1-line summaries.
-          for (const expectedName of ["bot-dispatch", "bot-meditate", "bot-oops", "bot-reflect"]) {
+          // All 6 built-in skills are synced to both .agents/skills and .claude/skills and indexed as 1-line summaries.
+          for (const expectedName of expectedBuiltIns) {
             const agentsSkillPath = path.join(
               homeDir,
               ".agents",
@@ -239,19 +248,28 @@ describe("BotHomeFiles", () => {
           expect(agentsMd).not.toContain("## 5. 2-Strike Failure Circuit Breaker");
           expect(agentsMd).not.toContain("## 3. Early-Exit Gate");
           expect(agentsMd).not.toContain("## Core Rule: Suspect State Before Code");
+          expect(agentsMd).not.toContain("## 5-Step Fail-Fast Assessment Pipeline");
+          expect(agentsMd).not.toContain("## 3. Synthesize and Render Lead Judgment");
         }
 
-        // Verify essential protocol content inside the 4 built-in skill definitions.
+        // Verify essential protocol content inside the 6 built-in skill definitions.
         const byDir = new Map(BUILT_IN_BOT_SKILLS.map((skill) => [skill.dirName, skill.content]));
         expect(byDir.get("bot-dispatch")).toContain("standing_rules");
         expect(byDir.get("bot-dispatch")).toContain("Plan-first");
         expect(byDir.get("bot-dispatch")).toContain("2 consecutive failures");
+        expect(byDir.get("bot-dispatch")).toContain("runtime_transient");
+        expect(byDir.get("bot-dispatch")).toContain("quality_rejected");
+        expect(byDir.get("bot-dispatch")).toContain("context_high");
         expect(byDir.get("bot-reflect")).toContain("Encode Lessons in Structure");
         expect(byDir.get("bot-reflect")).toContain("memory_confirm");
         expect(byDir.get("bot-meditate")).toContain("Early-Exit Gate");
         expect(byDir.get("bot-meditate")).toContain("memory_revoke");
         expect(byDir.get("bot-oops")).toContain("Suspect State Before Code");
         expect(byDir.get("bot-oops")).toContain("Sibling Pattern Sweep");
+        expect(byDir.get("bot-quality")).toContain("5-Step Fail-Fast Assessment Pipeline");
+        expect(byDir.get("bot-quality")).toContain("gateVerdict");
+        expect(byDir.get("bot-adversarial-review")).toContain("Lead Judgment");
+        expect(byDir.get("bot-adversarial-review")).toContain("Skeptic");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -355,9 +373,11 @@ describe("BotHomeFiles", () => {
         const emptyHome = path.join(root, "uninitialized-home");
         const scanned = yield* scanBotHomeSkills(emptyHome);
         expect(scanned.map((skill) => skill.name)).toEqual([
+          "bot-adversarial-review",
           "bot-dispatch",
           "bot-meditate",
           "bot-oops",
+          "bot-quality",
           "bot-reflect",
         ]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

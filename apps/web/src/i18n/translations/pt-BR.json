@@ -13870,5 +13870,7 @@
   "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " sessão atribuída em execução"], "other": [["count"], " sessões atribuídas em execução"] }]],
   "28cb2d58fb050d3e": "Pressione e segure uma seção abaixo da busca na barra lateral e arraste-a para movê-la.",
   "375c353570cd3ea3": "Bots fixados",
-  "bf580edf2ebea076": "Ordem das seções da barra lateral"
+  "bf580edf2ebea076": "Ordem das seções da barra lateral",
+  "5cbff79a90ede327": "Contexto alto",
+  "97fb28ed50c6dc34": "Revisão bloqueada"
 }

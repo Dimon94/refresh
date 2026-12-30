@@ -128,6 +128,7 @@ function workSessionSignature(session: BotAwarenessWorkSession): string {
     session.pendingRequestKind,
     session.stalled,
     session.stalledReason,
+    session.contextHigh === true,
     session.lastError,
   ]);
 }
@@ -157,6 +158,7 @@ function boardItemSignature(item: BotAwarenessBoardItem): string {
     item.activityLabel,
     item.linkedThreadId,
     item.stalled,
+    item.contextHigh === true,
   ]);
 }
 
@@ -166,6 +168,11 @@ function describeBoardItemState(item: BotAwarenessBoardItem): string {
   if (item.blockerSummary) parts.push(compactAwarenessText(item.blockerSummary, 60));
   if (item.progressTotal > 0) parts.push(`${item.progressDone}/${item.progressTotal}`);
   if (item.activityLabel) parts.push(compactAwarenessText(item.activityLabel, 50));
+  if (item.contextHigh === true) {
+    parts.push(
+      item.contextUsagePct != null ? `context_high:${item.contextUsagePct}%` : "context_high",
+    );
+  }
   if (item.stalled && !item.blockerKind) parts.push("stalled");
   return parts.join(" | ");
 }
@@ -214,6 +221,13 @@ function describeWorkSessionState(session: BotAwarenessWorkSession): string {
       session.stalledReason
         ? `stalled(${session.stalledReason}, idle ${formatDuration(session.idleSec)})`
         : `stalled(idle ${formatDuration(session.idleSec)})`,
+    );
+  }
+  if (session.contextHigh === true) {
+    parts.push(
+      session.contextUsagePct != null
+        ? `context_high(${session.contextUsagePct}%)`
+        : "context_high",
     );
   }
   if (session.lastError !== null) {
@@ -706,6 +720,13 @@ function formatWorkSessionLine(session: BotAwarenessWorkSession): string {
       : []),
     ...(session.pendingRequestKind ? [`waiting=${session.pendingRequestKind}`] : []),
     `idle=${formatDuration(session.idleSec)}`,
+    ...(session.contextHigh === true
+      ? [
+          session.contextUsagePct != null
+            ? `[context_high:${session.contextUsagePct}%]`
+            : "[context_high]",
+        ]
+      : []),
     ...(session.stalled ? [`[STALLED:${session.stalledReason ?? "no_progress"}]`] : []),
     ...(session.lastError ? [`err=${compactAwarenessText(session.lastError, 70)}`] : []),
   ];
@@ -738,6 +759,7 @@ function formatSubagentLine(subagent: BotAwarenessSubagent): string {
 function formatRecentEventLine(event: BotAwarenessRecentEvent): string {
   const parts = [
     `[${event.kind}:${event.status}]`,
+    ...(event.failureClass ? [`class=${event.failureClass}`] : []),
     `id=${event.entityId}`,
     ...(event.threadId ? [`thread=${event.threadId}`] : []),
     compactAwarenessText(event.summary, 100),
@@ -775,6 +797,13 @@ function formatBoardInProgressLine(item: BotAwarenessBoardItem): string {
     `"${compactAwarenessText(item.title, 56)}"`,
     ...(item.projectName ? [`repo=${compactAwarenessText(item.projectName, 24)}`] : []),
     ...(item.activityLabel ? [`step=${compactAwarenessText(item.activityLabel, 48)}`] : []),
+    ...(item.contextHigh === true
+      ? [
+          item.contextUsagePct != null
+            ? `[context_high:${item.contextUsagePct}%]`
+            : "[context_high]",
+        ]
+      : []),
     `elapsed=${formatDuration(item.elapsedSec)}`,
     ...(item.linkedThreadId ? [`thread=${item.linkedThreadId}`] : []),
   ];

@@ -39,6 +39,7 @@ const workerBotId = BotId.make("bot-worker");
 interface MockProjection {
   readonly shells: Map<ThreadId, OrchestrationV2ThreadShell>;
   readonly plans: Map<ThreadId, ReadonlyArray<OrchestrationV2PlanArtifact>>;
+  readonly contextUsage: Map<ThreadId, { readonly usedTokens: number; readonly maxTokens: number }>;
 }
 
 function makeShell(
@@ -134,6 +135,7 @@ const withBoard = <A, E, R>(body: (projection: MockProjection) => Effect.Effect<
     const projection: MockProjection = {
       shells: new Map(),
       plans: new Map(),
+      contextUsage: new Map(),
     };
 
     const projectionStub: Pick<
@@ -143,9 +145,14 @@ const withBoard = <A, E, R>(body: (projection: MockProjection) => Effect.Effect<
       getThreadShell: (threadId) => Effect.sync(() => projection.shells.get(threadId) ?? null),
       getThreadRecords: ((threadId: ThreadId) => {
         const plans = projection.plans.get(threadId) ?? [];
+        const usage = projection.contextUsage.get(threadId);
+        const providerThreads =
+          usage !== undefined ? [{ id: `pt-${threadId}`, contextUsage: usage }] : [];
         return Effect.succeed({
           thread: {} as never,
           plans,
+          providerThreads,
+          providerTurns: [],
         });
       }) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"],
     };
@@ -436,6 +443,113 @@ describe("BotBoardService", () => {
           expect(snap.counts.needsAction).toBe(0);
           expect(snap.items.some((item) => item.linkedRunId === "run-failed-earlier")).toBe(false);
           expect(snap.items.some((item) => item.linkedRunId === "run-succeeded-later")).toBe(true);
+        }),
+      ),
+  );
+
+  it.effect(
+    "handles gateVerdict pass/block -> review_rejected, surfaces failureClass on failed runs/tasks, and flags context_high >= 80%",
+    () =>
+      withBoard((projection) =>
+        Effect.gen(function* () {
+          yield* seedBots();
+          const sql = yield* BotDatabase.BotDatabase;
+          const board = yield* BotBoardService.BotBoardService;
+
+          const item = yield* board.create({
+            botId: primaryBotId,
+            title: "Ship quality-gated feature",
+            lane: "in_progress",
+          });
+
+          // Blocking gate verdict parks the item in needs_action under review_rejected.
+          const blocked = yield* board.complete({
+            botId: primaryBotId,
+            itemId: item.id,
+            gateVerdict: "block",
+            outcomeSummary: "Missing edge-case test for empty payload",
+          });
+          expect(blocked.lane).toBe("needs_action");
+          expect(blocked.blockerKind).toBe("review_rejected");
+          expect(blocked.blockerSummary).toContain("[quality_rejected]");
+          expect(blocked.blockerSummary).toContain("Missing edge-case test");
+          expect(blocked.completedAt).toBeNull();
+
+          // Passing gate verdict completes the item cleanly.
+          const passed = yield* board.complete({
+            botId: primaryBotId,
+            itemId: item.id,
+            gateVerdict: "pass",
+            outcomeSummary: "All tests and scope checks passed",
+          });
+          expect(passed.lane).toBe("done");
+          expect(passed.blockerKind).toBeNull();
+          expect(passed.completedAt).not.toBeNull();
+
+          // Seed a failed run with failure_class, a gate-blocked delegated task, and two work sessions (85% vs 45% context).
+          const highCtxThread = ThreadId.make("thread-high-ctx");
+          const lowCtxThread = ThreadId.make("thread-low-ctx");
+          yield* sql`
+            INSERT INTO bot_runs (
+              id, bot_id, trigger_json, input, started_at, ended_at, status, error_reason, failure_class
+            )
+            VALUES (
+              ${BotRunId.make("run-fatal-1")}, ${primaryBotId}, '{"kind":"manual","by":"user"}',
+              'Sync external registry', ${isoAt(-60_000)}, ${isoAt(-30_000)},
+              'errored', 'API key unauthorized', 'runtime_fatal'
+            )
+          `;
+          yield* sql`
+            INSERT INTO delegated_tasks (
+              id, root_task_id, from_bot_id, to_bot_id, generation, run_id,
+              reply_to_json, text, state, receipt_status, receipt_summary, report_json, failure_class,
+              created_at, completed_at
+            )
+            VALUES (
+              'dtask-review-block', 'dtask-review-block', ${primaryBotId}, ${workerBotId}, 1,
+              ${BotRunId.make("run-review-1")},
+              '{"kind":"thread","threadId":"bot-conv"}',
+              'Review checkout refactor', 'delivered', 'succeeded', 'Scope violation found',
+              ${JSON.stringify({ gateVerdict: "block", summary: "Scope violation found" })},
+              'quality_rejected', ${isoAt(-50_000)}, ${isoAt(-10_000)}
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+            VALUES
+              (${primaryBotId}, ${highCtxThread}, 'launched', ${isoAt(-40_000)}),
+              (${primaryBotId}, ${lowCtxThread}, 'launched', ${isoAt(-35_000)})
+          `;
+          projection.shells.set(
+            highCtxThread,
+            makeShell(highCtxThread, { title: "Long refactor", status: "running" }),
+          );
+          projection.contextUsage.set(highCtxThread, { usedTokens: 170_000, maxTokens: 200_000 });
+          projection.shells.set(
+            lowCtxThread,
+            makeShell(lowCtxThread, { title: "Quick lookup", status: "running" }),
+          );
+          projection.contextUsage.set(lowCtxThread, { usedTokens: 90_000, maxTokens: 200_000 });
+
+          const snap = yield* board.snapshot({ botId: primaryBotId });
+          const fatalRun = snap.items.find((entry) => entry.id === "run:run-fatal-1");
+          expect(fatalRun?.lane).toBe("needs_action");
+          expect(fatalRun?.blockerSummary).toContain("[runtime_fatal]");
+
+          const blockedTask = snap.items.find((entry) => entry.id === "task:dtask-review-block");
+          expect(blockedTask?.lane).toBe("needs_action");
+          expect(blockedTask?.blockerKind).toBe("review_rejected");
+          expect(blockedTask?.blockerSummary).toContain("[quality_rejected]");
+
+          const highCtxItem = snap.items.find((entry) => entry.linkedThreadId === highCtxThread);
+          expect(highCtxItem?.contextUsagePct).toBe(85);
+          expect(highCtxItem?.contextHigh).toBe(true);
+          expect(snap.awarenessSummary).toContain("[context_high:85%]");
+
+          const lowCtxItem = snap.items.find((entry) => entry.linkedThreadId === lowCtxThread);
+          expect(lowCtxItem?.contextUsagePct).toBe(45);
+          expect(lowCtxItem?.contextHigh).toBeUndefined();
+          expect(snap.awarenessSummary).not.toContain("[context_high:45%]");
         }),
       ),
   );

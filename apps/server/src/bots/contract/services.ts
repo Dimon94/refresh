@@ -7,6 +7,7 @@ import {
   BotGroupId,
   type BotBusyError,
   type BotCircuitBreakerError,
+  type BotGateVerdict,
   type BotNotFoundError,
   type BotValidationError,
   type Bot,
@@ -197,6 +198,7 @@ export class BotRunService extends Context.Service<
     readonly start: (
       id: BotRunId,
     ) => Effect.Effect<RunStartReceipt, BotRunNotFoundError | BotRunEndedError>;
+    readonly yieldRun: Effect.Success<typeof Runs.make>["yieldRun"];
     readonly finish: (
       id: BotRunId,
       summary: string,
@@ -204,6 +206,7 @@ export class BotRunService extends Context.Service<
         readonly quiet?: boolean;
         readonly report?: {
           readonly status: TaskReportStatus;
+          readonly gateVerdict?: BotGateVerdict;
           readonly artifacts: ReadonlyArray<TaskReportArtifact>;
           readonly questions: ReadonlyArray<string>;
         };

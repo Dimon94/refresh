@@ -227,6 +227,16 @@ export const DELEGATED_TASK_SEND_TOOL = "plugin_delegated_task_send";
 export const DELEGATED_TASK_STATUS_TOOL = "plugin_delegated_task_status";
 export const TaskReportStatus = Schema.Literals(["completed", "failed", "needs_input"]);
 export type TaskReportStatus = typeof TaskReportStatus.Type;
+export const BotGateVerdict = Schema.Literals(["pass", "block"]);
+export type BotGateVerdict = typeof BotGateVerdict.Type;
+export const BotFailureClass = Schema.Literals([
+  "runtime_transient",
+  "runtime_fatal",
+  "dispatch_invalid",
+  "quality_rejected",
+  "stalled",
+]);
+export type BotFailureClass = typeof BotFailureClass.Type;
 export const TaskReportArtifact = Schema.Struct({
   url: TrimmedNonEmptyString,
   title: Schema.optionalKey(Schema.String),
@@ -241,6 +251,8 @@ export const TaskReport = Schema.Struct({
   executorThreadId: Schema.NullOr(ThreadId),
   executorRunId: BotRunId,
   status: TaskReportStatus,
+  gateVerdict: Schema.optionalKey(BotGateVerdict),
+  failureClass: Schema.optionalKey(BotFailureClass),
   summary: Schema.String,
   artifacts: Schema.Array(TaskReportArtifact),
   questions: Schema.Array(Schema.String),
@@ -310,6 +322,7 @@ export const DelegatedTaskChainNode = Schema.Struct({
   createdAt: IsoDateTime,
   completedAt: Schema.NullOr(IsoDateTime),
   failureReason: Schema.NullOr(Schema.String),
+  failureClass: Schema.optionalKey(Schema.NullOr(BotFailureClass)),
   attempts: NonNegativeInt,
 });
 export type DelegatedTaskChainNode = typeof DelegatedTaskChainNode.Type;
@@ -507,6 +520,9 @@ export const BotRun = Schema.Struct({
   finishReceivedAt: Schema.NullOr(IsoDateTime),
   endedAt: Schema.NullOr(IsoDateTime),
   outcome: BotRunOutcome,
+  failureClass: Schema.optionalKey(BotFailureClass),
+  yieldedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+  yieldSummary: Schema.optionalKey(Schema.NullOr(Schema.String)),
   outputCount: NonNegativeInt,
   /** Background wakes carried by this Run. */
   coalescedCount: Schema.optionalKey(PositiveInt),
@@ -1122,6 +1138,7 @@ export const BotBoardBlockerKind = Schema.Literals([
   "error",
   "stalled",
   "dependency",
+  "review_rejected",
 ]);
 export type BotBoardBlockerKind = typeof BotBoardBlockerKind.Type;
 
@@ -1184,6 +1201,8 @@ export const BotBoardItem = Schema.Struct({
   elapsedSec: NonNegativeInt,
   idleSec: NonNegativeInt,
   stalled: Schema.Boolean,
+  contextUsagePct: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  contextHigh: Schema.optionalKey(Schema.Boolean),
   createdBy: Schema.Literals(["user", "bot", "system"]),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -1373,8 +1392,16 @@ export const RefreshBotsRequest = Schema.Union([
     summary: Schema.String,
     quiet: Schema.optionalKey(Schema.Boolean),
     status: Schema.optionalKey(TaskReportStatus),
+    gateVerdict: Schema.optionalKey(BotGateVerdict),
     artifacts: Schema.optionalKey(Schema.Array(TaskReportArtifact)),
     questions: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("run_yield"),
+    ...OptionalRunId,
+    summary: TrimmedNonEmptyString,
+    artifacts: Schema.optionalKey(Schema.Array(TaskReportArtifact)),
+    gateVerdict: Schema.optionalKey(BotGateVerdict),
   }),
   Schema.Struct({
     action: Schema.Literal("promise"),
@@ -1494,6 +1521,7 @@ export const RefreshBotsRequest = Schema.Union([
     itemId: BotBoardItemId,
     outcomeSummary: Schema.optionalKey(TrimmedNonEmptyString),
     artifacts: Schema.optionalKey(Schema.Array(TaskReportArtifact)),
+    gateVerdict: Schema.optionalKey(BotGateVerdict),
     settleCommitment: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({

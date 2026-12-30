@@ -15,8 +15,10 @@ import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as BotDatabase from "../BotDatabase.ts";
+import { classifyBotFailure, parseBotFailureClass } from "../failureTaxonomy.ts";
 import { readStructuredMemoryRevision } from "../memory/StructuredMemoryService.ts";
 import * as BotAwarenessStore from "./BotAwarenessStore.ts";
+import { extractContextUsagePct, isContextHigh } from "./contextUsage.ts";
 import {
   compactAwarenessText,
   computeAwarenessDelta,
@@ -95,6 +97,7 @@ interface RecentDelegatedTaskRow {
   readonly receipt_status: string | null;
   readonly receipt_summary: string | null;
   readonly failure_reason: string | null;
+  readonly failure_class: string | null;
   readonly occurred_at: string;
   readonly peer_bot_name: string | null;
   readonly executor_thread_id: string | null;
@@ -119,6 +122,7 @@ interface RecentBackgroundRunRow {
   readonly thread_id: string | null;
   readonly status: "errored" | "timed_out" | "silent_failure";
   readonly error_reason: string | null;
+  readonly failure_class: string | null;
   readonly ended_at: string;
 }
 
@@ -236,6 +240,7 @@ const make = Effect.gen(function* () {
             t.receipt_status,
             t.receipt_summary,
             t.failure_reason,
+            t.failure_class,
             COALESCE(t.completed_at, t.created_at) AS occurred_at,
             peer.name AS peer_bot_name,
             r.thread_id AS executor_thread_id
@@ -265,7 +270,7 @@ const make = Effect.gen(function* () {
           LIMIT 12
         `.pipe(Effect.orDie),
         sql<RecentBackgroundRunRow>`
-          SELECT id, trigger_json, thread_id, status, error_reason, ended_at
+          SELECT id, trigger_json, thread_id, status, error_reason, failure_class, ended_at
           FROM bot_runs
           WHERE bot_id = ${input.botId}
             AND status IN ('errored', 'timed_out', 'silent_failure')
@@ -346,6 +351,35 @@ const make = Effect.gen(function* () {
       : [];
     const shellsByThreadId = new Map<string, OrchestrationV2ThreadShell | null>(shellEntries);
 
+    const activeContextThreadIds = Array.from(shellsByThreadId.entries())
+      .filter(([, shell]) => {
+        if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null) return false;
+        const isSettled = shell.settledOverride === "settled" || shell.settledAt !== null;
+        return (
+          !isSettled &&
+          (shell.activeRunId !== null ||
+            shell.pendingRuntimeRequest !== null ||
+            ACTIVE_WORK_SESSION_STATUSES.has(shell.status))
+        );
+      })
+      .map(([tid]) => tid as ThreadId);
+
+    const contextUsageEntries = Option.isSome(projectionStore)
+      ? yield* Effect.forEach(
+          activeContextThreadIds,
+          (tid) =>
+            projectionStore.value.getThreadRecords(tid, ["providerThreads", "providerTurns"]).pipe(
+              Effect.map(
+                (records) =>
+                  [tid, extractContextUsagePct(shellsByThreadId.get(tid), records)] as const,
+              ),
+              Effect.orElseSucceed(() => [tid, null] as const),
+            ),
+          { concurrency: 8 },
+        )
+      : [];
+    const contextUsagePctByThreadId = new Map<string, number | null>(contextUsageEntries);
+
     const activeDelegatedTasks: Array<BotAwarenessDelegatedTask> = activeTaskRows.map((row) => {
       const direction = row.from_bot_id === input.botId ? "outgoing" : "incoming";
       const peerBotId = direction === "outgoing" ? row.to_bot_id : row.from_bot_id;
@@ -413,6 +447,8 @@ const make = Effect.gen(function* () {
           updatedAtMs,
           nowMs,
         });
+        const contextUsagePct = contextUsagePctByThreadId.get(shell.id) ?? null;
+        const contextHigh = isContextHigh(contextUsagePct);
         activeWorkSessions.push({
           threadId: shell.id,
           title: compactAwarenessText(shell.title || shell.id, 80),
@@ -427,6 +463,8 @@ const make = Effect.gen(function* () {
           idleSec: stall.idleSec,
           stalled: stall.stalled,
           stalledReason: stall.reason,
+          ...(contextUsagePct !== null ? { contextUsagePct } : {}),
+          ...(contextHigh ? { contextHigh: true } : {}),
           lastError: shell.lastError != null ? compactAwarenessText(shell.lastError, 120) : null,
         });
       } else if (TERMINAL_WORK_SESSION_STATUSES.has(shell.status)) {
@@ -434,11 +472,16 @@ const make = Effect.gen(function* () {
         const eventAtMs = DateTime.toEpochMillis(eventAt);
         if (eventAtMs >= recentSinceMs) {
           const eventAtIso = DateTime.formatIso(eventAt);
+          const failureClass =
+            shell.status === "failed" || shell.lastError != null
+              ? classifyBotFailure({ status: shell.status, reason: shell.lastError })
+              : null;
           recentEvents.push({
             eventId: `work_session:${shell.id}:${shell.status}:${shell.latestRunId ?? eventAtIso}`,
             kind: "work_session",
             entityId: shell.id,
             status: shell.status,
+            ...(failureClass !== null ? { failureClass } : {}),
             summary: compactAwarenessText(
               shell.lastError
                 ? `${shell.title || shell.id}: ${shell.lastError}`
@@ -458,6 +501,7 @@ const make = Effect.gen(function* () {
             kind: "work_session",
             entityId: shell.id,
             status: "failed",
+            failureClass: classifyBotFailure({ status: "failed", reason: shell.lastError }),
             summary: compactAwarenessText(`${shell.title || shell.id}: ${shell.lastError}`, 120),
             threadId: shell.id,
             occurredAt: eventAtIso,
@@ -548,11 +592,20 @@ const make = Effect.gen(function* () {
             ? row.receipt_status.trim()
             : row.state;
       const detail = row.failure_reason ?? row.receipt_summary ?? `${direction} ${peer}`;
+      const failureClass =
+        parseBotFailureClass(row.failure_class) ??
+        (row.state === "failed" ||
+        status === "errored" ||
+        status === "timed_out" ||
+        status === "silent_failure"
+          ? classifyBotFailure({ status, reason: row.failure_reason ?? row.receipt_summary })
+          : null);
       recentEvents.push({
         eventId: `delegated_task:${row.id}:${row.state}:${status}`,
         kind: "delegated_task",
         entityId: row.id,
         status,
+        ...(failureClass !== null ? { failureClass } : {}),
         summary: compactAwarenessText(`${direction} ${peer}: ${detail}`, 120),
         threadId: row.executor_thread_id,
         occurredAt: row.occurred_at,
@@ -564,11 +617,15 @@ const make = Effect.gen(function* () {
         onNone: () => "unknown",
         onSome: (parsed) => parsed.kind,
       });
+      const failureClass =
+        parseBotFailureClass(row.failure_class) ??
+        classifyBotFailure({ status: row.status, reason: row.error_reason });
       recentEvents.push({
         eventId: `background_run:${row.id}:${row.status}`,
         kind: "background_run",
         entityId: row.id,
         status: row.status,
+        failureClass,
         summary: compactAwarenessText(
           row.error_reason
             ? `trigger=${triggerKind}: ${row.error_reason}`
@@ -642,6 +699,12 @@ const make = Effect.gen(function* () {
       }
       if (stalled) boardStalledCount += 1;
 
+      const contextUsagePct =
+        row.linked_thread_id != null
+          ? (contextUsagePctByThreadId.get(row.linked_thread_id) ?? null)
+          : null;
+      const contextHigh = effectiveLane === "in_progress" && isContextHigh(contextUsagePct);
+
       const mapped: BotAwarenessBoardItem = {
         id: row.id,
         title: compactAwarenessText(row.title, 80),
@@ -656,6 +719,8 @@ const make = Effect.gen(function* () {
         linkedThreadId: row.linked_thread_id,
         elapsedSec: Math.max(0, Math.floor((nowMs - createdAtMs) / 1000)),
         stalled,
+        ...(contextUsagePct !== null ? { contextUsagePct } : {}),
+        ...(contextHigh ? { contextHigh: true } : {}),
       };
       if (effectiveLane === "needs_action") boardNeedsAction.push(mapped);
       else if (effectiveLane === "in_progress") boardInProgress.push(mapped);

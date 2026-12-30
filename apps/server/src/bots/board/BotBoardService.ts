@@ -12,6 +12,7 @@ import {
   BotBoardLane,
   BotBoardPriority,
   BotBoardStep,
+  BotGateVerdict,
   BotNotFoundError,
   BotRunId,
   BotValidationError,
@@ -46,6 +47,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as BotDatabase from "../BotDatabase.ts";
+import { extractContextUsagePct, isContextHigh } from "../awareness/contextUsage.ts";
 import { compactAwarenessText, detectStalled } from "../awareness/diff.ts";
 import {
   DEFAULT_DELEGATED_TASK_STALLED_MS,
@@ -53,6 +55,11 @@ import {
   DEFAULT_WORK_SESSION_STALLED_MS,
 } from "../awareness/types.ts";
 import { BuiltInDesk, TopicBus } from "../contract/services.ts";
+import {
+  classifyBotFailure,
+  formatFailureSummaryWithClass,
+  parseBotFailureClass,
+} from "../failureTaxonomy.ts";
 
 const ACTIVE_SESSION_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const TERMINAL_SESSION_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled"]);
@@ -67,6 +74,14 @@ const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
 const decodeTriggerKind = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ kind: Schema.String })),
+);
+const decodeGateReportMeta = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      gateVerdict: Schema.optionalKey(BotGateVerdict),
+      summary: Schema.optionalKey(Schema.String),
+    }),
+  ),
 );
 const decodeInboxPayload = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -178,7 +193,9 @@ interface DelegatedRow {
   readonly state: "running" | "pending" | "delivered" | "failed" | "closed";
   readonly receipt_status: string | null;
   readonly receipt_summary: string | null;
+  readonly report_json: string | null;
   readonly failure_reason: string | null;
+  readonly failure_class: string | null;
   readonly created_at: string;
   readonly completed_at: string | null;
   readonly peer_bot_name: string | null;
@@ -194,7 +211,9 @@ interface RunRow {
   readonly ended_at: string | null;
   readonly status: string;
   readonly finish_summary: string | null;
+  readonly finish_report_json: string | null;
   readonly error_reason: string | null;
+  readonly failure_class: string | null;
 }
 
 interface ThreadLinkRow {
@@ -255,6 +274,13 @@ function renderBoardSummaryText(
           : item.activityPhase
             ? [`phase=${item.activityPhase}`]
             : []),
+        ...(item.contextHigh === true
+          ? [
+              item.contextUsagePct != null
+                ? `[context_high:${item.contextUsagePct}%]`
+                : "[context_high]",
+            ]
+          : []),
         `elapsed=${formatShortDuration(item.elapsedSec)}`,
         ...(item.linkedThreadId ? [`thread=${item.linkedThreadId}`] : []),
       ];
@@ -335,6 +361,7 @@ export class BotBoardService extends Context.Service<
       readonly itemId: BotBoardItemId;
       readonly outcomeSummary?: string;
       readonly artifacts?: ReadonlyArray<TaskReportArtifact>;
+      readonly gateVerdict?: BotGateVerdict;
       readonly settleCommitment?: boolean;
     }) => Effect.Effect<BotBoardItem, BotNotFoundError | BotValidationError>;
     readonly move: (
@@ -396,6 +423,7 @@ const make = Effect.gen(function* () {
     nowMs: number,
     shellsByThreadId: ReadonlyMap<string, OrchestrationV2ThreadShell | null>,
     plansByThreadId: ReadonlyMap<string, readonly BotBoardStep[]>,
+    contextUsagePctByThreadId: ReadonlyMap<string, number | null> = new Map(),
   ): BotBoardItem => {
     const shell = row.linked_thread_id
       ? (shellsByThreadId.get(row.linked_thread_id) ?? null)
@@ -458,6 +486,12 @@ const make = Effect.gen(function* () {
     const resolvedThreadId =
       row.linked_thread_id !== null ? Option.getOrNull(decodeThreadId(row.linked_thread_id)) : null;
 
+    const contextUsagePct =
+      row.linked_thread_id != null
+        ? (contextUsagePctByThreadId.get(row.linked_thread_id) ?? null)
+        : null;
+    const contextHigh = lane === "in_progress" && isContextHigh(contextUsagePct);
+
     return {
       id: BotBoardItemId.make(row.id),
       botId: row.bot_id,
@@ -497,6 +531,10 @@ const make = Effect.gen(function* () {
       elapsedSec: NonNegativeInt.make(elapsedSec),
       idleSec: NonNegativeInt.make(idleSec),
       stalled,
+      ...(contextUsagePct !== null
+        ? { contextUsagePct: NonNegativeInt.make(contextUsagePct) }
+        : {}),
+      ...(contextHigh ? { contextHigh: true } : {}),
       createdBy: row.created_by,
       createdAt: IsoDateTime.make(row.created_at),
       updatedAt: IsoDateTime.make(row.updated_at),
@@ -528,7 +566,7 @@ const make = Effect.gen(function* () {
           sql<DelegatedRow>`
           SELECT
             t.id, t.from_bot_id, t.to_bot_id, t.run_id, t.text, t.state,
-            t.receipt_status, t.receipt_summary, t.failure_reason,
+            t.receipt_status, t.receipt_summary, t.report_json, t.failure_reason, t.failure_class,
             t.created_at, t.completed_at,
             peer.name AS peer_bot_name,
             r.thread_id AS executor_thread_id
@@ -545,7 +583,8 @@ const make = Effect.gen(function* () {
           LIMIT 40
         `.pipe(Effect.orDie),
           sql<RunRow>`
-          SELECT id, trigger_json, input, thread_id, started_at, ended_at, status, finish_summary, error_reason
+          SELECT id, trigger_json, input, thread_id, started_at, ended_at, status,
+            finish_summary, finish_report_json, error_reason, failure_class
           FROM bot_runs
           WHERE bot_id = ${input.botId}
             AND (
@@ -618,18 +657,32 @@ const make = Effect.gen(function* () {
       )
       .map(([tid]) => tid as ThreadId);
 
-    const planEntries = Option.isSome(projectionStore)
+    const recordEntries = Option.isSome(projectionStore)
       ? yield* Effect.forEach(
           activeThreadIdsForPlans,
           (tid) =>
-            projectionStore.value.getThreadRecords(tid, ["plans"]).pipe(
-              Effect.map((records) => [tid, extractPlanSteps(records.plans)] as const),
-              Effect.orElseSucceed(() => [tid, [] as readonly BotBoardStep[]] as const),
-            ),
+            projectionStore.value
+              .getThreadRecords(tid, ["plans", "providerThreads", "providerTurns"])
+              .pipe(
+                Effect.map(
+                  (records) =>
+                    [
+                      tid,
+                      extractPlanSteps(records.plans),
+                      extractContextUsagePct(shellsByThreadId.get(tid), records),
+                    ] as const,
+                ),
+                Effect.orElseSucceed(() => [tid, [] as readonly BotBoardStep[], null] as const),
+              ),
           { concurrency: 8 },
         )
       : [];
-    const plansByThreadId = new Map<string, readonly BotBoardStep[]>(planEntries);
+    const plansByThreadId = new Map<string, readonly BotBoardStep[]>(
+      recordEntries.map(([tid, steps]) => [tid, steps] as const),
+    );
+    const contextUsagePctByThreadId = new Map<string, number | null>(
+      recordEntries.map(([tid, , pct]) => [tid, pct] as const),
+    );
 
     const items: Array<BotBoardItem> = [];
     const seenDelegatedIds = new Set<string>();
@@ -639,7 +692,13 @@ const make = Effect.gen(function* () {
     const seenCommitmentIds = new Set<string>();
 
     for (const row of explicitRows) {
-      const item = rowToItem(row, nowMs, shellsByThreadId, plansByThreadId);
+      const item = rowToItem(
+        row,
+        nowMs,
+        shellsByThreadId,
+        plansByThreadId,
+        contextUsagePctByThreadId,
+      );
       items.push(item);
       if (row.linked_delegated_task_id) seenDelegatedIds.add(row.linked_delegated_task_id);
       if (row.linked_run_id) seenRunIds.add(row.linked_run_id);
@@ -728,13 +787,41 @@ const make = Effect.gen(function* () {
           })
         : { stalled: false, reason: null, idleSec: 0 };
 
+      const taskReportMeta =
+        task.report_json !== null
+          ? Option.getOrUndefined(decodeGateReportMeta(task.report_json))
+          : undefined;
+      const taskFailureClass =
+        parseBotFailureClass(task.failure_class) ??
+        (taskReportMeta?.gateVerdict === "block"
+          ? "quality_rejected"
+          : task.state === "failed"
+            ? classifyBotFailure({
+                status: task.receipt_status ?? task.state,
+                reason: task.failure_reason ?? task.receipt_summary,
+              })
+            : null);
+
       let lane: BotBoardLane = "in_progress";
       let blockerKind: BotBoardBlockerKind | null = null;
       let blockerSummary: string | null = null;
-      if (task.state === "failed") {
+      if (taskReportMeta?.gateVerdict === "block" || taskFailureClass === "quality_rejected") {
+        lane = "needs_action";
+        blockerKind = "review_rejected";
+        blockerSummary = formatFailureSummaryWithClass(
+          "quality_rejected",
+          taskReportMeta?.summary ??
+            task.receipt_summary ??
+            task.failure_reason ??
+            "Review blocked",
+        );
+      } else if (task.state === "failed") {
         lane = "needs_action";
         blockerKind = "error";
-        blockerSummary = task.failure_reason ?? "Delegated task failed";
+        blockerSummary = formatFailureSummaryWithClass(
+          taskFailureClass,
+          task.failure_reason ?? "Delegated task failed",
+        );
       } else if (isActive && pendingRequestKind !== null) {
         lane = "needs_action";
         blockerKind = blockerKindForPendingRequest(pendingRequestKind);
@@ -819,7 +906,20 @@ const make = Effect.gen(function* () {
         run.status === "errored" || run.status === "timed_out" || run.status === "silent_failure";
       // A failed run already superseded by a newer successful run should not stay stuck in needs_action.
       if (isFailed && latestSucceededRunMs > endedAtMs) continue;
-      const lane: BotBoardLane = isFailed ? "needs_action" : isRunning ? "in_progress" : "done";
+      const runReportMeta =
+        run.finish_report_json !== null
+          ? Option.getOrUndefined(decodeGateReportMeta(run.finish_report_json))
+          : undefined;
+      const runGateBlocked = runReportMeta?.gateVerdict === "block";
+      const runFailureClass =
+        parseBotFailureClass(run.failure_class) ??
+        (runGateBlocked
+          ? "quality_rejected"
+          : isFailed
+            ? classifyBotFailure({ status: run.status, reason: run.error_reason })
+            : null);
+      const lane: BotBoardLane =
+        isFailed || runGateBlocked ? "needs_action" : isRunning ? "in_progress" : "done";
       const resolvedThreadId = run.thread_id
         ? Option.getOrNull(decodeThreadId(run.thread_id))
         : null;
@@ -828,6 +928,9 @@ const make = Effect.gen(function* () {
         (run.input?.trim()
           ? compactAwarenessText(run.input, 120)
           : `Background run (${triggerKind})`);
+      const runContextPct =
+        run.thread_id != null ? (contextUsagePctByThreadId.get(run.thread_id) ?? null) : null;
+      const runContextHigh = lane === "in_progress" && isContextHigh(runContextPct);
 
       items.push({
         id: BotBoardItemId.make(`run:${run.id}`),
@@ -841,9 +944,19 @@ const make = Effect.gen(function* () {
         projectName: shell?.projectId ? String(shell.projectId) : null,
         branch: shell?.branch ?? null,
         lane,
-        priority: isFailed ? 0 : 1,
-        blockerKind: isFailed ? "error" : null,
-        blockerSummary: isFailed ? (run.error_reason ?? `Run ${run.status}`) : null,
+        priority: isFailed || runGateBlocked ? 0 : 1,
+        blockerKind: runGateBlocked ? "review_rejected" : isFailed ? "error" : null,
+        blockerSummary: runGateBlocked
+          ? formatFailureSummaryWithClass(
+              "quality_rejected",
+              run.finish_summary ?? "Blocked by quality gate",
+            )
+          : isFailed
+            ? formatFailureSummaryWithClass(
+                runFailureClass,
+                run.error_reason ?? `Run ${run.status}`,
+              )
+            : null,
         outcomeSummary: run.finish_summary,
         artifacts: [],
         steps,
@@ -861,6 +974,8 @@ const make = Effect.gen(function* () {
         elapsedSec: NonNegativeInt.make(Math.max(0, Math.floor((nowMs - startedAtMs) / 1000))),
         idleSec: NonNegativeInt.make(0),
         stalled: false,
+        ...(runContextPct !== null ? { contextUsagePct: NonNegativeInt.make(runContextPct) } : {}),
+        ...(runContextHigh ? { contextHigh: true } : {}),
         createdBy: "system",
         createdAt: IsoDateTime.make(run.started_at),
         updatedAt: IsoDateTime.make(run.ended_at ?? run.started_at),
@@ -919,6 +1034,8 @@ const make = Effect.gen(function* () {
       }
 
       const createdAtMs = DateTime.toEpochMillis(shell.createdAt);
+      const sessionContextPct = contextUsagePctByThreadId.get(shell.id) ?? null;
+      const sessionContextHigh = lane === "in_progress" && isContextHigh(sessionContextPct);
       items.push({
         id: BotBoardItemId.make(`session:${shell.id}`),
         botId: input.botId,
@@ -951,6 +1068,10 @@ const make = Effect.gen(function* () {
         elapsedSec: NonNegativeInt.make(Math.max(0, Math.floor((nowMs - createdAtMs) / 1000))),
         idleSec: NonNegativeInt.make(stall.idleSec),
         stalled: stall.stalled,
+        ...(sessionContextPct !== null
+          ? { contextUsagePct: NonNegativeInt.make(sessionContextPct) }
+          : {}),
+        ...(sessionContextHigh ? { contextHigh: true } : {}),
         createdBy: "system",
         createdAt: IsoDateTime.make(DateTime.formatIso(shell.createdAt)),
         updatedAt: IsoDateTime.make(DateTime.formatIso(shell.updatedAt)),
@@ -1331,6 +1452,7 @@ const make = Effect.gen(function* () {
     readonly itemId: BotBoardItemId;
     readonly outcomeSummary?: string;
     readonly artifacts?: ReadonlyArray<TaskReportArtifact>;
+    readonly gateVerdict?: BotGateVerdict;
     readonly settleCommitment?: boolean;
   }) {
     yield* requireBot(input.botId);
@@ -1340,6 +1462,29 @@ const make = Effect.gen(function* () {
     const artifactsJson =
       input.artifacts !== undefined ? encodeArtifacts(input.artifacts) : existing.artifacts_json;
     const summary = input.outcomeSummary?.trim() || existing.outcome_summary || "Completed";
+
+    if (input.gateVerdict === "block") {
+      const blockerSummary = formatFailureSummaryWithClass("quality_rejected", summary);
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE bot_board_items
+              SET lane = 'needs_action',
+                  blocker_kind = 'review_rejected',
+                  blocker_summary = ${blockerSummary},
+                  outcome_summary = ${summary},
+                  artifacts_json = ${artifactsJson},
+                  completed_at = NULL,
+                  updated_at = ${nowIso}
+              WHERE id = ${existing.id} AND bot_id = ${input.botId}
+            `;
+            yield* notifyChanged(input.botId);
+          }),
+        )
+        .pipe(Effect.orDie);
+      return yield* readOneItem(input.botId, input.itemId);
+    }
 
     yield* sql
       .withTransaction(

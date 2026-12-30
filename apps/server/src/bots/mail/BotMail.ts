@@ -1,4 +1,5 @@
 import {
+  BotGateVerdict,
   DELEGATED_TASK_MOUNT_ID,
   DELEGATED_TASK_SEND_TOOL,
   DELEGATED_TASK_STATUS_TOOL,
@@ -9,6 +10,7 @@ import {
   BotNotFoundError,
   BotValidationError,
   CoordinatorMailFollowUp,
+  type BotFailureClass,
   type BotId,
   type DelegatedTaskAction,
   type DelegatedTaskChain,
@@ -39,6 +41,7 @@ import {
   followThroughMailInboxKeys,
 } from "../commitments/followThrough.ts";
 import type { TopicBus } from "../contract/services.ts";
+import { classifyBotFailure, parseBotFailureClass } from "../failureTaxonomy.ts";
 import { readBreaker, type WakeRequest, type WakeTicket } from "../run/wakeQueue.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
@@ -172,6 +175,7 @@ interface MailRow {
   readonly created_at: string;
   readonly completed_at: string | null;
   readonly failure_reason: string | null;
+  readonly failure_class?: string | null;
   readonly attempts: number;
   readonly lease_owner: string | null;
   readonly lease_expires_at: string | null;
@@ -197,6 +201,7 @@ export interface DelegatedTaskRecord {
   readonly createdAt: string;
   readonly completedAt: string | null;
   readonly failureReason: string | null;
+  readonly failureClass: BotFailureClass | null;
   readonly attempts: number;
 }
 
@@ -207,6 +212,7 @@ const decodeTaskReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskRe
 const encodeTaskReport = Schema.encodeSync(Schema.fromJsonString(TaskReport));
 const TaskReportFinish = Schema.Struct({
   status: TaskReportStatus,
+  gateVerdict: Schema.optionalKey(BotGateVerdict),
   artifacts: Schema.Array(TaskReportArtifact),
   questions: Schema.Array(Schema.String),
 });
@@ -214,6 +220,9 @@ const decodeFinishReport = Schema.decodeUnknownOption(Schema.fromJsonString(Task
 
 const toMailRecord = (row: MailRow): DelegatedTaskRecord => {
   const decodedReport = row.report_json === null ? null : decodeTaskReport(row.report_json);
+  const report =
+    decodedReport !== null && decodedReport._tag === "Some" ? decodedReport.value : null;
+  const failureClass = parseBotFailureClass(row.failure_class) ?? report?.failureClass ?? null;
   return {
     id: row.id,
     fromBotId: row.from_bot_id,
@@ -224,7 +233,7 @@ const toMailRecord = (row: MailRow): DelegatedTaskRecord => {
     rootTaskId: row.root_task_id ?? row.id,
     parentTaskId: row.parent_task_id,
     metadata: row.metadata,
-    report: decodedReport !== null && decodedReport._tag === "Some" ? decodedReport.value : null,
+    report,
     replyTo: decodeReplyTo(row.reply_to_json),
     text: row.text,
     state: row.state,
@@ -233,6 +242,7 @@ const toMailRecord = (row: MailRow): DelegatedTaskRecord => {
     createdAt: row.created_at,
     completedAt: row.completed_at,
     failureReason: row.failure_reason,
+    failureClass,
     attempts: row.attempts,
   };
 };
@@ -264,6 +274,11 @@ const toChainNode = (row: ChainMailRow): DelegatedTaskChainNode => {
     createdAt: IsoDateTime.make(row.created_at),
     completedAt: row.completed_at === null ? null : IsoDateTime.make(row.completed_at),
     failureReason: row.failure_reason,
+    ...(parseBotFailureClass(row.failure_class) !== null
+      ? { failureClass: parseBotFailureClass(row.failure_class) }
+      : report?.failureClass !== undefined
+        ? { failureClass: report.failureClass }
+        : {}),
     attempts: row.attempts,
   };
 };
@@ -430,6 +445,7 @@ interface RunReceiptRow {
   readonly thread_id: ThreadId | null;
   readonly status: string;
   readonly error_reason: string | null;
+  readonly failure_class: string | null;
   readonly finish_summary: string | null;
   readonly finish_report_json: string | null;
   readonly executor_name: string | null;
@@ -516,8 +532,8 @@ export const make = (deps: DelegatedTaskDeps) => {
 
   const readRunReceipt = Effect.fn("DelegatedTasks.readRunReceipt")(function* (runId: BotRunId) {
     const [row] = yield* sql<RunReceiptRow>`
-      SELECT r.id, r.bot_id, r.thread_id, r.status, r.error_reason, r.finish_summary,
-        r.finish_report_json, b.name AS executor_name
+      SELECT r.id, r.bot_id, r.thread_id, r.status, r.error_reason, r.failure_class,
+        r.finish_summary, r.finish_report_json, b.name AS executor_name
       FROM bot_runs r LEFT JOIN bots b ON b.id = r.bot_id WHERE r.id = ${runId}
     `.pipe(Effect.orDie);
     return row;
@@ -614,6 +630,7 @@ export const make = (deps: DelegatedTaskDeps) => {
     runRow: RunReceiptRow,
   ) {
     let status: TaskReport["status"];
+    let gateVerdict: BotGateVerdict | undefined;
     let summary: string;
     let artifacts: ReadonlyArray<TaskReport["artifacts"][number]> = [];
     let questions: ReadonlyArray<string> = [];
@@ -626,6 +643,7 @@ export const make = (deps: DelegatedTaskDeps) => {
       runRow.finish_report_json === null ? null : decodeFinishReport(runRow.finish_report_json);
     if (decodedFinish !== null && decodedFinish._tag === "Some") {
       status = decodedFinish.value.status;
+      gateVerdict = decodedFinish.value.gateVerdict;
       summary = finishSummary;
       artifacts = decodedFinish.value.artifacts;
       questions = decodedFinish.value.questions;
@@ -660,6 +678,20 @@ export const make = (deps: DelegatedTaskDeps) => {
         summary = runRow.error_reason ?? noReplyReason;
       }
     }
+    const failureClass =
+      parseBotFailureClass(runRow.failure_class) ??
+      (gateVerdict === "block"
+        ? "quality_rejected"
+        : status === "failed" ||
+            runRow.status === "errored" ||
+            runRow.status === "timed_out" ||
+            runRow.status === "silent_failure"
+          ? classifyBotFailure({
+              status: runRow.status,
+              reason: runRow.error_reason ?? summary,
+              gateVerdict,
+            })
+          : null);
     const report: TaskReport = {
       taskId: mail.id,
       rootTaskId: mail.root_task_id ?? mail.id,
@@ -669,6 +701,8 @@ export const make = (deps: DelegatedTaskDeps) => {
       executorThreadId: runRow.thread_id,
       executorRunId: runId,
       status,
+      ...(gateVerdict === undefined ? {} : { gateVerdict }),
+      ...(failureClass === null ? {} : { failureClass }),
       summary,
       artifacts,
       questions,
@@ -1213,10 +1247,12 @@ export const make = (deps: DelegatedTaskDeps) => {
             }
             const report = yield* buildTaskReport(mail, runId, runRow);
             const reportJson = encodeTaskReport(report);
+            const failureClass = report.failureClass ?? parseBotFailureClass(runRow.failure_class);
             // Delivery is due immediately; a paused sender's claim query excludes it, so the
             // mail simply waits for resume here rather than carrying its own pending branch.
             yield* sql`UPDATE delegated_tasks SET state = 'pending', receipt_status = ${receiptStatus},
               receipt_summary = ${receiptSummary}, report_json = ${reportJson},
+              failure_class = COALESCE(${failureClass}, failure_class),
               completed_at = ${now}, next_attempt_at = ${now}
               WHERE id = ${mail.id} AND state = 'running'`;
           }
@@ -1308,7 +1344,12 @@ export const make = (deps: DelegatedTaskDeps) => {
       return;
     }
     if (outcome.permanent || attempt >= MAX_DELIVERY_ATTEMPTS) {
+      const deliveryFailureClass = classifyBotFailure({
+        reason: outcome.reason,
+        permanent: outcome.permanent,
+      });
       yield* sql`UPDATE delegated_tasks SET state = 'failed', failure_reason = ${outcome.reason},
+        failure_class = ${deliveryFailureClass},
         completed_at = ${now}, lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL
         WHERE id = ${mailId} AND lease_owner = ${instanceId}
           AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);

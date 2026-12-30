@@ -13626,5 +13626,7 @@
   "0d489aaa767055fd": [["count", "plural", { "one": [["count"], " tilldelad session körs"], "other": [["count"], " tilldelade sessioner körs"] }]],
   "28cb2d58fb050d3e": "Tryck och håll ned ett avsnitt under sökfältet i sidofältet och dra det för att flytta det.",
   "375c353570cd3ea3": "Fästa botar",
-  "bf580edf2ebea076": "Ordning på sidofältets avsnitt"
+  "bf580edf2ebea076": "Ordning på sidofältets avsnitt",
+  "5cbff79a90ede327": "Hög kontext",
+  "97fb28ed50c6dc34": "Granskning blockerad"
 }
