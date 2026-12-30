@@ -22,6 +22,7 @@ import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -31,6 +32,8 @@ import { BotDatabase } from "../BotDatabase.ts";
 const topicName = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+$/;
 export const isTopicName = (topic: string) => topicName.test(topic);
 const payloadLimit = 64 * 1024;
+const hostInboxFields = ["proposerBotId", "proposerName"] as const;
+const routedInboxFields = ["anchorThreadId", "targetBotId"] as const;
 const isJson = Schema.is(Schema.Json);
 const isActivity = Schema.is(ActivityPayload);
 const isInbox = Schema.is(InboxPayload);
@@ -290,6 +293,25 @@ export const make = Effect.gen(function* () {
       return yield* new PayloadInvalidError({
         message: "Bot scope requires an Inbox item from a Bot Run with a dedupe key.",
       });
+    if (topic === "refresh.inbox") {
+      if (
+        source.kind !== "host" &&
+        hostInboxFields.some((field) => Predicate.hasProperty(input.payload, field))
+      ) {
+        return yield* new PayloadInvalidError({
+          message: "Only the host may set Inbox proposer fields.",
+        });
+      }
+      if (
+        source.kind !== "host" &&
+        source.kind !== "plugin" &&
+        routedInboxFields.some((field) => Predicate.hasProperty(input.payload, field))
+      ) {
+        return yield* new PayloadInvalidError({
+          message: "Only the host or a plugin may route an Inbox item.",
+        });
+      }
+    }
     const payload = yield* Effect.try({
       try: () => encodePayload(topic, input.payload),
       catch: (error) =>

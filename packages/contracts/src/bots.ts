@@ -637,6 +637,12 @@ export const InboxPayload = Schema.Struct({
   detail: Schema.String,
   basis: Schema.String,
   proposedAction: Schema.String,
+  tried: Schema.optionalKey(Schema.String),
+  diagnostic: Schema.optionalKey(Schema.String),
+  anchorThreadId: Schema.optionalKey(ThreadId),
+  targetBotId: Schema.optionalKey(BotId),
+  proposerBotId: Schema.optionalKey(BotId),
+  proposerName: Schema.optionalKey(Schema.String),
 });
 export type InboxPayload = typeof InboxPayload.Type;
 const ActivityUndo = Schema.Struct({ at: IsoDateTime, by: Schema.Literal("user") });
@@ -693,6 +699,7 @@ const InboxDecision = Schema.Union([
 export const InboxItem = Schema.Struct({
   message: TopicMessage,
   decision: Schema.NullOr(InboxDecision),
+  proposerName: Schema.optionalKey(Schema.String),
 });
 export type InboxItem = typeof InboxItem.Type;
 export const ActivityUndoneNotification = Schema.Struct({

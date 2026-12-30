@@ -68,6 +68,7 @@ import {
   deskLedgerAtom,
   inboxEnvironment,
 } from "./state";
+import { InboxConversationCard } from "./InboxConversationCard";
 import { HomeDesk } from "./InboxPage";
 import { readThreadShell } from "../state/entities";
 import {
@@ -2566,4 +2567,160 @@ it("renders pinned Bot cards with delegated Refresh session counts and zero redu
     );
     expect(untitledCard.textContent).toContain("1 个指派会话运行中");
   });
+});
+
+it("InboxConversationCard renders proposedAction, supports adopt/reject, enforces permissions, and locks decided state", async () => {
+  const { setLocale } = await import("gt-react");
+  onTestFinished(async () => {
+    await setLocale("en");
+  });
+  vi.restoreAllMocks();
+  channel.send.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const permissionSpy = vi
+    .spyOn(inboxEnvironment.decide, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  const registry = AtomRegistry.make();
+  onTestFinished(() => registry.dispose());
+  const inboxThreadId = ThreadId.make("inbox-thread");
+  const renderCard = (item: InboxItem, locale?: string) =>
+    render(
+      <RegistryContext value={registry}>
+        <InboxConversationCard environmentId={env} item={item} threadId={inboxThreadId} />
+      </RegistryContext>,
+      locale === undefined ? undefined : { locale },
+    );
+  const pendingItem: InboxItem = {
+    ...proposal,
+    message: {
+      ...proposal.message,
+      source: {
+        kind: "bot_run",
+        botRunId: BotRunId.make("inbox-run"),
+        botId: BotId.make("inbox-bot"),
+      },
+      payload: {
+        title: "Ship update",
+        detail: "Send the release",
+        basis: "All checks pass",
+        proposedAction: "Publish release 1.2.3",
+      },
+    },
+  };
+
+  await using screen = await renderCard(pendingItem);
+  expect(
+    screen.container
+      .querySelector('[data-inbox-card="proposal"]')
+      ?.getAttribute("data-inbox-status"),
+  ).toBe("pending");
+  await expect.element(screen.getByText("Publish release 1.2.3")).toBeVisible();
+  await expect.element(screen.getByText("Show details")).toBeVisible();
+  expect(screen.getByText("Publish release 1.2.3").elements()).toHaveLength(1);
+
+  await screen.getByRole("button", { name: "Adopt", exact: true }).click();
+  expect(channel.send).toHaveBeenLastCalledWith(inboxEnvironment.decide.label, {
+    environmentId: env,
+    input: { messageId: "proposal", decision: { kind: "adopted" } },
+  });
+
+  await screen.getByRole("button", { name: "Reject", exact: true }).click();
+  const confirmReject = screen.getByRole("button", { name: "Confirm reject", exact: true });
+  await confirmReject.click();
+  expect(channel.send).toHaveBeenCalledTimes(1);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Enter a reason to reject this item.");
+  await screen.getByRole("button", { name: "Out of scope", exact: true }).click();
+  await confirmReject.click();
+  expect(channel.send).toHaveBeenCalledTimes(2);
+  expect(channel.send).toHaveBeenLastCalledWith(inboxEnvironment.decide.label, {
+    environmentId: env,
+    input: {
+      messageId: "proposal",
+      decision: { kind: "rejected", reasonCode: "out_of_scope", reason: "" },
+    },
+  });
+
+  await expect.element(screen.getByRole("button", { name: "Adopt", exact: true })).toBeVisible();
+  const refreshSpy = vi.spyOn(appAtomRegistry, "refresh").mockImplementation(() => {});
+  channel.send.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail({ _tag: "AlreadyDecidedError" })),
+  );
+  await screen.getByRole("button", { name: "Adopt", exact: true }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("This item was already decided.");
+  expect(refreshSpy).toHaveBeenCalledWith(
+    inboxEnvironment.forThread({ environmentId: env, input: { threadId: inboxThreadId } }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Adopt", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Reject", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Dismiss", exact: true })).toBeDisabled();
+  refreshSpy.mockRestore();
+
+  permissionSpy.mockReturnValue(Atom.make(false));
+  {
+    await using disabledScreen = await renderCard(pendingItem);
+    await expect
+      .element(disabledScreen.getByRole("button", { name: "Adopt", exact: true }))
+      .toBeDisabled();
+    await expect
+      .element(disabledScreen.getByRole("button", { name: "Reject", exact: true }))
+      .toBeDisabled();
+    await expect
+      .element(disabledScreen.getByRole("button", { name: "Dismiss", exact: true }))
+      .toBeDisabled();
+  }
+  permissionSpy.mockReturnValue(Atom.make(true));
+
+  const adoptedItem: InboxItem = { ...pendingItem, decision: { kind: "adopted", at: now } };
+  await using adoptedScreen = await renderCard(adoptedItem);
+  const adoptedCard = adoptedScreen.container.querySelector('[data-inbox-card="proposal"]')!;
+  expect(adoptedCard.getAttribute("data-inbox-status")).toBe("adopted");
+  expect(adoptedCard.querySelector('[data-slot="badge"]')?.textContent).toBe("Adopted");
+  expect(adoptedCard.querySelector("p")?.textContent).toContain("Adopted");
+  await expect
+    .element(adoptedScreen.getByRole("button", { name: "Adopt", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(adoptedScreen.getByRole("button", { name: "Reject", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(adoptedScreen.getByRole("button", { name: "Dismiss", exact: true }))
+    .not.toBeInTheDocument();
+
+  const rejectedItem: InboxItem = {
+    ...pendingItem,
+    message: { ...pendingItem.message, id: "rejected-proposal", seq: 2 },
+    decision: {
+      kind: "rejected",
+      reasonCode: "out_of_scope",
+      reason: "Not this quarter",
+      at: now,
+    },
+  };
+  await using rejectedScreen = await renderCard(rejectedItem);
+  const rejectedCard = rejectedScreen.container.querySelector(
+    '[data-inbox-card="rejected-proposal"]',
+  )!;
+  expect(rejectedCard.getAttribute("data-inbox-status")).toBe("rejected");
+  expect(rejectedCard.querySelector('[data-slot="badge"]')?.textContent).toBe("Rejected");
+  expect(rejectedCard.textContent).toContain("Out of scope");
+  expect(rejectedCard.textContent).toContain("Not this quarter");
+  await expect
+    .element(rejectedScreen.getByRole("button", { name: "Adopt", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(rejectedScreen.getByRole("button", { name: "Reject", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(rejectedScreen.getByRole("button", { name: "Dismiss", exact: true }))
+    .not.toBeInTheDocument();
+
+  await using zhScreen = await renderCard(pendingItem, "zh");
+  await expect.element(zhScreen.getByText("待决定", { exact: true })).toBeVisible();
+  await expect.element(zhScreen.getByText("建议动作", { exact: true })).toBeVisible();
+  await expect.element(zhScreen.getByRole("button", { name: "采纳", exact: true })).toBeVisible();
+  await expect.element(zhScreen.getByRole("button", { name: "驳回", exact: true })).toBeVisible();
+  await expect.element(zhScreen.getByRole("button", { name: "忽略", exact: true })).toBeVisible();
 });

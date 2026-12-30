@@ -1,5 +1,6 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { BotMentionTimelineRow } from "./BotMentionTimelineRow";
+import { InboxCardTimelineRow } from "../../bots/InboxConversationCard";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -2273,6 +2274,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "bot-mention" ? <BotMentionTimelineRow mention={row.mention} /> : null}
+      {row.kind === "inbox-card" ? (
+        <InboxCardTimelineRow item={row.item} threadId={row.threadId} />
+      ) : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
     </div>
   );
