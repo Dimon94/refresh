@@ -5,12 +5,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { LEGACY_BOT_SYSTEM_RULES } from "../botRuntimeContext.ts";
+import { BUILT_IN_BOT_SKILLS } from "./builtInSkills.ts";
 import {
   CLAUDE_BRIDGE_CONTENT,
   MANAGED_BLOCK_END,
   MANAGED_BLOCK_START,
   mergeManagedAgentsMd,
   parseSkillSummary,
+  scanBotHomeSkills,
   syncBotHome,
 } from "./BotHomeFiles.ts";
 
@@ -181,6 +183,183 @@ describe("BotHomeFiles", () => {
         expect(yield* fs.readFileString(first.claudePath)).toBe(
           "@AGENTS.md\n# Extra Claude Note\n",
         );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "syncs the 4 built-in orchestration skills for new and upgraded Bots with progressive disclosure and runtime guardrails",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "bot-builtin-skills-" });
+        const freshHome = path.join(root, "fresh-bot");
+        const legacyHome = path.join(root, "legacy-bot");
+
+        yield* fs.makeDirectory(legacyHome, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(legacyHome, "AGENTS.md"),
+          `${LEGACY_BOT_SYSTEM_RULES}\n`,
+        );
+
+        for (const homeDir of [freshHome, legacyHome]) {
+          const synced = yield* syncBotHome({
+            homeDir,
+            name: "Ops Bot",
+          });
+          const agentsMd = yield* fs.readFileString(synced.agentsPath);
+
+          // Runtime guardrails are present and concise.
+          expect(agentsMd).toContain("Front-load already-read conclusions");
+          expect(agentsMd).toContain("Never run bare `sleep` commands");
+
+          // All 4 built-in skills are synced to both .agents/skills and .claude/skills and indexed as 1-line summaries.
+          for (const expectedName of ["bot-dispatch", "bot-meditate", "bot-oops", "bot-reflect"]) {
+            const agentsSkillPath = path.join(
+              homeDir,
+              ".agents",
+              "skills",
+              expectedName,
+              "SKILL.md",
+            );
+            const claudeSkillPath = path.join(
+              homeDir,
+              ".claude",
+              "skills",
+              expectedName,
+              "SKILL.md",
+            );
+            expect(yield* fs.exists(agentsSkillPath)).toBe(true);
+            expect(yield* fs.exists(claudeSkillPath)).toBe(true);
+            expect(agentsMd).toContain(`- **${expectedName}**:`);
+            expect(agentsMd).toContain(`(\`.agents/skills/${expectedName}/SKILL.md\`)`);
+          }
+
+          // Progressive disclosure: full skill bodies must stay out of AGENTS.md.
+          expect(agentsMd).not.toContain("## 5. 2-Strike Failure Circuit Breaker");
+          expect(agentsMd).not.toContain("## 3. Early-Exit Gate");
+          expect(agentsMd).not.toContain("## Core Rule: Suspect State Before Code");
+        }
+
+        // Verify essential protocol content inside the 4 built-in skill definitions.
+        const byDir = new Map(BUILT_IN_BOT_SKILLS.map((skill) => [skill.dirName, skill.content]));
+        expect(byDir.get("bot-dispatch")).toContain("standing_rules");
+        expect(byDir.get("bot-dispatch")).toContain("Plan-first");
+        expect(byDir.get("bot-dispatch")).toContain("2 consecutive failures");
+        expect(byDir.get("bot-reflect")).toContain("Encode Lessons in Structure");
+        expect(byDir.get("bot-reflect")).toContain("memory_confirm");
+        expect(byDir.get("bot-meditate")).toContain("Early-Exit Gate");
+        expect(byDir.get("bot-meditate")).toContain("memory_revoke");
+        expect(byDir.get("bot-oops")).toContain("Suspect State Before Code");
+        expect(byDir.get("bot-oops")).toContain("Sibling Pattern Sweep");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "never overwrites pre-existing, renamed-collision, or user-edited built-in skills while still upgrading untouched ones",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "bot-builtin-override-" });
+        const homeDir = path.join(root, "home");
+
+        // 1. Pre-existing user skill with the same directory name as a built-in skill.
+        const customDispatchContent =
+          "---\nname: bot-dispatch\ndescription: Owner custom dispatch rules.\n---\n# Custom Dispatch\n";
+        yield* fs.makeDirectory(path.join(homeDir, ".agents", "skills", "bot-dispatch"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(homeDir, ".agents", "skills", "bot-dispatch", "SKILL.md"),
+          customDispatchContent,
+        );
+
+        // 2. Pre-existing user skill under a different folder claiming the same frontmatter name.
+        const customReflectContent =
+          "---\nname: bot-reflect\ndescription: Owner custom reflection flow.\n---\n# Custom Reflect\n";
+        yield* fs.makeDirectory(path.join(homeDir, ".agents", "skills", "owner-reflect"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(homeDir, ".agents", "skills", "owner-reflect", "SKILL.md"),
+          customReflectContent,
+        );
+
+        const initial = yield* syncBotHome({
+          homeDir,
+          name: "Custom Ops Bot",
+        });
+        const initialAgentsMd = yield* fs.readFileString(initial.agentsPath);
+
+        // Pre-existing custom skills survive untouched and appear in the index without duplicates.
+        expect(
+          yield* fs.readFileString(
+            path.join(homeDir, ".agents", "skills", "bot-dispatch", "SKILL.md"),
+          ),
+        ).toBe(customDispatchContent);
+        expect(yield* fs.exists(path.join(homeDir, ".agents", "skills", "bot-reflect"))).toBe(
+          false,
+        );
+        expect(initialAgentsMd).toContain(
+          "- **bot-dispatch**: Owner custom dispatch rules. (`.agents/skills/bot-dispatch/SKILL.md`)",
+        );
+        expect(initialAgentsMd).toContain(
+          "- **bot-reflect**: Owner custom reflection flow. (`.agents/skills/owner-reflect/SKILL.md`)",
+        );
+        expect(
+          initial.skills.filter((skill) => skill.name.toLowerCase() === "bot-reflect"),
+        ).toHaveLength(1);
+
+        // 3. User edits a previously managed built-in skill in place; untouched built-in still upgrades.
+        const editedOops =
+          "---\nname: bot-oops\ndescription: Hand-tuned incident runbook.\n---\n# Local Oops\n";
+        yield* fs.writeFileString(
+          path.join(homeDir, ".agents", "skills", "bot-oops", "SKILL.md"),
+          editedOops,
+        );
+
+        const upgradedBuiltIns = BUILT_IN_BOT_SKILLS.map((skill) =>
+          skill.dirName === "bot-meditate"
+            ? {
+                dirName: "bot-meditate",
+                content:
+                  "---\nname: bot-meditate\ndescription: Upgraded meditate v2 description.\n---\n# Upgraded Meditate\n",
+              }
+            : skill,
+        );
+
+        const second = yield* syncBotHome({
+          homeDir,
+          name: "Custom Ops Bot",
+          builtInSkills: upgradedBuiltIns,
+        });
+        const secondAgentsMd = yield* fs.readFileString(second.agentsPath);
+
+        expect(
+          yield* fs.readFileString(path.join(homeDir, ".agents", "skills", "bot-oops", "SKILL.md")),
+        ).toBe(editedOops);
+        expect(secondAgentsMd).toContain(
+          "- **bot-oops**: Hand-tuned incident runbook. (`.agents/skills/bot-oops/SKILL.md`)",
+        );
+        expect(
+          yield* fs.readFileString(
+            path.join(homeDir, ".agents", "skills", "bot-meditate", "SKILL.md"),
+          ),
+        ).toContain("Upgraded meditate v2 description.");
+        expect(secondAgentsMd).toContain(
+          "- **bot-meditate**: Upgraded meditate v2 description. (`.agents/skills/bot-meditate/SKILL.md`)",
+        );
+
+        // Scanning an uninitialized home still falls back to built-in skill summaries for inline drivers.
+        const emptyHome = path.join(root, "uninitialized-home");
+        const scanned = yield* scanBotHomeSkills(emptyHome);
+        expect(scanned.map((skill) => skill.name)).toEqual([
+          "bot-dispatch",
+          "bot-meditate",
+          "bot-oops",
+          "bot-reflect",
+        ]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

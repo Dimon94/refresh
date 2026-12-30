@@ -289,10 +289,15 @@ describe("BotConversationPrompt", () => {
           expect(turn1).not.toContain("Secret 4KB heartbeat item");
           expect(turn1).not.toContain("Ordinary non-pinned detail hidden behind recall");
 
-          // Verify home AGENTS.md and CLAUDE.md were synced on turn 1.
+          // Verify home AGENTS.md and CLAUDE.md were synced on turn 1 with built-in progressive disclosure summaries.
           const agentsMd = yield* fs.readFileString(path.join(homeDir, "AGENTS.md"));
           expect(agentsMd).toContain("You verify the Refresh Bot runtime");
           expect(agentsMd).toContain("Reactive Relay");
+          expect(agentsMd).toContain("- **bot-dispatch**:");
+          expect(agentsMd).toContain("- **bot-reflect**:");
+          expect(agentsMd).toContain("- **bot-meditate**:");
+          expect(agentsMd).toContain("- **bot-oops**:");
+          expect(turn1).not.toContain("## 5. 2-Strike Failure Circuit Breaker");
           expect(yield* fs.readFileString(path.join(homeDir, "CLAUDE.md"))).toBe("@AGENTS.md\n");
 
           // 2. Turn 2 with no changes -> undefined (zero tokens).
@@ -364,7 +369,7 @@ describe("BotConversationPrompt", () => {
           expect(turn5).toContain("[Live Runtime Snapshot @");
           expect(turn5).not.toContain("You verify the Refresh Bot runtime");
 
-          // 6. Inline fallback (mode: "inline" or non-native driver) includes managed AGENTS.md summary.
+          // 6. Inline fallback (mode: "inline" or non-native driver) includes managed AGENTS.md summary without full skill bodies.
           const inlineTurn = yield* prompt({
             threadId,
             ordinal: 6,
@@ -376,6 +381,8 @@ describe("BotConversationPrompt", () => {
           expect(inlineTurn).toContain("# Ops Companion");
           expect(inlineTurn).toContain("You verify the Refresh Bot runtime");
           expect(inlineTurn).toContain("Reactive Relay");
+          expect(inlineTurn).toContain("- **bot-dispatch**:");
+          expect(inlineTurn).not.toContain("## 5. 2-Strike Failure Circuit Breaker");
 
           const nonNativeTurn = yield* prompt({
             threadId,

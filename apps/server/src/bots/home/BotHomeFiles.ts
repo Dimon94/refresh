@@ -11,12 +11,15 @@ import {
   BOT_OPERATING_RULES,
   LEGACY_BOT_SYSTEM_RULES,
 } from "../botRuntimeContext.ts";
+import { hash as hashSkillContent } from "../memory/storage.ts";
+import { BUILT_IN_BOT_SKILLS, type BuiltInBotSkill } from "./builtInSkills.ts";
 
 export const MANAGED_BLOCK_START = "<!-- refresh:managed:start -->";
 export const MANAGED_BLOCK_END = "<!-- refresh:managed:end -->";
 export const CLAUDE_BRIDGE_CONTENT = "@AGENTS.md\n";
 
 const MANAGED_SKILLS_MANIFEST = ".refresh-managed-skills.json";
+const BUILTIN_SKILLS_MANIFEST = ".refresh-builtin-skills.json";
 const MAX_SKILL_DESCRIPTION_CHARS = 180;
 
 const NATIVE_BOT_HOME_DRIVERS = new Set(["codex", "claudeAgent", "antigravity"]);
@@ -28,6 +31,19 @@ const managedSkillsManifestCodec = Schema.fromJsonString(
 );
 const decodeManagedSkillsManifest = Schema.decodeUnknownOption(managedSkillsManifestCodec);
 const encodeManagedSkillsManifest = Schema.encodeSync(managedSkillsManifestCodec);
+
+const builtInSkillsManifestCodec = Schema.fromJsonString(
+  Schema.Struct({
+    entries: Schema.Array(
+      Schema.Struct({
+        dirName: Schema.String,
+        sha256: Schema.String,
+      }),
+    ),
+  }),
+);
+const decodeBuiltInSkillsManifest = Schema.decodeUnknownOption(builtInSkillsManifestCodec);
+const encodeBuiltInSkillsManifest = Schema.encodeSync(builtInSkillsManifestCodec);
 
 export interface BotHomeSkillSummary {
   readonly name: string;
@@ -49,6 +65,7 @@ export interface SyncBotHomeInput {
   readonly prompt?: string | undefined;
   readonly templateDir?: string | undefined;
   readonly onlyIfMissingOrLegacy?: boolean | undefined;
+  readonly builtInSkills?: ReadonlyArray<BuiltInBotSkill> | undefined;
 }
 
 export function isNativeBotHomeDriver(driverKind: string | undefined): boolean {
@@ -207,6 +224,138 @@ const copyDirectoryRecursive = Effect.fn("BotHomeFiles.copyDirectoryRecursive")(
   }
 });
 
+const readOptionalFileString = Effect.fn("BotHomeFiles.readOptionalFileString")(function* (
+  filePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(filePath).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(null),
+    ),
+  );
+});
+
+const listSkillDirNames = Effect.fn("BotHomeFiles.listSkillDirNames")(function* (dirPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const entries = yield* fs.readDirectoryEntries(dirPath).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed([] as ReadonlyArray<FileSystem.DirectoryEntry>),
+    ),
+  );
+  return new Set(
+    entries
+      .filter((entry) => entry.type === "Directory" && !entry.name.startsWith("."))
+      .map((entry) => entry.name),
+  );
+});
+
+const syncBuiltInSkills = Effect.fn("BotHomeFiles.syncBuiltInSkills")(function* (
+  homeDir: string,
+  builtInSkills: ReadonlyArray<BuiltInBotSkill>,
+  templateDir?: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const agentsSkillsDir = path.join(homeDir, ".agents", "skills");
+  const claudeSkillsDir = path.join(homeDir, ".claude", "skills");
+  const manifestPath = path.join(homeDir, ".agents", BUILTIN_SKILLS_MANIFEST);
+
+  const previousRaw = yield* readOptionalFileString(manifestPath);
+  const previousByDir = new Map<string, string>(
+    previousRaw === null
+      ? []
+      : Option.match(decodeBuiltInSkillsManifest(previousRaw), {
+          onNone: () => [],
+          onSome: (parsed) => parsed.entries.map((entry) => [entry.dirName, entry.sha256] as const),
+        }),
+  );
+
+  const templateDirNames =
+    templateDir === undefined
+      ? new Set<string>()
+      : yield* listSkillDirNames(path.join(templateDir, "skills"));
+
+  // Collect skill names already claimed by non-builtin directories so a user skill under another
+  // folder name is never shadowed by a built-in skill of the same frontmatter name.
+  const nonManagedNames = new Set<string>();
+  for (const root of [agentsSkillsDir, claudeSkillsDir]) {
+    const dirNames = yield* listSkillDirNames(root);
+    for (const dirName of dirNames) {
+      if (previousByDir.has(dirName)) continue;
+      const raw = yield* readOptionalFileString(path.join(root, dirName, "SKILL.md"));
+      if (raw === null) continue;
+      nonManagedNames.add(parseSkillSummary(raw, dirName).name.toLowerCase());
+    }
+  }
+
+  const nextBuiltInDirs = new Set(builtInSkills.map((skill) => skill.dirName));
+  const nextEntries: Array<{ readonly dirName: string; readonly sha256: string }> = [];
+
+  for (const [staleDir, prevHash] of previousByDir) {
+    if (nextBuiltInDirs.has(staleDir) || templateDirNames.has(staleDir)) continue;
+    if (!/^[A-Za-z0-9._-]+$/.test(staleDir) || staleDir === "." || staleDir === "..") continue;
+    for (const root of [agentsSkillsDir, claudeSkillsDir]) {
+      const skillFile = path.join(root, staleDir, "SKILL.md");
+      const current = yield* readOptionalFileString(skillFile);
+      if (current !== null && hashSkillContent(current) === prevHash) {
+        yield* fs.remove(path.join(root, staleDir), { recursive: true, force: true });
+      }
+    }
+  }
+
+  for (const skill of builtInSkills) {
+    if (templateDirNames.has(skill.dirName)) continue;
+    const prevHash = previousByDir.get(skill.dirName);
+    const nextHash = hashSkillContent(skill.content);
+    const skillNameKey = parseSkillSummary(skill.content, skill.dirName).name.toLowerCase();
+
+    if (prevHash === undefined) {
+      const existsInAgents = yield* fs.exists(path.join(agentsSkillsDir, skill.dirName));
+      const existsInClaude = yield* fs.exists(path.join(claudeSkillsDir, skill.dirName));
+      if (existsInAgents || existsInClaude || nonManagedNames.has(skillNameKey)) {
+        continue;
+      }
+    } else {
+      let userModified = false;
+      for (const root of [agentsSkillsDir, claudeSkillsDir]) {
+        const existing = yield* readOptionalFileString(path.join(root, skill.dirName, "SKILL.md"));
+        if (existing !== null) {
+          const existingHash = hashSkillContent(existing);
+          if (existingHash !== prevHash && existingHash !== nextHash) {
+            userModified = true;
+            break;
+          }
+        }
+      }
+      if (userModified) {
+        continue;
+      }
+    }
+
+    for (const root of [agentsSkillsDir, claudeSkillsDir]) {
+      const targetDir = path.join(root, skill.dirName);
+      const targetFile = path.join(targetDir, "SKILL.md");
+      const existing = yield* readOptionalFileString(targetFile);
+      if (existing !== skill.content) {
+        yield* fs.makeDirectory(targetDir, { recursive: true });
+        yield* fs.writeFileString(targetFile, skill.content);
+      }
+    }
+    nextEntries.push({ dirName: skill.dirName, sha256: nextHash });
+  }
+
+  if (nextEntries.length > 0 || previousByDir.size > 0) {
+    const sortedEntries = nextEntries.toSorted((a, b) => a.dirName.localeCompare(b.dirName));
+    const nextManifest = encodeBuiltInSkillsManifest({ entries: sortedEntries });
+    if (nextManifest !== previousRaw) {
+      yield* fs.makeDirectory(path.join(homeDir, ".agents"), { recursive: true });
+      yield* fs.writeFileString(manifestPath, nextManifest);
+    }
+  }
+});
+
 const syncTemplateSkills = Effect.fn("BotHomeFiles.syncTemplateSkills")(function* (
   homeDir: string,
   templateDir: string,
@@ -271,10 +420,12 @@ const syncTemplateSkills = Effect.fn("BotHomeFiles.syncTemplateSkills")(function
 export const scanBotHomeSkills = Effect.fn("BotHomeFiles.scanBotHomeSkills")(function* (
   homeDir: string,
   templateDir?: string,
+  builtInSkills: ReadonlyArray<BuiltInBotSkill> = BUILT_IN_BOT_SKILLS,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const byName = new Map<string, BotHomeSkillSummary>();
+  const seenDirNames = new Set<string>();
 
   const scanRoot = Effect.fnUntraced(function* (absRoot: string, relPrefix: string) {
     const entries = yield* fs.readDirectoryEntries(absRoot).pipe(
@@ -293,6 +444,7 @@ export const scanBotHomeSkills = Effect.fn("BotHomeFiles.scanBotHomeSkills")(fun
         ),
       );
       if (raw === null) continue;
+      seenDirNames.add(entry.name);
       const parsed = parseSkillSummary(raw, entry.name);
       const key = parsed.name.toLowerCase();
       if (!byName.has(key)) {
@@ -310,6 +462,18 @@ export const scanBotHomeSkills = Effect.fn("BotHomeFiles.scanBotHomeSkills")(fun
   if (templateDir !== undefined) {
     yield* scanRoot(path.join(templateDir, "skills"), ".agents/skills");
   }
+  for (const skill of builtInSkills) {
+    if (seenDirNames.has(skill.dirName)) continue;
+    const parsed = parseSkillSummary(skill.content, skill.dirName);
+    const key = parsed.name.toLowerCase();
+    if (!byName.has(key)) {
+      byName.set(key, {
+        name: parsed.name,
+        description: parsed.description,
+        relativePath: `.agents/skills/${skill.dirName}/SKILL.md`,
+      });
+    }
+  }
 
   return Array.from(byName.values()).toSorted((a, b) => a.name.localeCompare(b.name));
 });
@@ -320,6 +484,7 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { homeDir } = input;
+  const builtInSkills = input.builtInSkills ?? BUILT_IN_BOT_SKILLS;
 
   yield* fs.makeDirectory(homeDir, { recursive: true });
   yield* fs.makeDirectory(path.join(homeDir, "memory"), { recursive: true });
@@ -341,11 +506,13 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
   const claudePath = path.join(homeDir, "CLAUDE.md");
   yield* seedIfMissing(claudePath, CLAUDE_BRIDGE_CONTENT);
 
+  yield* syncBuiltInSkills(homeDir, builtInSkills, input.templateDir);
+
   if (input.templateDir !== undefined) {
     yield* syncTemplateSkills(homeDir, input.templateDir);
   }
 
-  const skills = yield* scanBotHomeSkills(homeDir, input.templateDir);
+  const skills = yield* scanBotHomeSkills(homeDir, input.templateDir, builtInSkills);
   const agentsPath = path.join(homeDir, "AGENTS.md");
   const existing = yield* fs.readFileString(agentsPath).pipe(
     Effect.catchIf(
