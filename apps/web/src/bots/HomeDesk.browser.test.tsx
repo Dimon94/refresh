@@ -2706,13 +2706,7 @@ it("InboxConversationCard renders proposedAction, supports adopt/reject, enforce
   await using zhScreen = await renderCard(pendingItem, "zh");
   await expect.element(zhScreen.getByText("待决定", { exact: true })).toBeVisible();
   await expect.element(zhScreen.getByText("建议动作", { exact: true })).toBeVisible();
-  await expect
-    .element(zhScreen.getByRole("button", { name: "采纳", exact: true }))
-    .toBeVisible();
-  await expect
-    .element(zhScreen.getByRole("button", { name: "驳回", exact: true }))
-    .toBeVisible();
-  await expect
-    .element(zhScreen.getByRole("button", { name: "忽略", exact: true }))
-    .toBeVisible();
+  await expect.element(zhScreen.getByRole("button", { name: "采纳", exact: true })).toBeVisible();
+  await expect.element(zhScreen.getByRole("button", { name: "驳回", exact: true })).toBeVisible();
+  await expect.element(zhScreen.getByRole("button", { name: "忽略", exact: true })).toBeVisible();
 });
