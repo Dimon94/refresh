@@ -1103,10 +1103,16 @@ export const BotOutcomeCriterion = Schema.Struct({
   description: TrimmedNonEmptyString.check(Schema.isMaxLength(240)),
   required: Schema.Boolean,
   check: Schema.optionalKey(
-    Schema.Struct({
-      kind: Schema.Literal("delivery_contains"),
-      text: TrimmedNonEmptyString.check(Schema.isMaxLength(240)),
-    }),
+    Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("delivery_contains"),
+        text: TrimmedNonEmptyString.check(Schema.isMaxLength(240)),
+      }),
+      Schema.Struct({
+        kind: Schema.Literal("git_head"),
+        commitSha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/)),
+      }),
+    ]),
   ),
 });
 export type BotOutcomeCriterion = typeof BotOutcomeCriterion.Type;

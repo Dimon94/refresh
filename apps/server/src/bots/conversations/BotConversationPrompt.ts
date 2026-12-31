@@ -100,10 +100,13 @@ const make = Effect.gen(function* () {
       ? structuredMemoryOption.value.renderHotMemoryBlock(botId)
       : renderStructuredHotMemory(sql, botId);
   const userTodosOption = yield* Effect.serviceOption(BotUserTodosService);
-  const renderOpenTodos = (botId: Bot["id"]) =>
+  const renderOpenTodos = (botId: Bot["id"], originThreadId: ThreadId) =>
     Option.isSome(userTodosOption)
-      ? userTodosOption.value.renderOpenTodosBlock(botId, undefined, { includeEmptyAnchor: true })
-      : renderOpenTodosBlock(sql, botId, undefined, { includeEmptyAnchor: true });
+      ? userTodosOption.value.renderOpenTodosBlock(botId, undefined, {
+          includeEmptyAnchor: true,
+          originThreadId,
+        })
+      : renderOpenTodosBlock(sql, botId, undefined, { includeEmptyAnchor: true, originThreadId });
   const awareness = yield* BotAwarenessService.BotAwarenessService;
   const projectionStoreOption = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -186,7 +189,7 @@ const make = Effect.gen(function* () {
         : undefined;
       const openTodosDelta =
         awarenessResult.todosChanged && (isConversation || run)
-          ? yield* renderOpenTodos(bot.id)
+          ? yield* renderOpenTodos(bot.id, threadId)
           : undefined;
       return (
         [structuredHotMemoryDelta, openTodosDelta, memoryDelta, awarenessResult.text]
@@ -281,7 +284,8 @@ const make = Effect.gen(function* () {
       isConversation || run
         ? formatAutonomyModeDirective(bot.autonomy_mode ?? DEFAULT_BOT_AUTONOMY_MODE)
         : undefined;
-    const openUserTodos = isConversation || run ? yield* renderOpenTodos(bot.id) : undefined;
+    const openUserTodos =
+      isConversation || run ? yield* renderOpenTodos(bot.id, threadId) : undefined;
     const recentConversationTail =
       isConversation &&
       awarenessResult.reanchored &&

@@ -43,7 +43,9 @@ export interface OutcomeAcceptanceEvidence extends OutcomeScope {
 export interface OutcomeDispatch extends OutcomeScope {
   readonly criterionId: string;
   readonly dispatchKey: string;
-  readonly dispatchTarget?: string;
+  readonly dispatchTarget?: string | undefined;
+  readonly plannedLink?: string | undefined;
+  readonly sourceMessageId?: MessageId | undefined;
 }
 
 export interface OutcomeLinkRow {
@@ -51,6 +53,7 @@ export interface OutcomeLinkRow {
   readonly dispatch_key: string;
   readonly linked_task_id: string | null;
   readonly source_run_id: string | null;
+  readonly source_message_id: string | null;
   readonly outcome: "completed" | "failed" | "needs_input" | "cancelled" | "conflict" | null;
   readonly active: number;
 }
@@ -93,20 +96,24 @@ export const make = (
   sql: SqlClient.SqlClient,
   notifyChanged: (botId: BotId) => Effect.Effect<void>,
 ) => {
-  const read = Effect.fn("BotOutcomeAcceptance.read")(function* (scope: OutcomeScope) {
+  const read = Effect.fn("BotOutcomeAcceptance.read")(function* (
+    scope: OutcomeScope,
+    requireEnabled = true,
+  ) {
     const [row] = yield* sql<ScopeRow>`
       SELECT s.*, t.scope_ready, t.status FROM bot_todo_scopes s
       JOIN bot_user_todos t ON t.id = s.todo_id
       JOIN bots b ON b.id = t.bot_id
       WHERE s.todo_id = ${scope.id} AND s.revision = ${scope.scopeRevision}
         AND t.scope_revision = s.revision AND t.bot_id = ${scope.botId}
-        AND t.origin_thread_id = ${scope.originThreadId} AND b.status = 'enabled'
+        AND t.origin_thread_id = ${scope.originThreadId} AND b.status <> 'deleted'
+        AND (b.status = 'enabled' OR ${Number(!requireEnabled)} = 1)
     `;
     return row;
   });
 
   const links = (scope: OutcomeScope) => sql<OutcomeLinkRow>`
-    SELECT criterion_id, dispatch_key, linked_task_id, source_run_id, outcome, active
+    SELECT criterion_id, dispatch_key, linked_task_id, source_run_id, source_message_id, outcome, active
     FROM bot_todo_links WHERE todo_id = ${scope.id} AND revision = ${scope.scopeRevision}
     ORDER BY criterion_id, dispatch_key
   `;
@@ -156,6 +163,7 @@ export const make = (
   const missing = Effect.fn("BotOutcomeAcceptance.missing")(function* (
     scope: OutcomeScope,
     criteria: ReadonlyArray<BotOutcomeCriterion>,
+    runId: string | null,
     message?: OrchestrationV2ConversationMessage,
   ) {
     const obligations = yield* links(scope);
@@ -185,6 +193,18 @@ export const make = (
         if (criterion.check?.kind === "delivery_contains") {
           return message !== undefined && !message.text.includes(criterion.check.text);
         }
+        if (criterion.check?.kind === "git_head") {
+          const version = `${runId}:${criterion.check.commitSha}`;
+          return (
+            attempts.length !== 0 ||
+            !proofs.some(
+              (entry) =>
+                entry.method === "git_head" &&
+                entry.source_version === version &&
+                entry.verdict === "pass",
+            )
+          );
+        }
         const requiredAttempts =
           attempts.length === 0 ? [""] : attempts.map((link) => link.dispatch_key);
         return requiredAttempts.some(
@@ -198,6 +218,7 @@ export const make = (
     scope: OutcomeScope,
     row: ScopeRow,
     excerpt: string | null,
+    runId: RunId,
     message?: OrchestrationV2ConversationMessage,
   ) {
     const criteria = decodeCriteria(row.criteria_json);
@@ -215,11 +236,15 @@ export const make = (
     if (row.scope_ready !== 1 || !criteria.some((criterion) => criterion.required)) {
       return yield* invalid("The current outcome checklist is not ready.");
     }
-    const missingIds = yield* missing(scope, criteria, message);
+    const missingIds = yield* missing(scope, criteria, runId, message);
     if (missingIds.length !== 0) {
       return yield* invalid(`Acceptance still pending for: ${missingIds.join(", ")}.`);
     }
-    return "verified" as const;
+    return criteria.some(
+      (criterion) => criterion.required && criterion.check?.kind !== "delivery_contains",
+    )
+      ? ("verified" as const)
+      : ("self_check" as const);
   });
 
   const prepare = Effect.fn("BotOutcomeAcceptance.prepare")(function* (
@@ -233,7 +258,7 @@ export const make = (
       return yield* invalid("This outcome version is unavailable for acceptance.");
     }
     const excerpt = input.selfCheckExcerpt ?? null;
-    yield* checkOutcome(scope, row, excerpt);
+    yield* checkOutcome(scope, row, excerpt, run.id);
     if (row.finish_run_id === run.id) return;
     yield* sql`
       UPDATE bot_todo_scopes SET finish_run_id = ${run.id}, finish_message_id = ${run.userMessageId},
@@ -241,6 +266,7 @@ export const make = (
       WHERE todo_id = ${scope.id} AND revision = ${scope.scopeRevision}
     `;
     yield* schedule(scope);
+    yield* notifyChanged(scope.botId);
   });
 
   const reserveDispatch = Effect.fn("BotOutcomeAcceptance.reserveDispatch")(function* (
@@ -256,28 +282,48 @@ export const make = (
     ) {
       return yield* invalid("Register the current outcome criterion before dispatching work.");
     }
-    const [existing] = yield* sql<{ active: number; dispatch_target: string | null }>`
-      SELECT active, dispatch_target FROM bot_todo_links
+    const [existing] = yield* sql<{
+      active: number;
+      dispatch_target: string | null;
+      linked_task_id: string | null;
+    }>`
+      SELECT active, dispatch_target, linked_task_id FROM bot_todo_links
       WHERE todo_id = ${dispatch.id} AND revision = ${dispatch.scopeRevision}
         AND criterion_id = ${dispatch.criterionId} AND dispatch_key = ${dispatch.dispatchKey}
     `;
     if (existing !== undefined) {
-      if (existing.active === 0 || existing.dispatch_target !== (dispatch.dispatchTarget ?? null)) {
+      if (
+        existing.active === 0 ||
+        existing.dispatch_target !== (dispatch.dispatchTarget ?? null) ||
+        (dispatch.plannedLink !== undefined && existing.linked_task_id !== dispatch.plannedLink)
+      ) {
         return yield* invalid("This outcome attempt was superseded or has a different target.");
       }
       return;
     }
+    const [older] = yield* sql`
+      SELECT 1 FROM bot_todo_links l JOIN bot_user_todos t ON t.id = l.todo_id
+      WHERE l.bot_id = ${dispatch.botId} AND l.dispatch_key = ${dispatch.dispatchKey}
+        AND t.origin_thread_id = ${dispatch.originThreadId}
+        AND (l.todo_id <> ${dispatch.id} OR l.revision <> ${dispatch.scopeRevision})
+      LIMIT 1
+    `;
+    if (older !== undefined)
+      return yield* invalid("Use a fresh dispatch key for the new outcome scope.");
     yield* sql`
       UPDATE bot_todo_links SET active = 0
       WHERE todo_id = ${dispatch.id} AND revision = ${dispatch.scopeRevision}
         AND criterion_id = ${dispatch.criterionId}
     `;
     yield* sql`
-      INSERT INTO bot_todo_links (todo_id, revision, criterion_id, bot_id, dispatch_key, dispatch_target)
+      INSERT INTO bot_todo_links (todo_id, revision, criterion_id, bot_id, dispatch_key,
+        dispatch_target, linked_task_id, source_message_id, attached)
       VALUES (${dispatch.id}, ${dispatch.scopeRevision}, ${dispatch.criterionId},
-        ${dispatch.botId}, ${dispatch.dispatchKey}, ${dispatch.dispatchTarget ?? null})
+        ${dispatch.botId}, ${dispatch.dispatchKey}, ${dispatch.dispatchTarget ?? null},
+        ${dispatch.plannedLink ?? null}, ${dispatch.sourceMessageId ?? null}, 0)
     `;
     yield* schedule(dispatch);
+    yield* notifyChanged(dispatch.botId);
   });
 
   const attach = Effect.fn("BotOutcomeAcceptance.attach")(function* (
@@ -296,10 +342,11 @@ export const make = (
       `;
     } else {
       yield* sql`
-        UPDATE bot_todo_links SET linked_task_id = ${linkedTaskId}, source_run_id = ${sourceRunId}
+        UPDATE bot_todo_links SET linked_task_id = ${linkedTaskId}, source_run_id = ${sourceRunId}, attached = 1
         WHERE todo_id = ${dispatch.id} AND revision = ${dispatch.scopeRevision}
           AND criterion_id = ${dispatch.criterionId} AND dispatch_key = ${dispatch.dispatchKey}
-          AND active = 1 AND linked_task_id IS NULL
+          AND active = 1 AND source_run_id IS NULL
+          AND (linked_task_id IS NULL OR linked_task_id = ${linkedTaskId})
       `;
     }
   });
@@ -341,6 +388,7 @@ export const make = (
         ${input.method}, ${observedAt}, ${input.expiresAt ?? null}, ${input.verdict})
       ON CONFLICT (todo_id, revision, criterion_id, evidence_id) DO NOTHING
     `;
+    if (input.expiresAt !== undefined) yield* notifyChanged(input.botId);
     if (input.verdict === "fail") yield* reopenIfUnsupported(input, "Acceptance evidence failed");
   });
 
@@ -348,10 +396,10 @@ export const make = (
     scope: OutcomeScope,
     reason: string,
   ) {
-    const row = yield* read(scope);
+    const row = yield* read(scope, false);
     if (row === undefined || row.status !== "completed") return;
     const required = decodeCriteria(row.criteria_json);
-    if ((yield* missing(scope, required)).length === 0) return;
+    if ((yield* missing(scope, required, row.finish_run_id)).length === 0) return;
     const now = yield* nowIso;
     const changed = yield* sql<{ id: string }>`
       UPDATE bot_user_todos SET status = 'waiting', completed_by = NULL, completed_at = NULL,
@@ -394,6 +442,40 @@ export const make = (
     }
   });
 
+  const expire = Effect.fn("BotOutcomeAcceptance.expire")(function* () {
+    const now = yield* nowIso;
+    const reason = "Acceptance evidence expired";
+    const due = yield* sql<{
+      todo_id: string;
+      revision: number;
+      bot_id: string;
+      origin_thread_id: string | null;
+    }>`
+      SELECT DISTINCT e.todo_id, e.revision, t.bot_id, t.origin_thread_id
+      FROM bot_todo_evidence e JOIN bot_user_todos t ON t.id = e.todo_id
+      WHERE e.expires_at <= ${now} AND e.revoked_reason IS NULL
+      ORDER BY e.expires_at, e.todo_id LIMIT 50
+    `;
+    for (const row of due) {
+      yield* sql`
+        UPDATE bot_todo_evidence SET revoked_reason = ${reason}
+        WHERE todo_id = ${row.todo_id} AND revision = ${row.revision}
+          AND expires_at <= ${now} AND revoked_reason IS NULL
+      `;
+      if (row.origin_thread_id !== null) {
+        yield* reopenIfUnsupported(
+          {
+            id: BotUserTodoId.make(row.todo_id),
+            botId: BotId.make(row.bot_id),
+            originThreadId: ThreadId.make(row.origin_thread_id),
+            scopeRevision: row.revision,
+          },
+          reason,
+        );
+      }
+    }
+  });
+
   const settleRun = Effect.fn("BotOutcomeAcceptance.settleRun")(function* (
     run: OrchestrationV2Run,
     message: OrchestrationV2ConversationMessage,
@@ -429,7 +511,7 @@ export const make = (
       const row = yield* read(scope);
       if (row === undefined) continue;
       const verdict = yield* Effect.result(
-        checkOutcome(scope, row, row.self_check_excerpt, message),
+        checkOutcome(scope, row, row.self_check_excerpt, run.id, message),
       );
       if (verdict._tag === "Failure") {
         const now = yield* nowIso;
@@ -457,6 +539,25 @@ export const make = (
       }
       yield* notifyChanged(scope.botId);
     }
+  });
+
+  const nextWake = Effect.fn("BotOutcomeAcceptance.nextWake")(function* () {
+    const [row] = yield* sql<{ due: string | null }>`
+      SELECT MIN(due) AS due FROM (
+        SELECT MIN(MAX(s.recovery_at, COALESCE(s.recovery_lease_until, s.recovery_at))) AS due
+        FROM bot_todo_scopes s JOIN bot_user_todos t ON t.id = s.todo_id
+        JOIN bots b ON b.id = t.bot_id
+        WHERE s.recovery_at IS NOT NULL AND s.revision = t.scope_revision
+          AND t.origin_thread_id IS NOT NULL AND b.status = 'enabled'
+          AND t.status IN ('pending', 'in_progress', 'waiting')
+        UNION ALL
+        SELECT MIN(expires_at) FROM bot_todo_evidence
+        WHERE expires_at IS NOT NULL AND revoked_reason IS NULL
+      )
+    `;
+    const due = row?.due == null ? Option.none() : DateTime.make(row.due);
+    const now = yield* Clock.currentTimeMillis;
+    return Option.map(due, (time) => Math.max(0, DateTime.toEpochMillis(time) - now));
   });
 
   const claimDue = Effect.fn("BotOutcomeAcceptance.claimDue")(function* () {
@@ -518,10 +619,12 @@ export const make = (
     attach,
     record,
     revoke,
+    expire,
     settleRun,
     schedule,
     reopenIfUnsupported,
     claimDue,
+    nextWake,
     finishCheck,
   };
 };

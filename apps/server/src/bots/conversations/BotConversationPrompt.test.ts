@@ -233,6 +233,7 @@ describe("BotConversationPrompt", () => {
           yield* userTodos.upsert({
             botId,
             title: "Verify release checklist",
+            originThreadId: threadId,
             status: "in_progress",
             dedupeKey: "release-checklist",
           });
@@ -312,7 +313,7 @@ describe("BotConversationPrompt", () => {
           const agentsMd = yield* fs.readFileString(path.join(homeDir, "AGENTS.md"));
           expect(agentsMd).toContain("You verify the Refresh Bot runtime");
           expect(agentsMd).toContain("Reactive Relay");
-          expect(agentsMd).toContain("User Outcome Todos (strict sequential contract)");
+          expect(agentsMd).toContain("A receipt or acknowledgment leaves acceptance open.");
           expect(agentsMd).toContain("bot_todo_upsert");
           expect(agentsMd).toContain("- **bot-dispatch**:");
           expect(agentsMd).toContain("- **bot-reflect**:");
@@ -552,6 +553,7 @@ describe("BotConversationPrompt", () => {
           const addedTodo = yield* userTodos.upsert({
             botId: emptyBotId,
             title: "Verify dark mode layout",
+            originThreadId: emptyThreadId,
             status: "in_progress",
           });
           const emptyTurn3 = yield* prompt({

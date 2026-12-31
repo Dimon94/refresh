@@ -602,6 +602,8 @@ const launchesThread = McpToolAccess.startsThreads(
         scopeRevision: input.scopeRevision,
         criterionId: input.criterionId,
         dispatchKey: todoDispatchKey,
+        plannedLink: `thread:${threadId}`,
+        sourceMessageId: messageId,
       });
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,

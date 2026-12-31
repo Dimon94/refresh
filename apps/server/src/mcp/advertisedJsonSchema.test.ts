@@ -157,29 +157,37 @@ it("keeps standalone bot_todo_* schemas compact with exact required fields and d
     required?: string[];
   };
   expect(Object.keys(upsertSchema.properties).sort()).toEqual([
+    "criteria",
     "dedupeKey",
     "id",
     "resultSummary",
+    "scopeReady",
+    "scopeRevision",
     "status",
     "title",
   ]);
   expect(upsertSchema.required).toEqual(["title"]);
   expect(upsertSchema.properties.title?.description).toBeTruthy();
-  expect(Buffer.byteLength(JSON.stringify(upsertSchema), "utf8")).toBeLessThan(900);
+  expect(Buffer.byteLength(JSON.stringify(upsertSchema), "utf8")).toBeLessThan(1800);
 
   const completeSchema = advertisedJsonSchema(BotsToolkit.tools.bot_todo_complete) as {
     properties: Record<string, { description?: string }>;
     required?: string[];
   };
-  expect(Object.keys(completeSchema.properties).sort()).toEqual(["id", "resultSummary"]);
+  expect(Object.keys(completeSchema.properties).sort()).toEqual([
+    "id",
+    "resultSummary",
+    "scopeRevision",
+    "selfCheckExcerpt",
+  ]);
   expect(completeSchema.required).toEqual(["id"]);
-  expect(Buffer.byteLength(JSON.stringify(completeSchema), "utf8")).toBeLessThan(600);
+  expect(Buffer.byteLength(JSON.stringify(completeSchema), "utf8")).toBeLessThan(900);
 
   const listSchema = advertisedJsonSchema(BotsToolkit.tools.bot_todo_list) as {
     properties: Record<string, { description?: string }>;
     required?: string[];
   };
-  expect(Object.keys(listSchema.properties).sort()).toEqual(["includeHistory", "limit"]);
+  expect(Object.keys(listSchema.properties).sort()).toEqual(["id", "includeHistory", "limit"]);
   expect(listSchema.required ?? []).toEqual([]);
-  expect(Buffer.byteLength(JSON.stringify(listSchema), "utf8")).toBeLessThan(500);
+  expect(Buffer.byteLength(JSON.stringify(listSchema), "utf8")).toBeLessThan(650);
 });

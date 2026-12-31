@@ -5,7 +5,7 @@ import {
   type BotThreadRunningError,
   type BotUserTodoId,
 } from "@t3tools/contracts/bots";
-import { type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -55,6 +55,8 @@ export const reserveBotDelegationOutcome = Effect.fn("mcp.reserveBotDelegationOu
     readonly scopeRevision?: number | undefined;
     readonly criterionId?: string | undefined;
     readonly dispatchKey?: string | undefined;
+    readonly plannedLink?: string | undefined;
+    readonly sourceMessageId?: MessageId | undefined;
   }) {
     if (input.scopeRevision === undefined && input.criterionId === undefined) return;
     const { callerThreadId, outcomeTodoId, scopeRevision, criterionId, dispatchKey } = input;

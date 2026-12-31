@@ -1,3 +1,4 @@
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
@@ -52,6 +53,16 @@ const handlers = {
         scopeRevision: input.scopeRevision,
         criterionId: input.criterionId,
         dispatchKey: todoDispatchKey,
+        plannedLink:
+          input.clientRequestId === undefined || input.target?.environmentId !== undefined
+            ? undefined
+            : `delegate:${derive.delegatedTaskNode({
+                commandId: OrchestratorMcpService.stableCommandId({
+                  scope,
+                  requestKey: input.clientRequestId,
+                  operation: "delegate-task",
+                }),
+              })}`,
       });
       const result = yield* service.delegateTask(scope, input);
       const standingRules = yield* botActiveStandingRules(scope.thread?.threadId);

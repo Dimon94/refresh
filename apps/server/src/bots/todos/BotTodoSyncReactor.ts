@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { parseBotConversationThreadId, TaskReport } from "@t3tools/contracts/bots";
 import type {
   OrchestrationV2ConversationMessage,
@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -34,6 +35,11 @@ export interface BotTodoSyncDeps {
     readonly run: OrchestrationV2Run;
     readonly message: OrchestrationV2ConversationMessage;
   } | null>;
+  readonly readLaunchRun?: (
+    target: ThreadId,
+    message: MessageId,
+    caller: ThreadId,
+  ) => Effect.Effect<OrchestrationV2Run | null>;
   readonly readLinkedRun?: (
     threadId: ThreadId,
     runId: RunId,
@@ -59,15 +65,27 @@ export const handleBotTodoSyncEvent = Effect.fn("BotTodoSyncReactor.handleEvent"
   deps: BotTodoSyncDeps,
   event: OrchestrationV2DomainEvent,
 ) {
-  if (
-    event.type === "run.updated" &&
-    event.payload.status === "completed" &&
-    event.payload.completedAt !== null &&
-    deps.readDelivery !== undefined &&
-    (yield* deps.todos.pendingRun(event.payload.id))
-  ) {
-    const delivery = yield* deps.readDelivery(event.threadId, event.payload.id);
-    if (delivery !== null) yield* deps.todos.recordDelivery(delivery.run, delivery.message);
+  if (event.type === "run.updated") {
+    const run = event.payload;
+    const outcome = terminalOutcome(run.status);
+    if (outcome === null || run.completedAt === null || run.id === undefined) return;
+    const targets = yield* deps.todos.runTargets(event.threadId, run.id, run.userMessageId);
+    for (const target of targets) {
+      if (target.kind === "delivery") {
+        if (outcome !== "completed" || deps.readDelivery === undefined) continue;
+        const delivery = yield* deps.readDelivery(event.threadId, run.id);
+        if (delivery !== null) yield* deps.todos.recordDelivery(delivery.run, delivery.message);
+      } else {
+        yield* deps.todos.syncLinkedTaskOutcome({
+          botId: target.bot_id,
+          originThreadId: target.origin_thread_id,
+          linkedTaskId: `thread:${event.threadId}`,
+          outcome: run.permissionDenied === true ? "failed" : outcome,
+          sourceRunId: run.id,
+          sourceSequence: DateTime.toEpochMillis(run.completedAt),
+        });
+      }
+    }
     return;
   }
   if (event.type !== "subagent.updated") return;
@@ -94,6 +112,7 @@ const decodeReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReport
 
 export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(function* (
   deps: BotTodoSyncDeps,
+  indexedSubagents = new Map<ThreadId, ReadonlyArray<OrchestrationV2Subagent>>(),
 ) {
   const scopes = yield* deps.todos.claimDue();
   for (const scope of scopes) {
@@ -117,7 +136,10 @@ export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(functi
           summary,
         });
       if (id.startsWith("delegate:")) {
-        const subagents = yield* deps.getSubagents(scope.originThreadId);
+        const subagents =
+          indexedSubagents.get(scope.originThreadId) ??
+          (yield* deps.getSubagents(scope.originThreadId));
+        indexedSubagents.set(scope.originThreadId, subagents);
         const child = subagents.find(
           (entry) =>
             entry.id === id.slice("delegate:".length) &&
@@ -127,18 +149,22 @@ export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(functi
         if (child !== undefined && outcome !== null) {
           yield* sync(outcome, child.result, DateTime.toEpochMillis(child.updatedAt));
         }
-      } else if (
-        id.startsWith("thread:") &&
-        link.source_run_id !== null &&
-        deps.readLinkedRun !== undefined
-      ) {
-        const run = yield* deps.readLinkedRun(
-          ThreadId.make(id.slice("thread:".length)),
-          RunId.make(link.source_run_id),
-        );
+      } else if (id.startsWith("thread:")) {
+        const threadId = ThreadId.make(id.slice("thread:".length));
+        const run =
+          link.source_run_id !== null && deps.readLinkedRun !== undefined
+            ? yield* deps.readLinkedRun(threadId, RunId.make(link.source_run_id))
+            : link.source_message_id !== null && deps.readLaunchRun !== undefined
+              ? yield* deps.readLaunchRun(
+                  threadId,
+                  MessageId.make(link.source_message_id),
+                  scope.originThreadId,
+                )
+              : null;
         const outcome = run === null ? null : terminalOutcome(run.status);
-        if (run?.completedAt != null && outcome !== null)
+        if (run?.completedAt != null && outcome !== null) {
           yield* sync(outcome, null, DateTime.toEpochMillis(run.completedAt));
+        }
       } else if (id.startsWith("mail:")) {
         const [row] = yield* deps.sql<{ report_json: string; failure_class: string | null }>`
           SELECT d.report_json, d.failure_class FROM delegated_tasks d
@@ -186,6 +212,21 @@ export const botTodoSyncReactorLayer = Layer.effectDiscard(
           Effect.map((projection) => projection.subagents),
           Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2Subagent>),
         ),
+      readLaunchRun: Effect.fn("BotTodoSyncReactor.readLaunchRun")(
+        function* (threadId, messageId, caller) {
+          const records = yield* threads
+            .getThreadRecords(threadId, ["runs"], {
+              runForMessageId: messageId,
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (
+            records?.thread.launchedFrom?.threadId !== caller ||
+            records.thread.launchedFrom.environmentId !== undefined
+          )
+            return null;
+          return records.runs[0] ?? null;
+        },
+      ),
       readLinkedRun: (threadId, runId) =>
         threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] }).pipe(
           Effect.map((records) => records.runs[0] ?? null),
@@ -236,18 +277,32 @@ export const botTodoSyncReactorLayer = Layer.effectDiscard(
         ),
       ),
     );
+    const changes = yield* BotDatabase.BotUserTodoChanges;
     yield* forkParked(
-      Effect.forever(
+      Effect.scoped(
         Effect.gen(function* () {
-          for (let page = 0; page < 10; page++) {
-            if ((yield* recoverBotOutcomes(deps)) < 50) break;
-          }
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("BotTodoSyncReactor recovery failed", { cause }),
-          ),
-          Effect.andThen(Effect.sleep("5 seconds")),
-        ),
+          const subscription = yield* PubSub.subscribe(changes);
+          const cycle = Effect.gen(function* () {
+            const next = yield* todos.nextRecoveryWake();
+            const delay = Option.getOrElse(next, () => 45 * 60 * 1_000);
+            if (delay > 0) {
+              yield* PubSub.take(subscription).pipe(Effect.timeoutOption(delay));
+              return;
+            }
+            yield* todos.expireAcceptance();
+            const subagentReads = new Map<ThreadId, ReadonlyArray<OrchestrationV2Subagent>>();
+            for (let page = 0; page < 10; page++) {
+              if ((yield* recoverBotOutcomes(deps, subagentReads)) < 50) break;
+            }
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("BotTodoSyncReactor recovery failed", { cause }).pipe(
+                Effect.andThen(Effect.sleep("5 seconds")),
+              ),
+            ),
+          );
+          return yield* Effect.forever(cycle);
+        }),
       ),
     );
   }),

@@ -776,6 +776,30 @@ export const make = (deps: DelegatedTaskDeps) => {
     return { report, executorName };
   });
 
+  const trackMailOutcome = Effect.fn("DelegatedTasks.trackOutcome")(function* (
+    fromBotId: BotId,
+    callerThreadId: ThreadId,
+    replyTo: DelegatedTaskReplyTo,
+    input: DelegatedTaskSendInput,
+    mailId: string,
+    runId: BotRunId,
+  ) {
+    if (replyTo.kind !== "thread" || replyTo.threadId !== callerThreadId) return undefined;
+    const todo = yield* userTodos.autoTrackDelegation({
+      botId: fromBotId,
+      callerThreadId,
+      linkedTaskId: `mail:${mailId}`,
+      sourceRunId: runId,
+      title: input.text,
+      dedupeKey: `mail:${input.dispatchKey ?? mailId}`,
+      outcomeTodoId: input.outcomeTodoId,
+      scopeRevision: input.scopeRevision,
+      criterionId: input.criterionId,
+      trackOutcomeTitle: input.trackOutcomeTitle,
+    });
+    return todo?.id;
+  });
+
   const deliver = Effect.fn("DelegatedTasks.deliver")(function* (
     fromBotId: BotId,
     replyTo: DelegatedTaskReplyTo,
@@ -790,35 +814,21 @@ export const make = (deps: DelegatedTaskDeps) => {
           AND dispatch_key = ${input.dispatchKey}
       `.pipe(Effect.orDie);
       if (existing !== undefined) {
-        const tracked =
-          replyTo.kind === "thread"
-            ? yield* userTodos.autoTrackDelegation({
-                botId: fromBotId,
-                callerThreadId,
-                linkedTaskId: `mail:${existing.id}`,
-                scopeRevision: input.scopeRevision,
-                criterionId: input.criterionId,
-                sourceRunId: existing.run_id,
-                title: input.text,
-                dedupeKey:
-                  input.dispatchKey !== undefined
-                    ? `mail:${input.dispatchKey}`
-                    : `mail:${existing.id}`,
-                ...(input.outcomeTodoId === undefined
-                  ? {}
-                  : { outcomeTodoId: input.outcomeTodoId }),
-                ...(input.trackOutcomeTitle === undefined
-                  ? {}
-                  : { trackOutcomeTitle: input.trackOutcomeTitle }),
-              })
-            : null;
+        const outcomeTodoId = yield* trackMailOutcome(
+          fromBotId,
+          callerThreadId,
+          replyTo,
+          input,
+          existing.id,
+          existing.run_id,
+        );
         return {
           taskId: existing.id,
           rootTaskId: existing.root_task_id ?? existing.id,
           runId: existing.run_id,
           replyTo: decodeReplyTo(existing.reply_to_json),
           deduped: true,
-          ...(tracked === null ? {} : { outcomeTodoId: tracked.id }),
+          ...(outcomeTodoId === undefined ? {} : { outcomeTodoId }),
         };
       }
     }
@@ -862,6 +872,14 @@ export const make = (deps: DelegatedTaskDeps) => {
           ${terminal ? now : null}, ${terminal ? now : null}
         )
       `.pipe(Effect.orDie);
+      const outcomeTodoId = yield* trackMailOutcome(
+        fromBotId,
+        callerThreadId,
+        replyTo,
+        input,
+        mailId,
+        orphan.id,
+      );
       yield* processRun(orphan.id).pipe(
         Effect.catchCause((cause) =>
           Effect.logError("Delegated task post-persist delivery failed", cause),
@@ -873,6 +891,7 @@ export const make = (deps: DelegatedTaskDeps) => {
         runId: orphan.id,
         replyTo,
         deduped: true,
+        ...(outcomeTodoId === undefined ? {} : { outcomeTodoId }),
       };
     }
 
@@ -884,6 +903,7 @@ export const make = (deps: DelegatedTaskDeps) => {
 
     // The task and its wake commit together: a refused or failed wake spends
     // nothing, and the target Run cannot end before its receipt row exists.
+    let outcomeTodoId: BotUserTodoId | undefined;
     const claim = Effect.fn("DelegatedTasks.claim")(function* (runId: BotRunId) {
       yield* sql`INSERT OR IGNORE INTO delegated_task_senders (bot_id) VALUES (${fromBotId})`;
       const [reservation] = yield* sql<{ generation: number }>`
@@ -905,6 +925,14 @@ export const make = (deps: DelegatedTaskDeps) => {
           ${encodeReplyTo(replyTo)}, ${input.text}, 'running', ${now}
         )
       `;
+      outcomeTodoId = yield* trackMailOutcome(
+        fromBotId,
+        callerThreadId,
+        replyTo,
+        input,
+        mailId,
+        runId,
+      );
       return true;
     }, Effect.orDie);
 
@@ -928,31 +956,13 @@ export const make = (deps: DelegatedTaskDeps) => {
         return yield* invalid("Delegated tasks tripped its breaker; reset it first.");
       return yield* invalid("The delegated task could not be queued.");
     }
-    const tracked =
-      replyTo.kind === "thread"
-        ? yield* userTodos.autoTrackDelegation({
-            botId: fromBotId,
-            callerThreadId,
-            linkedTaskId: `mail:${mailId}`,
-            scopeRevision: input.scopeRevision,
-            criterionId: input.criterionId,
-            sourceRunId: ticket.runId,
-            title: input.text,
-            dedupeKey:
-              input.dispatchKey !== undefined ? `mail:${input.dispatchKey}` : `mail:${mailId}`,
-            ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
-            ...(input.trackOutcomeTitle === undefined
-              ? {}
-              : { trackOutcomeTitle: input.trackOutcomeTitle }),
-          })
-        : null;
     return {
       taskId: mailId,
       rootTaskId: lineage.rootTaskId,
       runId: ticket.runId,
       replyTo,
       deduped: ticket.deduped,
-      ...(tracked === null ? {} : { outcomeTodoId: tracked.id }),
+      ...(outcomeTodoId === undefined ? {} : { outcomeTodoId }),
     };
   });
 

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Read both real databases without taking a writer connection.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -34,6 +35,7 @@ import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { it as effectIt } from "@effect/vitest";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
@@ -463,13 +465,39 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       instanceId: ProviderInstanceId.make("pluginReplay"),
       model: "plugin-turn",
     };
+    const workspace = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(home, "p0-workspace-")),
+    );
+    const fixtureHead = yield* Effect.sync(() => {
+      const git = (args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", args, {
+          cwd: workspace,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }).trim();
+      git(["init", "-q"]);
+      git([
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "Fixture result",
+      ]);
+      return git(["rev-parse", "HEAD"]);
+    });
     const project = yield* Effect.promise(() =>
       post("/api/projects/mutate", {
         type: "project.create",
         commandId: "dd785:create-project",
         projectId,
         title: "Fixture project",
-        workspaceRoot: home,
+        workspaceRoot: workspace,
       }),
     );
     expect(project.status).toBe(200);
@@ -637,6 +665,30 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       expect(
         parseMcpResult(yield* call(BOT_TODO_LIST_MCP_TOOL, { id: upsertedTodoId! }))?.result,
       ).toMatchObject([{ id: upsertedTodoId, status: "in_progress", completedBy: null }]);
+      const checked = yield* call(BOT_TODO_UPSERT_MCP_TOOL, {
+        title: "Verify the fixture checkout",
+        scopeReady: true,
+        criteria: [
+          {
+            id: "checkout",
+            description: "Fixture checkout is at the requested commit",
+            required: true,
+            check: { kind: "git_head", commitSha: fixtureHead },
+          },
+        ],
+      });
+      const checkedId = parseMcpResult(checked)?.result?.id as string | undefined;
+      expect(checkedId, JSON.stringify(checked)).toBeTruthy();
+      const staged = yield* call(BOT_TODO_COMPLETE_MCP_TOOL, {
+        id: checkedId!,
+        scopeRevision: 1,
+        resultSummary: "Fixture checkout was verified.",
+      });
+      expect(staged.isError, JSON.stringify(staged)).not.toBe(true);
+      expect(parseMcpResult(staged)?.result).toMatchObject({
+        status: "in_progress",
+        completedBy: null,
+      });
       bots
         .prepare(`UPDATE bot_runs SET trigger_json = '{"kind":"manual","by":"user"}' WHERE id = ?`)
         .run(fixtureRunId);
@@ -869,6 +921,31 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
         (await gates.bot.promise).release();
         (await gates.ordinary.promise).release();
       });
+      const acceptedOutcome = yield* user[WS_METHODS.botTodosSubscribe]({ botId }).pipe(
+        Stream.map((items) =>
+          items.find((item) => item.id === checkedId && item.status === "completed"),
+        ),
+        Stream.filter((item) => item !== undefined),
+        Stream.runHead,
+        Effect.timeout("12 seconds"),
+      );
+      expect(acceptedOutcome).toMatchObject({
+        _tag: "Some",
+        value: {
+          completedBy: "bot",
+          acceptance: "verified",
+          resultSummary: "Fixture checkout was verified.",
+        },
+      });
+      const projected = yield* Effect.promise(() => read(botThread));
+      const reply = projected.messages.find(
+        (message) => message.role === "assistant" && message.text === "Fixture work complete.",
+      );
+      expect(reply?.id).toBeTruthy();
+      const scope = bots
+        .prepare("SELECT delivered_message_id FROM bot_todo_scopes WHERE todo_id = ?")
+        .get(checkedId!);
+      expect(scope?.delivered_message_id).toBe(reply!.id);
     }).pipe(
       Effect.scoped,
       Effect.provide(

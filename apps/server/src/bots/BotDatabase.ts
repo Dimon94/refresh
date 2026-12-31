@@ -716,10 +716,11 @@ const make = Effect.gen(function* () {
         ON bot_user_todos (bot_id, status, updated_at DESC)
     `;
       yield* sql`
-      CREATE UNIQUE INDEX IF NOT EXISTS bot_user_todos_active_dedupe
-        ON bot_user_todos (bot_id, dedupe_key)
+      CREATE UNIQUE INDEX IF NOT EXISTS bot_user_todos_active_scope_dedupe
+        ON bot_user_todos (bot_id, COALESCE(origin_thread_id, ''), dedupe_key)
         WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'in_progress', 'waiting')
     `;
+      yield* sql`DROP INDEX IF EXISTS bot_user_todos_active_dedupe`;
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_user_todos_completed_by_bot
         ON bot_user_todos (bot_id, completed_at DESC)
@@ -765,15 +766,33 @@ const make = Effect.gen(function* () {
           dispatch_target TEXT,
           linked_task_id TEXT,
           source_run_id TEXT,
+          source_message_id TEXT,
           source_sequence INTEGER,
           outcome TEXT,
           active INTEGER NOT NULL DEFAULT 1,
+          attached INTEGER NOT NULL DEFAULT 1,
           PRIMARY KEY (todo_id, revision, criterion_id, dispatch_key)
         )
+      `;
+      const todoLinkColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_todo_links)`;
+      if (!todoLinkColumns.some(({ name }) => name === "source_message_id")) {
+        yield* sql`ALTER TABLE bot_todo_links ADD COLUMN source_message_id TEXT`;
+      }
+      if (!todoLinkColumns.some(({ name }) => name === "attached")) {
+        yield* sql`ALTER TABLE bot_todo_links ADD COLUMN attached INTEGER NOT NULL DEFAULT 1`;
+      }
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_links_by_dispatch
+          ON bot_todo_links (bot_id, dispatch_key)
       `;
       yield* sql`
         CREATE INDEX IF NOT EXISTS bot_todo_links_by_source
           ON bot_todo_links (bot_id, linked_task_id) WHERE active = 1
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_links_by_launched_run
+          ON bot_todo_links (linked_task_id, source_run_id, source_message_id)
+          WHERE active = 1
       `;
       yield* sql`
         CREATE INDEX IF NOT EXISTS bot_user_todos_legacy_link
@@ -794,6 +813,10 @@ const make = Effect.gen(function* () {
           revoked_reason TEXT,
           PRIMARY KEY (todo_id, revision, criterion_id, evidence_id)
         )
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_evidence_expiry
+          ON bot_todo_evidence (expires_at) WHERE expires_at IS NOT NULL AND revoked_reason IS NULL
       `;
       yield* sql`
         CREATE INDEX IF NOT EXISTS bot_todo_evidence_by_source

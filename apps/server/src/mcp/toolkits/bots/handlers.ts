@@ -32,6 +32,9 @@ import { makeStructuredMemory } from "../../../bots/memory/StructuredMemoryServi
 import { makeBotUserTodos } from "../../../bots/todos/BotUserTodosService.ts";
 import { ServerConfig } from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import { botHomeDirectory } from "../../../project/ManagedProjectFolders.ts";
 import { BotDatabase, BotUserTodoChanges } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
@@ -335,6 +338,44 @@ export const layer = McpToolAccess.toLayer(
         .pipe(Effect.orElseSucceed(() => null));
       return records?.runs[0];
     });
+    const readWorkspaceHead = Effect.fn("mcp.botTodos.workspaceHead")(function* (
+      threadId: ThreadId,
+    ) {
+      const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+      const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const git = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+      if (Option.isNone(threads) || Option.isNone(projects) || Option.isNone(git)) return undefined;
+      const root = yield* threadWorkspaceRoot(threadId).pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads.value),
+        Effect.provideService(ProjectService.ProjectService, projects.value),
+      );
+      if (root === undefined) return undefined;
+      const commit = yield* git.value.resolveCommit({ cwd: root, revision: "HEAD" }).pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.timeoutOption("2 seconds"),
+      );
+      return Option.getOrUndefined(commit)?.commitSha;
+    });
+    const completeTodo = Effect.fn("mcp.botTodos.complete")(function* (
+      caller: { readonly botId: BotId; readonly threadId: ThreadId },
+      request: BotTodoCompleteMcpInput & { readonly completedBy?: "bot" | "user" },
+    ) {
+      const run = yield* currentOutcomeRun(caller.threadId);
+      const scope = {
+        id: request.id,
+        botId: caller.botId,
+        originThreadId: caller.threadId,
+        scopeRevision: request.scopeRevision ?? 1,
+      };
+      if (run !== undefined && request.completedBy !== "user") {
+        yield* userTodos
+          .verifyWorkspaceHead(scope, run.id, readWorkspaceHead(caller.threadId))
+          .pipe(Effect.mapError(mapValidationError));
+      }
+      return yield* userTodos
+        .complete({ ...request, ...scope, run })
+        .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+    });
     const readTodos = Effect.fn("mcp.botTodos.read")(function* (
       caller: { readonly botId: BotId; readonly threadId: ThreadId },
       request: BotTodoListMcpInput,
@@ -388,17 +429,8 @@ export const layer = McpToolAccess.toLayer(
                 })
                 .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
             }
-            case "todo_complete": {
-              const run = yield* currentOutcomeRun(caller.threadId);
-              return yield* userTodos
-                .complete({
-                  ...request,
-                  botId: caller.botId,
-                  originThreadId: caller.threadId,
-                  run,
-                })
-                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
-            }
+            case "todo_complete":
+              return yield* completeTodo(caller, request);
           }
         }
         case "memory_list":
@@ -811,18 +843,7 @@ export const layer = McpToolAccess.toLayer(
         }),
       ),
       [BOT_TODO_COMPLETE_MCP_TOOL]: McpToolAccess.writes((request: BotTodoCompleteMcpInput) =>
-        Effect.gen(function* () {
-          const caller = yield* resolveTodoCaller();
-          const run = yield* currentOutcomeRun(caller.threadId);
-          return yield* userTodos
-            .complete({
-              ...request,
-              botId: caller.botId,
-              originThreadId: caller.threadId,
-              run,
-            })
-            .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
-        }),
+        Effect.flatMap(resolveTodoCaller(), (caller) => completeTodo(caller, request)),
       ),
       [BOT_TODO_LIST_MCP_TOOL]: McpToolAccess.reads((request: BotTodoListMcpInput) =>
         Effect.flatMap(resolveTodoCaller(), (caller) => readTodos(caller, request)),
