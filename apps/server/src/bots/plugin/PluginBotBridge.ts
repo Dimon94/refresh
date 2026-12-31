@@ -3,6 +3,7 @@ import {
   TopicPage,
   type BotId,
   type BotScheduleProbe,
+  type BotScheduleProbeOptions,
   type PluginBotBus,
   type PluginBots,
 } from "@t3tools/contracts/bots";
@@ -23,7 +24,11 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 type Capabilities = { readonly bus: PluginBotBus; readonly bots: PluginBots };
 export type Factory = (pluginId: string, scope: Scope.Scope) => Capabilities;
 
-type ProbeDefinition = { probe: BotScheduleProbe; explicitBots: Map<BotId, ProbeBinding> };
+type ProbeDefinition = {
+  probe: BotScheduleProbe;
+  revisions: boolean;
+  explicitBots: Map<BotId, ProbeBinding>;
+};
 type ProbeBinding = { definition: ProbeDefinition; unregister: () => void };
 
 const decodePage = Schema.decodeUnknownEffect(TopicPage);
@@ -86,7 +91,11 @@ export const make = Effect.gen(function* () {
     };
 
     const bind = (botId: BotId, name: string, definition: ProbeDefinition) => {
-      const unregister = runSync(runs.registerProbe(pluginId, botId, name, definition.probe));
+      const unregister = runSync(
+        runs.registerProbe(pluginId, botId, name, definition.probe, {
+          revisions: definition.revisions,
+        }),
+      );
       let botBindings = bindings.get(botId);
       if (!botBindings) {
         botBindings = new Map();
@@ -142,12 +151,20 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-    const registerProbe = (botId: BotId, name: string, probe: BotScheduleProbe) => {
+    const registerProbe = (
+      botId: BotId,
+      name: string,
+      probe: BotScheduleProbe,
+      options?: BotScheduleProbeOptions,
+    ) => {
       if (closed) throw new Error("Plugin is inactive.");
       const existing = bindings.get(botId)?.get(name);
       const current = existing?.definition ?? definitions.get(name);
+      const revisions = options?.revisions === true;
       const definition: ProbeDefinition =
-        current?.probe === probe ? current : { probe, explicitBots: new Map() };
+        current?.probe === probe && current.revisions === revisions
+          ? current
+          : { probe, revisions, explicitBots: new Map() };
       const binding =
         existing?.definition === definition && !definition.explicitBots.has(botId)
           ? existing

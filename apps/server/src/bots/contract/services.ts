@@ -28,6 +28,7 @@ import {
   type BotRunTrigger,
   type BotSchedule,
   type BotScheduleProbe,
+  type BotScheduleProbeOptions,
   type BotStillEnabledError,
   type BotThreadLink,
   type CreateBotInput,
@@ -184,6 +185,7 @@ export class BotRunService extends Context.Service<
       botId: BotId,
       name: string,
       probe: BotScheduleProbe,
+      options?: BotScheduleProbeOptions,
     ) => Effect.Effect<() => void>;
     readonly promise: Effect.Success<typeof Runs.make>["promise"];
     readonly settleCommitment: Effect.Success<typeof Runs.make>["settleCommitment"];

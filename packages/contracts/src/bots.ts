@@ -834,16 +834,26 @@ export interface PluginBotBus {
     page?: { afterSeq?: number; limit?: number },
   ): Promise<readonly TopicMessage[]>;
 }
+export interface BotScheduleProbeSuccess {
+  readonly runId: BotRunId;
+  readonly dueAt: IsoDateTime;
+  readonly revision: string;
+}
+
 export type BotScheduleProbe = (
   input: {
     readonly botId: BotId;
     readonly scheduleId: ScheduleId;
     readonly dueAt: IsoDateTime;
+    /** A completed occurrence's observation. The probe still checks item receipts and due times. */
+    readonly previousSuccess?: BotScheduleProbeSuccess;
   },
   signal: AbortSignal,
 ) => Promise<
   | { hasWork: false; reason: string }
-  | { hasWork: true; signal: string }
+  // With revisions enabled, use an opaque version starting with an alphanumeric character.
+  // Versions are at most 128 ASCII letters, digits, dots, underscores, colons or hyphens.
+  | { hasWork: true; signal: string; revision?: string }
   | { exitCode: number; stdout: string }
 >;
 export type BotFollowUpEvidence =
@@ -855,8 +865,18 @@ export type BotFollowUpEvidence =
 /** @deprecated Use BotFollowUpEvidence. */
 export type CeoFollowUpEvidence = BotFollowUpEvidence;
 
+export interface BotScheduleProbeOptions {
+  /** Enables observation revisions for an ungated cron probe. */
+  readonly revisions?: boolean;
+}
+
 export interface PluginBots {
-  registerProbe(botId: BotId, name: string, probe: BotScheduleProbe): () => void;
+  registerProbe(
+    botId: BotId,
+    name: string,
+    probe: BotScheduleProbe,
+    options?: BotScheduleProbeOptions,
+  ): () => void;
   list(): Promise<readonly Bot[]>;
   openConversation(botId: BotId): Promise<{ threadId: ThreadId }>;
   importTemplate(dir: string, options?: ImportTemplateOptions): Promise<TemplateManifest>;

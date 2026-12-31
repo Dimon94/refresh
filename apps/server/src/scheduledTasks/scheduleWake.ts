@@ -1,7 +1,13 @@
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ScheduleChecks } from "@t3tools/contracts/scheduledTask";
-import { type BotId, type BotRunId, type BotScheduleProbe } from "@t3tools/contracts/bots";
+import {
+  type BotId,
+  type BotRunId,
+  type BotScheduleProbe,
+  type BotScheduleProbeOptions,
+  type BotScheduleProbeSuccess,
+} from "@t3tools/contracts/bots";
 import { type IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
@@ -38,7 +44,11 @@ export type WakeDecision = {
   /** Gate backoff state the caller must persist with the run bookkeeping. */
   readonly gateState: GateState;
 } & (
-  | { readonly status: "wake"; readonly brief?: string }
+  | {
+      readonly status: "wake";
+      readonly brief?: string;
+      readonly checkpoint?: { readonly probeId: string; readonly revision: string };
+    }
   | {
       readonly status: "skipped_precheck" | "skipped_gate" | "errored";
       readonly reason: string;
@@ -57,6 +67,9 @@ export interface WakeEvaluation {
   readonly main: ModelSelection;
   readonly pooled?: ReturnType<typeof runPool>["gate"];
   readonly gateState: GateState;
+  readonly readPreviousSuccess?: (
+    probeId: string,
+  ) => Effect.Effect<BotScheduleProbeSuccess | undefined>;
   /**
    * The precheck signal the caller already collected (a thread task's gate script
    * output). When present, probe evaluation is skipped entirely.
@@ -109,16 +122,22 @@ export function evaluateWakePrecheck(
 export const makeWakeEvaluator = Effect.gen(function* () {
   const text = yield* Effect.serviceOption(PromptGeneration);
   const bus = yield* Effect.serviceOption(TopicBus);
-  const probes = new Map<string, BotScheduleProbe>();
+  const probes = new Map<string, { probe: BotScheduleProbe; revisions: boolean }>();
   const key = (id: BotId, probeId: string) => `${id}:${probeId}`;
 
-  const registerProbe = (pluginId: string, botId: BotId, name: string, probe: BotScheduleProbe) =>
+  const registerProbe = (
+    pluginId: string,
+    botId: BotId,
+    name: string,
+    probe: BotScheduleProbe,
+    options?: BotScheduleProbeOptions,
+  ) =>
     Effect.sync(() => {
       if (!/^[\w.-]+$/.test(name) || !/^[\w.-]+$/.test(pluginId))
         throw new Error("Invalid probe name");
       const id = key(botId, `${pluginId}:${name}`);
       if (probes.has(id)) throw new Error("Probe already registered");
-      const registered: BotScheduleProbe = (input, signal) => probe(input, signal);
+      const registered = { probe, revisions: options?.revisions === true };
       probes.set(id, registered);
       return () => {
         if (probes.get(id) === registered) probes.delete(id);
@@ -135,9 +154,10 @@ export const makeWakeEvaluator = Effect.gen(function* () {
       return { status: "errored", reason: "Invalid schedule configuration.", gateState: state };
     const { precheck, gate } = checks.value;
     let signal = input.signal ?? "";
+    let checkpoint: { probeId: string; revision: string } | undefined;
     if (input.signal === undefined && precheck) {
-      const probe = input.botId ? probes.get(key(input.botId, precheck.probeId)) : undefined;
-      if (!probe) {
+      const registration = input.botId ? probes.get(key(input.botId, precheck.probeId)) : undefined;
+      if (!registration) {
         if (Option.isSome(bus))
           yield* bus.value
             .emit(
@@ -167,6 +187,12 @@ export const makeWakeEvaluator = Effect.gen(function* () {
           gateState: state,
         };
       }
+      const { probe, revisions } = registration;
+      const useRevisions = revisions && !gate;
+      const previousSuccess =
+        useRevisions && input.readPreviousSuccess
+          ? yield* input.readPreviousSuccess(precheck.probeId)
+          : undefined;
       const result = yield* Effect.tryPromise({
         try: (abort) =>
           probe(
@@ -174,6 +200,7 @@ export const makeWakeEvaluator = Effect.gen(function* () {
               botId: input.botId ?? ("" as BotId),
               scheduleId: input.scheduleId as never,
               dueAt: input.dueAt,
+              ...(previousSuccess === undefined ? {} : { previousSuccess }),
             },
             abort,
           ),
@@ -181,13 +208,35 @@ export const makeWakeEvaluator = Effect.gen(function* () {
       }).pipe(Effect.timeout((precheck.timeoutSeconds ?? 60) * 1000), Effect.option);
       if (Option.isNone(result))
         return { status: "errored", reason: "Precheck failed or timed out.", gateState: state };
-      if (input.botId && probes.get(key(input.botId, precheck.probeId)) !== probe)
+      if (input.botId && probes.get(key(input.botId, precheck.probeId)) !== registration)
         return { status: "errored", reason: "Invalid precheck result.", gateState: state };
-      const decision = evaluateWakePrecheck(result.value);
+      const value = result.value;
+      const decision = evaluateWakePrecheck(value);
       if (decision.status !== "wake") return { ...decision, gateState: state };
       signal = decision.brief ?? "";
+      if (
+        useRevisions &&
+        value &&
+        typeof value === "object" &&
+        !("exitCode" in value) &&
+        value.hasWork === true
+      ) {
+        const revision = value.revision;
+        if (
+          typeof revision === "string" &&
+          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(revision) &&
+          safeText(revision, 128) === revision
+        )
+          checkpoint = { probeId: precheck.probeId, revision };
+      }
     }
-    if (!gate) return { status: "wake", ...(signal ? { brief: signal } : {}), gateState: state };
+    if (!gate)
+      return {
+        status: "wake",
+        ...(signal ? { brief: signal } : {}),
+        ...(checkpoint === undefined ? {} : { checkpoint }),
+        gateState: state,
+      };
     if (state.remaining > 0) {
       const gateState = { delay: state.delay, remaining: state.remaining - 1 };
       return {

@@ -542,6 +542,7 @@ const make = Effect.gen(function* () {
           trigger_json TEXT NOT NULL,
           input TEXT,
           model_attempts_json TEXT,
+          probe_checkpoint_json TEXT,
           ready_at INTEGER NOT NULL,
           created_at INTEGER NOT NULL,
           state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'dispatched')),
@@ -552,6 +553,9 @@ const make = Effect.gen(function* () {
         CREATE INDEX IF NOT EXISTS bot_wake_queue_ready
           ON bot_wake_queue (ready_at, seq) WHERE state = 'queued'
       `;
+      const wakeColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_wake_queue)`;
+      if (!wakeColumns.some(({ name }) => name === "probe_checkpoint_json"))
+        yield* sql`ALTER TABLE bot_wake_queue ADD COLUMN probe_checkpoint_json TEXT`;
       // Starts at the newest decision so upgrading never wakes Bots for old ones.
       yield* sql`
         CREATE TABLE IF NOT EXISTS inbox_decision_wake_cursor (

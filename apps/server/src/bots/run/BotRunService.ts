@@ -125,6 +125,11 @@ const receiptCodec = Schema.fromJsonString(RunStartReceipt);
 const encodeTrigger = Schema.encodeSync(triggerCodec);
 const encodeVersion = Schema.encodeSync(versionCodec);
 const encodeReceipt = Schema.encodeSync(receiptCodec);
+const encodeProbeCheckpoint = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({ probeId: Schema.String, revision: Schema.String, prompt: Schema.String }),
+  ),
+);
 const decodeTrigger = Schema.decodeSync(triggerCodec);
 const decodeVersion = Schema.decodeSync(versionCodec);
 const decodeReceipt = Schema.decodeSync(receiptCodec);
@@ -1889,6 +1894,37 @@ export const make = Effect.gen(function* () {
         ? ({ kind: "skipped", reason: outcome.reason } as const)
         : ({ kind: "dispatched" } as const);
 
+  const readPreviousProbeSuccess = Effect.fn("BotRunService.readPreviousProbeSuccess")(
+    function* (
+      botId: BotId,
+      scheduleId: string,
+      dueAt: IsoDateTime,
+      prompt: string,
+      probeId: string,
+    ) {
+      const prefix = `schedule:${scheduleId}:`;
+      const [previous] = yield* sql<{ runId: BotRunId; dueAt: IsoDateTime; revision: string }>`
+      SELECT r.id AS runId, json_extract(q.trigger_json, '$.dueAt') AS dueAt,
+        json_extract(q.probe_checkpoint_json, '$.revision') AS revision
+      FROM bot_wake_queue q JOIN bot_runs r ON r.id = q.batch_run_id
+      WHERE q.bot_id = ${botId} AND q.state = 'dispatched'
+        AND q.probe_checkpoint_json IS NOT NULL
+        AND q.dedupe_key >= ${prefix} AND q.dedupe_key < ${prefix + dueAt}
+        AND json_extract(q.probe_checkpoint_json, '$.probeId') = ${probeId}
+        AND json_extract(q.probe_checkpoint_json, '$.prompt') = ${prompt}
+        AND r.status = 'succeeded' AND r.coalesced_count = 1
+        AND r.finish_received_at IS NOT NULL
+        AND (r.finish_report_json IS NULL OR (
+          json_extract(r.finish_report_json, '$.status') = 'completed'
+          AND json_extract(r.finish_report_json, '$.gateVerdict') IS NOT 'block'
+        ))
+      ORDER BY q.dedupe_key DESC LIMIT 1
+    `;
+      return previous;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
   /**
    * Checks and gates run under a provisional Run row, which keeps the Bot single-flight while they
    * decide. A wake replaces that row with a queued wake, so it can merge with other sources.
@@ -1963,6 +1999,8 @@ export const make = Effect.gen(function* () {
           main: bot.model_selection_json,
           ...(pool === undefined ? {} : { pooled: pool.gate }),
           gateState: { ...input.gateState },
+          readPreviousSuccess: (probeId) =>
+            readPreviousProbeSuccess(botId, by.scheduleId, dueAt, task.prompt, probeId),
         })
         .pipe(Effect.interruptible);
       const gateState: GateState = { ...decision.gateState };
@@ -1997,8 +2035,15 @@ export const make = Effect.gen(function* () {
               dedupeKey,
               now: enqueuedAt,
             });
+            const checkpoint = decision.checkpoint;
             yield* sql`
-              UPDATE bot_wake_queue SET model_attempts_json = ${spent?.model_attempts_json ?? null}
+              UPDATE bot_wake_queue
+              SET model_attempts_json = ${spent?.model_attempts_json ?? null}
+                ${
+                  checkpoint === undefined
+                    ? sql``
+                    : sql`, probe_checkpoint_json = ${encodeProbeCheckpoint({ ...checkpoint, prompt: task.prompt })}`
+                }
               WHERE bot_id = ${botId} AND dedupe_key = ${dedupeKey}
             `;
           }),

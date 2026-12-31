@@ -40,6 +40,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -1735,6 +1736,7 @@ it.effect("DD-921 upgrades legacy Run history and keeps the running uniqueness i
         { kind: "user" },
       );
       const sql = yield* BotDatabase;
+      yield* sql`ALTER TABLE bot_wake_queue DROP COLUMN probe_checkpoint_json`;
       yield* sql`DROP TABLE bot_runs`;
       yield* sql`CREATE TABLE bot_runs (id TEXT PRIMARY KEY,bot_id TEXT,trigger_json TEXT,started_at TEXT,ended_at TEXT,status TEXT,finish_summary TEXT)`;
       yield* sql`INSERT INTO bot_runs VALUES ('old',${bot.id},'{"kind":"manual","by":"user"}','2026-01-01T00:00:00.000Z','2026-01-01T00:01:00.000Z','succeeded','kept')`;
@@ -1742,6 +1744,9 @@ it.effect("DD-921 upgrades legacy Run history and keeps the running uniqueness i
       const restarted = yield* open();
       yield* Effect.gen(function* () {
         const runs = yield* BotRunService;
+        const upgraded = yield* BotDatabase;
+        const wakeColumns = yield* upgraded<{ name: string }>`PRAGMA table_info(bot_wake_queue)`;
+        expect(wakeColumns.map(({ name }) => name)).toContain("probe_checkpoint_json");
         expect((yield* runs.listForBot(bot.id, page))[0]?.outcome).toEqual({
           status: "succeeded",
           summary: "kept",
@@ -3375,6 +3380,199 @@ it.effect("forwards precheck signal as focused brief when schedule has no gate",
           expect(runPrompt).toContain("Daily check");
           expect(runPrompt).toContain('{"kind":"follow_up","findingId":"f-1"}');
           expect(runPrompt).not.toContain("Check status");
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("only gives a schedule probe the revision of a fully completed occurrence", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ gate, launches, opened, scan, endThread, open, stop }) =>
+        Effect.gen(function* () {
+          let runs = yield* BotRunService;
+          const checks = { precheck: { probeId: "demo:operating" } };
+          const { bot, schedule } = yield* dailySchedule(checks);
+          const previous: unknown[] = [];
+          const baselineBrief = JSON.stringify({
+            findings: Array.from({ length: 30 }, (_, index) => ({
+              id: `finding-${index}`,
+              status: "open",
+              evidence: "Site check requires review",
+            })),
+          });
+          const focusedBrief = '{"findingId":"finding-7","status":"due"}';
+          let revision = "radar-v1";
+          let due = false;
+          const register = () =>
+            runs.registerProbe(
+              "demo",
+              bot.id,
+              "operating",
+              async ({ previousSuccess }) => {
+                previous.push(previousSuccess);
+                if (previousSuccess === undefined)
+                  return { hasWork: true, signal: baselineBrief, revision };
+                if (!due) return { hasWork: false, reason: "No changes or due items" };
+                return { hasWork: true, signal: focusedBrief, revision };
+              },
+              { revisions: true },
+            );
+          yield* register();
+
+          const tick = Effect.fnUntraced(function* (day: number) {
+            const dueAt = scheduleDay(day, 3);
+            const result = yield* runs.subscribe(bot.id).pipe(
+              Stream.filter(
+                (run) =>
+                  run.trigger.kind === "schedule" &&
+                  run.trigger.dueAt === dueAt &&
+                  (run.threadId !== null || run.outcome.status !== "running"),
+              ),
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* TestClock.setTime(Date.parse(dueAt));
+            yield* scan();
+            const run = Option.getOrThrow(yield* Fiber.join(result));
+            if (run.threadId !== null) yield* Queue.take(opened);
+            return run;
+          });
+          const finish = Effect.fnUntraced(function* (run: BotRun, status: "completed" | "failed") {
+            yield* runs.finish(run.id, "operating review", {
+              report: { status, artifacts: [], questions: [] },
+            });
+            yield* endThread(run.threadId!, "completed");
+            yield* runs.awaitOutcome(run.id);
+          });
+
+          const first = yield* tick(9);
+          expect(first.input).toBe(`Daily check\n\n${baselineBrief}`);
+          yield* finish(first, "completed");
+          const firstCheckpoint = { runId: first.id, dueAt: scheduleDay(9, 3), revision };
+          const empty = yield* tick(10);
+          expect(previous).toEqual([undefined, firstCheckpoint]);
+          expect(empty.outcome.status).toBe("skipped_precheck");
+          expect(launches).toHaveLength(1);
+
+          due = true;
+          revision = "radar-v2";
+          const failed = yield* tick(11);
+          expect(failed.input).toBe(`Daily check\n\n${focusedBrief}`);
+          yield* finish(failed, "failed");
+          const retried = yield* tick(12);
+          expect(previous.at(-1)).toEqual(firstCheckpoint);
+          expect(retried.input).toBe(failed.input);
+          yield* finish(retried, "completed");
+
+          yield* stop;
+          const restarted = yield* open();
+          runs = yield* BotRunService.pipe(Effect.provide(restarted.context));
+          yield* register();
+
+          // Due work can legitimately repeat the same revision and text.
+          const nextDue = yield* tick(13);
+          expect(previous.at(-1)).toEqual({
+            runId: retried.id,
+            dueAt: scheduleDay(12, 3),
+            revision,
+          });
+          expect(nextDue.input).toBe(retried.input);
+          expect(launches).toHaveLength(4);
+          expect(gate.calls).toHaveLength(0);
+          yield* finish(nextDue, "completed");
+
+          const tasks = yield* ScheduledTaskService.ScheduledTaskService.pipe(
+            Effect.provide(restarted.context),
+          );
+          yield* tasks.upsertBotTask({
+            id: ScheduledTaskId.make(schedule.id),
+            botId: bot.id,
+            projectId: bot.homeProjectId,
+            cron: schedule.cron,
+            prompt: "Updated daily check",
+            enabled: true,
+            checks,
+          });
+          const edited = yield* tick(14);
+          expect(previous.at(-1)).toBeUndefined();
+          expect(edited.input).toBe(`Updated daily check\n\n${baselineBrief}`);
+          yield* finish(edited, "completed");
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("preserves topic-led schedule work without advancing its probe revision", () =>
+  beforeDue().pipe(
+    Effect.andThen(
+      withFixture(({ opened, scan, endThread }) =>
+        Effect.gen(function* () {
+          const runs = yield* BotRunService;
+          const bus = yield* TopicBus;
+          const { bot } = yield* dailySchedule({ precheck: { probeId: "demo:mixed" } });
+          const previous: unknown[] = [];
+          const started = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<void>();
+          yield* runs.registerProbe(
+            "demo",
+            bot.id,
+            "mixed",
+            async ({ previousSuccess }) => {
+              previous.push(previousSuccess);
+              if (previous.length === 1) {
+                started.resolve();
+                await release.promise;
+              }
+              return { hasWork: true, signal: "Finding needs review", revision: "finding-v1" };
+            },
+            { revisions: true },
+          );
+
+          const readOpened = Effect.fnUntraced(function* () {
+            const threadId = yield* Queue.take(opened);
+            return (yield* runs.listForBot(bot.id, page)).find((run) => run.threadId === threadId)!;
+          });
+          const complete = Effect.fnUntraced(function* (run: BotRun) {
+            yield* runs.finish(run.id, "Reviewed");
+            yield* endThread(run.threadId!, "completed");
+            expect((yield* runs.awaitOutcome(run.id)).outcome.status).toBe("succeeded");
+          });
+
+          yield* TestClock.setTime(Date.parse(scheduleDay(9, 3)));
+          yield* scan();
+          yield* Effect.promise(() => started.promise);
+          const { message } = yield* bus.emit(
+            { kind: "user" },
+            { topic: "vos.finding", payload: { findingId: "f1" } },
+          );
+          yield* runs.requestWake({
+            botId: bot.id,
+            trigger: {
+              kind: "topic",
+              topic: message.topic,
+              messageId: message.id,
+              seq: message.seq,
+            },
+            input: "Finding event",
+            dedupeKey: `topic:${message.id}`,
+          });
+          release.resolve();
+          const mixed = yield* readOpened();
+          expect(mixed.trigger.kind).toBe("topic");
+          expect(mixed.coalescedCount).toBe(2);
+          expect(mixed.input).toContain("Finding event");
+          expect(mixed.input).toContain("Daily check\n\nFinding needs review");
+          yield* complete(mixed);
+
+          yield* TestClock.setTime(Date.parse(scheduleDay(10, 3)));
+          yield* scan();
+          const next = yield* readOpened();
+          expect(previous).toEqual([undefined, undefined]);
+          expect(next.input).toBe("Daily check\n\nFinding needs review");
+          yield* complete(next);
         }),
       ),
     ),
