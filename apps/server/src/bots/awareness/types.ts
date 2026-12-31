@@ -169,6 +169,7 @@ export interface BotAwarenessTurnResult {
   readonly mode: "snapshot" | "delta" | "noop";
   readonly text: string | undefined;
   readonly reanchored: boolean;
+  readonly compactionReanchored?: boolean;
   readonly memoryChanged?: boolean;
   readonly todosChanged?: boolean;
 }

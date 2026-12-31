@@ -4,8 +4,12 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
+import {
+  BOT_CONVERSATION_COMPACTION_INSTRUCTIONS,
+  formatCompactionCommand,
+} from "../../bots/conversations/BotCompaction.ts";
 import { botToolApprovalPolicyLayer, registerBotRunThread } from "../../bots/run/botRunEnv.ts";
-import { BotRunId } from "@t3tools/contracts/bots";
+import { BotId, BotRunId, botConversationThreadId } from "@t3tools/contracts/bots";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import type {
   ElicitationRequest,
@@ -3624,6 +3628,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     // A notification copied from the source does not account for a new enqueue in the copy.
     const inherited = { ...system, uuid: "n0", forkedFrom: { messageUuid: "s0" } };
     assert.isFalse(isUnused(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"));
+    // Focused single-line /compact commands (used for Bot conversations) are accepted, while multiline prompts stay rejected.
+    assert.isTrue(
+      isUnused(copy(enqueue(formatCompactionCommand(BOT_CONVERSATION_COMPACTION_INSTRUCTIONS)))),
+    );
+    assert.isFalse(isUnused(copy(enqueue("/compact focus\nsecond line user prompt"))));
   });
 
   it("discards a failed copy that only holds Claude's notice that it is a copy", () => {
@@ -8321,6 +8330,160 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           cacheCreationTokens: 0,
           otherUsage: { inputTokens: 0, outputTokens: 0 },
         });
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "sends conversation-preserving compaction focus on Bot conversation threads while keeping bare /compact for code threads",
+    () =>
+      Effect.gen(function* () {
+        const botThreadId = botConversationThreadId(BotId.make("bot-claude-compact"), 1);
+        const h = yield* makeClaudeHarness({ threadId: botThreadId });
+        const input = yield* h.buildTurnInput("/compact");
+        yield* h.runtime.compactThread!(input);
+        yield* h.claude.emitAll([
+          {
+            type: "assistant",
+            uuid: "local-echo-uuid",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            local_command_source: "compact",
+            message: {
+              id: "msg-echo",
+              role: "assistant",
+              content: [{ type: "text", text: "Compacted (ctrl+o to see full summary)" }],
+            },
+          } as unknown as SDKMessage,
+          F.compactBoundary({ trigger: "manual", pre_tokens: 4000, post_tokens: 900 }),
+          {
+            ...F.result({ result: "Compacted conversation." }),
+            local_command: "compact",
+          } as unknown as SDKMessage,
+        ]);
+        yield* h.awaitTerminal(1);
+        assert.equal(
+          h.claude.offers()[0]?.message.content,
+          formatCompactionCommand(BOT_CONVERSATION_COMPACTION_INSTRUCTIONS),
+        );
+        // Synthetic local_command_source echo must remain suppressed even with focused /compact.
+        assert.equal(
+          h.harness.turnItems().filter((item) => item.type === "assistant_message").length,
+          0,
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "sends conversation-preserving compaction focus during Claude background prepareCompaction for Bot conversation threads",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const claudeHome = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-bot-bg-compact-",
+        });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-bot-bg-cwd-",
+        });
+        const sourceSessionId = "11111111-1111-4111-8111-111111111112";
+        const copySessionId = "22222222-2222-4222-8222-222222222223";
+        const projectDir = path.join(claudeHome, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+        yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+        const sourcePath = path.join(projectDir, `${sourceSessionId}.jsonl`);
+        const cutUuid = "33333333-3333-4333-8333-333333333331";
+        const sourceRows = [
+          encodeJsonString({
+            type: "user",
+            uuid: "33333333-3333-4333-8333-333333333330",
+            parentUuid: null,
+            sessionId: sourceSessionId,
+            message: { role: "user", content: "Remember PR #888 aesthetic rules." },
+          }),
+          encodeJsonString({
+            type: "assistant",
+            uuid: cutUuid,
+            parentUuid: "33333333-3333-4333-8333-333333333330",
+            sessionId: sourceSessionId,
+            message: {
+              id: "msg-cut",
+              role: "assistant",
+              stop_reason: "end_turn",
+              content: [{ type: "text", text: "Saved PR #888 rules." }],
+            },
+          }),
+        ];
+        yield* fileSystem.writeFileString(sourcePath, `${sourceRows.join("\n")}\n`);
+
+        const botThreadId = botConversationThreadId(BotId.make("bot-bg-copy"), 1);
+        const h = yield* makeClaudeHarness({
+          threadId: botThreadId,
+          backgroundCompaction: true,
+          environment: { CLAUDE_CONFIG_DIR: claudeHome },
+          runtimePolicy: { cwd },
+          query: {
+            sessionId: sourceSessionId,
+            onForkSession: (forkInput) =>
+              Effect.gen(function* () {
+                const targetDir = path.join(
+                  forkInput.environment.CLAUDE_CONFIG_DIR!,
+                  "projects",
+                  "c",
+                );
+                const targetPath = path.join(targetDir, `${copySessionId}.jsonl`);
+                yield* fileSystem.writeFileString(
+                  targetPath,
+                  [
+                    encodeJsonString({
+                      type: "custom-title",
+                      customTitle: CLAUDE_COMPACTION_TITLE,
+                      sessionId: copySessionId,
+                    }),
+                    encodeJsonString({
+                      type: "user",
+                      uuid: "copy-u-1",
+                      parentUuid: null,
+                      sessionId: copySessionId,
+                      forkedFrom: { sessionId: sourceSessionId, messageUuid: cutUuid },
+                      message: { role: "user", content: "Remember PR #888 aesthetic rules." },
+                    }),
+                  ].join("\n") + "\n",
+                );
+                return { sessionId: copySessionId };
+              }).pipe(Effect.orDie),
+            onOpen: (openInput, ctrl, processIndex) =>
+              openInput.options.resume === copySessionId
+                ? Effect.gen(function* () {
+                    yield* ctrl.emitAll(
+                      [
+                        F.compactBoundary(
+                          { trigger: "manual", pre_tokens: 60_000, post_tokens: 9_000 },
+                          { sessionId: copySessionId },
+                        ),
+                        F.result({ sessionId: copySessionId, result: "" }),
+                      ],
+                      processIndex,
+                    );
+                    yield* ctrl.endProcess(processIndex);
+                  }).pipe(Effect.orDie)
+                : Effect.void,
+          },
+        });
+        yield* h.startTurn("Check PR #888");
+        yield* h.claude.emitTo(
+          0,
+          F.result({ sessionId: sourceSessionId, result: "Checked PR #888" }),
+        );
+        yield* h.awaitTerminal(1);
+
+        const prepared = yield* h.runtime.prepareCompaction!({
+          providerThread: h.providerThread,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        });
+        assert.isNotNull(prepared);
+        assert.equal(
+          h.claude.offers()[1]?.message.content,
+          formatCompactionCommand(BOT_CONVERSATION_COMPACTION_INSTRUCTIONS),
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

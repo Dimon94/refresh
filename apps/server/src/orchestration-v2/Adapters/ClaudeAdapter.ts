@@ -20,6 +20,11 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
+import {
+  botConversationCompactionInstructions,
+  formatCompactionCommand,
+  isFocusedCompactionCommandText,
+} from "../../bots/conversations/BotCompaction.ts";
 import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
@@ -15552,7 +15557,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             message.type === "assistant" &&
             "local_command_source" in message &&
-            isCompactionCommandMessage({ role: "user", ...context.input.message })
+            (isCompactionCommandMessage({ role: "user", ...context.input.message }) ||
+              (context.input.message.attachments.length === 0 &&
+                isFocusedCompactionCommandText(context.input.message.text)))
           ) {
             return;
           }
@@ -18947,6 +18954,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           live: ClaudeLiveQueryContext,
           threadId: ThreadId,
           copyNativeThreadId: string,
+          compactionInstructions?: string,
         ) {
           const {
             sessionId: _sessionId,
@@ -18981,7 +18989,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }),
             (opened) => opened.close.pipe(Effect.ignore),
           );
-          yield* query.offer(makeClaudeUserMessage({ text: "/compact" }));
+          yield* query.offer(
+            makeClaudeUserMessage({ text: formatCompactionCommand(compactionInstructions) }),
+          );
           const initial = {
             compacted: false,
             afterTokenCount: undefined as number | undefined,
@@ -19035,6 +19045,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           function* (prepareInput: {
             readonly providerThread: OrchestrationV2ProviderThread;
             readonly modelSelection: ModelSelection;
+            readonly compactionInstructions?: string;
           }) {
             const { providerThread } = prepareInput;
             const sourceNativeThreadId = yield* getNativeThreadId(providerThread);
@@ -19149,9 +19160,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               yield* detachCopyTasks(copy.path, sourceNativeThreadId);
             }
-            const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
-              Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
-            );
+            const compactionInstructions =
+              prepareInput.compactionInstructions ??
+              botConversationCompactionInstructions(threadId);
+            const compaction = yield* compactCopy(
+              live,
+              threadId,
+              prepared.nativeThreadId,
+              compactionInstructions,
+            ).pipe(Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT));
             if (!compaction.compacted) {
               return yield* backgroundCompactionError("Claude did not compact the copy");
             }
@@ -19527,11 +19544,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ),
           resumeTurn: (input) => startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn,
-          compactThread: (turnInput) =>
-            startTurn({
+          compactThread: (turnInput) => {
+            const compactionInstructions = botConversationCompactionInstructions(
+              turnInput.threadId,
+            );
+            return startTurn({
               ...turnInput,
-              message: { ...turnInput.message, text: "/compact" },
-            }),
+              message: {
+                ...turnInput.message,
+                text: formatCompactionCommand(compactionInstructions),
+              },
+            });
+          },
           compactionRequiresUnpinnedHead: true,
           prepareCompaction,
           preparedCompactionBlocked,

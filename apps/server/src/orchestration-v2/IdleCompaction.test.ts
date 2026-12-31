@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -16,6 +17,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { BotId, botConversationThreadId } from "@t3tools/contracts/bots";
 import {
   IDLE_COMPACTION_TEXT,
   type OrchestrationV2DomainEvent,
@@ -25,11 +27,14 @@ import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -1097,5 +1102,149 @@ describe("IdleCompactionService", () => {
         expect(after.runs).toHaveLength(test.compacts ? 2 : 1);
       }).pipe(Effect.provide(runtimeLayer));
     }),
+  );
+
+  it.effect(
+    "flushes daily notes before dispatching idle compaction on a Bot conversation thread and does not block on flush failure",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "idle-compact-bot-" });
+        const botId = BotId.make("bot-idle-flush");
+        const botThreadId = botConversationThreadId(botId, 1);
+
+        const runIdleForBot = (failingFs: boolean) =>
+          Effect.gen(function* () {
+            const base = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+            const botRun = { ...base.runs[0]!, threadId: botThreadId };
+            const botData: IdleCompactionRecords = {
+              ...base,
+              thread: { ...base.thread, id: botThreadId },
+              runs: [botRun],
+              messages: [
+                {
+                  ...base.messages[0]!,
+                  threadId: botThreadId,
+                  text: "约定：PR #777 等我确认后再合并，不要自动合入。",
+                },
+              ],
+              providerThreads: base.providerThreads.map((pt) => ({
+                ...pt,
+                appThreadId: botThreadId,
+              })),
+              providerTurns: base.providerTurns.map((turn) => ({ ...turn, threadId: botThreadId })),
+            };
+            const dispatchedCommandIds: Array<CommandId> = [];
+            const done = yield* Deferred.make<void>();
+            const tracer = Tracer.make({
+              span(options) {
+                const span = new Tracer.NativeSpan(options);
+                const end = span.end.bind(span);
+                span.end = (...args) => {
+                  end(...args);
+                  if (span.name === "IdleCompactionService.compactWhenDue") {
+                    Deferred.doneUnsafe(done, Effect.void);
+                  }
+                };
+                return span;
+              },
+            });
+            const runtimeLayer = makeIdleCompactionRuntime({
+              settings: { idleCompaction: "beforeCacheExpires" },
+              onDispatch: (commandId) => {
+                dispatchedCommandIds.push(commandId);
+              },
+            });
+            const effectiveFs = failingFs
+              ? ({
+                  ...fs,
+                  writeFileString: () => Effect.die(new Error("read-only notes dir")),
+                } as unknown as FileSystem.FileSystem)
+              : fs;
+            yield* Effect.gen(function* () {
+              const sink = yield* EventSink.EventSinkV2;
+              const seedEvents = seedEventsFromRecords(botData, "bot-idle").map((ev) => ({
+                ...ev,
+                threadId: botThreadId,
+              })) as ReadonlyArray<OrchestrationV2DomainEvent>;
+              yield* sink.write({
+                events: [
+                  ...seedEvents,
+                  {
+                    id: EventId.make("bot-idle:user-item"),
+                    type: "turn-item.updated",
+                    threadId: botThreadId,
+                    runId,
+                    occurredAt: at(-2 * MINUTE_MS),
+                    payload: {
+                      id: TurnItemId.make("bot-idle-u-1"),
+                      threadId: botThreadId,
+                      runId,
+                      nodeId: NodeId.make("node-1"),
+                      providerThreadId,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: 1,
+                      status: "completed",
+                      title: null,
+                      startedAt: at(-2 * MINUTE_MS),
+                      completedAt: at(-2 * MINUTE_MS),
+                      updatedAt: at(-2 * MINUTE_MS),
+                      createdBy: "user",
+                      creationSource: "web",
+                      type: "user_message",
+                      messageId: botData.messages[0]!.id,
+                      inputIntent: "turn_start",
+                      text: "约定：PR #777 等我确认后再合并，不要自动合入。",
+                      attachments: [],
+                    },
+                  },
+                ],
+              });
+              const service = yield* IdleCompactionService.make;
+              yield* service.start();
+              yield* Effect.yieldNow;
+              yield* sink.write({
+                events: [
+                  {
+                    id: EventId.make("bot-idle-completed"),
+                    type: "run.updated",
+                    threadId: botThreadId,
+                    runId,
+                    occurredAt: at(),
+                    payload: botRun,
+                  },
+                ],
+              });
+              yield* Deferred.await(done);
+            }).pipe(
+              Effect.provide(
+                Layer.mergeAll(runtimeLayer, ServerConfig.layerTest(baseDir, baseDir)),
+              ),
+              Effect.provideService(FileSystem.FileSystem, effectiveFs),
+              Effect.withTracer(tracer),
+            );
+            return dispatchedCommandIds;
+          });
+
+        const firstDispatches = yield* runIdleForBot(false);
+        expect(firstDispatches).toEqual([
+          CommandId.make(`server:idle-compact:${botThreadId}:${runId}`),
+        ]);
+        const notePath = path.join(baseDir, "bots", botId, "notes", "2026-10-19.md");
+        const content = yield* fs.readFileString(notePath);
+        expect(content).toContain("PR #777");
+        expect(content).toContain("idle");
+
+        // Running again on the same segment with failing FS does NOT block idle compaction dispatch.
+        yield* fs.remove(notePath);
+        const dispatchesDespiteFsError = yield* runIdleForBot(true);
+        expect(dispatchesDespiteFsError).toEqual([
+          CommandId.make(`server:idle-compact:${botThreadId}:${runId}`),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

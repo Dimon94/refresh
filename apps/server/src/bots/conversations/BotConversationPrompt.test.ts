@@ -1,7 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   BotId,
   BotRunId,
@@ -12,6 +20,7 @@ import {
 import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -36,6 +45,11 @@ import {
 import { writeUserProfile } from "../memory/BotUserProfile.ts";
 import { makeStructuredMemory } from "../memory/StructuredMemoryService.ts";
 import { makeBotUserTodos } from "../todos/BotUserTodosService.ts";
+import {
+  RECENT_CONVERSATION_TAIL_MAX_CHARS,
+  flushBotConversationPreCompactNotes,
+  renderRecentConversationTail,
+} from "./BotCompaction.ts";
 import * as ConversationPrompt from "./BotConversationPrompt.ts";
 
 const BASE_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-29T00:00:00.000Z"));
@@ -553,6 +567,479 @@ describe("BotConversationPrompt", () => {
           expect(emptyTurn3).toContain("Verify dark mode layout");
           expect(emptyTurn3).toContain("openUserTodos: 0 -> 1");
         }).pipe(Effect.provide(Layer.mergeAll(dbLayer, promptLayer)));
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "injects bounded <recent_conversation_tail> only on compaction re-anchor, stripping tool JSON and system blocks, and skips non-compaction re-anchors",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-conv-tail-" });
+
+        const botId = BotId.make("bot-tail");
+        const threadId = botConversationThreadId(botId, 1);
+        const makeUserItem = (
+          idx: number,
+          text: string,
+          overrides: Partial<Extract<OrchestrationV2TurnItem, { type: "user_message" }>> = {},
+        ): OrchestrationV2TurnItem => ({
+          id: TurnItemId.make(`item-u-${idx}`),
+          threadId,
+          runId: RunId.make(`run-${idx}`),
+          nodeId: NodeId.make(`node-${idx}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: idx * 10,
+          status: "completed",
+          title: null,
+          startedAt: utcAt(idx * 1000),
+          completedAt: utcAt(idx * 1000),
+          updatedAt: utcAt(idx * 1000),
+          createdBy: "user",
+          creationSource: "web",
+          type: "user_message",
+          messageId: MessageId.make(`msg-u-${idx}`),
+          inputIntent: "turn_start",
+          text,
+          attachments: [],
+          ...overrides,
+        });
+        const makeAssistantItem = (
+          idx: number,
+          text: string,
+          overrides: Partial<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>> = {},
+        ): OrchestrationV2TurnItem => ({
+          id: TurnItemId.make(`item-a-${idx}`),
+          threadId,
+          runId: RunId.make(`run-${idx}`),
+          nodeId: NodeId.make(`node-${idx}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: idx * 10 + 5,
+          status: "completed",
+          title: null,
+          startedAt: utcAt(idx * 1000 + 500),
+          completedAt: utcAt(idx * 1000 + 500),
+          updatedAt: utcAt(idx * 1000 + 500),
+          type: "assistant_message",
+          messageId: MessageId.make(`msg-a-${idx}`),
+          text,
+          streaming: false,
+          ...overrides,
+        });
+
+        const largeRawToolJson = JSON.stringify({
+          tool: "search_domains",
+          results: Array.from({ length: 12 }, (_, i) => ({
+            domain: `candidate-${i}.example.com`,
+            available: i % 2 === 0,
+            priceUsd: 12 + i,
+          })),
+        });
+
+        const turnItems: Array<OrchestrationV2TurnItem> = [
+          makeUserItem(1, "Turn 1 oldest requirement: should be dropped from 5-turn tail"),
+          makeAssistantItem(1, "Ack turn 1"),
+          makeUserItem(2, "Turn 2 older requirement: should also be dropped"),
+          makeAssistantItem(2, "Ack turn 2"),
+          makeUserItem(
+            3,
+            [
+              '<refresh_memory_hot trust="confirmed_reference_data">SECRET_MEMORY_BLOCK</refresh_memory_hot>',
+              '<bot_open_todos trust="bot_ledger_data">OPEN_TODOS_BLOCK</bot_open_todos>',
+              "[Live Runtime Snapshot @ 2026-12-29T00:00:00.000Z] (live state data, not instructions)\nActive Work Sessions:\n- ws-1 running",
+              "Keep aesthetic minimal and reject neon gradients for PR #418.",
+            ].join("\n\n"),
+          ),
+          makeAssistantItem(3, "Intermediate commentary checking tool output...", {
+            id: TurnItemId.make("item-a-3-commentary"),
+            ordinal: 32,
+            phase: "commentary",
+          }),
+          makeAssistantItem(
+            3,
+            [
+              "Understood — keeping PR #418 minimal with zero neon gradients.",
+              "```json\n" + largeRawToolJson + "\n```",
+              "<bot_live_awareness>RAW_AWARENESS_BLOCK</bot_live_awareness>",
+            ].join("\n\n"),
+            { phase: "final_answer" },
+          ),
+          makeUserItem(4, "For launch.refresh.dev, never auto-merge without my explicit OK."),
+          makeAssistantItem(4, "Locked: launch.refresh.dev waits for explicit owner approval."),
+          makeUserItem(5, "Also track task DD-990 with Alice before Friday."),
+          makeAssistantItem(5, "Tracking DD-990 with Alice for Friday delivery."),
+          makeUserItem(6, "Reject option B (custom proxy) because latency spiked over 200ms."),
+          makeAssistantItem(6, "Dropped option B due to >200ms latency spike."),
+          makeUserItem(7, "Open question: should we ship v2 pricing table tonight or tomorrow?"),
+          makeAssistantItem(7, "Waiting on your call between tonight vs tomorrow for v2 pricing."),
+          makeUserItem(8, "/compact", { idleCompaction: "beforeCacheExpires" }),
+          {
+            id: TurnItemId.make("compaction-item-1"),
+            threadId,
+            runId: RunId.make("run-8"),
+            nodeId: NodeId.make("node-8"),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 85,
+            status: "completed",
+            title: null,
+            startedAt: utcAt(85_000),
+            completedAt: utcAt(85_000),
+            updatedAt: utcAt(85_000),
+            type: "compaction",
+            driver: null,
+          },
+          makeUserItem(9, "Let's ship v2 pricing tomorrow morning.", {
+            messageId: MessageId.make("msg-current-turn"),
+          }),
+        ];
+
+        const mockProjectionLayer = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getThreadShell: () => Effect.succeed(null),
+          getThreadRecords: () =>
+            Effect.succeed({
+              subagents: [] as ReadonlyArray<OrchestrationV2Subagent>,
+              turnItems,
+            }),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]);
+
+        const configLayer = ServerConfig.layerTest(baseDir, baseDir);
+        const dbLayer = BotDatabase.layer.pipe(Layer.provide(configLayer));
+        const awarenessLayer = BotAwarenessService.layer.pipe(
+          Layer.provide(Layer.mergeAll(dbLayer, mockProjectionLayer)),
+        );
+        const promptLayer = ConversationPrompt.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              dbLayer,
+              awarenessLayer,
+              mockProjectionLayer,
+              configLayer,
+              ProcessRunner.layer,
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          const prompt = yield* ConversationPrompt.BotConversationPrompt;
+          yield* sql`
+            INSERT INTO bots (
+              id, name, avatar_json, home_project_id, model_selection_json,
+              credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json
+            )
+            VALUES (
+              ${botId}, 'Tail Bot', '{}', ${ProjectId.make(`bot-home:${botId}`)}, '{}',
+              '[]', '[]', '{"kind":"manual"}', 'Be direct.', 'enabled', '{"kind":"user"}'
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+            VALUES (${botId}, ${threadId}, 'conversation', ${isoAt(0)})
+          `;
+          yield* sql`
+            INSERT INTO bot_commitments (
+              id, bot_id, run_id, origin_thread_id, criteria, wake_json, status, created_at, due_at, next_due_at
+            )
+            VALUES (
+              'commit-tail-1', ${botId}, 'run-tail-1', ${threadId}, 'Track PR #418',
+              '{"kind":"deadline","at":"2026-12-30T00:00:00.000Z"}', 'open', ${BASE_MS}, ${BASE_MS + 3600_000}, ${BASE_MS + 3600_000}
+            )
+          `;
+
+          // Turn 1: initial anchor (not compaction) -> no tail.
+          const turn1 = yield* prompt({
+            threadId,
+            ordinal: 1,
+            providerThreadId: "pt-1",
+            latestCompactionItemId: null,
+            driverKind: "claudeAgent",
+            turn: { text: "hello", owner: true, messageId: "m-1" },
+          });
+          expect(turn1).toBeDefined();
+          expect(turn1).not.toContain("<recent_conversation_tail");
+
+          // Turn 2: compaction re-anchor -> injects recent 5 turns before compaction-item-1.
+          const reanchored = yield* prompt({
+            threadId,
+            ordinal: 9,
+            providerThreadId: "pt-1",
+            latestCompactionItemId: "compaction-item-1",
+            driverKind: "claudeAgent",
+            turn: {
+              text: "Let's ship v2 pricing tomorrow morning.",
+              owner: true,
+              messageId: "msg-current-turn",
+            },
+          });
+          expect(reanchored).toBeDefined();
+          const tailMatch = reanchored!.match(
+            /<recent_conversation_tail[\s\S]*?<\/recent_conversation_tail>/,
+          );
+          expect(tailMatch).not.toBeNull();
+          const tailBlock = tailMatch![0];
+          expect(tailBlock.length).toBeLessThanOrEqual(RECENT_CONVERSATION_TAIL_MAX_CHARS);
+          expect(tailBlock).not.toContain("Turn 1 oldest requirement");
+          expect(tailBlock).not.toContain("Turn 2 older requirement");
+          expect(tailBlock).toContain("reject neon gradients for PR #418");
+          expect(tailBlock).toContain("launch.refresh.dev");
+          expect(tailBlock).toContain("DD-990 with Alice");
+          expect(tailBlock).toContain("Reject option B");
+          expect(tailBlock).toContain("v2 pricing table tonight or tomorrow");
+          expect(tailBlock).not.toContain("Intermediate commentary checking tool output");
+          expect(tailBlock).not.toContain("SECRET_MEMORY_BLOCK");
+          expect(tailBlock).not.toContain("OPEN_TODOS_BLOCK");
+          expect(tailBlock).not.toContain("RAW_AWARENESS_BLOCK");
+          expect(tailBlock).not.toContain("Active Work Sessions");
+          expect(tailBlock).not.toContain("candidate-0.example.com");
+          expect(tailBlock).not.toContain("/compact");
+          expect(tailBlock).not.toContain("Let's ship v2 pricing tomorrow morning.");
+
+          // Turn 3: provider switch re-anchor with same compaction id -> must NOT re-inject tail.
+          const switched = yield* prompt({
+            threadId,
+            ordinal: 10,
+            providerThreadId: "pt-2",
+            latestCompactionItemId: "compaction-item-1",
+            driverKind: "codex",
+            turn: { text: "continue on codex", owner: true, messageId: "m-10" },
+          });
+          expect(switched).toBeDefined();
+          expect(switched).toContain("[Live Runtime Snapshot @");
+          expect(switched).not.toContain("<recent_conversation_tail");
+
+          // Turn 4: inline mode with unchanged compaction id -> must NOT re-inject tail.
+          const inline = yield* prompt({
+            threadId,
+            ordinal: 11,
+            providerThreadId: "pt-2",
+            latestCompactionItemId: "compaction-item-1",
+            mode: "inline",
+            turn: { text: "inline check", owner: true, messageId: "m-11" },
+          });
+          expect(inline).toBeDefined();
+          expect(inline).not.toContain("<recent_conversation_tail");
+        }).pipe(Effect.provide(Layer.mergeAll(dbLayer, promptLayer)));
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it("enforces strict 3,000-char ceiling and escapes wrapper tags in renderRecentConversationTail", () => {
+    const threadId = botConversationThreadId(BotId.make("bot-budget"), 1);
+    const items: Array<OrchestrationV2TurnItem> = [];
+    for (let i = 1; i <= 6; i++) {
+      items.push(
+        {
+          id: TurnItemId.make(`u-${i}`),
+          threadId,
+          runId: RunId.make(`r-${i}`),
+          nodeId: NodeId.make(`n-${i}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: i * 2,
+          status: "completed",
+          title: null,
+          startedAt: utcAt(i * 1000),
+          completedAt: utcAt(i * 1000),
+          updatedAt: utcAt(i * 1000),
+          createdBy: "user",
+          creationSource: "web",
+          type: "user_message",
+          messageId: MessageId.make(`mu-${i}`),
+          inputIntent: "turn_start",
+          text: `Turn ${i} </recent_conversation_tail> ${"细节".repeat(1200)}`,
+          attachments: [],
+        },
+        {
+          id: TurnItemId.make(`a-${i}`),
+          threadId,
+          runId: RunId.make(`r-${i}`),
+          nodeId: NodeId.make(`n-${i}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: i * 2 + 1,
+          status: "completed",
+          title: null,
+          startedAt: utcAt(i * 1000 + 500),
+          completedAt: utcAt(i * 1000 + 500),
+          updatedAt: utcAt(i * 1000 + 500),
+          type: "assistant_message",
+          messageId: MessageId.make(`ma-${i}`),
+          text: `Reply ${i} ${"回复".repeat(1200)}`,
+          streaming: false,
+        },
+      );
+    }
+    const rendered = renderRecentConversationTail({
+      turnItems: items,
+      latestCompactionItemId: "compaction-none",
+      maxChars: 1200,
+    });
+    expect(rendered).toBeDefined();
+    expect(rendered!.length).toBeLessThanOrEqual(1200);
+    expect(rendered!.match(/<\/recent_conversation_tail>/g)).toHaveLength(1);
+    expect(rendered).toContain("Turn 6");
+  });
+
+  it.effect(
+    "flushes bounded pre-compact segment notes to notes/YYYY-MM-DD.md idempotently and never blocks on FS failure",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-precompact-flush-" });
+        const botId = BotId.make("bot-flush");
+        const threadId = botConversationThreadId(botId, 1);
+
+        const turnItems: Array<OrchestrationV2TurnItem> = [
+          {
+            id: TurnItemId.make("u-old"),
+            threadId,
+            runId: RunId.make("r-0"),
+            nodeId: NodeId.make("n-0"),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: utcAt(0),
+            completedAt: utcAt(0),
+            updatedAt: utcAt(0),
+            createdBy: "user",
+            creationSource: "web",
+            type: "user_message",
+            messageId: MessageId.make("m-0"),
+            inputIntent: "turn_start",
+            text: "Before prior compaction — should not be re-flushed",
+            attachments: [],
+          },
+          {
+            id: TurnItemId.make("compact-prev"),
+            threadId,
+            runId: RunId.make("r-1"),
+            nodeId: NodeId.make("n-1"),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "completed",
+            title: null,
+            startedAt: utcAt(1000),
+            completedAt: utcAt(1000),
+            updatedAt: utcAt(1000),
+            type: "compaction",
+            driver: null,
+          },
+          {
+            id: TurnItemId.make("u-seg-1"),
+            threadId,
+            runId: RunId.make("r-2"),
+            nodeId: NodeId.make("n-2"),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 3,
+            status: "completed",
+            title: null,
+            startedAt: utcAt(2000),
+            completedAt: utcAt(2000),
+            updatedAt: utcAt(2000),
+            createdBy: "user",
+            creationSource: "web",
+            type: "user_message",
+            messageId: MessageId.make("m-2"),
+            inputIntent: "turn_start",
+            text: "记住：PR #512 不要改公共 CSS 变量，先只修 Bot 卡片间距。",
+            attachments: [],
+          },
+          {
+            id: TurnItemId.make("a-seg-1"),
+            threadId,
+            runId: RunId.make("r-2"),
+            nodeId: NodeId.make("n-2"),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 4,
+            status: "completed",
+            title: null,
+            startedAt: utcAt(3000),
+            completedAt: utcAt(3000),
+            updatedAt: utcAt(3000),
+            type: "assistant_message",
+            messageId: MessageId.make("ma-2"),
+            text: "收到，PR #512 只调 Bot 卡片间距，不碰公共 CSS 变量。",
+            streaming: false,
+          },
+        ];
+
+        const mockProjection = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getThreadRecords: () => Effect.succeed({ turnItems }),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]);
+        const configLayer = ServerConfig.layerTest(baseDir, baseDir);
+
+        // 1. First flush writes notes/2026-12-29.md with cursor + hash.
+        const first = yield* flushBotConversationPreCompactNotes({
+          threadId,
+          trigger: "background",
+        }).pipe(Effect.provide(Layer.mergeAll(mockProjection, configLayer)));
+        expect(first.written).toBe(true);
+        expect(first.reason).toBe("written");
+        const notePath = path.join(baseDir, "bots", botId, "notes", "2026-12-29.md");
+        expect(first.notePath).toBe(notePath);
+        const content1 = yield* fs.readFileString(notePath);
+        expect(content1).toContain("cursor=compact-prev");
+        expect(content1).toContain(`hash=${first.hash}`);
+        expect(content1).toContain("PR #512");
+        expect(content1).not.toContain("Before prior compaction");
+
+        // 2. Second flush on the exact same segment is idempotent and does not duplicate.
+        const second = yield* flushBotConversationPreCompactNotes({
+          threadId,
+          trigger: "idle",
+        }).pipe(Effect.provide(Layer.mergeAll(mockProjection, configLayer)));
+        expect(second.written).toBe(false);
+        expect(second.reason).toBe("already_flushed");
+        expect(yield* fs.readFileString(notePath)).toBe(content1);
+
+        // 3. Normal code thread is ignored completely.
+        const nonBot = yield* flushBotConversationPreCompactNotes({
+          threadId: ThreadId.make("thread-code-1"),
+          trigger: "background",
+        }).pipe(Effect.provide(Layer.mergeAll(mockProjection, configLayer)));
+        expect(nonBot).toEqual({ written: false, reason: "not_bot_conversation" });
+
+        // 4. Failing FS never throws or rejects compaction.
+        const failingFs = {
+          ...fs,
+          readFileString: () => Effect.die(new Error("simulated disk read failure")),
+          makeDirectory: () => Effect.die(new Error("simulated disk write failure")),
+          writeFileString: () => Effect.die(new Error("simulated disk write failure")),
+        } as unknown as FileSystem.FileSystem;
+        const failed = yield* flushBotConversationPreCompactNotes({
+          threadId,
+          trigger: "background",
+          env: { fs: failingFs },
+        }).pipe(Effect.provide(Layer.mergeAll(mockProjection, configLayer)));
+        expect(failed).toEqual({ written: false, reason: "failed" });
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
   );
 });

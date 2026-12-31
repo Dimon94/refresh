@@ -1,3 +1,4 @@
+import { BOT_CONVERSATION_COMPACTION_INSTRUCTIONS } from "../../bots/conversations/BotCompaction.ts";
 import { botToolApprovalPolicyLayer, registerBotRunThread } from "../../bots/run/botRunEnv.ts";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
@@ -23,7 +24,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { BotRunId } from "@t3tools/contracts/bots";
+import { BotId, BotRunId, botConversationThreadId } from "@t3tools/contracts/bots";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderThread,
@@ -717,6 +718,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly threadId?: ThreadId;
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -768,7 +770,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
       }),
   });
   const harness = yield* AdapterHarness.open(adapter, {
-    threadId: ThreadId.make(`thread-${scenario}`),
+    threadId: options.threadId ?? ThreadId.make(`thread-${scenario}`),
     providerSessionId: ProviderSessionId.make(`provider-session-${scenario}`),
     modelSelection: CODEX_TEST_MODEL_SELECTION,
     runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, ...options.runtimePolicy },
@@ -3165,6 +3167,41 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       assert.equal(items[1]?.afterTokenCount, 19_000);
       assert.equal(items[0]?.id, items[1]?.id);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "configures compact_prompt for Bot conversation threads while leaving normal code threads unchanged",
+    () =>
+      Effect.gen(function* () {
+        const startConfigs: Array<Record<string, unknown> | undefined> = [];
+        const captureClient = {
+          onRequest: (
+            method: string,
+            params: unknown,
+            _ctrl: unknown,
+            fallback: () => Effect.Effect<unknown, CodexError.CodexAppServerError>,
+          ) => {
+            if (method === "thread/start") {
+              startConfigs.push((params as { readonly config?: Record<string, unknown> }).config);
+            }
+            return fallback();
+          },
+        };
+
+        yield* openCodexHarness({
+          scenario: "code-thread-compact-prompt",
+          client: captureClient,
+        });
+        yield* openCodexHarness({
+          scenario: "bot-thread-compact-prompt",
+          threadId: botConversationThreadId(BotId.make("bot-codex-compact"), 1),
+          client: captureClient,
+        });
+
+        assert.equal(startConfigs.length, 2);
+        assert.isUndefined(startConfigs[0]?.["compact_prompt"]);
+        assert.equal(startConfigs[1]?.["compact_prompt"], BOT_CONVERSATION_COMPACTION_INSTRUCTIONS);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([

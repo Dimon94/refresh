@@ -251,7 +251,12 @@ export function isUnusedClaudeCompaction(entries: Entries, interruptedCut?: stri
     }
     if (isEnqueue(entry)) {
       const content = field(entry, "content");
-      if (content === "/compact") return true;
+      if (
+        content === "/compact" ||
+        (typeof content === "string" && /^\/compact[ \t]+[^\r\n]+$/u.test(content))
+      ) {
+        return true;
+      }
       // A prompt.submit plugin can strip content from every enqueue, including ordinary prompts.
       // Only infer /compact for a single enqueue followed by the copy's own command.
       if (content === undefined) {

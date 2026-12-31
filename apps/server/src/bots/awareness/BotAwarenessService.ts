@@ -817,6 +817,11 @@ const make = Effect.gen(function* () {
     input: BotAwarenessTurnInput,
   ) {
     const cursor = yield* store.readCursor(input.threadId);
+    const compactionChanged =
+      input.latestCompactionItemId !== null &&
+      (cursor === null
+        ? input.ordinal > 1
+        : cursor.lastCompactionItemId !== input.latestCompactionItemId);
     const shouldReanchor =
       input.ordinal === 1 ||
       input.forceSnapshot === true ||
@@ -851,6 +856,7 @@ const make = Effect.gen(function* () {
         mode: "snapshot",
         text,
         reanchored: true,
+        ...(compactionChanged ? { compactionReanchored: true } : {}),
       } satisfies BotAwarenessTurnResult;
     }
 

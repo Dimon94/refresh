@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EventId,
@@ -11,20 +12,27 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { BotId, botConversationThreadId } from "@t3tools/contracts/bots";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
+import { BOT_CONVERSATION_COMPACTION_INSTRUCTIONS } from "../bots/conversations/BotCompaction.ts";
+import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 
 import {
@@ -627,5 +635,195 @@ describe("BackgroundCompactionService", () => {
       yield* sendUsage(70_020);
       expect(counts).toEqual({ runReads: 2, threadReads: 4, sessionGets: 4, prepares: 1 });
     }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
+  );
+
+  it.effect(
+    "passes bot compaction instructions and runs non-blocking pre-compact flush only for Bot conversation threads",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(now));
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bg-compact-bot-" });
+
+        const botId = BotId.make("bot-bg-compact");
+        const botThreadId = botConversationThreadId(botId, 1);
+        const codeThreadId = ThreadId.make("thread-code-regular");
+        const botPtId = ProviderThreadId.make("pt-bot");
+        const codePtId = ProviderThreadId.make("pt-code");
+        const receivedInstructions = new Map<ThreadId, string | undefined>();
+        let failNoteWrites = false;
+
+        const botTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+          {
+            id: TurnItemId.make("bot-u-1"),
+            threadId: botThreadId,
+            runId: RunId.make("run-bot-1"),
+            nodeId,
+            providerThreadId: botPtId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            createdBy: "user",
+            creationSource: "web",
+            type: "user_message",
+            messageId: MessageId.make("bot-m-1"),
+            inputIntent: "turn_start",
+            text: "务必保留域名 refresh.dev 的交付标准：不能用暗黑霓虹色。",
+            attachments: [],
+          },
+          {
+            id: TurnItemId.make("bot-a-1"),
+            threadId: botThreadId,
+            runId: RunId.make("run-bot-1"),
+            nodeId,
+            providerThreadId: botPtId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "assistant_message",
+            messageId: MessageId.make("bot-ma-1"),
+            text: "已记录 refresh.dev 的审美约束。",
+            streaming: false,
+          },
+        ];
+
+        const makeEnv = (targetThreadId: ThreadId, targetPtId: ProviderThreadId) =>
+          Effect.gen(function* () {
+            const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+            const attemptId = RunAttemptId.make(`attempt-${targetThreadId}`);
+            const targetRunId = RunId.make(`run-${targetThreadId}`);
+            const pt: OrchestrationV2ProviderThread = {
+              ...providerThread,
+              id: targetPtId,
+              appThreadId: targetThreadId,
+              providerSessionId: ProviderSessionId.make(`session-${targetThreadId}`),
+              nativeConversationHeadRef: null,
+            };
+            const service = yield* BackgroundCompactionService.make.pipe(
+              Effect.provideService(ProjectionStoreV2, {
+                getRun: () =>
+                  Effect.succeed(
+                    run(1, {
+                      id: targetRunId,
+                      threadId: targetThreadId,
+                      providerThreadId: targetPtId,
+                      status: "running",
+                      activeAttemptId: attemptId,
+                    }),
+                  ),
+                getThreadRecords: (_tid: ThreadId, fields: ReadonlyArray<string>) =>
+                  Effect.succeed({
+                    ...(fields.includes("providerThreads") ? { providerThreads: [pt] } : {}),
+                    ...(fields.includes("turnItems")
+                      ? { turnItems: targetThreadId === botThreadId ? botTurnItems : [] }
+                      : {}),
+                  }),
+              } as never),
+              Effect.provideService(ProviderSessionManagerV2, {
+                get: () =>
+                  Effect.succeedSome({
+                    compactionRequiresUnpinnedHead: true,
+                    compactionThreshold: () => Effect.succeed(67_000),
+                    prepareCompaction: (prepareInput: {
+                      readonly compactionInstructions?: string;
+                    }) =>
+                      Effect.sync(() => {
+                        receivedInstructions.set(
+                          targetThreadId,
+                          prepareInput.compactionInstructions,
+                        );
+                        return {
+                          nativeThreadId: `copy-${targetThreadId}`,
+                          sourceNativeThreadId: "native-source",
+                          cutPoint: "cut-1",
+                          afterTokenCount: 10_000,
+                          tokensAtCut: 70_000,
+                        };
+                      }),
+                  }),
+              } as never),
+              Effect.provideService(ServerSettingsService, {
+                streamChanges: Stream.never,
+                getSettings: Effect.succeed({ backgroundCompactionEnabled: true }),
+              } as never),
+              Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
+              Effect.provideService(
+                FileSystem.FileSystem,
+                failNoteWrites
+                  ? ({
+                      ...fs,
+                      writeFileString: () => Effect.die(new Error("disk full")),
+                    } as unknown as FileSystem.FileSystem)
+                  : fs,
+              ),
+            );
+
+            const finished = yield* Deferred.make<void>();
+            yield* service.start(
+              Stream.fromIterable([
+                {
+                  ...event("provider-turn.updated", {
+                    id: ProviderTurnId.make(`turn-${targetThreadId}`),
+                    providerThreadId: targetPtId,
+                    runAttemptId: attemptId,
+                    status: "running",
+                    tokenUsage: {
+                      ...usage(70_000, 1),
+                      autoCompactThreshold: undefined,
+                      inputTokens: 70_000,
+                    },
+                  }),
+                  threadId: targetThreadId,
+                  runId: targetRunId,
+                } as OrchestrationV2DomainEvent,
+              ]).pipe(
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(finished, undefined)).pipe(Stream.drain),
+                ),
+              ),
+            );
+            yield* Deferred.await(finished);
+            yield* compactions.settled(targetPtId);
+            return yield* compactions.ready(targetPtId);
+          }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped);
+
+        // 1. Normal code thread -> no compactionInstructions, no note written.
+        const codeCopy = yield* makeEnv(codeThreadId, codePtId);
+        expect(codeCopy).toBeDefined();
+        expect(receivedInstructions.get(codeThreadId)).toBeUndefined();
+
+        // 2. Bot conversation thread -> passes BOT_CONVERSATION_COMPACTION_INSTRUCTIONS & flushes daily note.
+        const botCopy = yield* makeEnv(botThreadId, botPtId);
+        expect(botCopy).toBeDefined();
+        expect(receivedInstructions.get(botThreadId)).toBe(
+          BOT_CONVERSATION_COMPACTION_INSTRUCTIONS,
+        );
+        const notePath = path.join(baseDir, "bots", botId, "notes", "2026-12-10.md");
+        const flushed = yield* fs.readFileString(notePath);
+        expect(flushed).toContain("refresh.dev");
+        expect(flushed).toContain("background");
+
+        // 3. Flush failure (disk full on fresh segment) does NOT block background compaction.
+        yield* fs.remove(notePath);
+        failNoteWrites = true;
+        const botCopyDespiteError = yield* makeEnv(botThreadId, botPtId);
+        expect(botCopyDespiteError).toBeDefined();
+        expect(receivedInstructions.get(botThreadId)).toBe(
+          BOT_CONVERSATION_COMPACTION_INSTRUCTIONS,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

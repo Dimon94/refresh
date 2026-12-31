@@ -1,3 +1,4 @@
+import { isBotConversationThread } from "@t3tools/contracts/bots";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
 import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
@@ -9,9 +10,13 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
+import { flushBotConversationPreCompactNotes } from "../bots/conversations/BotCompaction.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -44,6 +49,12 @@ export const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const preCompactEnv = {
+    projections,
+    serverConfig: Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig.ServerConfig)),
+    fs: Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem)),
+    path: Option.getOrUndefined(yield* Effect.serviceOption(Path.Path)),
+  };
 
   /** When the task behind this message next continues the thread, or null to not compact for it. */
   const scheduledContinuation = Effect.fn("IdleCompactionService.scheduledContinuation")(function* (
@@ -198,6 +209,13 @@ export const make = Effect.gen(function* () {
             (yield* session.value.owesBackgroundWake(providerThread))
           )
             return;
+        }
+        if (isBotConversationThread(threadId)) {
+          yield* flushBotConversationPreCompactNotes({
+            threadId,
+            trigger: "idle",
+            env: preCompactEnv,
+          });
         }
         yield* orchestrator.dispatch({
           type: "message.dispatch",

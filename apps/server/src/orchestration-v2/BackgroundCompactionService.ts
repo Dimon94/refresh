@@ -15,12 +15,20 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import { isBotConversationThread } from "@t3tools/contracts/bots";
+import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  botConversationCompactionInstructions,
+  flushBotConversationPreCompactNotes,
+} from "../bots/conversations/BotCompaction.ts";
 import {
   invalidatesBackgroundCompaction,
   shouldPrepareBackgroundCompaction,
@@ -207,6 +215,12 @@ export const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const compactions = yield* BackgroundCompactions;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const preCompactEnv = {
+    projections,
+    serverConfig: Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig.ServerConfig)),
+    fs: Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem)),
+    path: Option.getOrUndefined(yield* Effect.serviceOption(Path.Path)),
+  };
   const enabled = settings.getSettings.pipe(
     Effect.map((current) => current.backgroundCompactionEnabled),
     Effect.orElseSucceed(() => false),
@@ -283,6 +297,14 @@ export const make = Effect.gen(function* () {
         return;
       }
       if (!(yield* compactions.begin(input.start, source))) return;
+      const compactionInstructions = botConversationCompactionInstructions(input.threadId);
+      if (isBotConversationThread(input.threadId)) {
+        yield* flushBotConversationPreCompactNotes({
+          threadId: input.threadId,
+          trigger: "background",
+          env: preCompactEnv,
+        });
+      }
       yield* Effect.logInfo("background compaction started", {
         threadId: input.threadId,
         providerThreadId: providerThread.id,
@@ -293,7 +315,13 @@ export const make = Effect.gen(function* () {
           // Close the adapter scope before publishing the copy. An interrupted prepare still owns it.
           const result = yield* Effect.exit(
             Effect.scoped(
-              restore(prepareCompaction({ providerThread, modelSelection: run.modelSelection })),
+              restore(
+                prepareCompaction({
+                  providerThread,
+                  modelSelection: run.modelSelection,
+                  ...(compactionInstructions === undefined ? {} : { compactionInstructions }),
+                }),
+              ),
             ),
           );
           if (Exit.isFailure(result) || result.value === null) {

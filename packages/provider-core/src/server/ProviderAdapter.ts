@@ -1059,6 +1059,7 @@ export interface ProviderAdapterSessionRuntime {
   readonly prepareCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
+    readonly compactionInstructions?: string;
   }) => Effect.Effect<ProviderAdapterPreparedCompaction | null, ProviderAdapterError, Scope.Scope>;
   /** The source still owns work that switching to a copy would end. The caller keeps the copy. */
   readonly preparedCompactionBlocked?: (

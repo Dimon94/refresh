@@ -156,6 +156,7 @@ import {
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { botConversationCompactionInstructions } from "../../bots/conversations/BotCompaction.ts";
 import { ToolApprovalPolicy, type ToolApprovalPolicyShape } from "../ToolApprovalPolicy.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
@@ -2030,11 +2031,14 @@ function codexThreadRuntimeParams(input: {
             omit_tools_from: ["code_mode", "deferred"],
           },
         };
+  const botCompactionPrompt =
+    threadId === null ? undefined : botConversationCompactionInstructions(threadId);
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...(botCompactionPrompt === undefined ? {} : { compact_prompt: botCompactionPrompt }),
       ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
       ...(!input.backgroundCompaction
         ? {}
