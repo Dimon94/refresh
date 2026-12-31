@@ -11,7 +11,8 @@ import {
   type BotRun,
   type BotThreadLink,
 } from "@t3tools/contracts/bots";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
 export type BotWorkbenchShellLike = Parameters<typeof isThreadWorking>[0] &
   ThreadListStatusInput &
@@ -68,6 +69,32 @@ export function shouldHideBotWorkbenchComposer(input: {
   readonly viewedShell: BotWorkbenchShellLike | undefined;
 }): boolean {
   return input.isViewingHistory && !isInteractiveBotViewedShell(input.viewedShell);
+}
+
+const MAX_FOLLOW_UP_SUMMARY_CHARS = 240;
+
+export function formatBackgroundRunFollowUpMessage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly runThreadId: ThreadId;
+  readonly runTitle: string;
+  readonly runSummary?: string | null | undefined;
+  readonly userText: string;
+}): string {
+  const cleanTitle = input.runTitle.trim() || `Run ${input.runThreadId.slice(0, 8)}`;
+  const link = formatThreadLink(
+    { environmentId: input.environmentId, threadId: input.runThreadId },
+    cleanTitle,
+  );
+  const rawSummary = input.runSummary?.replace(/\s+/g, " ").trim() ?? "";
+  const clippedSummary =
+    rawSummary.length > MAX_FOLLOW_UP_SUMMARY_CHARS
+      ? `${rawSummary.slice(0, MAX_FOLLOW_UP_SUMMARY_CHARS - 1).trimEnd()}…`
+      : rawSummary;
+  const contextLines = [
+    `> **Background run**: ${link}`,
+    ...(clippedSummary ? [`> ${clippedSummary}`] : []),
+  ];
+  return `${contextLines.join("\n")}\n\n${input.userText.trim()}`;
 }
 
 export type BotLiveAlertKind = "wake_breaker" | "mail_tripped" | "undelivered_reports";

@@ -1,5 +1,8 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { isEmptyBotConversationThread } from "@t3tools/client-runtime/state/bots";
+import {
+  isBotBackgroundRunThread,
+  isEmptyBotConversationThread,
+} from "@t3tools/client-runtime/state/bots";
 import {
   type EnvironmentThreadShell,
   resolveThreadConnectionStatus,
@@ -1010,7 +1013,7 @@ export function useThreadJumpHintsVisible(
   );
 }
 
-/** Threads the sidebar lists at all. Bot home threads show in the bot dock until they settle. */
+/** Threads the sidebar lists at all. Bot home threads show in the bot dock; background runs stay out of sidebar lists even once settled. */
 export function filterSidebarThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   input: {
@@ -1023,6 +1026,10 @@ export function filterSidebarThreads(
     (thread) =>
       !input.excludedEnvironmentIds.has(thread.environmentId) &&
       !isEmptyBotConversationThread(thread) &&
+      !(
+        thread.environmentId === input.botEnvironmentId &&
+        isBotBackgroundRunThread(thread, input.botProjectIds)
+      ) &&
       !(
         thread.environmentId === input.botEnvironmentId &&
         input.botProjectIds.has(thread.projectId) &&

@@ -5,6 +5,7 @@ import {
   type Bot,
 } from "@t3tools/contracts/bots";
 import {
+  EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -15,6 +16,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  formatBackgroundRunFollowUpMessage,
   hasBotLiveStatusStripContent,
   resolveBotSelectedThreadOwnership,
   shouldHideBotWorkbenchComposer,
@@ -206,5 +208,17 @@ describe("BotWorkbench.logic", () => {
       primaryAlert: "wake_breaker",
       extraAlertCount: 1,
     });
+  });
+
+  it("formats a structured follow-up message with a clickable thread reference for a background run", () => {
+    const formatted = formatBackgroundRunFollowUpMessage({
+      environmentId: EnvironmentId.make("env-local"),
+      runThreadId: ThreadId.make("bg-run-42"),
+      runTitle: "Nightly CI Patrol",
+      userText: "  Please rerun the flaky check and report back.  ",
+    });
+    expect(formatted).toContain("Nightly CI Patrol");
+    expect(formatted).toContain("bg-run-42");
+    expect(formatted).toContain("Please rerun the flaky check and report back.");
   });
 });

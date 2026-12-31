@@ -16,6 +16,7 @@ import {
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
+  filterSidebarThreads,
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
@@ -1096,5 +1097,50 @@ describe("applySidebarThreadDrop", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["b1", "a2"]);
+  });
+});
+
+describe("filterSidebarThreads", () => {
+  it("excludes active and settled Bot background run threads while keeping normal and settled conversation threads", () => {
+    const botProjectId = ProjectId.make("bot:watcher");
+    const regularProjectId = ProjectId.make("project-1");
+    const activeBgRun = makeThread({
+      id: ThreadId.make("bg-run-active"),
+      projectId: botProjectId,
+      title: "Scheduled patrol",
+    });
+    const settledBgRun = makeThread({
+      id: ThreadId.make("bg-run-settled"),
+      projectId: botProjectId,
+      title: "Quiet check",
+      settledOverride: "settled",
+      settledAt: "2026-03-09T10:05:00.000Z",
+    });
+    const settledConversation = makeThread({
+      id: ThreadId.make("bot-conversation:watcher:1"),
+      projectId: botProjectId,
+      title: "Previous chat",
+      latestUserMessageAt: "2026-03-09T10:01:00.000Z",
+      settledOverride: "settled",
+      settledAt: "2026-03-09T10:04:00.000Z",
+    });
+    const regularSettled = makeThread({
+      id: ThreadId.make("thread-regular"),
+      projectId: regularProjectId,
+      title: "Regular settled",
+      settledOverride: "settled",
+      settledAt: "2026-03-09T10:03:00.000Z",
+    });
+
+    const filtered = filterSidebarThreads(
+      [activeBgRun, settledBgRun, settledConversation, regularSettled],
+      {
+        excludedEnvironmentIds: new Set(),
+        botEnvironmentId: localEnvironmentId,
+        botProjectIds: new Set([botProjectId]),
+      },
+    );
+
+    expect(filtered.map((t) => t.id)).toEqual([settledConversation.id, regularSettled.id]);
   });
 });

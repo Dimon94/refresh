@@ -55,6 +55,7 @@ import { BotHeaderAvatar } from "./BotHeaderAvatar";
 import { BotOutcomeTodosSection } from "./BotOutcomeTodosSection";
 
 import {
+  formatBackgroundRunFollowUpMessage,
   hasBotLiveStatusStripContent,
   isInteractiveBotViewedShell,
   resolveBotSelectedThreadOwnership,
@@ -259,6 +260,7 @@ function BotWorkbenchShell({
         activeThreadId={activeThreadId}
         viewedThreadId={viewedThreadId}
         isViewingHistory={isViewingHistory}
+        isViewedConversation={isViewedConversation}
         shellById={shellById}
         showDraftDetailsToggle={hasDraftTodos}
         draftDetailsOpen={draftDetailsOpen}
@@ -320,6 +322,8 @@ function BotWorkbenchShell({
               bot={bot}
               environmentId={environmentId}
               viewedThreadId={viewedThreadId}
+              viewedTitle={viewedShell?.title?.trim() || viewedThreadId}
+              viewedSummary={viewedShell?.source.latestVisibleMessage?.text?.trim() || null}
               isConversation={isViewedConversation}
               isInteractive={isInteractiveViewed}
               isWaitingRequest={viewedHasRequest}
@@ -337,6 +341,7 @@ function BotWorkbenchHeader({
   activeThreadId,
   viewedThreadId,
   isViewingHistory,
+  isViewedConversation,
   shellById,
   showDraftDetailsToggle,
   draftDetailsOpen,
@@ -349,6 +354,7 @@ function BotWorkbenchHeader({
   activeThreadId: ThreadId | null;
   viewedThreadId: ThreadId | null;
   isViewingHistory: boolean;
+  isViewedConversation: boolean;
   shellById: ReadonlyMap<ThreadId, ReturnType<typeof useQuietThreadShells>[number]>;
   showDraftDetailsToggle: boolean;
   draftDetailsOpen: boolean;
@@ -511,6 +517,11 @@ function BotWorkbenchHeader({
           <span aria-hidden className="text-muted-foreground/50">
             /
           </span>
+          {!isViewedConversation && (
+            <Badge size="sm" variant="secondary" data-bot-run-log-badge>
+              {m(botsMessages.backgroundRunLogBadge)}
+            </Badge>
+          )}
           <span className="min-w-0 max-w-64 truncate text-sm text-muted-foreground">
             {historyTitle}
           </span>
@@ -1255,6 +1266,8 @@ function BotHistoryFooter({
   bot,
   environmentId,
   viewedThreadId,
+  viewedTitle,
+  viewedSummary,
   isConversation,
   isInteractive,
   isWaitingRequest,
@@ -1262,13 +1275,20 @@ function BotHistoryFooter({
   bot: Bot;
   environmentId: EnvironmentId;
   viewedThreadId: ThreadId;
+  viewedTitle: string;
+  viewedSummary: string | null;
   isConversation: boolean;
   isInteractive: boolean;
   isWaitingRequest: boolean;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const navigate = useNavigate();
   const [restoring, setRestoring] = useState(false);
+  const [followUpText, setFollowUpText] = useState("");
+  const [sendingFollowUp, setSendingFollowUp] = useState(false);
+  const openConversation = useAtomCommand(botEnvironment.openConversation);
+  const canOpen = useAtomValue(botEnvironment.openConversation.permissionAtom(environmentId));
   const unsettle = useOrchestrationCommand(
     threadEnvironment.unsettle,
     undefined,
@@ -1297,6 +1317,64 @@ function BotHistoryFooter({
     }
   };
 
+  const sendFollowUp = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || sendingFollowUp || restoring || !canOpen) return;
+    if (isConversation && !threadTriagePermitted(environmentId)) return;
+    setSendingFollowUp(true);
+    if (isConversation) {
+      const restored = await unsettle({
+        environmentId,
+        input: { threadId: viewedThreadId, reason: "user" },
+      });
+      if (!AsyncResult.isSuccess(restored)) {
+        setSendingFollowUp(false);
+        return;
+      }
+    }
+    const text = isConversation
+      ? trimmed
+      : formatBackgroundRunFollowUpMessage({
+          environmentId,
+          runThreadId: viewedThreadId,
+          runTitle: viewedTitle,
+          runSummary: viewedSummary,
+          userText: trimmed,
+        });
+    const opened = await openConversation({
+      environmentId,
+      input: {
+        botId: bot.id,
+        initialMessage: { messageId: newMessageId(), text },
+      },
+    });
+    setSendingFollowUp(false);
+    if (!AsyncResult.isSuccess(opened)) {
+      toastManager.add({
+        type: "error",
+        title: m(botsMessages.actionFailed),
+        description: thrownErrorMessage(squashAtomCommandFailure(opened), m),
+      });
+      return;
+    }
+    setFollowUpText("");
+    appAtomRegistry.refresh(
+      botEnvironment.listThreads({ environmentId, input: { botId: bot.id } }),
+    );
+    returnToCurrent();
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void sendFollowUp(followUpText);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void sendFollowUp(followUpText);
+  };
+
   const footerLabel = isConversation
     ? botsMessages.viewingHistory
     : isWaitingRequest
@@ -1305,27 +1383,84 @@ function BotHistoryFooter({
         ? botsMessages.viewingActiveBackgroundRun
         : botsMessages.viewingBackgroundRun;
 
+  if (isInteractive || isWaitingRequest) {
+    return (
+      <div
+        data-bot-history-footer
+        className="flex items-center justify-between gap-3 border-t border-border bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground"
+      >
+        <span>{m(footerLabel)}</span>
+        <div className="flex items-center gap-2">
+          <Button type="button" size="xs" variant="ghost" onClick={returnToCurrent}>
+            {m(botsMessages.backToCurrent)}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const canSendFollowUp = canOpen && (!isConversation || threadTriagePermitted(environmentId));
+  const placeholder = isConversation
+    ? gt`Reply to continue this conversation with ${{ name: bot.name }}…`
+    : gt`Ask ${{ name: bot.name }} about this run or give next instructions…`;
+  const busy = sendingFollowUp || restoring;
+
   return (
     <div
       data-bot-history-footer
-      className="flex items-center justify-between gap-3 border-t border-border bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground"
+      className="border-t border-border bg-background/95 px-4 pt-2.5 pb-3"
     >
-      <span>{m(footerLabel)}</span>
-      <div className="flex items-center gap-2">
-        {isConversation && (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={restoring || !threadTriagePermitted(environmentId)}
-            onClick={() => void handleContinue()}
-          >
-            {m(botsMessages.continueConversation)}
-          </Button>
-        )}
-        <Button type="button" size="xs" variant="ghost" onClick={returnToCurrent}>
-          {m(botsMessages.backToCurrent)}
-        </Button>
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>{m(footerLabel)}</span>
+          <div className="flex items-center gap-1.5">
+            {isConversation && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={busy || !threadTriagePermitted(environmentId)}
+                onClick={() => void handleContinue()}
+              >
+                {m(botsMessages.continueConversation)}
+              </Button>
+            )}
+            <Button type="button" size="xs" variant="ghost" onClick={returnToCurrent}>
+              {m(botsMessages.backToCurrent)}
+            </Button>
+          </div>
+        </div>
+        <form onSubmit={handleSubmit} data-bot-run-followup-form>
+          <div className="rounded-xl border border-input bg-background shadow-xs/5 transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40 dark:bg-input/32">
+            <Textarea
+              unstyled
+              rows={1}
+              data-bot-run-followup-input
+              value={followUpText}
+              onChange={(event) => setFollowUpText(event.target.value)}
+              onKeyDown={handleKeyDown}
+              disabled={busy || !canSendFollowUp}
+              placeholder={placeholder}
+              aria-label={placeholder}
+            />
+            <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5">
+              <span className="text-2xs text-muted-foreground">
+                {sendingFollowUp
+                  ? m(botsMessages.sendingMessage)
+                  : m(botsMessages.draftComposerHint)}
+              </span>
+              <Button
+                type="submit"
+                size="xs"
+                data-bot-run-followup-send
+                disabled={!followUpText.trim() || busy || !canSendFollowUp}
+              >
+                <SendIcon />
+                {m(sendingFollowUp ? botsMessages.sendingMessage : botsMessages.send)}
+              </Button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
   );

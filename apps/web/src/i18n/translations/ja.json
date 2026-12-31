@@ -12551,7 +12551,6 @@
   "8a5e0264e3bbabe3": "No history yet",
   "522bcb1ef01e9818": "Back to current",
   "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
   "c7efcda0f3070311": "Viewing an active background run",
   "f2d149f61688afad": "Background run awaiting your response",
   "44c08fd3962f00fa": "表示",
@@ -14021,5 +14020,9 @@
   "1f7b5209d136e04f": "監督",
   "053db1f05a20228e": "作業を自動で進め、最終納品の前に承認のため一時停止します。",
   "9d2cd9e0426f1258": "自動",
-  "30af0be81f76b30f": "設定済みのルールと境界の範囲内で自律的に進めます。"
+  "30af0be81f76b30f": "設定済みのルールと境界の範囲内で自律的に進めます。",
+  "7f5e7ff3f704580f": "バックグラウンド実行ログ",
+  "b01c5e1664ce41f9": "バックグラウンド実行を表示中",
+  "76bd5aaf2a5f3404": ["返信して ", ["name"], " との会話を続ける…"],
+  "b45e75bcf8e87aba": ["この実行について ", ["name"], " に質問または次の指示を出す…"]
 }

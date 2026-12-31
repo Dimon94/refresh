@@ -536,6 +536,8 @@ export const BotRunNotificationDisposition = Schema.Literals([
   "none",
 ]);
 export type BotRunNotificationDisposition = typeof BotRunNotificationDisposition.Type;
+export const BotRunHandoff = Schema.Literals(["summary", "wake_conversation"]);
+export type BotRunHandoff = typeof BotRunHandoff.Type;
 export const BotRun = Schema.Struct({
   modelAttempts: Schema.optionalKey(Schema.Array(BotModelAttempt)),
   id: BotRunId,
@@ -1432,6 +1434,7 @@ export const RefreshBotsRequest = Schema.Union([
     ...OptionalRunId,
     summary: Schema.String,
     quiet: Schema.optionalKey(Schema.Boolean),
+    handoff: Schema.optionalKey(BotRunHandoff),
     status: Schema.optionalKey(TaskReportStatus),
     gateVerdict: Schema.optionalKey(BotGateVerdict),
     artifacts: Schema.optionalKey(Schema.Array(TaskReportArtifact)),

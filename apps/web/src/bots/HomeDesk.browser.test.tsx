@@ -7,6 +7,7 @@ import {
   BotRunId,
   ScheduleId,
   botConversationThreadId,
+  botHomeProjectId,
   type Bot,
   type BotGroup,
   type InboxItem,
@@ -22,7 +23,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { BotPresenceThreadShell } from "@t3tools/client-runtime/state/bots";
+import {
+  projectBotPresence,
+  type BotPresenceThreadShell,
+} from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   makeThreadRequestsResolvedAnnouncer,
@@ -705,7 +709,8 @@ it("deduplicates Running rows without subscribing to idle, archived or deleted t
   expect(screen.router?.state.location.pathname).toBe("/local/Underlying");
   await act(() => screen.router!.navigate({ to: "/" }));
   await screen.getByRole("button", { name: /Reporter/ }).click();
-  expect(screen.router?.state.location.pathname).toBe("/local/Underlying");
+  expect(screen.router?.state.location.pathname).toBe("/bots/local/Reporter");
+  expect(screen.router?.state.location.search).toMatchObject({ threadId: "Underlying" });
   using toast = vi.spyOn(toastManager, "add").mockReturnValue("deleted-run");
   await act(() =>
     registry.set(runningRuns, AsyncResult.success([{ ...run, threadState: "deleted" }])),
@@ -1213,10 +1218,36 @@ it("keeps Home out of cold start and surfaces an error Alert when pending inbox 
 });
 
 it("exposes accessible Home Tabs with aria-controls, roving tabIndex, and arrow-key switching", async () => {
+  const recentBotId = BotId.make("bot-recent-filter");
+  const recentBotHome = botHomeProjectId(recentBotId);
+  const recentBot: Bot = {
+    id: recentBotId,
+    name: "Patrol",
+    avatar: { shape: "blob", color: "blue", eyes: "dot" },
+    homeProjectId: recentBotHome,
+    conversationThreadId: botConversationThreadId(recentBotId, 1),
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
   const { ui } = setup({
     items: [proposal],
-    threads: [shell("Recent chat")],
+    threads: [
+      shell("Recent chat"),
+      shell("bg-run-recent-hidden", {
+        projectId: recentBotHome,
+        title: "Scheduled background run",
+        settledOverride: "settled",
+      }),
+    ],
   });
+  using _botsSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([recentBot])));
   await using screen = await render(ui);
   const tablist = screen.getByRole("tablist", { name: "Home" });
   await expect.element(tablist).toBeVisible();
@@ -1241,6 +1272,7 @@ it("exposes accessible Home Tabs with aria-controls, roving tabIndex, and arrow-
   await expect.element(recentTab).toHaveAttribute("tabindex", "0");
   await expect.element(triageTab).toHaveAttribute("tabindex", "-1");
   await expect.element(screen.getByText("Recent chat")).toBeVisible();
+  await expect.element(screen.getByText("Scheduled background run")).not.toBeInTheDocument();
 
   const recentControlsId = recentTab.element().getAttribute("aria-controls");
   expect(recentControlsId).toBeTruthy();
@@ -2528,9 +2560,10 @@ it("renders pinned Bot cards with delegated Refresh session counts and zero redu
   // 4. Needs attention (pendingRun) + 1 assigned Refresh session running: compact 2-row card, zero redundancy.
   const ceoCard = screen.container.querySelector('[data-pinned-bot="bot-ceo"]')!;
   expect(ceoCard.querySelector("[data-pinned-bot-running-count]")?.textContent).toBe("1 running");
-  expect(ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')?.textContent).toContain(
-    "Needs attention",
-  );
+  expect(ceoCard.textContent).toContain("Needs attention");
+  expect(
+    ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')?.getAttribute("aria-label"),
+  ).toContain("Needs attention");
   expect(ceoCard.textContent).not.toContain("Background tasks in progress");
   await page.elementLocator(ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')!).click();
   expect(appAtomRegistry.get(botDialog)).toMatchObject({
@@ -2562,11 +2595,217 @@ it("renders pinned Bot cards with delegated Refresh session counts and zero redu
     expect(ceoCard.querySelector("[data-pinned-bot-running-count]")?.textContent).toBe(
       "1 个运行中",
     );
-    expect(ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')?.textContent).toContain(
-      "需要处理",
-    );
+    expect(ceoCard.textContent).toContain("需要处理");
+    expect(
+      ceoCard.querySelector('[data-pending-run="run-ceo-pending"]')?.getAttribute("aria-label"),
+    ).toContain("需要处理");
     expect(untitledCard.textContent).toContain("1 个指派会话运行中");
   });
+  await setLocale("en");
+});
+
+it("routes pinned Bot card, 3D avatar, and unpinned Bot dock/triage always to main conversation while isolating avatar pointerdown from sidebar drag", async () => {
+  const makeTestBot = (id: string, name: string, overrides: Partial<Bot> = {}): Bot => {
+    const botId = BotId.make(id);
+    return {
+      id: botId,
+      name,
+      avatar: { shape: "blob", color: "blue", eyes: "dot" },
+      homeProjectId: botHomeProjectId(botId),
+      conversationThreadId: botConversationThreadId(botId, 1),
+      modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+      credentialRefs: [],
+      allowedTopics: [],
+      schedules: [],
+      source: { kind: "manual" },
+      status: "enabled",
+      createdBy: { kind: "user" },
+      ...overrides,
+    };
+  };
+  const pinnedBot = makeTestBot("bot-pinned-main", "PinnedOps", {
+    pinnedAt: IsoDateTime.make("2026-12-01T01:00:00.000Z"),
+  });
+  const dockBot = makeTestBot("bot-dock-main", "DockWatcher");
+  const bgRunPinned = ThreadId.make("bg-run-pinned-unseen");
+  const bgRunDock = ThreadId.make("bg-run-dock-unseen");
+
+  const makeShell = (
+    id: ThreadId,
+    projectId: ProjectId,
+    overrides: Partial<EnvironmentThreadShell> = {},
+  ) =>
+    shell(id, {
+      projectId,
+      latestRun: {
+        runId: RunId.make(`run-${id}`),
+        status: "completed",
+        assistantMessageId: null,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: "2026-12-01T12:10:00.000Z",
+      },
+      lastVisitedAt: "2026-12-01T11:00:00.000Z",
+      ...overrides,
+    });
+
+  const shells = [
+    makeShell(pinnedBot.conversationThreadId!, pinnedBot.homeProjectId, {
+      lastVisitedAt: "2026-12-01T12:15:00.000Z",
+    }),
+    makeShell(bgRunPinned, pinnedBot.homeProjectId),
+    makeShell(dockBot.conversationThreadId!, dockBot.homeProjectId, {
+      lastVisitedAt: "2026-12-01T12:15:00.000Z",
+    }),
+    makeShell(bgRunDock, dockBot.homeProjectId),
+  ];
+
+  const { registry } = setup();
+  using _canOpenSpy = vi
+    .spyOn(botEnvironment.openConversation, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+
+  const bots = [pinnedBot, dockBot];
+  const projection = projectBotPresence({ bots, shells });
+  let parentPointerDownCount = 0;
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <div
+          style={{ width: 240 }}
+          onPointerDown={() => {
+            parentPointerDownCount += 1;
+          }}
+        >
+          <SidebarPinnedBots
+            environmentId={env}
+            pinned={projection.pinned}
+            shells={shells}
+            activeBotId={null}
+          />
+          <ul>
+            <SidebarBotsDock
+              bots={bots}
+              shells={shells}
+              projection={projection}
+              environmentId={env}
+              activeBotId={null}
+              activeThreadId={null}
+            />
+          </ul>
+        </div>
+      </SidebarProvider>
+    </RegistryContext>,
+  );
+
+  // Clicking the 3D avatar opens the Bot's main conversation (no ?threadId=) and blocks pointerdown bubbling to sidebar drag.
+  const avatarButton = screen.container.querySelector(
+    '[data-pinned-bot="bot-pinned-main"] [data-bot-avatar-3d]',
+  )!;
+  await page.elementLocator(avatarButton).click();
+  expect(parentPointerDownCount).toBe(0);
+  expect(screen.router?.state.location.pathname).toBe(`/bots/${env}/${pinnedBot.id}`);
+  expect(screen.router?.state.location.search).toEqual({});
+
+  // Clicking the unpinned Bot triage row also opens its main conversation (never the background run thread).
+  const triageButton = screen.container.querySelector(
+    '[data-bot-triage-row="bot-dock-main"] button',
+  )!;
+  await page.elementLocator(triageButton).click();
+  expect(screen.router?.state.location.pathname).toBe(`/bots/${env}/${dockBot.id}`);
+  expect(screen.router?.state.location.search).toEqual({});
+});
+
+it("BotWorkbench renders background run log badge and follow-up composer that routes instructions back to main conversation", async () => {
+  const botId = BotId.make("bot-followup");
+  const runThreadId = ThreadId.make("bg-run-finished-1");
+  const homeProjectId = botHomeProjectId(botId);
+  const bot: Bot = {
+    id: botId,
+    name: "Patrol Bot",
+    avatar: { shape: "blob", color: "blue", eyes: "dot" },
+    homeProjectId,
+    conversationThreadId: botConversationThreadId(botId, 1),
+    modelSelection: { provider: "codex", model: "gpt-5.4" } as never,
+    credentialRefs: [],
+    allowedTopics: [],
+    schedules: [],
+    source: { kind: "manual" },
+    status: "enabled",
+    createdBy: { kind: "user" },
+  };
+  const finishedRun: BotRun = {
+    id: BotRunId.make("run-finished-1"),
+    botId,
+    trigger: { kind: "schedule", scheduleId: ScheduleId.make("sched-patrol"), dueAt: now },
+    input: null,
+    templateVersion: null,
+    startedAt: now,
+    startReceivedAt: now,
+    finishReceivedAt: now,
+    endedAt: now,
+    outcome: { status: "succeeded", summary: "Found 2 stale branches" },
+    outputCount: 0,
+    threadId: runThreadId,
+    threadState: "opened",
+  };
+  const { registry } = setup({
+    runs: [finishedRun],
+    quietShells: [
+      shell(bot.conversationThreadId!, { projectId: homeProjectId, title: "Patrol Bot" }),
+      shell(runThreadId, { projectId: homeProjectId, title: "Nightly branch patrol" }),
+    ],
+  });
+  using _listSpy = vi
+    .spyOn(botEnvironment, "list")
+    .mockReturnValue(Atom.make(AsyncResult.success([bot])));
+  using _canOpenSpy = vi
+    .spyOn(botEnvironment.openConversation, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <BotWorkbench environmentId={env} botId={botId} selectedThreadId={runThreadId} />
+      </SidebarProvider>
+    </RegistryContext>,
+  );
+
+  // Header shows explicit Background run log badge; footer offers native follow-up composer.
+  await expect
+    .element(page.elementLocator(screen.container.querySelector("[data-bot-run-log-badge]")!))
+    .toHaveTextContent("Background run log");
+  const followUpForm = screen.container.querySelector("[data-bot-run-followup-form]")!;
+  expect(followUpForm).not.toBeNull();
+  const textarea = followUpForm.querySelector("textarea")!;
+  await userEvent.click(page.elementLocator(textarea));
+  await userEvent.type(page.elementLocator(textarea), "Clean up both branches{Enter}");
+
+  expect(channel.send).toHaveBeenCalledWith(
+    "bots:open-conversation",
+    expect.objectContaining({
+      environmentId: env,
+      input: expect.objectContaining({
+        botId,
+        initialMessage: expect.objectContaining({
+          text: expect.stringContaining("Nightly branch patrol"),
+        }),
+      }),
+    }),
+  );
+  expect(channel.send).toHaveBeenCalledWith(
+    "bots:open-conversation",
+    expect.objectContaining({
+      input: expect.objectContaining({
+        initialMessage: expect.objectContaining({
+          text: expect.stringContaining("Clean up both branches"),
+        }),
+      }),
+    }),
+  );
+  expect(screen.router?.state.location.pathname).toBe(`/bots/${env}/${botId}`);
+  expect(screen.router?.state.location.search).toEqual({});
 });
 
 it("InboxConversationCard renders proposedAction, supports adopt/reject, enforces permissions, and locks decided state", async () => {

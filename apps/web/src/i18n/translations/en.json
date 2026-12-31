@@ -11906,7 +11906,6 @@
   "8a5e0264e3bbabe3": "No history yet",
   "522bcb1ef01e9818": "Back to current",
   "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
   "c7efcda0f3070311": "Viewing an active background run",
   "f2d149f61688afad": "Background run awaiting your response",
   "44c08fd3962f00fa": "View",
@@ -13371,5 +13370,9 @@
   "1f7b5209d136e04f": "Supervised",
   "053db1f05a20228e": "Executes work automatically, then pauses for your sign-off before final delivery.",
   "9d2cd9e0426f1258": "Auto",
-  "30af0be81f76b30f": "Advances autonomously within your standing rules and owner boundaries."
+  "30af0be81f76b30f": "Advances autonomously within your standing rules and owner boundaries.",
+  "7f5e7ff3f704580f": "Background run log",
+  "b01c5e1664ce41f9": "Viewing a background run",
+  "76bd5aaf2a5f3404": ["Reply to continue this conversation with ", ["name"], "…"],
+  "b45e75bcf8e87aba": ["Ask ", ["name"], " about this run or give next instructions…"]
 }

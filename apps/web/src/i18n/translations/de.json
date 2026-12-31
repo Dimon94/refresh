@@ -12715,7 +12715,6 @@
   "8a5e0264e3bbabe3": "No history yet",
   "522bcb1ef01e9818": "Back to current",
   "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
   "c7efcda0f3070311": "Viewing an active background run",
   "f2d149f61688afad": "Background run awaiting your response",
   "44c08fd3962f00fa": "Ansehen",
@@ -14199,5 +14198,9 @@
   "1f7b5209d136e04f": "Überwacht",
   "053db1f05a20228e": "Führt Aufgaben automatisch aus und pausiert vor der finalen Freigabe.",
   "9d2cd9e0426f1258": "Auto",
-  "30af0be81f76b30f": "Fährt eigenständig innerhalb deiner festen Regeln und Grenzen fort."
+  "30af0be81f76b30f": "Fährt eigenständig innerhalb deiner festen Regeln und Grenzen fort.",
+  "7f5e7ff3f704580f": "Hintergrundlauf-Protokoll",
+  "b01c5e1664ce41f9": "Hintergrundlauf wird angezeigt",
+  "76bd5aaf2a5f3404": ["Antworten, um diese Unterhaltung mit ", ["name"], " fortzusetzen…"],
+  "b45e75bcf8e87aba": ["", ["name"], " zu diesem Lauf fragen oder nächste Anweisungen geben…"]
 }

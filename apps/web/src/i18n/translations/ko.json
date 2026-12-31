@@ -11679,7 +11679,6 @@
   "8a5e0264e3bbabe3": "No history yet",
   "522bcb1ef01e9818": "Back to current",
   "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
   "c7efcda0f3070311": "Viewing an active background run",
   "f2d149f61688afad": "Background run awaiting your response",
   "44c08fd3962f00fa": "보기",
@@ -13140,5 +13139,9 @@
   "1f7b5209d136e04f": "감독",
   "053db1f05a20228e": "작업을 자동으로 실행한 뒤 최종 전달 전에 승인을 기다립니다.",
   "9d2cd9e0426f1258": "자동",
-  "30af0be81f76b30f": "정해진 장기 규칙과 경계 내에서 자율적으로 진행합니다."
+  "30af0be81f76b30f": "정해진 장기 규칙과 경계 내에서 자율적으로 진행합니다.",
+  "7f5e7ff3f704580f": "백그라운드 실행 기록",
+  "b01c5e1664ce41f9": "백그라운드 실행 보는 중",
+  "76bd5aaf2a5f3404": ["답장하여 ", ["name"], "와의 대화를 이어가기…"],
+  "b45e75bcf8e87aba": ["이 실행에 대해 ", ["name"], "에게 질문하거나 다음 지시 보내기…"]
 }

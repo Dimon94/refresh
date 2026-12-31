@@ -1,4 +1,8 @@
-import { inboxRunTarget } from "@t3tools/client-runtime/state/bots";
+import {
+  inboxRunTarget,
+  isBotBackgroundRunThread,
+  isEmptyBotConversationThread,
+} from "@t3tools/client-runtime/state/bots";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -6,6 +10,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   InboxPayload,
   InboxRejectionCode,
+  parseBotConversationThreadId,
   type DecideInboxInput,
   type HomePulseCardActions,
   type InboxItem,
@@ -59,9 +64,11 @@ import { botsMessages } from "./messages";
 import { isDeskItemHidden, type OptimisticItemKey } from "./OptimisticDeskLedger";
 import {
   activeDeskThreads,
+  botEnvironment,
   deskLedgerAtom,
   inboxEnvironment,
   openBotDialog,
+  primaryBotsAtom,
   useDeskCommand,
 } from "./state";
 import { type AttentionThread, useAttentionThreads } from "./useAttentionThreads";
@@ -88,13 +95,34 @@ function InboxRowSource({
   message: InboxItem["message"];
 }) {
   const m = useMessages();
+  const primary = useAtomValue(primaryEnvironmentIdAtom);
+  const botsResult = useAtomValue(
+    primary === environmentId ? primaryBotsAtom : botEnvironment.list({ environmentId, input: {} }),
+  );
+  const bots = botsResult ? AsyncResult.getOrElse(botsResult, () => []) : [];
   const source = useAtomValue(
     inboxEnvironment.source({ environmentId, input: { messageId: message.id } }),
   );
   const origin = AsyncResult.getOrElse(source, () => undefined);
   const thread = origin?.kind === "thread" ? { environmentId, threadId: origin.threadId } : null;
   const shell = useQuietThreadShell(thread);
-  const target = origin?.kind === "none" ? inboxRunTarget(message) : null;
+  const runTarget = inboxRunTarget(message);
+  const target = origin?.kind === "none" ? runTarget : null;
+  const sourceBot =
+    thread === null
+      ? undefined
+      : ((runTarget ? bots.find((candidate) => candidate.id === runTarget.botId) : undefined) ??
+        (() => {
+          const parsed = parseBotConversationThreadId(thread.threadId);
+          return parsed ? bots.find((candidate) => candidate.id === parsed.botId) : undefined;
+        })() ??
+        (shell
+          ? bots.find((candidate) => candidate.homeProjectId === shell.projectId)
+          : undefined));
+  const sourceBotId =
+    sourceBot?.id ??
+    runTarget?.botId ??
+    (thread ? parseBotConversationThreadId(thread.threadId)?.botId : undefined);
   const sourceMessage = AsyncResult.isFailure(source)
     ? botsMessages.inboxSourceFailed
     : origin?.kind === "deleted"
@@ -117,16 +145,31 @@ function InboxRowSource({
             {m(botsMessages.runDetails)}
           </Button>
         )}
-        {thread && (
-          <Link
-            to="/$environmentId/$threadId"
-            params={thread}
-            className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
-            {m(botsMessages.inboxOpenSource)}
-            <ArrowUpRightIcon className="size-3.5" aria-hidden />
-          </Link>
-        )}
+        {thread &&
+          (sourceBotId ? (
+            <Link
+              to="/bots/$environmentId/$botId"
+              params={{ environmentId, botId: sourceBotId }}
+              search={
+                sourceBot?.conversationThreadId === thread.threadId
+                  ? {}
+                  : { threadId: thread.threadId }
+              }
+              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              {m(botsMessages.inboxOpenSource)}
+              <ArrowUpRightIcon className="size-3.5" aria-hidden />
+            </Link>
+          ) : (
+            <Link
+              to="/$environmentId/$threadId"
+              params={thread}
+              className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              {m(botsMessages.inboxOpenSource)}
+              <ArrowUpRightIcon className="size-3.5" aria-hidden />
+            </Link>
+          ))}
         {shell && <ArchiveThreadAction thread={shell} source />}
       </div>
       {!target && sourceMessage && (
@@ -539,11 +582,22 @@ function AttentionThreadRow({ item }: { item: AttentionThread }) {
 
 function RecentThreadsList({ environmentId }: { environmentId: EnvironmentId }) {
   const m = useMessages();
+  const primary = useAtomValue(primaryEnvironmentIdAtom);
+  const botsResult = useAtomValue(
+    primary === environmentId ? primaryBotsAtom : botEnvironment.list({ environmentId, input: {} }),
+  );
+  const bots = botsResult ? AsyncResult.getOrElse(botsResult, () => []) : [];
+  const botHomeProjectIds = new Set(bots.map((bot) => bot.homeProjectId));
   const threads = useAtomValue(activeDeskThreads(environmentId));
   const projects = useProjects();
   const projectById = new Map(projects.map((project) => [project.id, project.title]));
   const recent = threads
-    .filter((thread) => !thread.lineage.sideChat)
+    .filter(
+      (thread) =>
+        !thread.lineage.sideChat &&
+        !isEmptyBotConversationThread(thread) &&
+        !isBotBackgroundRunThread(thread, botHomeProjectIds),
+    )
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, recentThreadLimit);
 
@@ -555,22 +609,40 @@ function RecentThreadsList({ environmentId }: { environmentId: EnvironmentId }) 
 
   return (
     <div data-home-zone="recent" className="divide-y divide-border/70">
-      {recent.map((thread) => (
-        <Link
-          key={thread.id}
-          to="/$environmentId/$threadId"
-          params={{ environmentId, threadId: thread.id }}
-          className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-accent/40"
-        >
-          <span className="min-w-0 truncate font-medium text-foreground">{thread.title}</span>
-          <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
-            {projectById.get(thread.projectId) && (
-              <span className="max-w-28 truncate">{projectById.get(thread.projectId)}</span>
-            )}
-            <RelativeTime timestamp={thread.updatedAt} />
-          </span>
-        </Link>
-      ))}
+      {recent.map((thread) => {
+        const botConversation = parseBotConversationThreadId(thread.id);
+        const content = (
+          <>
+            <span className="min-w-0 truncate font-medium text-foreground">{thread.title}</span>
+            <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+              {projectById.get(thread.projectId) && (
+                <span className="max-w-28 truncate">{projectById.get(thread.projectId)}</span>
+              )}
+              <RelativeTime timestamp={thread.updatedAt} />
+            </span>
+          </>
+        );
+        return botConversation ? (
+          <Link
+            key={thread.id}
+            to="/bots/$environmentId/$botId"
+            params={{ environmentId, botId: botConversation.botId }}
+            search={{}}
+            className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-accent/40"
+          >
+            {content}
+          </Link>
+        ) : (
+          <Link
+            key={thread.id}
+            to="/$environmentId/$threadId"
+            params={{ environmentId, threadId: thread.id }}
+            className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-accent/40"
+          >
+            {content}
+          </Link>
+        );
+      })}
     </div>
   );
 }

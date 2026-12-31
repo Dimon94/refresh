@@ -120,7 +120,8 @@ interface RecentBackgroundRunRow {
   readonly id: string;
   readonly trigger_json: string;
   readonly thread_id: string | null;
-  readonly status: "errored" | "timed_out" | "silent_failure";
+  readonly status: "succeeded" | "errored" | "timed_out" | "silent_failure";
+  readonly finish_summary: string | null;
   readonly error_reason: string | null;
   readonly failure_class: string | null;
   readonly ended_at: string;
@@ -291,12 +292,20 @@ const make = Effect.gen(function* () {
           LIMIT 12
         `.pipe(Effect.orDie),
         sql<RecentBackgroundRunRow>`
-          SELECT id, trigger_json, thread_id, status, error_reason, failure_class, ended_at
+          SELECT id, trigger_json, thread_id, status, finish_summary, error_reason, failure_class, ended_at
           FROM bot_runs
           WHERE bot_id = ${input.botId}
-            AND status IN ('errored', 'timed_out', 'silent_failure')
             AND ended_at IS NOT NULL
             AND ended_at >= ${recentSinceIso}
+            AND (
+              status IN ('errored', 'timed_out', 'silent_failure')
+              OR (
+                status = 'succeeded'
+                AND COALESCE(quiet, 0) = 0
+                AND TRIM(COALESCE(finish_summary, '')) <> ''
+                AND TRIM(COALESCE(finish_summary, '')) <> '[NO_REPLY]'
+              )
+            )
           ORDER BY ended_at DESC, id DESC
           LIMIT 12
         `.pipe(Effect.orDie),
@@ -645,21 +654,21 @@ const make = Effect.gen(function* () {
         onNone: () => "unknown",
         onSome: (parsed) => parsed.kind,
       });
-      const failureClass =
-        parseBotFailureClass(row.failure_class) ??
-        classifyBotFailure({ status: row.status, reason: row.error_reason });
+      const isFailure = row.status !== "succeeded";
+      const failureClass = isFailure
+        ? (parseBotFailureClass(row.failure_class) ??
+          classifyBotFailure({ status: row.status, reason: row.error_reason }))
+        : null;
+      const detail = isFailure
+        ? row.error_reason?.trim() || row.status
+        : row.finish_summary?.trim() || row.status;
       recentEvents.push({
         eventId: `background_run:${row.id}:${row.status}`,
         kind: "background_run",
         entityId: row.id,
         status: row.status,
-        failureClass,
-        summary: compactAwarenessText(
-          row.error_reason
-            ? `trigger=${triggerKind}: ${row.error_reason}`
-            : `trigger=${triggerKind} ${row.status}`,
-          120,
-        ),
+        ...(failureClass !== null ? { failureClass } : {}),
+        summary: compactAwarenessText(`trigger=${triggerKind}: ${detail}`, 120),
         threadId: row.thread_id,
         occurredAt: row.ended_at,
       });

@@ -20,7 +20,6 @@ import {
   presenceToAvatarProps,
   presenceToAvatarState,
   projectBotPresence,
-  resolveBotOpenThreadId,
   resolvePinnedBotCardModel,
   type BotPresenceEntry,
   type BotPresenceProjection,
@@ -260,11 +259,6 @@ export function SidebarBotsDock({
     const { bot } = entry;
     if (!conversation.canOpen || clearingBotId === bot.id) return;
     setRosterOpen(false);
-    const targetThreadId = resolveBotOpenThreadId(entry, shells);
-    if (targetThreadId !== null && targetThreadId !== bot.conversationThreadId) {
-      void conversation.openThread(bot.id, targetThreadId, closeMobile);
-      return;
-    }
     void conversation.open(bot.id, closeMobile);
   };
 
@@ -998,7 +992,7 @@ function BotPinItem({ bot, environmentId }: { bot: Bot; environmentId: Environme
 export function SidebarPinnedBots({
   environmentId,
   pinned,
-  shells,
+  shells: _shells,
   activeBotId,
 }: {
   environmentId: EnvironmentId;
@@ -1052,147 +1046,112 @@ export function SidebarPinnedBots({
           closeMobile();
           openBotBoardDialog({ environmentId, botId: bot.id });
         };
-        const target = resolveBotOpenThreadId(entry, shells);
+        const openMainConversation = () => {
+          if (!conversation.canOpen) return;
+          if (item.pendingRun) {
+            useUiStateStore.getState().acknowledgeBotPendingRun(item.pendingRun.id);
+          }
+          void conversation.open(bot.id, closeMobile);
+        };
+
+        const secondaryPillClass =
+          "relative z-10 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-sidebar-foreground/[0.08] px-1.5 py-0.5 text-2xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-foreground/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
         const renderPrimarySubtitle = () => {
-          const baseClass =
-            "relative z-10 w-fit max-w-full cursor-pointer truncate text-start text-xs underline-offset-2 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+          const baseClass = "min-w-0 flex-1 truncate text-start text-xs";
           const emphasizedClass = cn(baseClass, "font-medium text-sidebar-foreground");
-          const mutedClass = cn(
-            baseClass,
-            "text-sidebar-muted-foreground hover:text-sidebar-foreground",
-          );
+          const mutedClass = cn(baseClass, "text-sidebar-muted-foreground");
 
           switch (card.primary.kind) {
             case "pending_run": {
               const runId = card.primary.runId;
               const label = formatPendingLabel(card.primary.startedAt);
               return (
-                <button
-                  type="button"
-                  data-pending-run={runId}
-                  className={cn(emphasizedClass, "tabular-nums")}
-                  onClick={() => openRuns(runId)}
-                >
-                  {label}
-                </button>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className={cn(emphasizedClass, "tabular-nums")}>{label}</span>
+                  <button
+                    type="button"
+                    data-pending-run={runId}
+                    aria-label={`${label} · ${m(botsMessages.runDetails)}`}
+                    className={secondaryPillClass}
+                    onClick={() => openRuns(runId)}
+                  >
+                    {m(botsMessages.runDetails)}
+                  </button>
+                </div>
               );
             }
             case "error":
               if (card.primary.isHealthError) {
                 const detail = card.primary.detail ?? m(botsMessages.triageErrorLabel);
                 return (
-                  <button
-                    type="button"
-                    data-pinned-bot-health-error={bot.id}
-                    className={emphasizedClass}
-                    onClick={openHealthTarget}
-                  >
-                    {detail}
-                  </button>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className={emphasizedClass}>{detail}</span>
+                    <button
+                      type="button"
+                      data-pinned-bot-health-error={bot.id}
+                      aria-label={`${detail} · ${m(botsMessages.settings)}`}
+                      className={secondaryPillClass}
+                      onClick={openHealthTarget}
+                    >
+                      {m(botsMessages.settings)}
+                    </button>
+                  </div>
                 );
               }
-              return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  className={emphasizedClass}
-                  onClick={openBoard}
-                >
-                  {m(botsMessages.triageErrorLabel)}
-                </button>
-              );
+              return <span className={emphasizedClass}>{m(botsMessages.triageErrorLabel)}</span>;
             case "waiting":
-              return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  className={emphasizedClass}
-                  onClick={openBoard}
-                >
-                  {m(botsMessages.triageWaitingLabel)}
-                </button>
-              );
+              return <span className={emphasizedClass}>{m(botsMessages.triageWaitingLabel)}</span>;
             case "unseen":
-              return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  className={emphasizedClass}
-                  onClick={openBoard}
-                >
-                  {m(botsMessages.triageUnseenLabel)}
-                </button>
-              );
+              return <span className={emphasizedClass}>{m(botsMessages.triageUnseenLabel)}</span>;
             case "assigned_running": {
               const { count, sessionTitle } = card.primary;
+              const label =
+                sessionTitle ??
+                gt`${plural(
+                  { count },
+                  {
+                    one: part`${{ count }} assigned session running`,
+                    other: part`${{ count }} assigned sessions running`,
+                  },
+                )}`;
               return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  dir={sessionTitle ? "auto" : undefined}
-                  className={mutedClass}
-                  onClick={openBoard}
-                >
-                  {sessionTitle ??
-                    gt`${plural(
-                      { count },
-                      {
-                        one: part`${{ count }} assigned session running`,
-                        other: part`${{ count }} assigned sessions running`,
-                      },
-                    )}`}
-                </button>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span dir={sessionTitle ? "auto" : undefined} className={mutedClass}>
+                    {label}
+                  </span>
+                  {card.headerAssignedRunningCount === 0 ? (
+                    <button
+                      type="button"
+                      data-pinned-bot-board-trigger={bot.id}
+                      aria-label={gt`Dispatch board`}
+                      className={secondaryPillClass}
+                      onClick={openBoard}
+                    >
+                      <LayoutGridIcon className="size-3" aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
               );
             }
             case "self_running":
               return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  className={mutedClass}
-                  onClick={openBoard}
-                >
+                <span className={mutedClass}>
                   {m(
                     card.primary.phase === "tool"
                       ? botsMessages.dockRunningPhaseTool
                       : botsMessages.dockRunningPhaseThinking,
                   )}
-                </button>
+                </span>
               );
             case "disabled":
-              return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  className={mutedClass}
-                  onClick={openBoard}
-                >
-                  {m(botsMessages.disabled)}
-                </button>
-              );
+              return <span className={mutedClass}>{m(botsMessages.disabled)}</span>;
             case "delegation_paused":
               return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  className={mutedClass}
-                  onClick={openBoard}
-                >
-                  {m(botsMessages.liveStatusDelegationPaused)}
-                </button>
+                <span className={mutedClass}>{m(botsMessages.liveStatusDelegationPaused)}</span>
               );
             case "idle":
-              return (
-                <button
-                  type="button"
-                  data-pinned-bot-board-trigger={bot.id}
-                  className={mutedClass}
-                  onClick={openBoard}
-                >
-                  {m(botsMessages.dockIdleLabel)}
-                </button>
-              );
+              return <span className={mutedClass}>{m(botsMessages.dockIdleLabel)}</span>;
           }
         };
 
@@ -1221,34 +1180,34 @@ export function SidebarPinnedBots({
                 }
                 {...presenceToAvatarProps(entry)}
                 interactionLabel={`${bot.name} · ${m(botsMessages.avatar)}`}
+                onClick={openMainConversation}
                 className="z-10"
               />
               <div className="grid min-w-0 flex-1 gap-0.5">
-                <button
-                  type="button"
-                  disabled={!conversation.canOpen}
-                  aria-current={activeBotId === bot.id ? "page" : undefined}
-                  onClick={() => {
-                    if (item.pendingRun) {
-                      useUiStateStore.getState().acknowledgeBotPendingRun(item.pendingRun.id);
-                    }
-                    if (target && target !== bot.conversationThreadId)
-                      void conversation.openThread(bot.id, target, closeMobile);
-                    else void conversation.open(bot.id, closeMobile);
-                  }}
-                  className="flex min-w-0 items-center gap-1.5 pe-1 text-start after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
-                >
-                  {card.statusIcon ? renderTodoStatusIcon(card.statusIcon) : null}
-                  <bdi className="min-w-0 flex-1 truncate text-sm font-semibold">{bot.name}</bdi>
+                <div className="flex min-w-0 items-center gap-1.5 pe-1">
+                  <button
+                    type="button"
+                    disabled={!conversation.canOpen}
+                    aria-current={activeBotId === bot.id ? "page" : undefined}
+                    onClick={openMainConversation}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-start after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+                  >
+                    {card.statusIcon ? renderTodoStatusIcon(card.statusIcon) : null}
+                    <bdi className="min-w-0 flex-1 truncate text-sm font-semibold">{bot.name}</bdi>
+                  </button>
                   {card.headerAssignedRunningCount > 0 ? (
-                    <span
+                    <button
+                      type="button"
+                      data-pinned-bot-board-trigger={bot.id}
                       data-pinned-bot-running-count={bot.id}
-                      className="max-w-[48%] shrink-0 truncate text-2xs tabular-nums text-sidebar-muted-foreground group-focus-within/hero:invisible group-hover/hero:invisible"
+                      aria-label={`${gt`${{ count: card.headerAssignedRunningCount }} running`} · ${gt`Dispatch board`}`}
+                      onClick={openBoard}
+                      className="relative z-10 max-w-[48%] shrink-0 cursor-pointer truncate rounded-md bg-sidebar-foreground/[0.08] px-1.5 py-0.5 text-2xs font-medium tabular-nums text-sidebar-muted-foreground transition-colors hover:bg-sidebar-foreground/[0.16] hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-focus-within/hero:invisible group-hover/hero:invisible"
                     >
                       {gt`${{ count: card.headerAssignedRunningCount }} running`}
-                    </span>
+                    </button>
                   ) : null}
-                </button>
+                </div>
                 {renderPrimarySubtitle()}
               </div>
             </div>
@@ -1258,7 +1217,7 @@ export function SidebarPinnedBots({
                   <button
                     type="button"
                     data-pinned-bot-health-error={bot.id}
-                    className="relative z-10 min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
+                    className={cn(secondaryPillClass, "min-w-0 max-w-full truncate")}
                     onClick={openHealthTarget}
                   >
                     {card.secondaryHealthError}
@@ -1268,7 +1227,7 @@ export function SidebarPinnedBots({
                   <button
                     type="button"
                     data-pending-run={card.secondaryPendingRun.id}
-                    className="relative z-10 min-w-0 truncate text-start text-sidebar-foreground underline-offset-2 hover:underline"
+                    className={cn(secondaryPillClass, "min-w-0 max-w-full truncate tabular-nums")}
                     onClick={() => openRuns(card.secondaryPendingRun?.id)}
                   >
                     {formatPendingLabel(card.secondaryPendingRun.startedAt)}

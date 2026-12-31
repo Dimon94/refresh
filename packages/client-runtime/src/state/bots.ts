@@ -168,6 +168,27 @@ function isEmptyBotGroupThread(
   );
 }
 
+export function isBotBackgroundRunThread(
+  thread: Pick<EnvironmentThreadShell, "id" | "projectId">,
+  botHomeProjectIds: { readonly has: (projectId: EnvironmentThreadShell["projectId"]) => boolean },
+): boolean {
+  if (!botHomeProjectIds.has(thread.projectId)) return false;
+  if (isBotConversationThread(thread.id) || isBotGroupThread(thread.id)) return false;
+  // Explicitly launched MCP work sessions targeting a Bot home folder stay visible as work threads.
+  if (thread.id.startsWith("mcp:launch:")) return false;
+  return true;
+}
+
+export function resolveBotMainConversationTarget(
+  bot: Pick<Bot, "id" | "conversationThreadId">,
+  shells: ReadonlyArray<BotConversationShellSummary>,
+): { readonly botId: BotId; readonly threadId: ThreadId | null } {
+  return {
+    botId: bot.id,
+    threadId: resolveBotActiveThreadId(bot, shells),
+  };
+}
+
 export function resolveBotActiveThreadId(
   bot: Pick<Bot, "conversationThreadId">,
   shells: ReadonlyArray<BotConversationShellSummary>,
@@ -250,8 +271,7 @@ export function resolveBotOpenThreadId(
   entry: BotPresenceEntry,
   shells: ReadonlyArray<BotConversationShellSummary>,
 ): ThreadId | null {
-  const conversationThreadId = resolveBotActiveThreadId(entry.bot, shells);
-  return entry.bucket === "todo" ? entry.threadId : (conversationThreadId ?? entry.threadId);
+  return resolveBotMainConversationTarget(entry.bot, shells).threadId;
 }
 
 export interface BotPresenceSlice<T> {

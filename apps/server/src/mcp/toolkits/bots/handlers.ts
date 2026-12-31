@@ -154,7 +154,10 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
         : runs
             .finish(id, request.summary, {
               ...(request.quiet === undefined ? {} : { quiet: request.quiet }),
-              ...(request.status === undefined && request.gateVerdict === undefined
+              ...(request.handoff === undefined ? {} : { handoff: request.handoff }),
+              ...(request.status === undefined &&
+              request.gateVerdict === undefined &&
+              request.handoff === undefined
                 ? {}
                 : {
                     report: {
@@ -162,6 +165,7 @@ const runReceipt = Effect.fn("mcp.refreshBots.runReceipt")(function* (request: R
                       ...(request.gateVerdict === undefined
                         ? {}
                         : { gateVerdict: request.gateVerdict }),
+                      ...(request.handoff === undefined ? {} : { handoff: request.handoff }),
                       artifacts: request.artifacts ?? [],
                       questions: request.questions ?? [],
                     },

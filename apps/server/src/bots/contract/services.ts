@@ -20,6 +20,7 @@ import {
   type BotRun,
   type BotRunEndedError,
   type BotRunEndedNotification,
+  type BotRunHandoff,
   type BotRunId,
   runMessageId,
   type BotRunNotFoundError,
@@ -205,9 +206,11 @@ export class BotRunService extends Context.Service<
       summary: string,
       options?: {
         readonly quiet?: boolean;
+        readonly handoff?: BotRunHandoff;
         readonly report?: {
           readonly status: TaskReportStatus;
           readonly gateVerdict?: BotGateVerdict;
+          readonly handoff?: BotRunHandoff;
           readonly artifacts: ReadonlyArray<TaskReportArtifact>;
           readonly questions: ReadonlyArray<string>;
         };

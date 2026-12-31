@@ -11,6 +11,7 @@ import {
   type BotValidationError,
   BotNotFoundError,
   BotRunEndedError,
+  BotRunHandoff,
   BotRunId,
   BotRunNotFoundError,
   BotRunTrigger,
@@ -105,6 +106,8 @@ const FINISH_GRACE_MS = 5_000;
 const DELEGATED_TASK_FINISH_GRACE_MS = 3_000;
 const RUN_TIMEOUT_MS = 60 * 60_000;
 const CONSECUTIVE_FAILURE_ALERT_THRESHOLD = 2;
+const CONVERSATION_WAKE_THROTTLE_MS = 15 * 60_000;
+const WAKE_SOURCE_RUN_MARKER = "sourceRunId=";
 const NO_REPLY_TOKEN = "[NO_REPLY]";
 const isNoReplyText = (text: string | undefined) => text?.trim() === NO_REPLY_TOKEN;
 const isFailureRunStatus = (status: BotRunOutcome["status"]) =>
@@ -141,6 +144,7 @@ const decodeBot = Schema.decodeUnknownSync(
 type FinishReport = {
   readonly status: TaskReportStatus;
   readonly gateVerdict?: BotGateVerdict;
+  readonly handoff?: BotRunHandoff;
   readonly artifacts: ReadonlyArray<TaskReportArtifact>;
   readonly questions: ReadonlyArray<string>;
 };
@@ -151,9 +155,66 @@ const decodeReportStatus = Schema.decodeUnknownOption(
     Schema.Struct({
       status: TaskReportStatus,
       gateVerdict: Schema.optionalKey(BotGateVerdict),
+      handoff: Schema.optionalKey(BotRunHandoff),
     }),
   ),
 );
+
+function conversationWakeSourceKey(botId: BotId, trigger: BotRunTrigger): string {
+  switch (trigger.kind) {
+    case "schedule":
+      return `${botId}:schedule:${trigger.scheduleId}`;
+    case "webhook":
+      return `${botId}:webhook:${trigger.taskId}`;
+    case "topic":
+      return `${botId}:topic:${trigger.topic}`;
+    case "plugin":
+      return `${botId}:plugin:${trigger.pluginId}`;
+    case "agent":
+      return `${botId}:agent:${trigger.commitmentId ?? trigger.mailId ?? trigger.threadId}`;
+    case "manual":
+      return `${botId}:manual`;
+  }
+}
+
+function triggerLabelForWake(trigger: BotRunTrigger): string {
+  switch (trigger.kind) {
+    case "schedule":
+      return `schedule:${trigger.scheduleId}`;
+    case "webhook":
+      return `webhook:${trigger.taskId}`;
+    case "topic":
+      return `topic:${trigger.topic}`;
+    case "plugin":
+      return `plugin:${trigger.pluginId}`;
+    case "agent":
+      return trigger.commitmentId
+        ? `commitment:${trigger.commitmentId}`
+        : trigger.mailId
+          ? `delegated:${trigger.mailId}`
+          : "agent";
+    case "manual":
+      return "manual";
+  }
+}
+
+function shouldWakeConversationForRun(
+  row: Pick<RunRow, "status" | "quiet" | "finish_report_json" | "input">,
+  trigger: BotRunTrigger,
+): boolean {
+  if (row.quiet === 1) return false;
+  if (row.input?.includes(WAKE_SOURCE_RUN_MARKER)) return false;
+  // Cross-Bot delegated tasks already deliver a TaskReport through BotMail.
+  if (trigger.kind === "agent" && trigger.mailId !== undefined) return false;
+  const report = Option.getOrUndefined(decodeReportStatus(row.finish_report_json));
+  if (report?.handoff === "summary") return false;
+  if (report?.handoff === "wake_conversation") return true;
+  if (report?.status === "needs_input") return true;
+  if (report?.gateVerdict === "block") return true;
+  if (row.status === "errored" || row.status === "timed_out") return true;
+  if (trigger.kind === "schedule" && report?.status === "failed") return true;
+  return false;
+}
 
 interface RunRow {
   readonly model_attempts_json: string | null;
@@ -318,6 +379,7 @@ export const make = Effect.gen(function* () {
   const signalDispatch = Queue.offer(dispatchSignal, undefined).pipe(Effect.asVoid);
   const breakerResets = yield* PubSub.unbounded<void>();
   const registrations = new Map<ThreadId, () => void>();
+  const lastConversationWakeAt = new Map<string, number>();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       for (const release of registrations.values()) release();
@@ -482,12 +544,80 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const wakeConversationForRun = Effect.fn("BotRunService.wakeConversationForRun")(function* (
+    row: Pick<RunRow, "id" | "bot_id" | "thread_id" | "status" | "trigger_json">,
+    trigger: BotRunTrigger,
+    report: string,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const sourceKey = conversationWakeSourceKey(row.bot_id, trigger);
+    const previousWakeAt = lastConversationWakeAt.get(sourceKey);
+    if (previousWakeAt !== undefined && now - previousWakeAt < CONVERSATION_WAKE_THROTTLE_MS) {
+      return false;
+    }
+    const environmentId = yield* serverEnv.getEnvironmentId;
+    const { threadId: conversationThreadId } = yield* conversations.open(row.bot_id);
+    const runTitle =
+      row.thread_id === null
+        ? null
+        : ((yield* threads
+            .getThreadTitles([row.thread_id])
+            .pipe(Effect.orElseSucceed(() => ({}) as Record<ThreadId, string>)))[row.thread_id] ??
+          null);
+    const link =
+      row.thread_id === null
+        ? null
+        : formatThreadLink(
+            { environmentId, threadId: row.thread_id },
+            runTitle || `Run ${row.id.slice(0, 8)}`,
+          );
+    const header = `[Background Run Follow-up · ${triggerLabelForWake(trigger)} · ${row.status} · ${WAKE_SOURCE_RUN_MARKER}${row.id}]`;
+    const wakeText = [
+      header,
+      report,
+      ...(link === null ? [] : [link]),
+      "Review this background run outcome and take the next appropriate step or brief the owner concisely.",
+    ].join("\n\n");
+    const dispatched = yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`bot-run-wake:${row.id}`),
+        threadId: conversationThreadId,
+        messageId: MessageId.make(`bot-run-wake:${row.id}`),
+        text: wakeText,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "system",
+        creationSource: "server",
+        ...(row.thread_id === null ? {} : { senderThreadId: row.thread_id }),
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("bot run conversation wake failed, falling back to summary", {
+            runId: row.id,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+      );
+    if (dispatched) {
+      lastConversationWakeAt.set(sourceKey, now);
+    }
+    return dispatched;
+  });
+
   /** Hands a finished Run to its Bot's conversation, then lets the settlement sweep close it. */
   const closeOut = Effect.fn("BotRunService.closeOut")(
     function* (row: RunRow) {
       const report = row.quiet === 1 ? undefined : yield* runReportText(row);
       if (report !== undefined) {
-        yield* postRunReportToConversation(row, `bot-run-report:${row.id}`, report);
+        const trigger = decodeTrigger(row.trigger_json);
+        const woke = shouldWakeConversationForRun(row, trigger)
+          ? yield* wakeConversationForRun(row, trigger, report)
+          : false;
+        if (!woke) {
+          yield* postRunReportToConversation(row, `bot-run-report:${row.id}`, report);
+        }
       }
       if (row.thread_id !== null && row.ended_at !== null && runThreadIsDone(row)) {
         markBotRunThreadClosed(row.thread_id, Date.parse(row.ended_at));
@@ -1429,12 +1559,29 @@ export const make = Effect.gen(function* () {
   const finish = Effect.fn("BotRunService.finish")(function* (
     id: BotRunId,
     summary: string,
-    options?: { readonly quiet?: boolean; readonly report?: FinishReport },
+    options?: {
+      readonly quiet?: boolean;
+      readonly handoff?: BotRunHandoff;
+      readonly report?: FinishReport;
+    },
   ) {
     const quietFlag = options?.quiet === true || isNoReplyText(summary) ? 1 : 0;
-    const reportJson = options?.report === undefined ? null : encodeFinishReport(options.report);
+    const effectiveReport: FinishReport | undefined =
+      options?.report !== undefined
+        ? options.handoff === undefined || options.report.handoff !== undefined
+          ? options.report
+          : { ...options.report, handoff: options.handoff }
+        : options?.handoff !== undefined
+          ? {
+              status: "completed",
+              handoff: options.handoff,
+              artifacts: [],
+              questions: [],
+            }
+          : undefined;
+    const reportJson = effectiveReport === undefined ? null : encodeFinishReport(effectiveReport);
     const failureClass =
-      options?.report?.gateVerdict === "block" ? ("quality_rejected" as const) : null;
+      effectiveReport?.gateVerdict === "block" ? ("quality_rejected" as const) : null;
     const result = yield* sql
       .withTransaction(
         Effect.gen(function* () {

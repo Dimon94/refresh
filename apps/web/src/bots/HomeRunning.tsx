@@ -20,6 +20,7 @@ import { botRunTriggerMessage, botsMessages } from "./messages";
 export function useRunningPulseCard(environmentId: EnvironmentId): HomePulseCardItem {
   const m = useMessages();
   const locale = useLocale();
+  const navigate = useNavigate();
   const result = useAtomValue(botEnvironment.runningRuns({ environmentId, input: {} }));
   const primary = useAtomValue(primaryEnvironmentIdAtom);
   const bots = useAtomValue(
@@ -65,7 +66,11 @@ export function useRunningPulseCard(environmentId: EnvironmentId): HomePulseCard
                     if (run.threadState === "deleted") {
                       toastManager.add({ type: "info", title: m(botsMessages.runThreadDeleted) });
                     } else if (threadId) {
-                      void openThread(threadId);
+                      void navigate({
+                        to: "/bots/$environmentId/$botId",
+                        params: { environmentId, botId: run.botId },
+                        search: { threadId },
+                      });
                     } else {
                       openBotDialog("manage", {
                         environmentId,

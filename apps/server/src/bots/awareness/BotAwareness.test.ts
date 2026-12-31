@@ -1004,4 +1004,52 @@ describe("BotAwarenessService integration", () => {
         }),
       ),
   );
+
+  it.effect(
+    "surfaces recent non-quiet succeeded background runs in recentEvents while keeping quiet and NO_REPLY runs silent",
+    () =>
+      withAwareness(() =>
+        Effect.gen(function* () {
+          yield* seedBots();
+          const sql = yield* BotDatabase.BotDatabase;
+          const awareness = yield* BotAwarenessService.BotAwarenessService;
+
+          yield* sql`
+            INSERT INTO bot_runs (
+              id, bot_id, trigger_json, thread_id, started_at, ended_at,
+              status, finish_summary, quiet
+            )
+            VALUES
+              (
+                ${BotRunId.make("run-ok-visible")}, ${primaryBotId}, '{"kind":"schedule","scheduleId":"s-daily","dueAt":"2026-12-29T00:00:00.000Z"}',
+                ${ThreadId.make("thread-run-ok")}, ${isoAt(-40_000)}, ${isoAt(-10_000)},
+                'succeeded', 'Found 2 regressions in nightly build', 0
+              ),
+              (
+                ${BotRunId.make("run-ok-quiet")}, ${primaryBotId}, '{"kind":"schedule","scheduleId":"s-patrol","dueAt":"2026-12-29T00:00:00.000Z"}',
+                ${ThreadId.make("thread-run-quiet")}, ${isoAt(-35_000)}, ${isoAt(-8_000)},
+                'succeeded', 'Everything clean', 1
+              ),
+              (
+                ${BotRunId.make("run-ok-noreply")}, ${primaryBotId}, '{"kind":"schedule","scheduleId":"s-noop","dueAt":"2026-12-29T00:00:00.000Z"}',
+                ${ThreadId.make("thread-run-noreply")}, ${isoAt(-30_000)}, ${isoAt(-5_000)},
+                'succeeded', '[NO_REPLY]', 0
+              )
+          `;
+
+          const turn1 = yield* awareness.renderForTurn({
+            botId: primaryBotId,
+            threadId: convThreadId,
+            providerThreadId: "pth-runs",
+            latestCompactionItemId: null,
+            ordinal: 1,
+          });
+          expect(turn1.mode).toBe("snapshot");
+          expect(turn1.text).toContain("[background_run:succeeded]");
+          expect(turn1.text).toContain("Found 2 regressions in nightly build");
+          expect(turn1.text).not.toContain("Everything clean");
+          expect(turn1.text).not.toContain("[NO_REPLY]");
+        }),
+      ),
+  );
 });

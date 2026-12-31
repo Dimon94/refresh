@@ -405,7 +405,12 @@ function RunDetails(props: RowProps) {
                 size="sm"
                 variant="outline"
                 render={
-                  <Link to="/$environmentId/$threadId" params={thread} onClick={closeBotDialog} />
+                  <Link
+                    to="/bots/$environmentId/$botId"
+                    params={{ environmentId, botId: bot.id }}
+                    search={{ threadId: thread.threadId }}
+                    onClick={closeBotDialog}
+                  />
                 }
               >
                 {m(botsMessages.openRunThread)}

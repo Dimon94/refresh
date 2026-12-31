@@ -63,6 +63,12 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
     }
   >();
   const dmReports: Array<{ threadId: ThreadId; text: string }> = [];
+  const dispatchedMessages: Array<{
+    readonly threadId: ThreadId;
+    readonly text: string;
+    readonly createdBy?: string | undefined;
+    readonly creationSource?: string | undefined;
+  }> = [];
   const quietMarkedThreads: Array<{ threadId: ThreadId; runId: RunId }> = [];
   const resultRecordedEvents: Array<{ threadId: ThreadId; lastResultAt: DateTime.Utc }> = [];
   const settledThreads: ThreadId[] = [];
@@ -90,7 +96,12 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
           runtimeMode: input.runtimeMode,
         } as unknown as OrchestrationV2Run;
         const projection = {
-          thread: { id: threadId, projectId: input.projectId, deletedAt: null },
+          thread: {
+            id: threadId,
+            projectId: input.projectId,
+            modelSelection: input.modelSelection,
+            deletedAt: null,
+          },
           runs: [run],
           messages: [],
         } as unknown as OrchestrationV2ThreadProjection;
@@ -100,26 +111,86 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
       }),
   } as unknown as ThreadLaunchService["Service"]);
 
-  const settingsLayer = ServerSettings.layerTest(
-    botNotifications === undefined ? undefined : { refresh: { botNotifications } },
-  );
+  const settingsLayer = ServerSettings.layerTest({
+    providerInstances: {
+      [ProviderInstanceId.make("codex-main")]: {
+        driver: "codex" as never,
+        enabled: true,
+      },
+    },
+    ...(botNotifications === undefined ? {} : { refresh: { botNotifications } }),
+  });
 
   const management = ThreadManagement.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(Orchestrator.OrchestratorV2, {
-          dispatch: (command: { readonly type: string; readonly threadId: ThreadId }) =>
-            Effect.sync(() => {
-              if (command.type === "thread.settle") {
+          dispatch: (command: {
+            readonly type: string;
+            readonly threadId: ThreadId;
+            readonly projectId?: ProjectId;
+            readonly modelSelection?: {
+              readonly instanceId: ProviderInstanceId;
+              readonly model: string;
+            };
+            readonly text?: string;
+            readonly createdBy?: string;
+            readonly creationSource?: string;
+          }) =>
+            Effect.gen(function* () {
+              if (command.type === "thread.create" && !threads.has(command.threadId)) {
+                const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+                threads.set(command.threadId, {
+                  projection: {
+                    thread: {
+                      id: command.threadId,
+                      projectId: command.projectId ?? ProjectId.make("bot-home"),
+                      modelSelection: command.modelSelection ?? {
+                        instanceId: ProviderInstanceId.make("codex-main"),
+                        model: "gpt-5",
+                      },
+                      deletedAt: null,
+                    },
+                    runs: [],
+                    messages: [],
+                  } as unknown as OrchestrationV2ThreadProjection,
+                  events,
+                  settled: false,
+                });
+              } else if (command.type === "thread.settle") {
                 settledThreads.push(command.threadId);
                 const t = threads.get(command.threadId);
                 if (t) t.settled = true;
+              } else if (command.type === "message.dispatch" && command.text !== undefined) {
+                dispatchedMessages.push({
+                  threadId: command.threadId,
+                  text: command.text,
+                  createdBy: command.createdBy,
+                  creationSource: command.creationSource,
+                });
               }
               return { sequence: seq++, storedEvents: [] };
             }),
           streamReactorEvents: () => Stream.fromQueue(reactorEvents),
           getThreadEventSequence: () => Effect.succeed(0),
-          getThreadRecords: (id: ThreadId) => Effect.sync(() => threads.get(id)!.projection),
+          getThreadRecords: (id: ThreadId) =>
+            Effect.sync(
+              () =>
+                threads.get(id)?.projection ??
+                ({
+                  thread: {
+                    id,
+                    projectId: ProjectId.make("bot-home"),
+                    modelSelection: {
+                      instanceId: ProviderInstanceId.make("codex-main"),
+                      model: "gpt-5",
+                    },
+                    deletedAt: null,
+                  },
+                  runs: [],
+                  messages: [],
+                } as unknown as OrchestrationV2ThreadProjection),
+            ),
           getThreadProjection: (id: ThreadId) => Effect.sync(() => threads.get(id)!.projection),
           restartContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input?: {
@@ -342,6 +413,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
     registry,
     runs,
     dmReports,
+    dispatchedMessages,
     quietMarkedThreads,
     resultRecordedEvents,
     settledThreads,
@@ -472,7 +544,7 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
       backgroundRun: "notify",
       quietHours: { enabled: true, start: "22:00", end: "09:00", timeZone: "UTC" },
     };
-    const { bot, dmThreadId, runs, dmReports, completeRunThread, followUp } =
+    const { bot, dmThreadId, runs, dmReports, dispatchedMessages, completeRunThread, followUp } =
       yield* makeFixture(quietSettings);
     // 23:30 UTC falls inside 22:00-09:00 UTC quiet hours.
     yield* TestClock.setTime(Date.UTC(2026, 11, 22, 23, 30));
@@ -487,6 +559,7 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
     expect(finishedFound.quiet).toBe(false);
     expect(finishedFound.notificationDisposition).toBe("unread_only");
     expect(dmReports).toHaveLength(1);
+    expect(dispatchedMessages).toHaveLength(0);
     // The Bot had no conversation yet, so the report opened one.
     expect(dmReports[0]!.threadId).toBe(dmThreadId);
     expect(dmReports[0]!.text).toContain("New order detected");
@@ -494,7 +567,7 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
     expect(isBotRunThreadClosed(foundRun.threadId!, null)).toBe(true);
     expect(isBotRunThreadClosed(foundRun.threadId!, endedAt + 1)).toBe(false);
 
-    // Failed run during DND still penetrates as notified.
+    // Failed run during DND still penetrates as notified and wakes the main conversation.
     const failedRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
     yield* completeRunThread(failedRun.threadId!, "failed");
     yield* runs.awaitOutcome(failedRun.id);
@@ -503,18 +576,24 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
     expect(finishedFailed.outcome.status).toBe("errored");
     expect(finishedFailed.notificationDisposition).toBe("notified");
     yield* TestClock.adjust("100 millis");
-    expect(dmReports[1]!.text).toContain("Run failed:");
+    expect(dispatchedMessages).toHaveLength(1);
+    expect(dispatchedMessages[0]!.threadId).toBe(dmThreadId);
+    expect(dispatchedMessages[0]!.createdBy).toBe("system");
+    expect(dispatchedMessages[0]!.creationSource).toBe("server");
+    expect(dispatchedMessages[0]!.text).toContain("Run failed:");
+    expect(dispatchedMessages[0]!.text).toContain(`sourceRunId=${failedRun.id}`);
     expect(isBotRunThreadClosed(failedRun.threadId!, null)).toBe(false);
 
-    // A Run that never called runFinish still hands over and closes its thread.
+    // A Run that never called runFinish still hands over as a summary report and closes its thread.
     const silentRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
     yield* completeRunThread(silentRun.threadId!, "completed");
     yield* TestClock.adjust("61 seconds");
     yield* runs.awaitOutcome(silentRun.id);
     yield* TestClock.adjust("100 millis");
-    expect(dmReports[2]!.text).toContain("Run ended without a report");
+    expect(dmReports[1]!.text).toContain("Run ended without a report");
     expect(isBotRunThreadClosed(silentRun.threadId!, null)).toBe(true);
 
+    // A second wake from the same manual trigger within 15 minutes is throttled to a summary card.
     const askingRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
     yield* runs.finish(askingRun.id, "Which plan?", {
       report: { status: "needs_input", artifacts: [], questions: ["Which plan?"] },
@@ -522,16 +601,87 @@ it.effect("posts DM report with unread_only during quiet hours and notified on f
     yield* completeRunThread(askingRun.threadId!, "completed");
     yield* runs.awaitOutcome(askingRun.id);
     yield* TestClock.adjust("100 millis");
-    expect(dmReports[3]!.text).toContain("Which plan?");
+    expect(dispatchedMessages).toHaveLength(1);
+    expect(dmReports[2]!.text).toContain("Which plan?");
     expect(isBotRunThreadClosed(askingRun.threadId!, null)).toBe(false);
 
     // A thread the first Run launched ends later and wakes it; that conclusion is reported once.
     yield* followUp(foundRun.threadId!, "Fix merged");
     yield* TestClock.adjust("100 millis");
-    expect(dmReports).toHaveLength(5);
-    expect(dmReports[4]!.threadId).toBe(dmThreadId);
-    expect(dmReports[4]!.text).toContain("Fix merged");
+    expect(dmReports).toHaveLength(4);
+    expect(dmReports[3]!.threadId).toBe(dmThreadId);
+    expect(dmReports[3]!.text).toContain("Fix merged");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "wakes main conversation on handoff: wake_conversation and gateVerdict: block, prevents sourceRunId loops, and throttles per source",
+  () =>
+    Effect.gen(function* () {
+      const { bot, dmThreadId, runs, dmReports, dispatchedMessages, completeRunThread } =
+        yield* makeFixture();
+      yield* TestClock.setTime(Date.UTC(2026, 11, 23, 10, 0));
+
+      // 1. Explicit wake_conversation wakes main conversation via message.dispatch.
+      const wakeRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+      yield* runs.finish(wakeRun.id, "Deployment drift detected; ready to rollback?", {
+        handoff: "wake_conversation",
+      });
+      yield* completeRunThread(wakeRun.threadId!, "completed");
+      yield* runs.awaitOutcome(wakeRun.id);
+      yield* TestClock.adjust("100 millis");
+      expect(dispatchedMessages).toHaveLength(1);
+      expect(dispatchedMessages[0]!.threadId).toBe(dmThreadId);
+      expect(dispatchedMessages[0]!.text).toContain("Deployment drift detected");
+      expect(dispatchedMessages[0]!.text).toContain(`sourceRunId=${wakeRun.id}`);
+      expect(dmReports).toHaveLength(0);
+
+      // 2. Same source within 15 minutes is throttled and downgraded to a summary card.
+      const throttledRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+      yield* runs.finish(throttledRun.id, "Second drift alert", {
+        handoff: "wake_conversation",
+      });
+      yield* completeRunThread(throttledRun.threadId!, "completed");
+      yield* runs.awaitOutcome(throttledRun.id);
+      yield* TestClock.adjust("100 millis");
+      expect(dispatchedMessages).toHaveLength(1);
+      expect(dmReports).toHaveLength(1);
+      expect(dmReports[0]!.text).toContain("Second drift alert");
+
+      // 3. After 16 minutes, gateVerdict: "block" wakes main conversation again.
+      yield* TestClock.adjust("16 minutes");
+      const blockedRun = yield* runs.trigger(bot.id, { kind: "manual", by: "user" });
+      yield* runs.finish(blockedRun.id, "Quality gate blocked release", {
+        report: {
+          status: "completed",
+          gateVerdict: "block",
+          artifacts: [],
+          questions: [],
+        },
+      });
+      yield* completeRunThread(blockedRun.threadId!, "completed");
+      yield* runs.awaitOutcome(blockedRun.id);
+      yield* TestClock.adjust("100 millis");
+      expect(dispatchedMessages).toHaveLength(2);
+      expect(dispatchedMessages[1]!.text).toContain("Quality gate blocked release");
+
+      // 4. Loop guard: a run whose input already contains sourceRunId= never wakes recursively.
+      yield* TestClock.adjust("16 minutes");
+      const recursiveRun = yield* runs.trigger(
+        bot.id,
+        { kind: "manual", by: "user" },
+        `Follow-up triggered from sourceRunId=${blockedRun.id}`,
+      );
+      yield* runs.finish(recursiveRun.id, "Recursive follow-up complete", {
+        handoff: "wake_conversation",
+      });
+      yield* completeRunThread(recursiveRun.threadId!, "completed");
+      yield* runs.awaitOutcome(recursiveRun.id);
+      yield* TestClock.adjust("100 millis");
+      expect(dispatchedMessages).toHaveLength(2);
+      expect(dmReports).toHaveLength(2);
+      expect(dmReports[1]!.text).toContain("Recursive follow-up complete");
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("reports bot_wake_queue queued count and held_by_conversation / coalescing reasons", () =>

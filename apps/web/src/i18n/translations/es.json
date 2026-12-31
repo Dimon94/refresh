@@ -12444,7 +12444,6 @@
   "8a5e0264e3bbabe3": "No history yet",
   "522bcb1ef01e9818": "Back to current",
   "82e3816ee5a25fc5": "Viewing a past conversation",
-  "179ddc1f98ecdd39": "Viewing a background run (read-only)",
   "c7efcda0f3070311": "Viewing an active background run",
   "f2d149f61688afad": "Background run awaiting your response",
   "44c08fd3962f00fa": "Ver",
@@ -13925,5 +13924,9 @@
   "1f7b5209d136e04f": "Supervisado",
   "053db1f05a20228e": "Ejecuta el trabajo automáticamente y se detiene para tu aprobación antes de la entrega final.",
   "9d2cd9e0426f1258": "Auto",
-  "30af0be81f76b30f": "Avanza de forma autónoma dentro de tus reglas permanentes y límites definidos."
+  "30af0be81f76b30f": "Avanza de forma autónoma dentro de tus reglas permanentes y límites definidos.",
+  "7f5e7ff3f704580f": "Registro de ejecución en segundo plano",
+  "b01c5e1664ce41f9": "Viendo una ejecución en segundo plano",
+  "76bd5aaf2a5f3404": ["Responde para continuar esta conversación con ", ["name"], "…"],
+  "b45e75bcf8e87aba": ["Pregunta a ", ["name"], " sobre esta ejecución o da nuevas instrucciones…"]
 }

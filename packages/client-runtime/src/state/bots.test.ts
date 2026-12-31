@@ -31,6 +31,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   BOT_AUTONOMY_MODES,
   botAutonomyModeConfig,
+  isBotBackgroundRunThread,
   isEmptyBotConversationThread,
   presenceToAvatarProps,
   presenceToAvatarState,
@@ -38,6 +39,7 @@ import {
   reduceBotGroupRoomStream,
   resolveBotActiveThreadId,
   resolveBotAutonomyMode,
+  resolveBotMainConversationTarget,
   resolveBotOpenThreadId,
   resolvePinnedBotCardModel,
   type BotConversationShellSummary,
@@ -382,7 +384,7 @@ describe("projectBotPresence", () => {
     expect(projection.idle.overflowCount).toBe(1);
   });
 
-  it("opens the thread behind a Bot's status instead of an empty conversation", () => {
+  it("always opens the Bot's main conversation instead of jumping into a background run", () => {
     const withoutConversation = { ...makeBot("inspection"), conversationThreadId: null };
     const withConversation = makeBot("ceo");
     const runThreadId = ThreadId.make("background-run");
@@ -401,10 +403,69 @@ describe("projectBotPresence", () => {
       return resolveBotOpenThreadId(entry, shells);
     };
 
-    expect(openTarget(withoutConversation, completed)).toBe(runThreadId);
-    expect(openTarget(withConversation, completed)).toBe(runThreadId);
-    expect(openTarget(withoutConversation, running)).toBe(runThreadId);
+    expect(openTarget(withoutConversation, completed)).toBeNull();
+    expect(openTarget(withConversation, completed)).toBe(withConversation.conversationThreadId);
+    expect(openTarget(withoutConversation, running)).toBeNull();
     expect(openTarget(withConversation, running)).toBe(withConversation.conversationThreadId);
+
+    const botWithEmptyDm = makeBot("fresh");
+    const emptyDmShell = makePresenceShell(botWithEmptyDm, {
+      itemCount: 0,
+      visibleItemCount: 0,
+      latestUserMessageAt: null,
+      latestRun: null,
+      runtime: null,
+    });
+    expect(resolveBotMainConversationTarget(botWithEmptyDm, [emptyDmShell])).toEqual({
+      botId: botWithEmptyDm.id,
+      threadId: null,
+    });
+    expect(
+      resolveBotMainConversationTarget(withConversation, [makePresenceShell(withConversation)]),
+    ).toEqual({
+      botId: withConversation.id,
+      threadId: withConversation.conversationThreadId,
+    });
+  });
+
+  it("identifies background run threads under a Bot home project without flagging conversations or group threads", () => {
+    const bot = makeBot("scheduler");
+    const botProjectIds = new Set([bot.homeProjectId]);
+    const otherProjectId = ProjectId.make("project:regular");
+
+    expect(
+      isBotBackgroundRunThread(
+        { id: ThreadId.make("bg-run-uuid-1"), projectId: bot.homeProjectId },
+        botProjectIds,
+      ),
+    ).toBe(true);
+    expect(
+      isBotBackgroundRunThread(
+        { id: bot.conversationThreadId!, projectId: bot.homeProjectId },
+        botProjectIds,
+      ),
+    ).toBe(false);
+    expect(
+      isBotBackgroundRunThread(
+        {
+          id: botGroupThreadId(BotGroupId.make("grp-1"), bot.id, 1),
+          projectId: bot.homeProjectId,
+        },
+        botProjectIds,
+      ),
+    ).toBe(false);
+    expect(
+      isBotBackgroundRunThread(
+        { id: ThreadId.make("mcp:launch:task-1"), projectId: bot.homeProjectId },
+        botProjectIds,
+      ),
+    ).toBe(false);
+    expect(
+      isBotBackgroundRunThread(
+        { id: ThreadId.make("bg-run-uuid-1"), projectId: otherProjectId },
+        botProjectIds,
+      ),
+    ).toBe(false);
   });
 
   it("converges Quiet Runs directly to idle without surfacing an unseen todo", () => {
