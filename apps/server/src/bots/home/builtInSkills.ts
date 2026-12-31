@@ -92,6 +92,8 @@ Review a completed non-trivial task, recovered failure, or user correction and p
 
 ## 2. Encode Lessons in Structure (Routing Check)
 
+Private reply-style feedback is handled by the existing \`!memory review\` flow. Keep communication suggestions separate from standing rules and leave SOUL.md to the owner.
+
 Route each candidate lesson to the highest-leverage durable layer instead of dumping passive prose into daily notes:
 
 1. **Standing working rule, dispatch/model policy, or durable user preference**:
@@ -122,6 +124,8 @@ description: Periodically audit and prune structured memories, pending observati
 # Bot Meditate
 
 Run periodic hygiene after several reflection cycles (or on explicit request) to eliminate memory drift, duplication, and skill bloat.
+
+Keep this review focused on existing memories and skills. The private conversation handles recurring reply-style feedback through \`!memory review\`. Leave SOUL.md and communication review decisions to the owner.
 
 ## 1. Build a Concise Inventory
 
@@ -269,7 +273,9 @@ description: Mine past Refresh conversations by frequency and impact to distill 
 
 # Bot Ruminate
 
-Run on demand (or periodically on a light schedule) to uncover recurring owner corrections, visual/engineering taste, and uncaptured working rules from recent Refresh conversations.
+Use this skill to uncover recurring owner corrections, visual/engineering taste, and uncaptured working rules from recent Refresh conversations.
+
+The private conversation handles explicitly repeated reply-style feedback through \`!memory review\`. Leave SOUL.md and communication review decisions to the owner. Keep business and personal details out of the Bot's persona.
 
 ## 1. Load Existing Baselines First
 
