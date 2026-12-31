@@ -323,9 +323,15 @@ const make = Effect.gen(function* () {
     };
   };
 
-  const deliverRemote = Effect.fn("LaunchNotices.deliverRemote")(function* (notice: StoredNotice) {
-    const ended = yield* awaitEnd(notice);
-    if (ended === undefined || (yield* readCaller(notice.callerId)) === undefined) return;
+  const deliverRemote = Effect.fn("LaunchNotices.deliverRemote")(function* (
+    notice: StoredNotice,
+    terminal: { ended?: Exclude<Effect.Success<ReturnType<typeof awaitEnd>>, undefined> },
+  ) {
+    const ended = terminal.ended ?? (yield* awaitEnd(notice));
+    if (ended === undefined) return;
+    // A failed dispatch can retry without waiting for the same child result again.
+    terminal.ended = ended;
+    if ((yield* readCaller(notice.callerId)) === undefined) return;
     const { status, todoOutcome } = ended;
     const { environmentId, threadId } = notice;
     // Stable ids make a second delivery of the same notice a replay.
@@ -632,7 +638,7 @@ const make = Effect.gen(function* () {
     if (trackedKeys.has(key)) return;
     trackedKeys.add(key);
     if (notice.environmentId !== null) {
-      yield* deliverRemote(notice).pipe(
+      yield* deliverRemote(notice, {}).pipe(
         Effect.retry({
           schedule: retryBackoff,
           // A recorded rejection comes back as OrchestratorCommandPreviouslyRejectedError and ends this.

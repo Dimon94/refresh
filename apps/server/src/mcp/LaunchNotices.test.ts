@@ -132,6 +132,7 @@ it.effect(
         ALTER TABLE orchestration_v2_projection_context_transfers RENAME TO hidden_transfers
       `;
       const refused = yield* Deferred.make<void>();
+      let recoveryWaitCalls = 0;
       yield* Effect.gen(function* () {
         for (const failed of [pendingReadFailed, refused, dispatchFailed]) {
           yield* Deferred.await(failed);
@@ -145,13 +146,17 @@ it.effect(
           yield* (yield* ThreadManagement.ThreadManagementService).getThreadRecords(callerId, [
             "messages",
           ]);
+        expect(recoveryWaitCalls).toBe(2);
         expect(messages.map(({ text }) => text)).toEqual([
           expect.stringContaining("ended: completed"),
         ]);
+        yield* TestClock.adjust(0);
+        expect(yield* noticesSql`SELECT notice_key FROM launch_notices`).toEqual([]);
       }).pipe(
         Effect.provide(
           server(
             Effect.gen(function* () {
+              recoveryWaitCalls++;
               if (yield* Deferred.succeed(refused, undefined))
                 return yield* new OrchestratorMcpFailure({
                   code: "orchestration_error",
