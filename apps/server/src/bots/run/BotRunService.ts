@@ -1887,11 +1887,11 @@ export const make = Effect.gen(function* () {
       }),
     { discard: true },
   );
-  const scheduleOutcome = (outcome: BotRunOutcome) =>
-    outcome.status === "errored"
-      ? ({ kind: "error", reason: outcome.reason } as const)
-      : outcome.status === "skipped_precheck" || outcome.status === "skipped_gate"
-        ? ({ kind: "skipped", reason: outcome.reason } as const)
+  const scheduleOutcome = (status: BotRunOutcome["status"], reason?: string | null) =>
+    status === "errored"
+      ? ({ kind: "error", reason: reason! } as const)
+      : status === "skipped_precheck" || status === "skipped_gate"
+        ? ({ kind: "skipped", reason: reason! } as const)
         : ({ kind: "dispatched" } as const);
 
   const readPreviousProbeSuccess = Effect.fn("BotRunService.readPreviousProbeSuccess")(
@@ -1942,15 +1942,25 @@ export const make = Effect.gen(function* () {
     }
     const by: BotRunTrigger = { kind: "schedule", scheduleId: task.id as never, dueAt };
     const dedupeKey = `schedule:${task.id}:${dueAt}`;
-    // A crash after the wake or skip committed replays this occurrence; report what it did.
-    const [queued] = yield* sql`
-      SELECT 1 FROM bot_wake_queue WHERE bot_id = ${botId} AND dedupe_key = ${dedupeKey}
+    // A queued wake takes precedence if a crash left both receipts.
+    const [previous] = yield* sql<{
+      queued: number;
+      status: RunRow["status"] | null;
+      error_reason: string | null;
+    }>`
+      SELECT q.queued, r.status, r.error_reason
+      FROM (
+        SELECT EXISTS (
+          SELECT 1 FROM bot_wake_queue WHERE bot_id = ${botId} AND dedupe_key = ${dedupeKey}
+        ) AS queued
+      ) q
+      LEFT JOIN bot_runs r ON q.queued = 0 AND r.bot_id = ${botId}
+        AND r.trigger_json = ${encodeTrigger(by)}
+      ORDER BY r.started_at DESC, r.id LIMIT 1
     `.pipe(Effect.orDie);
-    if (queued !== undefined) return settled({ kind: "dispatched" });
-    const [previous] = yield* sql<RunRow>`
-      SELECT * FROM bot_runs WHERE bot_id = ${botId} AND trigger_json = ${encodeTrigger(by)} LIMIT 1
-    `.pipe(Effect.orDie);
-    if (previous !== undefined) return settled(scheduleOutcome(toRun(previous).outcome));
+    if (previous?.queued === 1) return settled({ kind: "dispatched" });
+    if (previous?.status != null)
+      return settled(scheduleOutcome(previous.status, previous.error_reason));
 
     const now = yield* Clock.currentTimeMillis;
     const breaker = yield* Wakes.readBreaker(sql, botId, now);
@@ -2015,7 +2025,7 @@ export const make = Effect.gen(function* () {
         });
         return settled(
           ended !== undefined
-            ? scheduleOutcome(toRun(ended).outcome)
+            ? scheduleOutcome(ended.status, ended.error_reason)
             : { kind: "skipped", reason: reason ?? decision.status },
           gateState,
         );
@@ -2101,7 +2111,11 @@ export const make = Effect.gen(function* () {
             gateState: input.gateState,
           };
     }
-    return { outcome: scheduleOutcome(result.success.outcome), gateState: input.gateState };
+    const outcome = result.success.outcome;
+    return {
+      outcome: scheduleOutcome(outcome.status, "reason" in outcome ? outcome.reason : undefined),
+      gateState: input.gateState,
+    };
   });
 
   const checkIn = Option.isSome(serverSettingsOption)

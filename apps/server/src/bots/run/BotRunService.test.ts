@@ -598,6 +598,85 @@ it.effect("DD-939 imports a due legacy schedule once and retains its original sl
   ),
 );
 
+it.effect(
+  "replays cron receipts across restarts and keeps same-time Bot schedules independent",
+  () =>
+    beforeDue().pipe(
+      Effect.andThen(
+        withFixture(({ launches, open, stop, scan, sql }) =>
+          Effect.gen(function* () {
+            const registry = yield* BotRegistry;
+            const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+            const checks = { precheck: { probeId: "demo:scheduled" } };
+            const first = yield* dailySchedule(checks);
+            const second = yield* dailySchedule(checks);
+            expect(first.bot.name).toBe(second.bot.name);
+            const otherId = ScheduledTaskId.make("parallel-inspection");
+            const scheduleId = ScheduledTaskId.make(first.schedule.id);
+            yield* tasks.upsertBotTask({
+              id: otherId,
+              botId: first.bot.id,
+              projectId: first.bot.homeProjectId,
+              cron: first.schedule.cron,
+              prompt: "Another inspection",
+              enabled: true,
+              checks,
+            });
+            const dueAt = scheduleDay(9, 3);
+            const triggerFor = (id: string) =>
+              `{"kind":"schedule","scheduleId":"${id}","dueAt":"${dueAt}"}`;
+            const database = yield* BotDatabase;
+            yield* database`
+            INSERT INTO bot_runs (id, bot_id, trigger_json, started_at, status, error_reason)
+            VALUES ('old-a', ${first.bot.id}, ${triggerFor(scheduleId)}, ${dueAt}, 'errored', 'Earlier failure'),
+                   ('old-b', ${first.bot.id}, ${triggerFor(second.schedule.id)}, ${dueAt}, 'errored', 'Other Bot')
+          `;
+            yield* database`
+            INSERT INTO bot_wake_queue (bot_id, batch_run_id, dedupe_key, trigger_json, ready_at, created_at, state)
+            VALUES (${first.bot.id}, 'dispatched-a', ${`schedule:${scheduleId}:${dueAt}`},
+              ${triggerFor(scheduleId)}, 0, ${Date.parse(dueAt)}, 'dispatched')
+          `;
+            yield* registry.update(first.bot.id, { name: "Renamed schedule owner" });
+            yield* stop;
+            const restarted = yield* open();
+            yield* Effect.gen(function* () {
+              const runs = yield* BotRunService;
+              const seen: string[] = [];
+              for (const bot of [first.bot, second.bot]) {
+                yield* runs.registerProbe(
+                  "demo",
+                  bot.id,
+                  "scheduled",
+                  async ({ botId, scheduleId }) => {
+                    seen.push(`${botId}/${scheduleId}`);
+                    return { hasWork: false, reason: "Empty" };
+                  },
+                );
+              }
+              yield* TestClock.setTime(Date.parse(dueAt));
+              yield* Effect.all([scan(), scan()], { concurrency: 2 });
+              yield* TestClock.adjust(0);
+              expect(seen.sort()).toEqual(
+                [`${first.bot.id}/${otherId}`, `${second.bot.id}/${second.schedule.id}`].sort(),
+              );
+              expect(launches).toHaveLength(0);
+              const outcomes = yield* sql<{ task_id: string; last_run_status: string }>`
+              SELECT task_id, last_run_status FROM scheduled_tasks ORDER BY task_id
+            `;
+              expect(outcomes).toEqual(
+                [
+                  { task_id: scheduleId, last_run_status: "succeeded" },
+                  { task_id: otherId, last_run_status: "skipped" },
+                  { task_id: second.schedule.id, last_run_status: "skipped" },
+                ].sort((left, right) => left.task_id.localeCompare(right.task_id)),
+              );
+            }).pipe(Effect.provide(restarted.context));
+          }),
+        ),
+      ),
+    ),
+);
+
 it.effect("DD-939 uses the shared webhook entry point and records the Bot Run", () =>
   beforeDue().pipe(
     Effect.andThen(
