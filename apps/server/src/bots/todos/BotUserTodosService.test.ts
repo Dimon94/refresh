@@ -323,7 +323,42 @@ describe("BotUserTodosService", () => {
           expect(manualAfterSubagent?.status).toBe("in_progress");
           expect(manualAfterSubagent?.resultSummary).toBe("p95 reduced from 420ms to 110ms");
 
-          // Launched thread completes -> Turn 2 ends without manual bot_todo_complete -> both settled linked todos auto-complete.
+          const blockedId = NodeId.make("required-validation");
+          const failed = {
+            id: blockedId,
+            threadId: convThreadId,
+            status: "failed",
+            result: "Required integration validation failed",
+            completedAt: DateTime.makeUnsafe(BASE_MS + 4_000),
+            updatedAt: DateTime.makeUnsafe(BASE_MS + 4_000),
+          } as unknown as OrchestrationV2Subagent;
+          subagents = [...subagents, failed];
+          const attach = (linkedTaskId: string) =>
+            todos.autoTrackDelegation({
+              botId: bot,
+              callerThreadId: convThreadId,
+              linkedTaskId,
+              title: first!.title,
+              dedupeKey: linkedTaskId,
+              outcomeTodoId: first!.id,
+            });
+          yield* attach(`delegate:${blockedId}`);
+          yield* attach(`thread:${launchedThreadId}`);
+          yield* handleBotTodoSyncEvent(deps, {
+            type: "subagent.updated",
+            threadId: convThreadId,
+            payload: failed,
+          } as unknown as OrchestrationV2DomainEvent);
+
+          const blockedLink = yield* todos.findOpenByLinkedTask(bot, `delegate:${blockedId}`);
+          expect(blockedLink).toBeNull();
+
+          // The parent acknowledges the receipt without examining the result.
+          yield* handleBotTodoSyncEvent(deps, {
+            type: "message.updated",
+            threadId: convThreadId,
+            payload: { role: "assistant", text: "收到" },
+          } as unknown as OrchestrationV2DomainEvent);
           launchedShell = {
             id: launchedThreadId,
             title: "Ship login fix",
