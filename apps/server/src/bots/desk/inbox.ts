@@ -131,7 +131,7 @@ export const listInbox = Effect.fn("BuiltInDesk.listInbox")(function* (
   return rows.map(toInboxItem);
 });
 
-export const listInboxForThread = Effect.fn("BuiltInDesk.listInboxForThread")(function* (
+const listInboxForThread = Effect.fn("BuiltInDesk.listInboxForThread")(function* (
   threadId: ThreadId,
 ) {
   const sql = yield* BotDatabase;
