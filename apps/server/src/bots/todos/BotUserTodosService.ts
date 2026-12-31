@@ -66,6 +66,7 @@ export interface SyncLinkedTaskOutcomeInput {
   readonly originThreadId?: ThreadId | undefined;
   readonly sourceRunId?: string | undefined;
   readonly sourceSequence?: number | undefined;
+  readonly readBack?: boolean | undefined;
 }
 
 interface BotUserTodoRow {
@@ -795,15 +796,15 @@ export function makeBotUserTodos(
   ): Effect.fn.Return<BotUserTodo | null> {
     const summary = clampOutcomeSummary(input.summary);
     const now = yield* nowIso;
-    return yield* atomic(
-      Effect.gen(function* () {
-        const changed = yield* sql<{ todo_id: string; revision: number }>`
+    const applyReceipt = Effect.gen(function* () {
+      const changed = yield* sql<{ todo_id: string; was_open: number }>`
         UPDATE bot_todo_links SET
           outcome = CASE WHEN outcome IS NOT NULL AND outcome <> ${input.outcome}
             AND ${input.sourceSequence ?? null} IS source_sequence
             THEN 'conflict' ELSE ${input.outcome} END,
           source_sequence = COALESCE(${input.sourceSequence ?? null}, source_sequence),
-          source_run_id = COALESCE(source_run_id, ${input.sourceRunId ?? null})
+          source_run_id = COALESCE(source_run_id, ${input.sourceRunId ?? null}),
+          receipt_summary = ${summary}, receipt_at = ${now}
         WHERE bot_id = ${input.botId} AND linked_task_id = ${input.linkedTaskId} AND active = 1
           AND (source_run_id IS NULL OR source_run_id = ${input.sourceRunId ?? null})
           AND (
@@ -817,49 +818,41 @@ export function makeBotUserTodos(
             WHERE t.id = todo_id AND t.scope_revision = revision AND b.status = 'enabled'
               AND t.status <> 'cancelled' AND t.completed_by IS NOT 'user'
               AND (${input.originThreadId ?? null} IS NULL OR t.origin_thread_id = ${input.originThreadId ?? null}))
-        RETURNING todo_id, revision
+        RETURNING todo_id, EXISTS (
+          SELECT 1 FROM bot_user_todos t
+          WHERE t.id = todo_id AND t.status IN ('pending', 'in_progress', 'waiting')
+        ) AS was_open
       `;
-        if (changed.length === 0)
-          return yield* findOpenByLinkedTask(input.botId, input.linkedTaskId);
-        const rows = yield* sql<BotUserTodoRow>`
-        UPDATE bot_user_todos AS t SET
-          status = CASE WHEN EXISTS (SELECT 1 FROM bot_todo_links l
-            JOIN bot_todo_scopes s ON s.todo_id = l.todo_id AND s.revision = l.revision
-            WHERE l.todo_id = t.id AND l.revision = t.scope_revision AND l.active = 1
-              AND l.outcome IN ('failed', 'needs_input', 'cancelled', 'conflict')
-              AND (s.criteria_json = '[]' OR EXISTS (
-                SELECT 1 FROM json_each(s.criteria_json) c
-                WHERE json_extract(c.value, '$.id') = l.criterion_id
-                  AND json_extract(c.value, '$.required') = 1
-              ))) THEN 'waiting' ELSE 'in_progress' END,
-          result_summary = COALESCE(${summary}, t.result_summary), recovery_reason = NULL, updated_at = ${now}
-        WHERE t.id IN ${sql.in(changed.map((row) => row.todo_id))}
-          AND t.status IN ('pending', 'in_progress', 'waiting')
-        RETURNING *
-      `;
-        for (const link of changed) {
-          const active = rows.find((row) => row.id === link.todo_id);
-          if (active === undefined && input.outcome !== "completed") {
-            const [existing] = yield* sql<BotUserTodoRow>`
-            SELECT * FROM bot_user_todos WHERE id = ${link.todo_id}
-          `;
-            if (existing?.origin_thread_id != null) {
-              yield* acceptance.reopenIfUnsupported(
-                {
-                  id: BotUserTodoId.make(existing.id),
-                  botId: input.botId,
-                  originThreadId: ThreadId.make(existing.origin_thread_id),
-                  scopeRevision: link.revision,
-                },
-                "A required result needs verification",
-              );
-            }
-          }
+      if (input.readBack === false && (changed.length === 0 || input.outcome === "completed")) {
+        if (changed.some((link) => link.was_open === 1)) yield* notifyChanged(input.botId);
+        return null;
+      }
+      if (changed.length === 0) return yield* findOpenByLinkedTask(input.botId, input.linkedTaskId);
+      const rows = yield* sql<BotUserTodoRow>`
+          SELECT * FROM bot_user_todos WHERE id IN ${sql.in(changed.map((row) => row.todo_id))}
+        `;
+      if (input.outcome !== "completed") {
+        for (const row of rows) {
+          if (row.status !== "completed" || row.origin_thread_id === null) continue;
+          yield* acceptance.reopenIfUnsupported(
+            {
+              id: BotUserTodoId.make(row.id),
+              botId: input.botId,
+              originThreadId: ThreadId.make(row.origin_thread_id),
+              scopeRevision: row.scope_revision,
+            },
+            "A required result needs verification",
+          );
         }
-        if (rows.length > 0) yield* notifyChanged(input.botId);
-        return rows[0] === undefined ? null : toRecord(rows[0]);
-      }),
-    );
+      }
+      const active = rows.find((row) => row.status !== "completed");
+      if (active !== undefined) yield* notifyChanged(input.botId);
+      return active === undefined ? null : toRecord(active);
+    });
+    // The update and its projection trigger share SQLite's statement transaction.
+    return yield* input.readBack === false && input.outcome === "completed"
+      ? applyReceipt.pipe(Effect.orDie)
+      : atomic(applyReceipt);
   });
 
   const reserveDispatch = Effect.fn("BotUserTodosService.reserveDispatch")(
@@ -924,19 +917,21 @@ export function makeBotUserTodos(
     runId: RunId,
     userMessageId: MessageId,
   ) {
-    return yield* sql<{
-      readonly kind: "delivery" | "launch";
-      readonly bot_id: BotId;
-      readonly origin_thread_id: ThreadId;
-    }>`
-      SELECT 'delivery' AS kind, t.bot_id, t.origin_thread_id
-      FROM bot_todo_scopes s JOIN bot_user_todos t ON t.id = s.todo_id
-      WHERE s.finish_run_id = ${runId} AND s.revision = t.scope_revision
-        AND t.origin_thread_id = ${threadId} AND t.status IN ('pending', 'in_progress', 'waiting')
-      UNION
+    return yield* sql<
+      | { readonly kind: "delivery"; readonly bot_id: null; readonly origin_thread_id: null }
+      | { readonly kind: "launch"; readonly bot_id: BotId; readonly origin_thread_id: ThreadId }
+    >`
+      SELECT 'delivery' AS kind, NULL AS bot_id, NULL AS origin_thread_id
+      WHERE EXISTS (
+        SELECT 1 FROM bot_todo_scopes s JOIN bot_user_todos t ON t.id = s.todo_id
+        WHERE s.finish_run_id = ${runId} AND s.revision = t.scope_revision
+          AND t.origin_thread_id = ${threadId} AND t.status IN ('pending', 'in_progress', 'waiting')
+      )
+      UNION ALL
       SELECT 'launch' AS kind, t.bot_id, t.origin_thread_id
       FROM bot_todo_links l JOIN bot_user_todos t ON t.id = l.todo_id
-      WHERE l.linked_task_id = ${`thread:${threadId}`} AND l.active = 1 AND l.revision = t.scope_revision
+      WHERE l.linked_task_id = ${`thread:${threadId}`} AND l.linked_task_id GLOB 'thread:*'
+        AND l.active = 1 AND l.revision = t.scope_revision
         AND t.origin_thread_id IS NOT NULL AND t.status <> 'cancelled'
         AND t.completed_by IS NOT 'user'
         AND (l.source_run_id = ${runId}

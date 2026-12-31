@@ -772,6 +772,8 @@ const make = Effect.gen(function* () {
           source_message_id TEXT,
           source_sequence INTEGER,
           outcome TEXT,
+          receipt_summary TEXT,
+          receipt_at TEXT,
           active INTEGER NOT NULL DEFAULT 1,
           attached INTEGER NOT NULL DEFAULT 1,
           PRIMARY KEY (todo_id, revision, criterion_id, dispatch_key)
@@ -784,6 +786,10 @@ const make = Effect.gen(function* () {
       if (!todoLinkColumns.some(({ name }) => name === "attached")) {
         yield* sql`ALTER TABLE bot_todo_links ADD COLUMN attached INTEGER NOT NULL DEFAULT 1`;
       }
+      if (!todoLinkColumns.some(({ name }) => name === "receipt_at")) {
+        yield* sql`ALTER TABLE bot_todo_links ADD COLUMN receipt_at TEXT`;
+        yield* sql`ALTER TABLE bot_todo_links ADD COLUMN receipt_summary TEXT`;
+      }
       yield* sql`
         CREATE INDEX IF NOT EXISTS bot_todo_links_by_dispatch
           ON bot_todo_links (bot_id, dispatch_key)
@@ -793,9 +799,39 @@ const make = Effect.gen(function* () {
           ON bot_todo_links (bot_id, linked_task_id) WHERE active = 1
       `;
       yield* sql`
-        CREATE INDEX IF NOT EXISTS bot_todo_links_by_launched_run
+        CREATE INDEX IF NOT EXISTS bot_todo_links_by_thread_run
           ON bot_todo_links (linked_task_id, source_run_id, source_message_id)
-          WHERE active = 1
+          WHERE active = 1 AND linked_task_id GLOB 'thread:*'
+      `;
+      yield* sql`DROP INDEX IF EXISTS bot_todo_links_by_launched_run`;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_links_blocked
+          ON bot_todo_links (todo_id, revision, criterion_id)
+          WHERE active = 1 AND outcome IN ('failed', 'needs_input', 'cancelled', 'conflict')
+      `;
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS bot_todo_apply_receipt
+        AFTER UPDATE OF outcome ON bot_todo_links
+        WHEN NEW.receipt_at IS NOT NULL
+        BEGIN
+          UPDATE bot_user_todos SET
+            status = CASE WHEN EXISTS (
+              SELECT 1 FROM bot_todo_links l
+              JOIN bot_todo_scopes s ON s.todo_id = l.todo_id AND s.revision = l.revision
+              WHERE l.todo_id = NEW.todo_id AND l.revision = NEW.revision AND l.active = 1
+                AND l.outcome IN ('failed', 'needs_input', 'cancelled', 'conflict')
+                AND (s.criteria_json = '[]' OR EXISTS (
+                  SELECT 1 FROM json_each(s.criteria_json) c
+                  WHERE json_extract(c.value, '$.id') = l.criterion_id
+                    AND json_extract(c.value, '$.required') = 1
+                ))
+            ) THEN 'waiting' ELSE 'in_progress' END,
+            result_summary = COALESCE(NEW.receipt_summary, result_summary),
+            recovery_reason = NULL,
+            updated_at = NEW.receipt_at
+          WHERE id = NEW.todo_id AND scope_revision = NEW.revision
+            AND status IN ('pending', 'in_progress', 'waiting');
+        END
       `;
       yield* sql`
         CREATE INDEX IF NOT EXISTS bot_user_todos_legacy_link

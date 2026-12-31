@@ -1372,7 +1372,9 @@ export const make = (deps: DelegatedTaskDeps) => {
       )
       .pipe(Effect.orDie);
     for (const sync of todoSyncs) {
-      yield* userTodos.syncLinkedTaskOutcome(sync).pipe(Effect.ignoreCause({ log: true }));
+      yield* userTodos
+        .syncLinkedTaskOutcome({ ...sync, readBack: false })
+        .pipe(Effect.ignoreCause({ log: true }));
     }
   });
 

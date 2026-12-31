@@ -70,17 +70,24 @@ export const handleBotTodoSyncEvent = Effect.fn("BotTodoSyncReactor.handleEvent"
     const outcome = terminalOutcome(run.status);
     if (outcome === null || run.completedAt === null || run.id === undefined) return;
     const targets = yield* deps.todos.runTargets(event.threadId, run.id, run.userMessageId);
+    const seenLaunches = targets.length > 1 ? new Set<string>() : undefined;
     for (const target of targets) {
       if (target.kind === "delivery") {
         if (outcome !== "completed" || deps.readDelivery === undefined) continue;
         const delivery = yield* deps.readDelivery(event.threadId, run.id);
         if (delivery !== null) yield* deps.todos.recordDelivery(delivery.run, delivery.message);
       } else {
+        if (seenLaunches !== undefined) {
+          const key = `${target.bot_id.length}:${target.bot_id}${target.origin_thread_id}`;
+          if (seenLaunches.has(key)) continue;
+          seenLaunches.add(key);
+        }
         yield* deps.todos.syncLinkedTaskOutcome({
           botId: target.bot_id,
           originThreadId: target.origin_thread_id,
           linkedTaskId: `thread:${event.threadId}`,
           outcome: run.permissionDenied === true ? "failed" : outcome,
+          readBack: false,
           sourceRunId: run.id,
           sourceSequence: DateTime.toEpochMillis(run.completedAt),
         });
@@ -98,6 +105,7 @@ export const handleBotTodoSyncEvent = Effect.fn("BotTodoSyncReactor.handleEvent"
     originThreadId: event.threadId,
     linkedTaskId: `delegate:${event.payload.id}`,
     outcome,
+    readBack: false,
     sourceRunId: event.payload.runId ?? undefined,
     sourceSequence: DateTime.toEpochMillis(event.payload.updatedAt),
     summary:
@@ -132,6 +140,7 @@ export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(functi
           linkedTaskId: id,
           sourceRunId: link.source_run_id ?? undefined,
           sourceSequence: sequence,
+          readBack: false,
           outcome,
           summary,
         });

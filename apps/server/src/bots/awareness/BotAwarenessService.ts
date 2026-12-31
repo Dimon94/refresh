@@ -127,10 +127,6 @@ interface RecentBackgroundRunRow {
   readonly ended_at: string;
 }
 
-interface CountRow {
-  readonly count: number;
-}
-
 interface BoardAwarenessRow {
   readonly id: string;
   readonly title: string;
@@ -219,21 +215,22 @@ const make = Effect.gen(function* () {
     const todayStartIso = startOfUtcDayIso(nowMs);
 
     const [
-      activeTaskRows,
-      recentTaskRows,
-      workSessionLinks,
-      activeRunRows,
-      recentRunRows,
-      commitmentCountRows,
-      inboxCountRows,
-      openTodoCountRows,
+      [
+        activeTaskRows,
+        recentTaskRows,
+        workSessionLinks,
+        activeRunRows,
+        recentRunRows,
+        metadataRows,
+      ],
       boardRows,
-      botAutonomyRows,
       hotMemoryRevision,
       subagents,
     ] = yield* Effect.all(
       [
-        sql<ActiveDelegatedTaskRow>`
+        sql
+          .batch([
+            sql<ActiveDelegatedTaskRow>`
           SELECT
             t.id,
             COALESCE(t.root_task_id, t.id) AS root_task_id,
@@ -252,8 +249,8 @@ const make = Effect.gen(function* () {
             AND t.state IN ('running', 'pending')
           ORDER BY t.created_at DESC, t.id DESC
           LIMIT 24
-        `.pipe(Effect.orDie),
-        sql<RecentDelegatedTaskRow>`
+        `,
+            sql<RecentDelegatedTaskRow>`
           SELECT
             t.id,
             t.from_bot_id,
@@ -275,23 +272,23 @@ const make = Effect.gen(function* () {
             AND COALESCE(t.completed_at, t.created_at) >= ${recentSinceIso}
           ORDER BY COALESCE(t.completed_at, t.created_at) DESC, t.id DESC
           LIMIT 16
-        `.pipe(Effect.orDie),
-        sql<WorkSessionLinkRow>`
+        `,
+            sql<WorkSessionLinkRow>`
           SELECT thread_id, relation, at
           FROM bot_thread_links
           WHERE bot_id = ${input.botId}
             AND relation IN ('launched', 'handed_to')
           ORDER BY at DESC, thread_id DESC
           LIMIT 40
-        `.pipe(Effect.orDie),
-        sql<ActiveBackgroundRunRow>`
+        `,
+            sql<ActiveBackgroundRunRow>`
           SELECT id, trigger_json, thread_id, started_at
           FROM bot_runs
           WHERE bot_id = ${input.botId} AND status = 'running'
           ORDER BY started_at DESC, id DESC
           LIMIT 12
-        `.pipe(Effect.orDie),
-        sql<RecentBackgroundRunRow>`
+        `,
+            sql<RecentBackgroundRunRow>`
           SELECT id, trigger_json, thread_id, status, finish_summary, error_reason, failure_class, ended_at
           FROM bot_runs
           WHERE bot_id = ${input.botId}
@@ -308,27 +305,29 @@ const make = Effect.gen(function* () {
             )
           ORDER BY ended_at DESC, id DESC
           LIMIT 12
-        `.pipe(Effect.orDie),
-        sql<CountRow>`
-          SELECT COUNT(*) AS count
-          FROM bot_commitments
-          WHERE bot_id = ${input.botId} AND status = 'open'
-        `.pipe(Effect.orDie),
-        sql<CountRow>`
-          SELECT COUNT(*) AS count
-          FROM topic_messages m
-          WHERE m.topic = 'refresh.inbox'
-            AND NOT EXISTS (SELECT 1 FROM desk_decisions d WHERE d.message_id = m.id)
-            AND (
-              (json_extract(m.source_json, '$.kind') = 'bot_run' AND json_extract(m.source_json, '$.botId') = ${input.botId})
-              OR EXISTS (SELECT 1 FROM bot_commitments c WHERE c.bot_id = ${input.botId} AND c.inbox_id = m.id)
-            )
-        `.pipe(Effect.orDie),
-        sql<CountRow>`
-          SELECT COUNT(*) AS count
-          FROM bot_user_todos
-          WHERE bot_id = ${input.botId} AND status IN ('in_progress', 'waiting', 'pending')
-        `.pipe(Effect.orDie),
+        `,
+            sql<{
+              readonly open_commitments: number;
+              readonly pending_inbox: number;
+              readonly open_user_todos: number;
+              readonly autonomy_mode: string | null;
+            }>`
+          SELECT
+            (SELECT COUNT(*) FROM bot_commitments
+              WHERE bot_id = ${input.botId} AND status = 'open') AS open_commitments,
+            (SELECT COUNT(*) FROM topic_messages m
+              WHERE m.topic = 'refresh.inbox'
+                AND NOT EXISTS (SELECT 1 FROM desk_decisions d WHERE d.message_id = m.id)
+                AND (
+                  (json_extract(m.source_json, '$.kind') = 'bot_run' AND json_extract(m.source_json, '$.botId') = ${input.botId})
+                  OR EXISTS (SELECT 1 FROM bot_commitments c WHERE c.bot_id = ${input.botId} AND c.inbox_id = m.id)
+                )) AS pending_inbox,
+            (SELECT COUNT(*) FROM bot_user_todos
+              WHERE bot_id = ${input.botId} AND status IN ('in_progress', 'waiting', 'pending')) AS open_user_todos,
+            (SELECT autonomy_mode FROM bots WHERE id = ${input.botId}) AS autonomy_mode
+        `,
+          ])
+          .pipe(Effect.orDie),
         sql<BoardAwarenessRow>`
           SELECT
             id, title, lane, priority, project_id, blocker_kind, blocker_summary,
@@ -342,13 +341,6 @@ const make = Effect.gen(function* () {
           ORDER BY priority ASC, updated_at DESC, id DESC
           LIMIT 64
         `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<BoardAwarenessRow>)),
-        sql<{ readonly autonomy_mode: string | null }>`
-          SELECT autonomy_mode FROM bots WHERE id = ${input.botId} LIMIT 1
-        `.pipe(
-          Effect.orElseSucceed(
-            () => [] as ReadonlyArray<{ readonly autonomy_mode: string | null }>,
-          ),
-        ),
         readStructuredMemoryRevision(sql, input.botId).pipe(Effect.orElseSucceed(() => undefined)),
         Option.match(projectionStore, {
           onNone: () => Effect.succeed([] as ReadonlyArray<OrchestrationV2Subagent>),
@@ -789,7 +781,7 @@ const make = Effect.gen(function* () {
       : undefined;
 
     const resolvedAutonomyMode = Option.getOrElse(
-      decodeAutonomyMode(botAutonomyRows[0]?.autonomy_mode),
+      decodeAutonomyMode(metadataRows[0]?.autonomy_mode),
       () => DEFAULT_BOT_AUTONOMY_MODE,
     );
 
@@ -801,9 +793,9 @@ const make = Effect.gen(function* () {
       activeSubagents: activeSubagents.slice(0, MAX_ACTIVE_SUBAGENTS),
       recentEvents: sortedRecentEvents,
       counts: {
-        openCommitments: commitmentCountRows[0]?.count ?? 0,
-        pendingInbox: inboxCountRows[0]?.count ?? 0,
-        openUserTodos: openTodoCountRows[0]?.count ?? 0,
+        openCommitments: metadataRows[0]?.open_commitments ?? 0,
+        pendingInbox: metadataRows[0]?.pending_inbox ?? 0,
+        openUserTodos: metadataRows[0]?.open_user_todos ?? 0,
       },
       ...(resolvedAutonomyMode !== DEFAULT_BOT_AUTONOMY_MODE
         ? { autonomyMode: resolvedAutonomyMode }
