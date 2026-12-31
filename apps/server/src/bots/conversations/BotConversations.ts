@@ -33,7 +33,6 @@ const decodeConversationBot = Schema.decodeUnknownSync(
     conversation_thread_id: Bot.fields.conversationThreadId,
     model_selection_json: Schema.fromJsonString(Bot.fields.modelSelection),
     runtime_mode: Schema.NullOr(RuntimeMode),
-    conversation_count: Schema.Number,
   }),
 );
 export interface InitialMessage {
@@ -57,9 +56,7 @@ export const make = Effect.gen(function* () {
 
   const readBot = Effect.fnUntraced(function* (botId: BotId) {
     const [row] = yield* sql`
-      SELECT name, status, conversation_thread_id, model_selection_json, runtime_mode,
-        (SELECT COUNT(*) FROM bot_thread_links WHERE bot_id = bots.id
-          AND relation = 'conversation') AS conversation_count
+      SELECT name, status, conversation_thread_id, model_selection_json, runtime_mode
       FROM bots WHERE id = ${botId}
     `;
     if (row === undefined) return yield* new BotNotFoundError({ botId });
@@ -103,8 +100,12 @@ export const make = Effect.gen(function* () {
     bot: ReturnType<typeof decodeConversationBot>,
     initialMessage?: InitialMessage,
   ) {
+    const [history] = yield* sql<{ count: number }>`
+      SELECT COUNT(*) AS count FROM bot_thread_links
+      WHERE bot_id = ${botId} AND relation = 'conversation'
+    `;
     const { projectId } = yield* folders.ensureBotHomeProject(botId, bot.name).pipe(Effect.orDie);
-    const threadId = botConversationThreadId(botId, bot.conversation_count + 1);
+    const threadId = botConversationThreadId(botId, (history?.count ?? 0) + 1);
     // The native launch commits in a separate database. A retry can reclaim the same thread.
     const existing = yield* threads.getThreadShell(threadId).pipe(Effect.orDie);
     if (existing === null) {

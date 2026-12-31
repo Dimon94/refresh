@@ -47,6 +47,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Stream from "effect/Stream";
+import * as Statement from "effect/sql/Statement";
 import { expect, it } from "@effect/vitest";
 
 import * as Contract from "./services.ts";
@@ -801,6 +802,47 @@ it.effect(
       expect(yield* conversations.listThreads(bot.id)).toMatchObject([{ threadId: id }]);
     }).pipe((effect) => withBotServices(effect, launches));
   },
+);
+
+it.effect("reuses a Bot conversation without reading its archived links", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const registry = yield* Contract.BotRegistry;
+      const conversations = yield* Contract.BotConversations;
+      const bot = yield* registry.create({ ...create, name: "Conversation fixture" }, by);
+      const other = yield* registry.create({ ...create, name: "Second fixture" }, by);
+      const { threadId } = yield* conversations.open(bot.id);
+      const otherConversation = yield* conversations.open(other.id);
+      expect(otherConversation.threadId).not.toBe(threadId);
+      const renamed = yield* registry.update(bot.id, { name: other.name });
+      expect(renamed.name).toBe(other.name);
+      const replay = {
+        messageId: MessageId.make("dm-reuse-message"),
+        commandId: CommandId.make("dm-reuse-message"),
+        text: "Keep the active conversation",
+      };
+      const statements: string[] = [];
+      const observe: Statement.Transformer = (statement) => {
+        statements.push(statement.compile()[0]);
+        return Effect.succeed(statement);
+      };
+      for (const message of [undefined, replay, replay]) {
+        expect(
+          yield* conversations
+            .open(bot.id, message)
+            .pipe(Effect.provideService(Statement.CurrentTransformer, observe)),
+        ).toEqual({ threadId, created: false });
+      }
+      expect(
+        yield* conversations
+          .open(other.id)
+          .pipe(Effect.provideService(Statement.CurrentTransformer, observe)),
+      ).toEqual({ threadId: otherConversation.threadId, created: false });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      expect(yield* threads.hasReceipt(replay.commandId)).toBe(true);
+      expect(statements.filter((query) => query.includes("bot_thread_links"))).toEqual([]);
+    }),
+  ),
 );
 
 it.effect("DD-872 rotates, lists legacy runs, and restores one current conversation", () =>
