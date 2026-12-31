@@ -12,6 +12,7 @@ import {
   isBotGroupThread,
   isBotConversationThread,
   BotNotImplementedError,
+  type BotUserTodo,
   type BotTodoCompleteMcpInput,
   type BotTodoListMcpInput,
   type BotTodoUpsertMcpInput,
@@ -376,6 +377,14 @@ export const layer = McpToolAccess.toLayer(
         .complete({ ...request, ...scope, run })
         .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
     });
+    const registeredOutcome = (todo: BotUserTodo) =>
+      result({
+        ...todo,
+        nextSteps:
+          todo.scopeReady === true
+            ? "Use this id, scopeRevision, criterionId and a stable request key when dispatching. Read each required result before requesting completion. The host closes after the final reply is saved."
+            : "Register required and optional criteria and mark scopeReady before delegating. For a direct text-only result, give selfCheckExcerpt from the final reply when requesting completion.",
+      });
     const readTodos = Effect.fn("mcp.botTodos.read")(function* (
       caller: { readonly botId: BotId; readonly threadId: ThreadId },
       request: BotTodoListMcpInput,
@@ -427,7 +436,7 @@ export const layer = McpToolAccess.toLayer(
                   callerThreadId: caller.threadId,
                   callerMessageId: run?.userMessageId,
                 })
-                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(registeredOutcome));
             }
             case "todo_complete":
               return yield* completeTodo(caller, request);
@@ -839,7 +848,7 @@ export const layer = McpToolAccess.toLayer(
               callerThreadId: caller.threadId,
               callerMessageId: run?.userMessageId,
             })
-            .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+            .pipe(Effect.mapError(mapValidationError), Effect.flatMap(registeredOutcome));
         }),
       ),
       [BOT_TODO_COMPLETE_MCP_TOOL]: McpToolAccess.writes((request: BotTodoCompleteMcpInput) =>

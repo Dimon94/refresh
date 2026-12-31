@@ -665,23 +665,62 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       expect(
         parseMcpResult(yield* call(BOT_TODO_LIST_MCP_TOOL, { id: upsertedTodoId! }))?.result,
       ).toMatchObject([{ id: upsertedTodoId, status: "in_progress", completedBy: null }]);
+      const checkoutCriterion = {
+        id: "checkout",
+        description: "Fixture checkout at the requested commit",
+        required: true,
+        check: { kind: "git_head", commitSha: fixtureHead },
+      };
       const checked = yield* call(BOT_TODO_UPSERT_MCP_TOOL, {
-        title: "Verify the fixture checkout",
+        title: "Verify checkout and external delivery",
         scopeReady: true,
         criteria: [
-          {
-            id: "checkout",
-            description: "Fixture checkout is at the requested commit",
-            required: true,
-            check: { kind: "git_head", commitSha: fixtureHead },
-          },
+          checkoutCriterion,
+          { id: "deployment", description: "Verify the external deployed version", required: true },
         ],
       });
       const checkedId = parseMcpResult(checked)?.result?.id as string | undefined;
       expect(checkedId, JSON.stringify(checked)).toBeTruthy();
-      const staged = yield* call(BOT_TODO_COMPLETE_MCP_TOOL, {
+      const mixed = yield* call(BOT_TODO_COMPLETE_MCP_TOOL, {
         id: checkedId!,
         scopeRevision: 1,
+        resultSummary: "Checkout checked, deployment unknown",
+      });
+      expect(mixed.isError).toBe(true);
+      expect(JSON.stringify(mixed.content)).toContain("deployment");
+      const checkedDetails = yield* call(BOT_TODO_LIST_MCP_TOOL, { id: checkedId! });
+      expect(parseMcpResult(checkedDetails)?.result).toMatchObject([
+        {
+          id: checkedId,
+          status: "in_progress",
+          completedBy: null,
+          acceptanceDetails: {
+            evidence: [{ criterion_id: "checkout", method: "git_head", verdict: "pass" }],
+          },
+        },
+      ]);
+      const pretendVerified = yield* call(BOT_TODO_COMPLETE_MCP_TOOL, {
+        id: checkedId!,
+        scopeRevision: 1,
+        selfCheckExcerpt: "Fixture work complete.",
+      });
+      expect(pretendVerified.isError).toBe(true);
+      expect(JSON.stringify(pretendVerified.content)).toContain("deployment");
+      const reportOnly = yield* call(BOT_TODO_UPSERT_MCP_TOOL, {
+        id: checkedId!,
+        scopeRevision: 1,
+        title: "Verify the fixture checkout",
+        scopeReady: true,
+        criteria: [checkoutCriterion],
+      });
+      expect(parseMcpResult(reportOnly)?.result).toMatchObject({
+        id: checkedId,
+        scopeRevision: 2,
+        status: "in_progress",
+      });
+      const staged = yield* call(BOT_TODO_COMPLETE_MCP_TOOL, {
+        id: checkedId!,
+        scopeRevision: 2,
         resultSummary: "Fixture checkout was verified.",
       });
       expect(staged.isError, JSON.stringify(staged)).not.toBe(true);
@@ -943,7 +982,9 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       );
       expect(reply?.id).toBeTruthy();
       const scope = bots
-        .prepare("SELECT delivered_message_id FROM bot_todo_scopes WHERE todo_id = ?")
+        .prepare(
+          "SELECT delivered_message_id FROM bot_todo_scopes WHERE todo_id = ? AND revision = 2",
+        )
         .get(checkedId!);
       expect(scope?.delivered_message_id).toBe(reply!.id);
     }).pipe(

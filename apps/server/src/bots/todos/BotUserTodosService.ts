@@ -5,6 +5,7 @@ import {
   BotUserTodoId,
   BotValidationError,
   parseBotConversationThreadId,
+  type BotOutcomeRecoveryReason,
   type BotUserTodo,
   type BotUserTodoActiveStatus,
   type BotUserTodoCompletedBy,
@@ -41,7 +42,7 @@ const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 200;
 
 export const EMPTY_OPEN_TODOS_ANCHOR =
-  "Outcomes: 0 open (use bot_todo_upsert before taking on a substantive user task; call bot_todo_complete after verification to stage delivery).";
+  "Outcomes: 0 open (use bot_todo_upsert before taking on a substantive user task; call bot_todo_complete with 1-line evidence before your final reply).";
 
 export interface AutoTrackDelegationInput {
   readonly botId: BotId;
@@ -85,6 +86,7 @@ interface BotUserTodoRow {
   readonly scope_revision: number;
   readonly scope_ready: number;
   readonly acceptance: BotUserTodo["acceptance"] | null;
+  readonly recovery_reason: BotOutcomeRecoveryReason | null;
 }
 
 const invalid = (message: string) => new BotValidationError({ message });
@@ -95,6 +97,9 @@ const toRecord = (row: BotUserTodoRow): BotUserTodo => ({
   scopeRevision: row.scope_revision,
   scopeReady: row.scope_ready === 1,
   ...(row.acceptance == null ? {} : { acceptance: row.acceptance }),
+  ...(row.recovery_reason == null
+    ? {}
+    : { recovery: BotOutcomeAcceptance.presentRecovery(row.recovery_reason) }),
   title: row.title,
   status: row.status,
   resultSummary: row.result_summary,
@@ -392,6 +397,8 @@ export function makeBotUserTodos(
                   scope_revision = ${nextRevision},
                   scope_ready = ${Number(nextReady)},
                   acceptance = NULL,
+                  recovery_reason = CASE WHEN ${Number(scopeChanged || nextReady !== (existing.scope_ready === 1))} = 1
+                    THEN NULL ELSE recovery_reason END,
                   completed_by = NULL,
                   completed_at = NULL,
                   updated_at = ${now}
@@ -489,7 +496,12 @@ export function makeBotUserTodos(
           input,
           summary,
         );
-        return toRecord(existing);
+        if (existing.recovery_reason === null) return toRecord(existing);
+        const [updated] = yield* sql<BotUserTodoRow>`
+          UPDATE bot_user_todos SET recovery_reason = NULL WHERE id = ${input.id}
+          RETURNING *
+        `;
+        return toRecord(updated!);
       }),
     );
   });
@@ -515,7 +527,7 @@ export function makeBotUserTodos(
             if (existing.status === "completed") return toRecord(existing);
             const [updated] = yield* sql<BotUserTodoRow>`
               UPDATE bot_user_todos SET status = 'completed', completed_by = 'user',
-                completed_at = ${now}, updated_at = ${now}, acceptance = 'manual',
+                completed_at = ${now}, updated_at = ${now}, acceptance = 'manual', recovery_reason = NULL,
                 result_summary = ${summary === undefined ? existing.result_summary : summary}
               WHERE id = ${input.id} AND bot_id = ${input.botId}
               RETURNING *
@@ -539,6 +551,7 @@ export function makeBotUserTodos(
                 scope_revision = scope_revision + 1,
                 scope_ready = 0,
                 acceptance = NULL,
+                recovery_reason = NULL,
                 linked_task_id = NULL,
                 completed_by = NULL,
                 completed_at = NULL,
@@ -573,6 +586,7 @@ export function makeBotUserTodos(
             UPDATE bot_user_todos
             SET status = 'cancelled',
                 acceptance = NULL,
+                recovery_reason = NULL,
                 scope_ready = 0,
                 completed_by = NULL,
                 completed_at = NULL,
@@ -764,8 +778,9 @@ export function makeBotUserTodos(
         const [updated] = yield* sql<BotUserTodoRow>`
         UPDATE bot_user_todos SET linked_task_id = ${input.linkedTaskId},
           origin_thread_id = ${input.callerThreadId},
-          status = CASE WHEN status = 'waiting' THEN status ELSE 'in_progress' END,
-          result_summary = COALESCE(${summary}, result_summary), updated_at = ${now}
+          status = CASE WHEN status = 'waiting' AND recovery_reason IS NOT 'dispatch_unconfirmed'
+            THEN status ELSE 'in_progress' END,
+          result_summary = COALESCE(${summary}, result_summary), recovery_reason = NULL, updated_at = ${now}
         WHERE id = ${id}
         RETURNING *
       `;
@@ -817,7 +832,7 @@ export function makeBotUserTodos(
                 WHERE json_extract(c.value, '$.id') = l.criterion_id
                   AND json_extract(c.value, '$.required') = 1
               ))) THEN 'waiting' ELSE 'in_progress' END,
-          result_summary = COALESCE(${summary}, t.result_summary), updated_at = ${now}
+          result_summary = COALESCE(${summary}, t.result_summary), recovery_reason = NULL, updated_at = ${now}
         WHERE t.id IN ${sql.in(changed.map((row) => row.todo_id))}
           AND t.status IN ('pending', 'in_progress', 'waiting')
         RETURNING *
@@ -940,11 +955,11 @@ export function makeBotUserTodos(
         const claimed = yield* acceptance.finishCheck(scope);
         if (!claimed || !scope.finalCheck) return;
         const now = yield* nowIso;
+        const reason = yield* acceptance.parkReason(scope);
         const updated = yield* sql<{ id: string }>`
-      UPDATE bot_user_todos SET status = 'waiting', updated_at = ${now},
-        result_summary = COALESCE(result_summary, 'Awaiting a verified result or a new user decision')
+      UPDATE bot_user_todos SET status = 'waiting', updated_at = ${now}, recovery_reason = ${reason}
       WHERE id = ${scope.id} AND bot_id = ${scope.botId} AND origin_thread_id = ${scope.originThreadId}
-        AND scope_revision = ${scope.scopeRevision} AND status IN ('pending', 'in_progress')
+        AND scope_revision = ${scope.scopeRevision} AND status IN ('pending', 'in_progress', 'waiting')
         AND EXISTS (SELECT 1 FROM bot_todo_scopes s WHERE s.todo_id = ${scope.id}
           AND s.revision = ${scope.scopeRevision} AND s.recovery_at IS NULL AND s.recovery_checks >= 2)
       RETURNING id

@@ -300,6 +300,7 @@ describe("BotConversationPrompt", () => {
           expect(turn1).toContain("openUserTodos=1 (use bot_todo_list / bot_todo_complete)");
           expect(turn1).toContain("bot_todo_upsert");
           expect(turn1).toContain("bot_todo_complete");
+          expect(turn1).not.toMatch(/scopeReady|scopeRevision|criterionId|selfCheckExcerpt/);
           expect(turn1).toContain('<bot_open_todos trust="bot_ledger_data"');
           expect(turn1).toContain("Verify release checklist");
           // Verify old bloat is completely absent.
@@ -313,7 +314,7 @@ describe("BotConversationPrompt", () => {
           const agentsMd = yield* fs.readFileString(path.join(homeDir, "AGENTS.md"));
           expect(agentsMd).toContain("You verify the Refresh Bot runtime");
           expect(agentsMd).toContain("Reactive Relay");
-          expect(agentsMd).toContain("A receipt or acknowledgment leaves acceptance open.");
+          expect(agentsMd).not.toMatch(/scopeReady|scopeRevision|criterionId|selfCheckExcerpt/);
           expect(agentsMd).toContain("bot_todo_upsert");
           expect(agentsMd).toContain("- **bot-dispatch**:");
           expect(agentsMd).toContain("- **bot-reflect**:");
@@ -539,6 +540,7 @@ describe("BotConversationPrompt", () => {
           });
           expect(emptyTurn1).toContain("Outcomes: 0 open");
           expect(emptyTurn1).toContain("bot_todo_upsert");
+          expect(emptyTurn1).not.toMatch(/scopeReady|scopeRevision|criterionId|selfCheckExcerpt/);
 
           const emptyTurn2 = yield* prompt({
             threadId: emptyThreadId,

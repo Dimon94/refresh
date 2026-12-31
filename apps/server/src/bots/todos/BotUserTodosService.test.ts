@@ -538,4 +538,69 @@ describe("BotUserTodosService", () => {
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+  it.effect("explains a parked dispatch while retaining progress and stops polling", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(BASE_MS);
+      const layer = yield* makeTodosLayer();
+      yield* Effect.gen(function* () {
+        const todos = yield* BotUserTodosService.BotUserTodosService;
+        const botId = BotId.make("bot-parked");
+        const originThreadId = botConversationThreadId(botId, 1);
+        yield* insertBot(botId, "Parked");
+        const todo = yield* todos.upsert({
+          botId,
+          originThreadId,
+          title: "Compare offers",
+          resultSummary: "Two comparisons verified and saved",
+          scopeReady: true,
+          criteria: [{ id: "review", description: "Get the third comparison", required: true }],
+        });
+        const scope = { id: todo.id, botId, originThreadId, scopeRevision: 1 };
+        yield* todos.reserveDispatch({
+          ...scope,
+          criterionId: "review",
+          dispatchKey: "third-comparison",
+        });
+        yield* TestClock.adjust("5 seconds");
+        const [first] = yield* todos.claimDue();
+        expect(first?.id).toBe(todo.id);
+        yield* todos.finishRecoveryCheck(first!);
+        yield* TestClock.adjust("30 seconds");
+        const [last] = yield* todos.claimDue();
+        expect(last).toMatchObject({ id: todo.id, finalCheck: true });
+        yield* todos.finishRecoveryCheck(last!);
+        const expectedRecovery = {
+          reason: "dispatch_unconfirmed",
+          owner: "bot",
+          resumeOn: "dispatch_receipt",
+        };
+        expect(yield* todos.getAcceptance(scope)).toMatchObject({
+          recovery: expectedRecovery,
+          nextCheckAt: null,
+        });
+        expect((yield* todos.list({ botId, id: todo.id }))[0]).toMatchObject({
+          status: "waiting",
+          resultSummary: "Two comparisons verified and saved",
+          recovery: expectedRecovery,
+        });
+        yield* TestClock.adjust("1 minute");
+        expect(yield* todos.claimDue()).toEqual([]);
+        yield* todos.autoTrackDelegation({
+          botId,
+          callerThreadId: originThreadId,
+          outcomeTodoId: todo.id,
+          scopeRevision: 1,
+          criterionId: "review",
+          dedupeKey: "third-comparison",
+          linkedTaskId: "delegate:third-comparison",
+          title: "Compare offers",
+        });
+        expect((yield* todos.getAcceptance(scope))?.recovery).toBeNull();
+        expect((yield* todos.list({ botId, id: todo.id }))[0]).toMatchObject({
+          status: "in_progress",
+          resultSummary: "Two comparisons verified and saved",
+        });
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

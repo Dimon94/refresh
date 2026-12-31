@@ -1125,15 +1125,28 @@ const botOutcomeScopeFields = {
 
 const botOutcomeCompleteFields = {
   scopeRevision: Schema.optionalKey(PositiveInt),
-  selfCheckExcerpt: Schema.optionalKey(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(240)).annotate({
-      description:
-        "Excerpt of the final reply for a fresh, undelegated text-only outcome. The host checks the saved reply and labels the result as a self-check.",
-    }),
-  ),
+  selfCheckExcerpt: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(240))),
 };
 
+const BotOutcomeRecoveryReason = Schema.Literals([
+  "scope_unready",
+  "dispatch_unconfirmed",
+  "result_pending",
+  "result_blocked",
+  "evidence_missing",
+  "delivery_missing",
+]);
+export type BotOutcomeRecoveryReason = typeof BotOutcomeRecoveryReason.Type;
+
+const BotOutcomeRecovery = Schema.Struct({
+  reason: BotOutcomeRecoveryReason,
+  owner: Schema.Literal("bot"),
+  resumeOn: Schema.Literals(["scope", "dispatch_receipt", "source_result", "evidence", "delivery"]),
+});
+export type BotOutcomeRecovery = typeof BotOutcomeRecovery.Type;
+
 export const BotUserTodo = Schema.Struct({
+  recovery: Schema.optionalKey(BotOutcomeRecovery),
   scopeRevision: Schema.optionalKey(PositiveInt),
   scopeReady: Schema.optionalKey(Schema.Boolean),
   acceptance: Schema.optionalKey(Schema.Literals(["verified", "self_check", "manual", "unknown"])),

@@ -732,6 +732,9 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE bot_user_todos ADD COLUMN scope_ready INTEGER NOT NULL DEFAULT 0`;
         yield* sql`ALTER TABLE bot_user_todos ADD COLUMN acceptance TEXT`;
       }
+      if (!todoColumns.some(({ name }) => name === "recovery_reason")) {
+        yield* sql`ALTER TABLE bot_user_todos ADD COLUMN recovery_reason TEXT`;
+      }
       yield* sql`
         CREATE TABLE IF NOT EXISTS bot_todo_scopes (
           todo_id TEXT NOT NULL REFERENCES bot_user_todos(id),

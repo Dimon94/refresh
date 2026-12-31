@@ -2,6 +2,8 @@ import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BotId,
   BotOutcomeCriterion,
+  type BotOutcomeRecovery,
+  type BotOutcomeRecoveryReason,
   BotUserTodoId,
   BotValidationError,
   type BotUserTodoCompleteInput,
@@ -16,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 
 export interface OutcomeScope {
   readonly id: BotUserTodoId;
@@ -56,6 +59,7 @@ export interface OutcomeLinkRow {
   readonly source_message_id: string | null;
   readonly outcome: "completed" | "failed" | "needs_input" | "cancelled" | "conflict" | null;
   readonly active: number;
+  readonly attached: number;
 }
 
 interface ScopeRow {
@@ -66,6 +70,7 @@ interface ScopeRow {
   readonly self_check_excerpt: string | null;
   readonly delivered_message_id: string | null;
   readonly recovery_at: string | null;
+  readonly recovery_reason: BotOutcomeRecoveryReason | null;
   readonly recovery_checks: number;
   readonly scope_ready: number;
   readonly status: string;
@@ -92,6 +97,19 @@ const probeAt = (delay: number) =>
     Effect.map((now) => DateTime.formatIso(DateTime.makeUnsafe(now + delay))),
   );
 
+const recoveryTriggers = {
+  scope_unready: "scope",
+  dispatch_unconfirmed: "dispatch_receipt",
+  result_pending: "source_result",
+  result_blocked: "source_result",
+  evidence_missing: "evidence",
+  delivery_missing: "delivery",
+} satisfies Record<BotOutcomeRecoveryReason, BotOutcomeRecovery["resumeOn"]>;
+
+export function presentRecovery(reason: BotOutcomeRecoveryReason): BotOutcomeRecovery {
+  return { reason, owner: "bot", resumeOn: recoveryTriggers[reason] };
+}
+
 export const make = (
   sql: SqlClient.SqlClient,
   notifyChanged: (botId: BotId) => Effect.Effect<void>,
@@ -101,7 +119,7 @@ export const make = (
     requireEnabled = true,
   ) {
     const [row] = yield* sql<ScopeRow>`
-      SELECT s.*, t.scope_ready, t.status FROM bot_todo_scopes s
+      SELECT s.*, t.scope_ready, t.recovery_reason, t.status FROM bot_todo_scopes s
       JOIN bot_user_todos t ON t.id = s.todo_id
       JOIN bots b ON b.id = t.bot_id
       WHERE s.todo_id = ${scope.id} AND s.revision = ${scope.scopeRevision}
@@ -113,7 +131,7 @@ export const make = (
   });
 
   const links = (scope: OutcomeScope) => sql<OutcomeLinkRow>`
-    SELECT criterion_id, dispatch_key, linked_task_id, source_run_id, source_message_id, outcome, active
+    SELECT criterion_id, dispatch_key, linked_task_id, source_run_id, source_message_id, outcome, active, attached
     FROM bot_todo_links WHERE todo_id = ${scope.id} AND revision = ${scope.scopeRevision}
     ORDER BY criterion_id, dispatch_key
   `;
@@ -135,6 +153,7 @@ export const make = (
       evidence: yield* evidence(scope),
       deliveredMessageId: row.delivered_message_id,
       nextCheckAt: row.recovery_at,
+      recovery: row.recovery_reason === null ? null : presentRecovery(row.recovery_reason),
       checks: row.recovery_checks,
     };
   });
@@ -150,6 +169,34 @@ export const make = (
       VALUES (${id}, ${revision}, ${encoded})
       ON CONFLICT (todo_id, revision) DO NOTHING
     `;
+  });
+
+  const parkReason = Effect.fn("BotOutcomeAcceptance.parkReason")(function* (
+    scope: OutcomeScope,
+  ): Effect.fn.Return<BotOutcomeRecoveryReason, SqlError.SqlError> {
+    const row = yield* read(scope);
+    if (row === undefined) return "scope_unready";
+    if (row.finish_run_id !== null) return "delivery_missing";
+    const knownCriteria = decodeCriteria(row.criteria_json);
+    const active = (yield* links(scope)).filter(
+      (link) =>
+        link.active === 1 &&
+        (knownCriteria.length === 0 ||
+          knownCriteria.some(
+            (criterion) => criterion.required && criterion.id === link.criterion_id,
+          )),
+    );
+    if (
+      active.some(
+        (link) => link.linked_task_id === null || (link.attached === 0 && link.outcome === null),
+      )
+    ) {
+      return "dispatch_unconfirmed";
+    }
+    if (active.some((link) => link.outcome !== null && link.outcome !== "completed"))
+      return "result_blocked";
+    if (active.some((link) => link.outcome === null)) return "result_pending";
+    return row.scope_ready === 1 ? "evidence_missing" : "scope_unready";
   });
 
   const schedule = Effect.fn("BotOutcomeAcceptance.schedule")(function* (scope: OutcomeScope) {
@@ -380,15 +427,29 @@ export const make = (
         return yield* invalid("Evidence expiry must be a UTC timestamp.");
       }
     }
-    yield* sql`
+    const recorded = yield* sql`
       INSERT INTO bot_todo_evidence (todo_id, revision, criterion_id, dispatch_key, evidence_id,
         source_version, method, observed_at, expires_at, verdict)
       VALUES (${input.id}, ${input.scopeRevision}, ${input.criterionId},
         ${attempt?.dispatch_key ?? ""}, ${input.evidenceId}, ${input.sourceVersion},
         ${input.method}, ${observedAt}, ${input.expiresAt ?? null}, ${input.verdict})
       ON CONFLICT (todo_id, revision, criterion_id, evidence_id) DO NOTHING
+      RETURNING evidence_id
     `;
-    if (input.expiresAt !== undefined) yield* notifyChanged(input.botId);
+    if (recorded.length === 0) return;
+    if (
+      input.verdict === "pass" &&
+      row.recovery_reason === "evidence_missing" &&
+      (yield* missing(input, decodeCriteria(row.criteria_json), row.finish_run_id)).length === 0
+    ) {
+      yield* sql`
+        UPDATE bot_user_todos SET recovery_reason = NULL
+        WHERE id = ${input.id} AND scope_revision = ${input.scopeRevision}
+      `;
+      yield* notifyChanged(input.botId);
+    } else if (input.expiresAt !== undefined) {
+      yield* notifyChanged(input.botId);
+    }
     if (input.verdict === "fail") yield* reopenIfUnsupported(input, "Acceptance evidence failed");
   });
 
@@ -403,7 +464,8 @@ export const make = (
     const now = yield* nowIso;
     const changed = yield* sql<{ id: string }>`
       UPDATE bot_user_todos SET status = 'waiting', completed_by = NULL, completed_at = NULL,
-        acceptance = 'unknown', result_summary = ${reason}, dedupe_key = NULL, updated_at = ${now}
+        acceptance = 'unknown', recovery_reason = 'evidence_missing',
+        result_summary = ${reason}, dedupe_key = NULL, updated_at = ${now}
       WHERE id = ${scope.id} AND scope_revision = ${scope.scopeRevision} AND completed_by = 'bot'
         AND acceptance = 'verified'
       RETURNING id
@@ -529,6 +591,7 @@ export const make = (
         yield* sql`
           UPDATE bot_user_todos SET status = 'completed', completed_at = ${completedAt},
             updated_at = ${completedAt}, completed_by = 'bot', acceptance = ${verdict.success},
+            recovery_reason = NULL,
             result_summary = COALESCE(${row.finish_summary}, result_summary)
           WHERE id = ${scope.id}
         `;
@@ -614,6 +677,7 @@ export const make = (
   return {
     init,
     details,
+    parkReason,
     prepare,
     reserveDispatch,
     attach,

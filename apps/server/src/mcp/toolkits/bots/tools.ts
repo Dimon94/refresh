@@ -44,8 +44,7 @@ const BotTodoUpsertTool = Tool.make(BOT_TODO_UPSERT_MCP_TOOL, {
   .annotate(Tool.Idempotent, true);
 
 const BotTodoCompleteTool = Tool.make(BOT_TODO_COMPLETE_MCP_TOOL, {
-  description:
-    "Stage the current Bot outcome for delivery. The host closes it after validating the current checklist and saving the final reply. A summary alone is a progress note.",
+  description: "Prepare a verified Bot outcome for final delivery.",
   parameters: BotTodoCompleteMcpInput,
   success: Schema.Struct({ result: Schema.Json }),
   failure: Schema.Union([BotNotImplementedError, OrchestratorMcpFailure]),
