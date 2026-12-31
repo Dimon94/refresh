@@ -102,6 +102,7 @@ export function BotNotificationSettings() {
         />
         <SettingsRow
           {...setting("bot-proactive-check-ins")}
+          serverScoped
           description={gt`Let Bots follow up on recent work at 09:30, 13:30, 17:30, or 21:30 (server time).`}
           control={
             <Switch
