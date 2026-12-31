@@ -112,7 +112,7 @@ const decodeReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReport
 
 export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(function* (
   deps: BotTodoSyncDeps,
-  indexedSubagents = new Map<ThreadId, ReadonlyArray<OrchestrationV2Subagent>>(),
+  indexedSubagents: Map<ThreadId, ReadonlyArray<OrchestrationV2Subagent>> = new Map(),
 ) {
   const scopes = yield* deps.todos.claimDue();
   for (const scope of scopes) {
@@ -244,7 +244,13 @@ export const botTodoSyncReactorLayer = Layer.effectDiscard(
         const message = records?.messages.findLast(
           (entry) => !entry.streaming && entry.text.trim() !== "",
         );
-        if (run?.completedAt == null || message === undefined) return null;
+        if (
+          run?.completedAt == null ||
+          message === undefined ||
+          records?.thread.archivedAt != null ||
+          records?.thread.deletedAt != null
+        )
+          return null;
         const latest = yield* threads
           .getThreadRecords(threadId, ["messages"], {
             messageRoles: ["user"],
