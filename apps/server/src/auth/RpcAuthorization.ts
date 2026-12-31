@@ -114,6 +114,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botUserProfileSet]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botUserProfileSet],
   [WS_METHODS.botTodosSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botTodosHistory]: AuthOrchestrationReadScope,
+  [WS_METHODS.botTodosUpsert]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botTodosUpsert],
   [WS_METHODS.botTodosToggle]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botTodosToggle],
   [WS_METHODS.botTodosDismiss]: BOT_CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.botTodosDismiss],
   [WS_METHODS.delegatedTasksChain]: AuthOrchestrationReadScope,

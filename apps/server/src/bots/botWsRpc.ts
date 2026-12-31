@@ -228,6 +228,7 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
       [WS_METHODS.botUserProfileSet]: ({ content }) => botMemory.setUserProfile(content),
       [WS_METHODS.botTodosSubscribe]: ({ botId }) => userTodos.subscribe(botId),
       [WS_METHODS.botTodosHistory]: (input) => userTodos.listHistory(input),
+      [WS_METHODS.botTodosUpsert]: (input) => userTodos.upsert(input),
       [WS_METHODS.botTodosToggle]: (input) => userTodos.toggle(input),
       [WS_METHODS.botTodosDismiss]: (input) => userTodos.dismiss(input),
       [WS_METHODS.delegatedTasksChain]: ({ taskId }) => readDelegatedTaskChain(botSql, taskId),

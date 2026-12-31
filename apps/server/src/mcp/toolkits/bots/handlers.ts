@@ -1,4 +1,7 @@
 import {
+  BOT_TODO_COMPLETE_MCP_TOOL,
+  BOT_TODO_LIST_MCP_TOOL,
+  BOT_TODO_UPSERT_MCP_TOOL,
   BotGroupId,
   BotRunTrigger,
   GLOBAL_STRUCTURED_MEMORY_SCOPE,
@@ -7,6 +10,9 @@ import {
   isBotGroupThread,
   isBotConversationThread,
   BotNotImplementedError,
+  type BotTodoCompleteMcpInput,
+  type BotTodoListMcpInput,
+  type BotTodoUpsertMcpInput,
   type BotValidationError,
   REFRESH_BOTS_MCP_TOOL,
   type RefreshBotsRequest,
@@ -746,7 +752,55 @@ export const layer = McpToolAccess.toLayer(
           return trigger(request).pipe(Effect.provide(services));
       }
     };
+    const resolveStandaloneTodoBot = Effect.fn("mcp.botTodos.resolveBot")(function* () {
+      const { thread } = yield* McpInvocationContext.McpInvocationContext;
+      const group = thread ? parseBotGroupThreadId(thread.threadId) : null;
+      const actingBotId = group?.botId ?? (thread ? yield* guard.actingBot(thread.threadId) : null);
+      if (actingBotId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Bot outcome todo tools can only be called from a Bot thread.",
+        });
+      }
+      return { botId: actingBotId, thread };
+    });
+
     return {
+      [BOT_TODO_UPSERT_MCP_TOOL]: McpToolAccess.writes((request: BotTodoUpsertMcpInput) =>
+        Effect.gen(function* () {
+          const { botId, thread } = yield* resolveStandaloneTodoBot();
+          return yield* userTodos
+            .upsert({
+              ...request,
+              botId,
+              ...(thread === undefined ? {} : { originThreadId: thread.threadId }),
+            })
+            .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+        }),
+      ),
+      [BOT_TODO_COMPLETE_MCP_TOOL]: McpToolAccess.writes((request: BotTodoCompleteMcpInput) =>
+        Effect.gen(function* () {
+          const { botId } = yield* resolveStandaloneTodoBot();
+          return yield* userTodos
+            .complete({
+              ...request,
+              botId,
+              completedBy: "bot",
+            })
+            .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+        }),
+      ),
+      [BOT_TODO_LIST_MCP_TOOL]: McpToolAccess.reads((request: BotTodoListMcpInput) =>
+        Effect.gen(function* () {
+          const { botId } = yield* resolveStandaloneTodoBot();
+          return yield* userTodos
+            .list({
+              ...request,
+              botId,
+            })
+            .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
+        }),
+      ),
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) =>
           action === "bot_recall" ||

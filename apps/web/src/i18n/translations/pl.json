@@ -14748,5 +14748,12 @@
   "7f5e7ff3f704580f": "Dziennik uruchomienia w tle",
   "b01c5e1664ce41f9": "Podgląd uruchomienia w tle",
   "76bd5aaf2a5f3404": ["Odpowiedz, aby kontynuować rozmowę z ", ["name"], "…"],
-  "b45e75bcf8e87aba": ["Zapytaj ", ["name"], " o to uruchomienie lub wydaj kolejne polecenie…"]
+  "b45e75bcf8e87aba": ["Zapytaj ", ["name"], " o to uruchomienie lub wydaj kolejne polecenie…"],
+  "250871fb49e00ead": "No outcomes yet",
+  "0d60920ac77c0cf2": "Could not add outcome",
+  "1ac9104a7df32c80": "Add outcome",
+  "c65ed0a64f9c1495": "Add an outcome…",
+  "9f4320797512dc05": "Outcome title",
+  "b598f99d80b504b3": "Save outcome",
+  "7ce170bd7ac6ddb4": "Cancel adding outcome"
 }

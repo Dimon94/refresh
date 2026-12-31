@@ -8,6 +8,7 @@ import {
   RunId,
   ProjectId,
 } from "@t3tools/contracts/baseSchemas";
+import { BotUserTodoId } from "@t3tools/contracts/bots";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   OrchestrationV2DelegatedFrom,
@@ -245,6 +246,16 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    outcomeTodoId: Schema.optional(
+      BotUserTodoId.annotate({
+        description: "Existing Bot outcome todo id to link.",
+      }),
+    ),
+    trackOutcomeTitle: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Optional short title to auto-track in Bot Outcomes.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     threadId: ThreadId,
@@ -254,6 +265,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
     standingRules: Schema.optional(Schema.Array(Schema.String)),
+    outcomeTodoId: Schema.optional(BotUserTodoId),
   }),
   dependencies: [
     ...shared.dependencies,

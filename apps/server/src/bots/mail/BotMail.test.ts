@@ -2825,3 +2825,73 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "auto-tracks an in_progress outcome todo on Bot conversation delegated task send (idempotent) and syncs receipt status",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const { sql, mail, deliveries } = yield* setup;
+        const sender = botId("chief");
+        const worker = botId("coder");
+        const convThread = ThreadId.make(`bot-conversation:${sender}:1`);
+        yield* insertBot(sql, sender);
+        yield* insertBot(sql, worker);
+        yield* sql`
+          INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+          VALUES (${sender}, ${convThread}, 'conversation', '2026-12-29T00:00:00.000Z')
+        `.pipe(Effect.orDie);
+
+        const first = yield* mail.send(convThread, {
+          toBotId: worker,
+          text: "Audit database indexes and return benchmark numbers",
+          dispatchKey: "audit-db-indexes",
+          trackOutcomeTitle: "Audit database indexes",
+        });
+        expect(first.outcomeTodoId).toBeTruthy();
+
+        const retry = yield* mail.send(convThread, {
+          toBotId: worker,
+          text: "Audit database indexes and return benchmark numbers",
+          dispatchKey: "audit-db-indexes",
+        });
+        expect(retry.deduped).toBe(true);
+        expect(retry.outcomeTodoId).toBe(first.outcomeTodoId);
+
+        const rowsBefore = yield* sql<{
+          id: string;
+          title: string;
+          status: string;
+          linked_task_id: string | null;
+        }>`SELECT id, title, status, linked_task_id FROM bot_user_todos WHERE bot_id = ${sender}`.pipe(
+          Effect.orDie,
+        );
+        expect(rowsBefore).toEqual([
+          {
+            id: first.outcomeTodoId!,
+            title: "Audit database indexes",
+            status: "in_progress",
+            linked_task_id: `mail:${first.taskId}`,
+          },
+        ]);
+
+        // Completing the target run syncs the linked todo summary and passes outcomeTodoId on receipt delivery.
+        yield* endRun(sql, first.runId, "succeeded", {
+          summary: "Added 2 composite indexes; p95 down 48%",
+        });
+        yield* mail.onRunEnded(first.runId);
+
+        const [rowAfter] = yield* sql<{
+          status: string;
+          result_summary: string | null;
+        }>`SELECT status, result_summary FROM bot_user_todos WHERE id = ${first.outcomeTodoId!}`.pipe(
+          Effect.orDie,
+        );
+        expect(rowAfter).toEqual({
+          status: "in_progress",
+          result_summary: "Added 2 composite indexes; p95 down 48%",
+        });
+        expect(deliveries.at(-1)?.outcomeTodoId).toBe(first.outcomeTodoId);
+      }),
+    ),
+);

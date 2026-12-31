@@ -305,6 +305,8 @@ export const DelegatedTaskSendInput = Schema.Struct({
   dispatchKey: Schema.optionalKey(TrimmedNonEmptyString),
   metadata: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8000))),
   inReplyTo: Schema.optionalKey(TrimmedNonEmptyString),
+  outcomeTodoId: Schema.optionalKey(TrimmedNonEmptyString.pipe(Schema.brand("BotUserTodoId"))),
+  trackOutcomeTitle: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type DelegatedTaskSendInput = typeof DelegatedTaskSendInput.Type;
 export const DelegatedTaskReplyTo = Schema.Union([
@@ -319,6 +321,7 @@ export const DelegatedTaskSendResult = Schema.Struct({
   runId: BotRunId,
   replyTo: DelegatedTaskReplyTo,
   deduped: Schema.Boolean,
+  outcomeTodoId: Schema.optionalKey(TrimmedNonEmptyString.pipe(Schema.brand("BotUserTodoId"))),
 });
 export type DelegatedTaskSendResult = typeof DelegatedTaskSendResult.Type;
 export const DelegatedTaskState = Schema.Literals([
@@ -860,6 +863,9 @@ export interface PluginBots {
 }
 
 export const REFRESH_BOTS_MCP_TOOL = "refresh_bots";
+export const BOT_TODO_UPSERT_MCP_TOOL = "bot_todo_upsert";
+export const BOT_TODO_COMPLETE_MCP_TOOL = "bot_todo_complete";
+export const BOT_TODO_LIST_MCP_TOOL = "bot_todo_list";
 export const BotScheduleSetEnabledInput = Schema.Struct({
   botId: BotId,
   scheduleId: ScheduleId,
@@ -1152,6 +1158,69 @@ export const BotUserTodoDismissInput = Schema.Struct({
   id: BotUserTodoId,
 });
 export type BotUserTodoDismissInput = typeof BotUserTodoDismissInput.Type;
+
+export const BotUserTodoClientUpsertInput = Schema.Struct({
+  id: Schema.optionalKey(BotUserTodoId),
+  botId: BotId,
+  title: TrimmedNonEmptyString,
+  status: Schema.optionalKey(BotUserTodoActiveStatus),
+  resultSummary: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  dedupeKey: Schema.optionalKey(TrimmedNonEmptyString),
+  originThreadId: Schema.optionalKey(ThreadId),
+  originMessageId: Schema.optionalKey(MessageId),
+  linkedRunId: Schema.optionalKey(BotRunId),
+  linkedTaskId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotUserTodoClientUpsertInput = typeof BotUserTodoClientUpsertInput.Type;
+
+const describedTrimmed = (description: string) =>
+  Schema.String.annotate({ description }).pipe(Schema.decodeTo(TrimmedNonEmptyString));
+
+const describedTodoId = (description: string) =>
+  Schema.String.annotate({ description }).pipe(Schema.decodeTo(BotUserTodoId));
+
+export const BotTodoUpsertMcpInput = Schema.Struct({
+  title: describedTrimmed("Concise user-facing outcome title (1-120 chars)."),
+  id: Schema.optionalKey(describedTodoId("Existing outcome id to update.")),
+  dedupeKey: Schema.optionalKey(
+    describedTrimmed("Stable per-request key so retries update instead of duplicating."),
+  ),
+  status: Schema.optionalKey(
+    BotUserTodoActiveStatus.annotate({
+      description: "'in_progress' (default), 'waiting' (blocked on user), or 'pending'.",
+    }),
+  ),
+  resultSummary: Schema.optionalKey(
+    Schema.NullOr(Schema.String).annotate({
+      description: "Optional 1-line progress or blocker note.",
+    }),
+  ),
+});
+export type BotTodoUpsertMcpInput = typeof BotTodoUpsertMcpInput.Type;
+
+export const BotTodoCompleteMcpInput = Schema.Struct({
+  id: describedTodoId("Outcome id from <bot_open_todos>, bot_todo_upsert, or bot_todo_list."),
+  resultSummary: Schema.optionalKey(
+    Schema.NullOr(Schema.String).annotate({
+      description: "Concise 1-line verified outcome summary.",
+    }),
+  ),
+});
+export type BotTodoCompleteMcpInput = typeof BotTodoCompleteMcpInput.Type;
+
+export const BotTodoListMcpInput = Schema.Struct({
+  includeHistory: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "Include older completed outcomes (default false).",
+    }),
+  ),
+  limit: Schema.optionalKey(
+    PositiveInt.annotate({
+      description: "Max items to return (default 100).",
+    }),
+  ),
+});
+export type BotTodoListMcpInput = typeof BotTodoListMcpInput.Type;
 
 export const BotBoardItemId = TrimmedNonEmptyString.pipe(Schema.brand("BotBoardItemId"));
 export type BotBoardItemId = typeof BotBoardItemId.Type;

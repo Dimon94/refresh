@@ -12,6 +12,7 @@ import {
   CoordinatorMailFollowUp,
   type BotFailureClass,
   type BotId,
+  type BotUserTodoId,
   type DelegatedTaskAction,
   type DelegatedTaskChain,
   type DelegatedTaskChainNode,
@@ -43,6 +44,7 @@ import {
 import type { TopicBus } from "../contract/services.ts";
 import { classifyBotFailure, parseBotFailureClass } from "../failureTaxonomy.ts";
 import { readBreaker, type WakeRequest, type WakeTicket } from "../run/wakeQueue.ts";
+import { makeBotUserTodos } from "../todos/BotUserTodosService.ts";
 
 const stringProp = (description: string) => ({ type: "string", description }) as const;
 
@@ -75,6 +77,8 @@ export const DELEGATED_TASK_TOOLS: ReadonlyArray<{
         inReplyTo: stringProp(
           "Optional id of a delegated task whose report you are answering; the new task joins that task's root.",
         ),
+        outcomeTodoId: stringProp("Optional existing Bot outcome todo id to link."),
+        trackOutcomeTitle: stringProp("Optional short title to auto-track in Bot Outcomes."),
       },
     },
     pluginId: DELEGATED_TASK_MOUNT_ID,
@@ -114,6 +118,7 @@ export interface DelegatedTaskReceipt {
   readonly summary: string | null;
   readonly report: TaskReport;
   readonly executorName?: string;
+  readonly outcomeTodoId?: BotUserTodoId | undefined;
 }
 
 // Delivery outcomes distinguish permanent targets (deleted group, unwritable thread,
@@ -435,6 +440,7 @@ export interface DelegatedTaskDeps {
   readonly bus: Pick<TopicBus["Service"], "subscribe" | "emit">;
   readonly wake: PubSub.PubSub<BotId>;
   readonly mailChanges?: PubSub.PubSub<void> | undefined;
+  readonly todoChanges?: PubSub.PubSub<BotId> | undefined;
   readonly delivery: DelegatedTaskDeliveryAdapter;
   readonly lastAssistantText: (runId: BotRunId) => Effect.Effect<string | undefined>;
 }
@@ -468,6 +474,13 @@ export const make = (deps: DelegatedTaskDeps) => {
   const { sql, runs, bus, wake, delivery, lastAssistantText } = deps;
   const followUpLock = Semaphore.makeUnsafe(1);
   const instanceId = SecureRandom.uuidV4Unsafe();
+  const userTodos = makeBotUserTodos(
+    sql,
+    {
+      uuidV4: () => Effect.sync(() => SecureRandom.uuidV4Unsafe()),
+    } as SecureRandom.SecureRandom["Service"],
+    deps.todoChanges,
+  );
 
   /** The caller is always the thread the tool ran in; input never picks the sender. */
   const deriveCaller = Effect.fn("DelegatedTasks.deriveCaller")(function* (
@@ -775,12 +788,32 @@ export const make = (deps: DelegatedTaskDeps) => {
           AND dispatch_key = ${input.dispatchKey}
       `.pipe(Effect.orDie);
       if (existing !== undefined) {
+        const tracked =
+          replyTo.kind === "thread"
+            ? yield* userTodos.autoTrackDelegation({
+                botId: fromBotId,
+                callerThreadId,
+                linkedTaskId: `mail:${existing.id}`,
+                title: input.text,
+                dedupeKey:
+                  input.dispatchKey !== undefined
+                    ? `mail:${input.dispatchKey}`
+                    : `mail:${existing.id}`,
+                ...(input.outcomeTodoId === undefined
+                  ? {}
+                  : { outcomeTodoId: input.outcomeTodoId }),
+                ...(input.trackOutcomeTitle === undefined
+                  ? {}
+                  : { trackOutcomeTitle: input.trackOutcomeTitle }),
+              })
+            : null;
         return {
           taskId: existing.id,
           rootTaskId: existing.root_task_id ?? existing.id,
           runId: existing.run_id,
           replyTo: decodeReplyTo(existing.reply_to_json),
           deduped: true,
+          ...(tracked === null ? {} : { outcomeTodoId: tracked.id }),
         };
       }
     }
@@ -890,12 +923,28 @@ export const make = (deps: DelegatedTaskDeps) => {
         return yield* invalid("Delegated tasks tripped its breaker; reset it first.");
       return yield* invalid("The delegated task could not be queued.");
     }
+    const tracked =
+      replyTo.kind === "thread"
+        ? yield* userTodos.autoTrackDelegation({
+            botId: fromBotId,
+            callerThreadId,
+            linkedTaskId: `mail:${mailId}`,
+            title: input.text,
+            dedupeKey:
+              input.dispatchKey !== undefined ? `mail:${input.dispatchKey}` : `mail:${mailId}`,
+            ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
+            ...(input.trackOutcomeTitle === undefined
+              ? {}
+              : { trackOutcomeTitle: input.trackOutcomeTitle }),
+          })
+        : null;
     return {
       taskId: mailId,
       rootTaskId: lineage.rootTaskId,
       runId: ticket.runId,
       replyTo,
       deduped: ticket.deduped,
+      ...(tracked === null ? {} : { outcomeTodoId: tracked.id }),
     };
   });
 
@@ -1221,6 +1270,12 @@ export const make = (deps: DelegatedTaskDeps) => {
   // Receipt recording is pure bookkeeping: once the target run is terminal the receipt
   // status is durable evidence, independent of when or whether the reply gets delivered.
   const recordReceipt = Effect.fn("DelegatedTasks.recordReceipt")(function* (runId: BotRunId) {
+    const todoSyncs: Array<{
+      readonly botId: BotId;
+      readonly linkedTaskId: string;
+      readonly outcome: "completed" | "failed" | "needs_input";
+      readonly summary: string;
+    }> = [];
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -1255,10 +1310,19 @@ export const make = (deps: DelegatedTaskDeps) => {
               failure_class = COALESCE(${failureClass}, failure_class),
               completed_at = ${now}, next_attempt_at = ${now}
               WHERE id = ${mail.id} AND state = 'running'`;
+            todoSyncs.push({
+              botId: mail.from_bot_id,
+              linkedTaskId: `mail:${mail.id}`,
+              outcome: report.status,
+              summary: report.summary,
+            });
           }
         }),
       )
       .pipe(Effect.orDie);
+    for (const sync of todoSyncs) {
+      yield* userTodos.syncLinkedTaskOutcome(sync).pipe(Effect.ignoreCause({ log: true }));
+    }
   });
 
   const claimAttempts = Effect.fn("DelegatedTasks.claimAttempts")(function* (
@@ -1303,6 +1367,10 @@ export const make = (deps: DelegatedTaskDeps) => {
     if (claimed === undefined) return;
     const attempt = claimed.attempts;
     const { report, executorName } = yield* reportForDelivery(claimed);
+    const linkedTodo = yield* userTodos.findOpenByLinkedTask(
+      claimed.from_bot_id,
+      `mail:${claimed.id}`,
+    );
     const outcome = yield* delivery[decodeReplyTo(claimed.reply_to_json).kind]({
       mailId: claimed.id,
       fromBotId: claimed.from_bot_id,
@@ -1313,6 +1381,7 @@ export const make = (deps: DelegatedTaskDeps) => {
       summary: claimed.receipt_summary,
       report,
       executorName,
+      ...(linkedTodo === null ? {} : { outcomeTodoId: linkedTodo.id }),
     } satisfies DelegatedTaskReceipt).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Delegated task delivery attempt failed", cause).pipe(

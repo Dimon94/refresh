@@ -1,4 +1,8 @@
-import { botActiveStandingRules, botThreadCaller } from "../thread/botGuard.ts";
+import {
+  autoTrackBotDelegationOutcome,
+  botActiveStandingRules,
+  botThreadCaller,
+} from "../thread/botGuard.ts";
 import {
   GitRefName,
   MessageId,
@@ -674,6 +678,27 @@ const launchesThread = McpToolAccess.startsThreads(
           link: link ?? null,
         });
       const standingRules = bot !== null ? yield* botActiveStandingRules(caller?.id) : undefined;
+      const shouldTrackOutcome =
+        bot !== null &&
+        caller !== undefined &&
+        (Boolean(input.message?.trim()) ||
+          input.outcomeTodoId !== undefined ||
+          input.trackOutcomeTitle !== undefined);
+      const outcomeTodoId = shouldTrackOutcome
+        ? yield* autoTrackBotDelegationOutcome({
+            callerThreadId: caller.id,
+            linkedTaskId: `thread:${thread.id}`,
+            title: thread.title,
+            dedupeKey:
+              input.clientRequestId !== undefined
+                ? `launch:${input.clientRequestId}`
+                : `launch:${thread.id}`,
+            ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
+            ...(input.trackOutcomeTitle === undefined
+              ? {}
+              : { trackOutcomeTitle: input.trackOutcomeTitle }),
+          })
+        : undefined;
       return {
         threadId: thread.id,
         link,
@@ -682,6 +707,7 @@ const launchesThread = McpToolAccess.startsThreads(
         runId: run?.id ?? null,
         status: run?.status ?? null,
         ...(standingRules === undefined ? {} : { standingRules }),
+        ...(outcomeTodoId === undefined ? {} : { outcomeTodoId }),
       };
     }),
   // The launched thread carries the caller's link, if it has one.

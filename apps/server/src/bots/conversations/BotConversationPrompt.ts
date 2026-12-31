@@ -100,8 +100,8 @@ const make = Effect.gen(function* () {
   const userTodosOption = yield* Effect.serviceOption(BotUserTodosService);
   const renderOpenTodos = (botId: Bot["id"]) =>
     Option.isSome(userTodosOption)
-      ? userTodosOption.value.renderOpenTodosBlock(botId)
-      : renderOpenTodosBlock(sql, botId);
+      ? userTodosOption.value.renderOpenTodosBlock(botId, undefined, { includeEmptyAnchor: true })
+      : renderOpenTodosBlock(sql, botId, undefined, { includeEmptyAnchor: true });
   const awareness = yield* BotAwarenessService.BotAwarenessService;
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
@@ -180,8 +180,12 @@ const make = Effect.gen(function* () {
       const structuredHotMemoryDelta = awarenessResult.memoryChanged
         ? yield* renderHotMemory(bot.id)
         : undefined;
+      const openTodosDelta =
+        awarenessResult.todosChanged && (isConversation || run)
+          ? yield* renderOpenTodos(bot.id)
+          : undefined;
       return (
-        [structuredHotMemoryDelta, memoryDelta, awarenessResult.text]
+        [structuredHotMemoryDelta, openTodosDelta, memoryDelta, awarenessResult.text]
           .filter(Boolean)
           .join("\n\n") || undefined
       );

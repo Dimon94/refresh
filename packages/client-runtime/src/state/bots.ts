@@ -1107,6 +1107,10 @@ function createBotTodosEnvironmentAtoms<R, E>(
     refreshTrigger: ({ environmentId, input }) =>
       subscribe({ environmentId, input: { botId: input.botId } }),
   });
+  const upsert = createEnvironmentRpcCommand(runtime, {
+    label: "bot-todos:upsert",
+    tag: WS_METHODS.botTodosUpsert,
+  });
   const toggle = createEnvironmentRpcCommand(runtime, {
     label: "bot-todos:toggle",
     tag: WS_METHODS.botTodosToggle,
@@ -1115,7 +1119,7 @@ function createBotTodosEnvironmentAtoms<R, E>(
     label: "bot-todos:dismiss",
     tag: WS_METHODS.botTodosDismiss,
   });
-  return { subscribe, history, toggle, dismiss };
+  return { subscribe, history, upsert, toggle, dismiss };
 }
 
 function createBotMentionsEnvironmentAtoms<R, E>(

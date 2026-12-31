@@ -80,6 +80,7 @@ import * as MailThreadDelivery from "../mail/threadDelivery.ts";
 import * as MemoryService from "../memory/BotMemoryService.ts";
 import * as StructuredMemory from "../memory/StructuredMemoryService.ts";
 import * as UserTodos from "../todos/BotUserTodosService.ts";
+import { botTodoSyncReactorLayer } from "../todos/BotTodoSyncReactor.ts";
 import * as Desk from "../desk/BuiltInDesk.ts";
 import * as ThreadGuard from "../guard/BotThreadGuard.ts";
 import * as Registry from "../registry/BotRegistry.ts";
@@ -394,6 +395,7 @@ const delegatedTasksLayer = Layer.effect(
     const sql = yield* BotDatabase.BotDatabase;
     const wake = yield* BotDatabase.DelegatedTaskWake;
     const mailChanges = yield* BotDatabase.BotMailChanges;
+    const todoChangesOpt = yield* Effect.serviceOption(BotDatabase.BotUserTodoChanges);
     const runs = yield* BotRunService;
     const bus = yield* TopicBus;
     const groups = yield* BotGroups;
@@ -515,6 +517,7 @@ const delegatedTasksLayer = Layer.effect(
       bus,
       wake,
       mailChanges,
+      ...(todoChangesOpt._tag === "Some" ? { todoChanges: todoChangesOpt.value } : {}),
       delivery,
       lastAssistantText,
     });
@@ -553,5 +556,6 @@ export const layer = Layer.mergeAll(
   botMemoryLayer,
   structuredMemoryLayer,
   botUserTodosLayer,
+  botTodoSyncReactorLayer.pipe(Layer.provide(botUserTodosLayer)),
   botBoardLayer,
 );

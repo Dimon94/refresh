@@ -357,10 +357,13 @@ it.effect("isListed exposes catalog entries in every mode but tools only as load
   }),
 );
 
-it("isListed exposes cross-project coordination and bot memory tools directly for bots only", () => {
+it("isListed exposes cross-project coordination and bot memory/todo tools directly for bots only", () => {
   const service = exposure([]);
   for (const name of [
     "refresh_bots",
+    "bot_todo_upsert",
+    "bot_todo_complete",
+    "bot_todo_list",
     "t3_project_list",
     "t3_thread_list",
     "t3_thread_launch",
@@ -378,7 +381,7 @@ it.effect("search discovers refresh_bots by each advertised keyword", () =>
   Effect.gen(function* () {
     const bots = BotsToolkit.tools.refresh_bots;
     const service = exposure([tool(bots.name, bots.description ?? "")]);
-    for (const query of ["bot", "memory", "rules", "runs", "groups"]) {
+    for (const query of ["bot", "memory", "rules", "todos", "runs", "groups"]) {
       const hits = yield* service.search("session-1", query);
       assert.deepStrictEqual(
         hits.map((entry) => entry.name),

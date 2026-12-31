@@ -282,7 +282,9 @@ describe("BotConversationPrompt", () => {
           expect(turn1).toContain("[Live Runtime Snapshot @");
           expect(turn1).toContain("Ship release fix");
           expect(turn1).toContain("openCommitments=1");
-          expect(turn1).toContain("openUserTodos=1 (use refresh_bots todo_list)");
+          expect(turn1).toContain("openUserTodos=1 (use bot_todo_list / bot_todo_complete)");
+          expect(turn1).toContain("bot_todo_upsert");
+          expect(turn1).toContain("bot_todo_complete");
           expect(turn1).toContain('<bot_open_todos trust="bot_ledger_data"');
           expect(turn1).toContain("Verify release checklist");
           // Verify old bloat is completely absent.
@@ -296,6 +298,8 @@ describe("BotConversationPrompt", () => {
           const agentsMd = yield* fs.readFileString(path.join(homeDir, "AGENTS.md"));
           expect(agentsMd).toContain("You verify the Refresh Bot runtime");
           expect(agentsMd).toContain("Reactive Relay");
+          expect(agentsMd).toContain("User Outcome Todos (strict sequential contract)");
+          expect(agentsMd).toContain("bot_todo_upsert");
           expect(agentsMd).toContain("- **bot-dispatch**:");
           expect(agentsMd).toContain("- **bot-reflect**:");
           expect(agentsMd).toContain("- **bot-meditate**:");
@@ -492,6 +496,62 @@ describe("BotConversationPrompt", () => {
           );
           expect(bgPrompt).toContain("- global:deprecated_workflow");
           expect(bgPrompt).toContain("Check open tasks and dispatch work.");
+
+          // 10. Cold-start 0-todo Bot emits the 1-line anchor on turn 1, stays silent on unchanged turn 2, and re-injects <bot_open_todos> when a todo appears mid-conversation.
+          const emptyBotId = BotId.make("bot-zero-todos");
+          const emptyThreadId = botConversationThreadId(emptyBotId, 1);
+          yield* sql`
+            INSERT INTO bots (
+              id, name, avatar_json, home_project_id, model_selection_json,
+              credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json
+            )
+            VALUES (
+              ${emptyBotId}, 'Fresh Bot', '{}', ${ProjectId.make(`bot-home:${emptyBotId}`)}, '{}',
+              '[]', '[]', '{"kind":"manual"}', NULL, 'enabled', '{"kind":"user"}'
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+            VALUES (${emptyBotId}, ${emptyThreadId}, 'conversation', ${isoAt(40_000)})
+          `;
+          const emptyTurn1 = yield* prompt({
+            threadId: emptyThreadId,
+            ordinal: 1,
+            providerThreadId: "pt-empty-1",
+            latestCompactionItemId: null,
+            driverKind: "codex",
+            turn: { text: "hi", owner: true, messageId: "m-empty-1" },
+          });
+          expect(emptyTurn1).toContain("Outcomes: 0 open");
+          expect(emptyTurn1).toContain("bot_todo_upsert");
+
+          const emptyTurn2 = yield* prompt({
+            threadId: emptyThreadId,
+            ordinal: 2,
+            providerThreadId: "pt-empty-1",
+            latestCompactionItemId: null,
+            driverKind: "codex",
+            turn: { text: "just chatting", owner: true, messageId: "m-empty-2" },
+          });
+          expect(emptyTurn2).toBeUndefined();
+
+          const addedTodo = yield* userTodos.upsert({
+            botId: emptyBotId,
+            title: "Verify dark mode layout",
+            status: "in_progress",
+          });
+          const emptyTurn3 = yield* prompt({
+            threadId: emptyThreadId,
+            ordinal: 3,
+            providerThreadId: "pt-empty-1",
+            latestCompactionItemId: null,
+            driverKind: "codex",
+            turn: { text: "how is it going?", owner: true, messageId: "m-empty-3" },
+          });
+          expect(emptyTurn3).toContain("<bot_open_todos");
+          expect(emptyTurn3).toContain(addedTodo.id);
+          expect(emptyTurn3).toContain("Verify dark mode layout");
+          expect(emptyTurn3).toContain("openUserTodos: 0 -> 1");
         }).pipe(Effect.provide(Layer.mergeAll(dbLayer, promptLayer)));
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
   );

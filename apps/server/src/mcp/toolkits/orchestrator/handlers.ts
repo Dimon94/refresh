@@ -13,7 +13,12 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
-import { botActiveStandingRules, botThreadCaller, botThreadFailure } from "../thread/botGuard.ts";
+import {
+  autoTrackBotDelegationOutcome,
+  botActiveStandingRules,
+  botThreadCaller,
+  botThreadFailure,
+} from "../thread/botGuard.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
@@ -40,7 +45,24 @@ const handlers = {
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const result = yield* service.delegateTask(scope, input);
       const standingRules = yield* botActiveStandingRules(scope.thread?.threadId);
-      return standingRules === undefined ? result : { ...result, standingRules };
+      const outcomeTodoId = yield* autoTrackBotDelegationOutcome({
+        callerThreadId: scope.thread?.threadId,
+        linkedTaskId: `delegate:${result.taskId}`,
+        title: input.title ?? input.task,
+        dedupeKey:
+          input.clientRequestId !== undefined
+            ? `delegate:${input.clientRequestId}`
+            : `delegate:${result.taskId}`,
+        ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
+        ...(input.trackOutcomeTitle === undefined
+          ? {}
+          : { trackOutcomeTitle: input.trackOutcomeTitle }),
+      });
+      return {
+        ...result,
+        ...(standingRules === undefined ? {} : { standingRules }),
+        ...(outcomeTodoId === undefined ? {} : { outcomeTodoId }),
+      };
     }),
   ),
   task_status: McpToolAccess.actsAsCaller(({ taskId }) =>

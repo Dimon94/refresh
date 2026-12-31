@@ -170,6 +170,7 @@ export interface BotAwarenessTurnResult {
   readonly text: string | undefined;
   readonly reanchored: boolean;
   readonly memoryChanged?: boolean;
+  readonly todosChanged?: boolean;
 }
 
 export interface BotAwarenessCursor {

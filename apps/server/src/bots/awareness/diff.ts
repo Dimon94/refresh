@@ -841,7 +841,11 @@ export function renderAwarenessSnapshot(
   }
   if ((snapshot.counts.openUserTodos ?? 0) > 0) {
     pointerParts.push(
-      `openUserTodos=${snapshot.counts.openUserTodos} (use refresh_bots todo_list)`,
+      `openUserTodos=${snapshot.counts.openUserTodos} (use bot_todo_list / bot_todo_complete)`,
+    );
+  } else if (snapshot.counts.openUserTodos === 0) {
+    pointerParts.push(
+      "Outcomes: 0 open (use bot_todo_upsert when taking on a substantive user task)",
     );
   }
   if (snapshot.autonomyMode && snapshot.autonomyMode !== DEFAULT_BOT_AUTONOMY_MODE) {
@@ -936,7 +940,7 @@ export function renderAwarenessDelta(
   }
   if (delta.counts?.openUserTodos) {
     countLines.push(
-      `- openUserTodos: ${delta.counts.openUserTodos.prev} -> ${delta.counts.openUserTodos.next} (use refresh_bots todo_list)`,
+      `- openUserTodos: ${delta.counts.openUserTodos.prev} -> ${delta.counts.openUserTodos.next} (use bot_todo_list / bot_todo_complete)`,
     );
   }
   if (delta.counts?.autonomyMode) {

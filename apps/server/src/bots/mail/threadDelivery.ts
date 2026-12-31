@@ -1,5 +1,5 @@
 import { CommandId, type EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { TaskReport } from "@t3tools/contracts/bots";
+import type { BotUserTodoId, TaskReport } from "@t3tools/contracts/bots";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -42,6 +42,7 @@ export const TASK_REPORT_SUMMARY_MAX_CHARS = 4_000;
 
 export interface FormatTaskReportOptions {
   readonly environmentId?: EnvironmentId | null | undefined;
+  readonly outcomeTodoId?: BotUserTodoId | undefined;
 }
 
 export const formatTaskReport = (
@@ -109,6 +110,11 @@ export const formatTaskReport = (
   if (report.status === "needs_input") {
     sections.push(`Answer with a new delegated task and inReplyTo \`${report.taskId}\`.`);
   }
+  if (options?.outcomeTodoId !== undefined) {
+    sections.push(
+      `Linked outcome todo: \`${options.outcomeTodoId}\` (call \`bot_todo_complete\` with 1-line verified evidence when delivering to the user).`,
+    );
+  }
   return sections.join("\n\n");
 };
 
@@ -136,7 +142,12 @@ export const makeThreadDelivery =
           commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
           threadId: replyTo.threadId,
           messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
-          text: formatTaskReport(receipt.report, executorName, { environmentId }),
+          text: formatTaskReport(receipt.report, executorName, {
+            environmentId,
+            ...(receipt.outcomeTodoId === undefined
+              ? {}
+              : { outcomeTodoId: receipt.outcomeTodoId }),
+          }),
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "system",

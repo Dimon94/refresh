@@ -4,7 +4,12 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { DEFAULT_TEXT_GENERATION_MODEL } from "@t3tools/contracts/model";
-import { REFRESH_BOTS_MCP_TOOL } from "@t3tools/contracts/bots";
+import {
+  BOT_TODO_COMPLETE_MCP_TOOL,
+  BOT_TODO_LIST_MCP_TOOL,
+  BOT_TODO_UPSERT_MCP_TOOL,
+  REFRESH_BOTS_MCP_TOOL,
+} from "@t3tools/contracts/bots";
 import { expect, it } from "vite-plus/test";
 
 import { mcpClient, withHost } from "../../plugins/host/host.testkit.ts";
@@ -39,6 +44,8 @@ import * as ServerConfig from "../../config.ts";
 import { BotId } from "@t3tools/contracts/bots";
 
 const botTables = [
+  "bot_awareness_cursors",
+  "bot_board_items",
   "bot_commitment_coordinator_work",
   "bot_commitments",
   "bot_group_dispatch",
@@ -49,10 +56,12 @@ const botTables = [
   "bot_groups",
   "bot_mentions",
   "bot_runs",
+  "bot_structured_memories",
   "bot_thread_links",
   "bot_topic_pending",
   "bot_topic_rules",
   "bot_user_profile",
+  "bot_user_todos",
   "bot_wake_breakers",
   "bot_wake_queue",
   "bots",
@@ -595,6 +604,27 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
         text: "hidden",
       });
       expect(allowedRecall.isError).not.toBe(true);
+
+      const upsertedTodo = yield* call(BOT_TODO_UPSERT_MCP_TOOL, {
+        title: "Verify standalone MCP outcome todo",
+        dedupeKey: "standalone-mcp-todo",
+      });
+      expect(upsertedTodo.isError, JSON.stringify(upsertedTodo)).not.toBe(true);
+      const parseMcpResult = (response: typeof upsertedTodo) => {
+        const text = (response.content as ReadonlyArray<{ text?: string }> | undefined)?.[0]?.text;
+        return text ? (JSON.parse(text) as { result?: Record<string, unknown> }) : undefined;
+      };
+      const upsertedTodoId = parseMcpResult(upsertedTodo)?.result?.id as string | undefined;
+      expect(upsertedTodoId).toBeTruthy();
+      const listedTodos = yield* call(BOT_TODO_LIST_MCP_TOOL, {});
+      expect(listedTodos.isError).not.toBe(true);
+      expect(JSON.stringify(listedTodos.content)).toContain(upsertedTodoId!);
+      const completedTodo = yield* call(BOT_TODO_COMPLETE_MCP_TOOL, {
+        id: upsertedTodoId!,
+        resultSummary: "Verified via standalone bot_todo_complete",
+      });
+      expect(completedTodo.isError).not.toBe(true);
+      expect(JSON.stringify(completedTodo.content)).toContain("completed");
       bots
         .prepare(`UPDATE bot_runs SET trigger_json = '{"kind":"manual","by":"user"}' WHERE id = ?`)
         .run(fixtureRunId);
@@ -786,6 +816,10 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
         title: "Ordinary thread",
       });
       expect(ordinaryLaunch.isError).toBe(false);
+      expect(
+        (yield* ordinaryCall(BOT_TODO_UPSERT_MCP_TOOL, { title: "Should fail for non-bot" }))
+          .isError,
+      ).toBe(true);
       expect(
         readLink.get(botId, ordinaryLaunch.structuredContent?.threadId as string),
       ).toBeUndefined();

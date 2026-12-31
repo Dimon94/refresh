@@ -6,6 +6,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { parseBotConversationThreadId } from "@t3tools/contracts/bots";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +18,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as BotUserTodosService from "../bots/todos/BotUserTodosService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -69,6 +71,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const forwarding = yield* PeerForwarding.PeerForwarding;
+  const userTodosOpt = yield* Effect.serviceOption(BotUserTodosService.BotUserTodosService);
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -151,12 +154,32 @@ const make = Effect.gen(function* () {
     // Stable ids make a second delivery of the same notice a replay.
     const key = noticeKey(notice);
     const where = environmentId === null ? "" : ` environmentId ${environmentId}`;
+    const botConversation = parseBotConversationThreadId(notice.callerId);
+    const linkedTodo =
+      botConversation !== null && Option.isSome(userTodosOpt)
+        ? yield* userTodosOpt.value
+            .syncLinkedTaskOutcome({
+              botId: botConversation.botId,
+              linkedTaskId: `thread:${threadId}`,
+              outcome:
+                status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled",
+              summary:
+                status === "completed"
+                  ? "Work session finished, awaiting Bot verification"
+                  : `Work session ${status}`,
+            })
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+    const todoHint =
+      linkedTodo === null
+        ? ""
+        : ` Linked outcome todo: ${linkedTodo.id} (call bot_todo_complete with 1-line verified evidence when delivering to the user).`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:launch-notice:${key}`),
       threadId: notice.callerId,
       messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}${key}`),
-      text: `The thread you launched, ${notice.link ?? threadId}, ended: ${status}. Read it with t3_thread_read threadId ${threadId}${where}.`,
+      text: `The thread you launched, ${notice.link ?? threadId}, ended: ${status}. Read it with t3_thread_read threadId ${threadId}${where}.${todoHint}`,
       notification: {
         source: { kind: "system", launchedThreadId: threadId },
         threads: [{ threadId, ...(environmentId === null ? {} : { environmentId }) }],

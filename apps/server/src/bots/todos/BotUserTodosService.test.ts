@@ -1,8 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { BotId } from "@t3tools/contracts/bots";
+import { MessageId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotId, botConversationThreadId } from "@t3tools/contracts/bots";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as BotDatabase from "../BotDatabase.ts";
+import { handleBotTodoSyncEvent } from "./BotTodoSyncReactor.ts";
 import * as BotUserTodosService from "./BotUserTodosService.ts";
 
 const BASE_MS = Date.UTC(2026, 11, 29, 10, 0, 0);
@@ -186,5 +193,172 @@ describe("BotUserTodosService", () => {
         expect(snapshots[1]?.map((item) => item.title)).toEqual(["Verify live stream delivery"]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "emits cold-start 0-open anchor, auto-tracks delegations idempotently, and syncs settled linked tasks at turn end without touching chitchat",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const layer = yield* makeTodosLayer();
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          const todos = yield* BotUserTodosService.BotUserTodosService;
+          const bot = BotId.make("bot-sync");
+          const convThreadId = botConversationThreadId(bot, 1);
+          const launchedThreadId = ThreadId.make("thread-launched-1");
+          const subagentId = NodeId.make("sub-1");
+          yield* insertBot(bot, "SyncBot");
+
+          expect(
+            yield* todos.renderOpenTodosBlock(bot, undefined, { includeEmptyAnchor: true }),
+          ).toBe(BotUserTodosService.EMPTY_OPEN_TODOS_ANCHOR);
+
+          // Non-conversation threads never auto-track user outcome todos.
+          const nonConv = yield* todos.autoTrackDelegation({
+            botId: bot,
+            callerThreadId: ThreadId.make("ordinary-thread"),
+            linkedTaskId: "thread:ignored",
+            title: "Should not track",
+            dedupeKey: "launch:ignored",
+          });
+          expect(nonConv).toBeNull();
+
+          // Idempotent auto-tracking for a launched thread.
+          const first = yield* todos.autoTrackDelegation({
+            botId: bot,
+            callerThreadId: convThreadId,
+            linkedTaskId: `thread:${launchedThreadId}`,
+            title: "# Ship login fix\nDetails...",
+            dedupeKey: `launch:${launchedThreadId}`,
+          });
+          expect(first).not.toBeNull();
+          expect(first!.title).toBe("Ship login fix");
+          expect(first!.status).toBe("in_progress");
+          expect(first!.linkedTaskId).toBe(`thread:${launchedThreadId}`);
+
+          const retry = yield* todos.autoTrackDelegation({
+            botId: bot,
+            callerThreadId: convThreadId,
+            linkedTaskId: `thread:${launchedThreadId}`,
+            title: "Ship login fix",
+            dedupeKey: `launch:${launchedThreadId}`,
+          });
+          expect(retry?.id).toBe(first!.id);
+
+          // Explicit outcomeTodoId binds to an existing todo instead of duplicating.
+          const manual = yield* todos.upsert({
+            botId: bot,
+            title: "Audit API latency",
+            status: "pending",
+          });
+          const linkedSubagent = yield* todos.autoTrackDelegation({
+            botId: bot,
+            callerThreadId: convThreadId,
+            linkedTaskId: `delegate:${subagentId}`,
+            title: "Child prompt",
+            dedupeKey: `delegate:${subagentId}`,
+            outcomeTodoId: manual.id,
+          });
+          expect(linkedSubagent?.id).toBe(manual.id);
+          expect(linkedSubagent?.status).toBe("in_progress");
+          expect(linkedSubagent?.linkedTaskId).toBe(`delegate:${subagentId}`);
+
+          let launchedShell: OrchestrationV2ThreadShell | null = {
+            id: launchedThreadId,
+            title: "Ship login fix",
+            activeRunId: RunId.make("run-child-1"),
+            status: "running",
+            latestRunCompletedAt: null,
+            updatedAt: DateTime.makeUnsafe(BASE_MS + 1_000),
+          } as unknown as OrchestrationV2ThreadShell;
+          let subagents: ReadonlyArray<OrchestrationV2Subagent> = [
+            {
+              id: subagentId,
+              threadId: convThreadId,
+              status: "running",
+              result: null,
+              completedAt: null,
+              updatedAt: DateTime.makeUnsafe(BASE_MS + 1_000),
+            } as unknown as OrchestrationV2Subagent,
+          ];
+          const deps = {
+            sql,
+            todos,
+            getThreadShell: (tid: ThreadId) =>
+              Effect.succeed(tid === launchedThreadId ? launchedShell : null),
+            getSubagents: () => Effect.succeed(subagents),
+          };
+
+          // Turn 1 ends while delegated tasks are still running -> both remain in_progress.
+          yield* handleBotTodoSyncEvent(deps, {
+            type: "run.updated",
+            threadId: convThreadId,
+            payload: {
+              status: "completed",
+              completedAt: DateTime.makeUnsafe(BASE_MS + 2_000),
+            },
+          } as unknown as OrchestrationV2DomainEvent);
+          const afterTurn1 = yield* todos.list({ botId: bot });
+          expect(afterTurn1.every((item) => item.status === "in_progress")).toBe(true);
+
+          // Subagent completes -> syncs progress onto linked todo.
+          subagents = [
+            {
+              id: subagentId,
+              threadId: convThreadId,
+              status: "completed",
+              result: "p95 reduced from 420ms to 110ms",
+              completedAt: DateTime.makeUnsafe(BASE_MS + 3_000),
+              updatedAt: DateTime.makeUnsafe(BASE_MS + 3_000),
+            } as unknown as OrchestrationV2Subagent,
+          ];
+          yield* handleBotTodoSyncEvent(deps, {
+            type: "subagent.updated",
+            threadId: convThreadId,
+            payload: subagents[0]!,
+          } as unknown as OrchestrationV2DomainEvent);
+          const afterSubagentDone = yield* todos.list({ botId: bot });
+          const manualAfterSubagent = afterSubagentDone.find((item) => item.id === manual.id);
+          expect(manualAfterSubagent?.status).toBe("in_progress");
+          expect(manualAfterSubagent?.resultSummary).toBe("p95 reduced from 420ms to 110ms");
+
+          // Launched thread completes -> Turn 2 ends without manual bot_todo_complete -> both settled linked todos auto-complete.
+          launchedShell = {
+            id: launchedThreadId,
+            title: "Ship login fix",
+            activeRunId: null,
+            status: "completed",
+            latestRunCompletedAt: DateTime.makeUnsafe(BASE_MS + 4_000),
+            updatedAt: DateTime.makeUnsafe(BASE_MS + 4_000),
+          } as unknown as OrchestrationV2ThreadShell;
+          yield* handleBotTodoSyncEvent(deps, {
+            type: "run.updated",
+            threadId: convThreadId,
+            payload: {
+              status: "completed",
+              completedAt: DateTime.makeUnsafe(BASE_MS + 5_000),
+            },
+          } as unknown as OrchestrationV2DomainEvent);
+
+          const afterTurn2 = yield* todos.list({ botId: bot });
+          expect(afterTurn2.find((item) => item.id === first!.id)?.status).toBe("completed");
+          expect(afterTurn2.find((item) => item.id === manual.id)?.status).toBe("completed");
+          expect(afterTurn2.find((item) => item.id === manual.id)?.resultSummary).toBe(
+            "p95 reduced from 420ms to 110ms",
+          );
+
+          // Pure chitchat turn after all todos are closed creates ZERO todos.
+          yield* handleBotTodoSyncEvent(deps, {
+            type: "run.updated",
+            threadId: convThreadId,
+            payload: {
+              status: "completed",
+              completedAt: DateTime.makeUnsafe(BASE_MS + 6_000),
+            },
+          } as unknown as OrchestrationV2DomainEvent);
+          expect((yield* todos.list({ botId: bot })).length).toBe(2);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

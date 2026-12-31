@@ -48,6 +48,7 @@ export const BOT_CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botStructuredMemorySupersede]: AuthOrchestrationOperateScope,
   [WS_METHODS.botStructuredMemoryRevoke]: AuthOrchestrationOperateScope,
   [WS_METHODS.botUserProfileSet]: AuthSettingsWriteScope,
+  [WS_METHODS.botTodosUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botTodosToggle]: AuthOrchestrationOperateScope,
   [WS_METHODS.botTodosDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.botBoardCreate]: AuthOrchestrationOperateScope,

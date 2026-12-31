@@ -1453,3 +1453,94 @@ it.effect(
       expect(botLaunchAfterRevoke).not.toHaveProperty("standingRules");
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect(
+  "t3_thread_launch from a Bot conversation auto-tracks an in_progress outcome todo idempotently and returns outcomeTodoId",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bot-launch-todos-" });
+      const configLayer = ServerConfig.layerTest(baseDir, baseDir);
+      const dbLayer = BotDatabase.layer.pipe(Layer.provide(configLayer));
+      const botId = BotId.make("bot-launch-todos");
+      const botThreadId = botConversationThreadId(botId, 1);
+      const ordinaryThreadId = ThreadId.make("thread:ordinary-launch-caller");
+      const guardLayer = Layer.succeed(BotThreadGuard, {
+        actingBot: (threadId: ThreadId) => Effect.succeed(threadId === botThreadId ? botId : null),
+        recordLaunched: () => Effect.void,
+        check: () => Effect.void,
+        handTo: () => Effect.die("unused"),
+        attribution: () => Effect.succeed(null),
+        changes: Stream.empty,
+      } as unknown as BotThreadGuard["Service"]);
+      const botLayer = Layer.merge(dbLayer, guardLayer);
+
+      const builtBot = yield* Layer.build(botLayer);
+      const sql = Context.get(builtBot, BotDatabase.BotDatabase);
+      yield* sql`
+        INSERT INTO bots (
+          id, name, avatar_json, home_project_id, model_selection_json,
+          credential_refs_json, allowed_topics_json, source_json, manual_prompt, status, created_by_json
+        )
+        VALUES (
+          ${botId}, 'Launch Bot', '{}', ${ProjectId.make(`bot-home:${botId}`)}, '{}',
+          '[]', '[]', '{"kind":"manual"}', NULL, 'enabled', '{"kind":"user"}'
+        )
+      `.pipe(Effect.orDie);
+
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const botHarness = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: liveThreadShell(botThreadId),
+        botLayer: Layer.succeedContext(builtBot),
+      });
+
+      const first = (yield* botHarness.call("t3_thread_launch", {
+        projectId: botHarness.projectId,
+        title: "Build outcome tracker",
+        message: "Implement the feature and run tests",
+        clientRequestId: "launch-req-1",
+      })).at(-1)?.result as { threadId: string; outcomeTodoId?: string };
+      expect(first.outcomeTodoId).toBeTruthy();
+
+      // Retry with same clientRequestId reuses the exact same todo row (idempotent).
+      const retry = (yield* botHarness.call("t3_thread_launch", {
+        projectId: botHarness.projectId,
+        title: "Build outcome tracker",
+        message: "Implement the feature and run tests",
+        clientRequestId: "launch-req-1",
+      })).at(-1)?.result as { threadId: string; outcomeTodoId?: string };
+      expect(retry.outcomeTodoId).toBe(first.outcomeTodoId);
+
+      const rows = yield* sql<{
+        id: string;
+        title: string;
+        status: string;
+        linked_task_id: string | null;
+      }>`
+        SELECT id, title, status, linked_task_id FROM bot_user_todos WHERE bot_id = ${botId}
+      `.pipe(Effect.orDie);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        id: first.outcomeTodoId,
+        title: "Build outcome tracker",
+        status: "in_progress",
+        linked_task_id: `thread:${first.threadId}`,
+      });
+
+      // Ordinary non-Bot callers never get outcomeTodoId.
+      const ordinaryHarness = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: liveThreadShell(ordinaryThreadId),
+        botLayer: Layer.succeedContext(builtBot),
+      });
+      const ordinary = (yield* ordinaryHarness.call("t3_thread_launch", {
+        projectId: ordinaryHarness.projectId,
+        title: "Ordinary launch",
+        message: "Run tests",
+      })).at(-1)?.result;
+      expect(ordinary).not.toHaveProperty("outcomeTodoId");
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+);

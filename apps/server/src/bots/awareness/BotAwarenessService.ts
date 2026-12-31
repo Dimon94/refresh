@@ -857,7 +857,8 @@ const make = Effect.gen(function* () {
     const delta = computeAwarenessDelta(cursor.snapshot, snapshot, snapshot.recentEvents);
     const text = renderAwarenessDelta(delta, DEFAULT_DELTA_BUDGET_CHARS);
     const memoryChanged = cursor.snapshot.hotMemoryRevision !== snapshot.hotMemoryRevision;
-    if (text === undefined && !memoryChanged) {
+    const todosChanged = delta.counts?.openUserTodos !== undefined;
+    if (text === undefined && !memoryChanged && !todosChanged) {
       return {
         mode: "noop",
         text: undefined,
@@ -897,6 +898,7 @@ const make = Effect.gen(function* () {
       text,
       reanchored: false,
       ...(memoryChanged ? { memoryChanged: true } : {}),
+      ...(todosChanged ? { todosChanged: true } : {}),
     } satisfies BotAwarenessTurnResult;
   });
 

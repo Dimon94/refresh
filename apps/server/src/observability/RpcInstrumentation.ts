@@ -180,6 +180,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botUserProfileSet]: "bots",
   [WS_METHODS.botTodosSubscribe]: "bots",
   [WS_METHODS.botTodosHistory]: "bots",
+  [WS_METHODS.botTodosUpsert]: "bots",
   [WS_METHODS.botTodosToggle]: "bots",
   [WS_METHODS.botTodosDismiss]: "bots",
   [WS_METHODS.delegatedTasksChain]: "bots",

@@ -55,6 +55,7 @@ import {
   BotUserProfile,
   BotUserProfileSetInput,
   BotUserTodo,
+  BotUserTodoClientUpsertInput,
   BotUserTodoDismissInput,
   BotUserTodoHistoryInput,
   BotUserTodoToggleInput,
@@ -144,6 +145,7 @@ export const BOT_WS_METHODS = {
   botUserProfileSet: "botUserProfile.set",
   botTodosSubscribe: "botTodos.subscribe",
   botTodosHistory: "botTodos.history",
+  botTodosUpsert: "botTodos.upsert",
   botTodosToggle: "botTodos.toggle",
   botTodosDismiss: "botTodos.dismiss",
   delegatedTasksChain: "delegatedTasks.chain",
@@ -482,6 +484,11 @@ export const BotManagementWsRpcs = [
   Rpc.make(BOT_WS_METHODS.botTodosHistory, {
     payload: BotUserTodoHistoryInput,
     success: Schema.Array(BotUserTodo),
+    error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(BOT_WS_METHODS.botTodosUpsert, {
+    payload: BotUserTodoClientUpsertInput,
+    success: BotUserTodo,
     error: Schema.Union([BotValidationError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(BOT_WS_METHODS.botTodosToggle, {

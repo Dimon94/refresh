@@ -210,12 +210,7 @@ function BotWorkbenchShell({
   const m = useMessages();
   const [draftDetailsOpen, setDraftDetailsOpen] = useState(true);
   const runningRunsResult = useAtomValue(botEnvironment.runningRuns({ environmentId, input: {} }));
-  const botTodosResult = useAtomValue(
-    botEnvironment.todos.subscribe({ environmentId, input: { botId: bot.id } }),
-  );
-  const hasDraftTodos =
-    viewedThreadId === null &&
-    AsyncResult.getOrElse(botTodosResult, () => []).some((todo) => todo.status !== "cancelled");
+  const showDraftDetails = viewedThreadId === null;
   const boardResult = useAtomValue(
     botEnvironment.board.subscribe({ environmentId, input: { botId: bot.id } }),
   );
@@ -262,7 +257,7 @@ function BotWorkbenchShell({
         isViewingHistory={isViewingHistory}
         isViewedConversation={isViewedConversation}
         shellById={shellById}
-        showDraftDetailsToggle={hasDraftTodos}
+        showDraftDetailsToggle={showDraftDetails}
         draftDetailsOpen={draftDetailsOpen}
         onToggleDraftDetails={() => setDraftDetailsOpen((open) => !open)}
         boardNeedsAction={boardCounts?.needsAction ?? 0}
@@ -294,7 +289,7 @@ function BotWorkbenchShell({
               openBotDialog("manage", { botId: bot.id, environmentId, tab: "appearance" })
             }
           />
-          {hasDraftTodos && draftDetailsOpen ? (
+          {showDraftDetails && draftDetailsOpen ? (
             <aside
               aria-label={m(botsMessages.name)}
               data-bot-draft-details-card

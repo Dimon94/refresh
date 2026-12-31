@@ -96,6 +96,7 @@ it("renders active, carried-over, and today-completed outcomes, hides yesterday 
   vi.spyOn(botEnvironment.todos, "subscribe").mockReturnValue(todosAtom);
   vi.spyOn(botEnvironment.todos, "history").mockReturnValue(historyAtom);
   vi.spyOn(botEnvironment.todos.toggle, "permissionAtom").mockReturnValue(Atom.make(true));
+  vi.spyOn(botEnvironment.todos.upsert, "permissionAtom").mockReturnValue(Atom.make(true));
 
   const registry = AtomRegistry.make();
   const toggleCalls: Array<{ id: BotUserTodoId; completed: boolean }> = [];
@@ -176,6 +177,7 @@ it("respects prefers-reduced-motion without throwing during state transitions", 
   );
   vi.spyOn(botEnvironment.todos, "subscribe").mockReturnValue(todosAtom);
   vi.spyOn(botEnvironment.todos.toggle, "permissionAtom").mockReturnValue(Atom.make(true));
+  vi.spyOn(botEnvironment.todos.upsert, "permissionAtom").mockReturnValue(Atom.make(true));
 
   const registry = AtomRegistry.make();
   await using screen = await render(
@@ -185,4 +187,82 @@ it("respects prefers-reduced-motion without throwing during state transitions", 
   );
 
   await expect.element(screen.getByText("Reduced motion task")).toBeVisible();
+});
+
+it("renders native empty state when 0 todos exist and supports manual + add via Enter and live check-off", async () => {
+  using _timers = fakeTimers();
+  vi.setSystemTime(FIXED_NOW_MS);
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+
+  const todosAtom = Atom.make(AsyncResult.success<readonly BotUserTodo[]>([]));
+  vi.spyOn(botEnvironment.todos, "subscribe").mockReturnValue(todosAtom);
+  vi.spyOn(botEnvironment.todos.toggle, "permissionAtom").mockReturnValue(Atom.make(true));
+  vi.spyOn(botEnvironment.todos.upsert, "permissionAtom").mockReturnValue(Atom.make(true));
+
+  const registry = AtomRegistry.make();
+  const upsertCalls: Array<{ title: string; status?: string | undefined }> = [];
+  vi.spyOn(botEnvironment.todos.upsert, "run").mockImplementation((_reg, value) =>
+    Effect.sync(() => {
+      upsertCalls.push({ title: value.input.title, status: value.input.status });
+      const created = makeTodo({
+        id: "todo-manual-1",
+        title: value.input.title,
+        status: value.input.status ?? "pending",
+      });
+      const current = AsyncResult.getOrElse(registry.get(todosAtom), () => []);
+      registry.set(todosAtom, AsyncResult.success([...current, created]));
+      return created;
+    }),
+  );
+  vi.spyOn(botEnvironment.todos.toggle, "run").mockImplementation((_reg, value) =>
+    Effect.sync(() => {
+      const current = AsyncResult.getOrElse(registry.get(todosAtom), () => []);
+      const updated = current.map((item) =>
+        item.id === value.input.id
+          ? {
+              ...item,
+              status: value.input.completed ? ("completed" as const) : ("pending" as const),
+              completedAt: value.input.completed ? FIXED_TODAY_ISO : null,
+              completedBy: value.input.completed ? ("user" as const) : null,
+            }
+          : item,
+      );
+      registry.set(todosAtom, AsyncResult.success(updated));
+      return updated.find((item) => item.id === value.input.id)!;
+    }),
+  );
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <BotOutcomeTodosPanel environmentId={envId} threadId={botConversationThreadId(botId, 1)} />
+    </RegistryContext.Provider>,
+  );
+
+  // Empty state stays visible instead of vanishing.
+  await expect.element(screen.getByText("Outcomes")).toBeVisible();
+  await expect.element(screen.getByText("No outcomes yet")).toBeVisible();
+
+  // Open inline quick-add, cancel with Escape, reopen and submit via Enter.
+  await userEvent.click(screen.getByRole("button", { name: "Add outcome" }));
+  const input = screen.getByRole("textbox", { name: "Outcome title" });
+  await expect.element(input).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByText("No outcomes yet")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Add outcome" }));
+  await userEvent.fill(
+    screen.getByRole("textbox", { name: "Outcome title" }),
+    "Review PR #42 visual diff",
+  );
+  await userEvent.keyboard("{Enter}");
+
+  expect(upsertCalls).toEqual([{ title: "Review PR #42 visual diff", status: "pending" }]);
+  await expect.element(screen.getByText("Review PR #42 visual diff")).toBeVisible();
+
+  // Check it off live.
+  await userEvent.click(screen.getByRole("button", { name: /Mark "Review PR #42 visual diff"/ }));
+  await expect.element(screen.getByText("Done today")).toBeVisible();
+  await expect.element(screen.getByText("1/1")).toBeVisible();
 });

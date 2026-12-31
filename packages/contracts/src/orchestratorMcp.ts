@@ -4,6 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { BotUserTodoId } from "./bots.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -225,6 +226,16 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  outcomeTodoId: Schema.optional(
+    BotUserTodoId.annotate({
+      description: "Existing Bot outcome todo id to link.",
+    }),
+  ),
+  trackOutcomeTitle: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Optional short title to auto-track in Bot Outcomes.",
+    }),
+  ),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
@@ -336,6 +347,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   }),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   standingRules: Schema.optional(Schema.Array(Schema.String)),
+  outcomeTodoId: Schema.optional(BotUserTodoId),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 

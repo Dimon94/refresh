@@ -16,8 +16,15 @@ import {
 } from "@t3tools/contracts/bots";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { CheckIcon, ChevronDownIcon, CircleIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CheckIcon, ChevronDownIcon, CircleIcon, PlusIcon, XIcon } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 
 import { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
 import { Button } from "../components/ui/button";
@@ -81,6 +88,7 @@ export function BotOutcomeTodosPanel(props: {
     <BotOutcomeTodosSection
       environmentId={props.environmentId}
       botId={conversation.botId}
+      originThreadId={props.threadId}
       compact={props.compact ?? false}
     />
   );
@@ -89,10 +97,12 @@ export function BotOutcomeTodosPanel(props: {
 export function BotOutcomeTodosSection({
   environmentId,
   botId,
+  originThreadId,
   compact = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
+  readonly originThreadId?: ThreadId;
   readonly compact?: boolean;
 }) {
   const gt = useGT();
@@ -103,6 +113,9 @@ export function BotOutcomeTodosSection({
 
   const [dayKey, setDayKey] = useState(() => formatLocalDayKey(Date.now()));
   const [collapsed, setCollapsed] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [showAllCompleted, setShowAllCompleted] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busyId, setBusyId] = useState<BotUserTodoId | null>(null);
@@ -127,7 +140,9 @@ export function BotOutcomeTodosSection({
   );
   const todos = AsyncResult.getOrElse(todosResult, () => EMPTY_TODOS);
   const canToggle = useAtomValue(botEnvironment.todos.toggle.permissionAtom(environmentId));
+  const canUpsert = useAtomValue(botEnvironment.todos.upsert.permissionAtom(environmentId));
   const toggleCommand = useAtomCommand(botEnvironment.todos.toggle, { reportFailure: false });
+  const upsertCommand = useAtomCommand(botEnvironment.todos.upsert, { reportFailure: false });
 
   const projection = projectBotOutcomeTodos(todos, { dayKey });
   const totalVisible = projection.totalVisibleCount;
@@ -179,8 +194,6 @@ export function BotOutcomeTodosSection({
     prevRectsRef.current = nextRects;
   });
 
-  if (!hasAnyTodos) return null;
-
   const handleToggle = async (todo: BotUserTodo) => {
     if (!canToggle || busyId === todo.id) return;
     const nextCompleted = todo.status !== "completed";
@@ -199,10 +212,57 @@ export function BotOutcomeTodosSection({
     }
   };
 
+  const handleOpenAdd = () => {
+    if (!canUpsert) return;
+    setCollapsed(false);
+    setAdding(true);
+  };
+
+  const handleCancelAdd = () => {
+    setAdding(false);
+    setDraftTitle("");
+  };
+
+  const handleSubmitAdd = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const title = draftTitle.trim();
+    if (!canUpsert || submitting || title.length === 0) return;
+    setSubmitting(true);
+    const result = await upsertCommand({
+      environmentId,
+      input: {
+        botId,
+        title,
+        status: "pending",
+        ...(originThreadId === undefined ? {} : { originThreadId }),
+      },
+    });
+    setSubmitting(false);
+    if (!AsyncResult.isSuccess(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not add outcome`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+      });
+      return;
+    }
+    setDraftTitle("");
+    setAdding(false);
+  };
+
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      handleCancelAdd();
+    }
+  };
+
   const countLabel = totalVisible > 0 ? `${projection.completedTodayCount}/${totalVisible}` : null;
 
   if (compact) {
-    const lead = projection.active[0]?.todo.title ?? gt`All done today`;
+    const lead =
+      projection.active[0]?.todo.title ??
+      (projection.completedTodayCount > 0 ? gt`All done today` : gt`None`);
     return (
       <ThreadDetailsSection
         headingId="thread-details-bot-todos-heading"
@@ -213,7 +273,10 @@ export function BotOutcomeTodosSection({
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
           <span className="shrink-0 text-muted-foreground">{gt`Outcomes`}</span>
           <span
-            className="min-w-0 flex-1 truncate text-left text-foreground/80"
+            className={cn(
+              "min-w-0 flex-1 truncate text-left",
+              totalVisible > 0 ? "text-foreground/80" : "text-muted-foreground/65",
+            )}
             dir={textDirection(lead)}
           >
             {lead}
@@ -241,30 +304,89 @@ export function BotOutcomeTodosSection({
       headingId="thread-details-bot-todos-heading"
       title={gt`Outcomes`}
       actions={
-        countLabel ? (
-          <Button
-            variant="ghost-muted"
-            size="micro"
-            aria-expanded={!collapsed}
-            aria-label={
-              collapsed
-                ? gt`Expand outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
-                : gt`Collapse outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
-            }
-            onClick={() => setCollapsed((value) => !value)}
-          >
-            <span className="text-2xs font-medium tabular-nums">{countLabel}</span>
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
-            />
-          </Button>
-        ) : null
+        <>
+          {canUpsert ? (
+            <Button
+              variant="ghost-muted"
+              size="micro"
+              data-bot-todos-add-trigger
+              aria-label={gt`Add outcome`}
+              aria-expanded={adding}
+              onClick={() => {
+                if (adding) handleCancelAdd();
+                else handleOpenAdd();
+              }}
+            >
+              <PlusIcon aria-hidden className="size-3 shrink-0" />
+            </Button>
+          ) : null}
+          {countLabel ? (
+            <Button
+              variant="ghost-muted"
+              size="micro"
+              aria-expanded={!collapsed}
+              aria-label={
+                collapsed
+                  ? gt`Expand outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
+                  : gt`Collapse outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
+              }
+              onClick={() => setCollapsed((value) => !value)}
+            >
+              <span className="text-2xs font-medium tabular-nums">{countLabel}</span>
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
+              />
+            </Button>
+          ) : null}
+        </>
       }
       data-thread-bot-todos-panel
     >
       {collapsed ? null : (
         <div ref={listContainerRef} className="max-h-72 overflow-y-auto">
+          {adding ? (
+            <form
+              onSubmit={(event) => void handleSubmitAdd(event)}
+              className="mx-1.5 mb-1.5 flex items-center gap-1 rounded-lg border border-border/70 bg-background/50 px-2 py-1 focus-within:border-ring/60"
+              data-bot-todos-add-form
+            >
+              <input
+                type="text"
+                autoFocus
+                maxLength={120}
+                value={draftTitle}
+                disabled={submitting}
+                onChange={(event) => setDraftTitle(event.target.value)}
+                onKeyDown={handleInputKeyDown}
+                placeholder={gt`Add an outcome…`}
+                aria-label={gt`Outcome title`}
+                data-bot-todos-add-input
+                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-hidden"
+              />
+              <Button
+                type="submit"
+                variant="ghost-muted"
+                size="micro"
+                disabled={submitting || draftTitle.trim().length === 0}
+                aria-label={gt`Save outcome`}
+                data-bot-todos-add-submit
+              >
+                <CheckIcon aria-hidden className="size-3 shrink-0" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost-muted"
+                size="micro"
+                disabled={submitting}
+                aria-label={gt`Cancel adding outcome`}
+                onClick={handleCancelAdd}
+              >
+                <XIcon aria-hidden className="size-3 shrink-0" />
+              </Button>
+            </form>
+          ) : null}
+
           {projection.active.length > 0 ? (
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-bot-todos-active>
               {projection.active.map((item) => (
@@ -319,20 +441,24 @@ export function BotOutcomeTodosSection({
             </>
           ) : null}
 
-          {totalVisible === 0 && hiddenCompletedCount > 0 ? (
-            <p className="px-2.5 py-1 text-xs text-muted-foreground/70">{gt`No active outcomes`}</p>
+          {totalVisible === 0 && !adding ? (
+            <p className="px-2.5 py-1 text-xs text-muted-foreground/65" data-bot-todos-empty>
+              {hiddenCompletedCount > 0 ? gt`No active outcomes` : gt`No outcomes yet`}
+            </p>
           ) : null}
 
-          <div className="px-1.5 pt-1">
-            <Button
-              variant="ghost-muted"
-              size="micro"
-              data-bot-todos-history-trigger
-              onClick={() => setHistoryOpen(true)}
-            >
-              {gt`Completed history`}
-            </Button>
-          </div>
+          {hasAnyTodos ? (
+            <div className="px-1.5 pt-1">
+              <Button
+                variant="ghost-muted"
+                size="micro"
+                data-bot-todos-history-trigger
+                onClick={() => setHistoryOpen(true)}
+              >
+                {gt`Completed history`}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
 

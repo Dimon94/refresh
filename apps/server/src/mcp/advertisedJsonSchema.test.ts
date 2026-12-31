@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
@@ -148,4 +149,37 @@ it("advertises null for the nested model selection ids t3_thread_import accepts 
     },
     required: ["model"],
   });
+});
+
+it("keeps standalone bot_todo_* schemas compact with exact required fields and descriptions", () => {
+  const upsertSchema = advertisedJsonSchema(BotsToolkit.tools.bot_todo_upsert) as {
+    properties: Record<string, { description?: string }>;
+    required?: string[];
+  };
+  expect(Object.keys(upsertSchema.properties).sort()).toEqual([
+    "dedupeKey",
+    "id",
+    "resultSummary",
+    "status",
+    "title",
+  ]);
+  expect(upsertSchema.required).toEqual(["title"]);
+  expect(upsertSchema.properties.title?.description).toBeTruthy();
+  expect(Buffer.byteLength(JSON.stringify(upsertSchema), "utf8")).toBeLessThan(900);
+
+  const completeSchema = advertisedJsonSchema(BotsToolkit.tools.bot_todo_complete) as {
+    properties: Record<string, { description?: string }>;
+    required?: string[];
+  };
+  expect(Object.keys(completeSchema.properties).sort()).toEqual(["id", "resultSummary"]);
+  expect(completeSchema.required).toEqual(["id"]);
+  expect(Buffer.byteLength(JSON.stringify(completeSchema), "utf8")).toBeLessThan(600);
+
+  const listSchema = advertisedJsonSchema(BotsToolkit.tools.bot_todo_list) as {
+    properties: Record<string, { description?: string }>;
+    required?: string[];
+  };
+  expect(Object.keys(listSchema.properties).sort()).toEqual(["includeHistory", "limit"]);
+  expect(listSchema.required ?? []).toEqual([]);
+  expect(Buffer.byteLength(JSON.stringify(listSchema), "utf8")).toBeLessThan(500);
 });
