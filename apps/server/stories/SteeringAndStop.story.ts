@@ -1,5 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
+import { BotId, botConversationThreadId } from "@t3tools/contracts/bots";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -25,6 +32,100 @@ describe("Spec: Steering & Completion Races", () => {
   const receipts = Story.make({
     name: "launch-receipts",
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+
+  it.effect("replies to a Bot greeting and status check while its provider stays busy", () => {
+    const thread = botConversationThreadId(BotId.make("side-reply"), 1);
+    const greeting = {
+      _tag: "CommandBuilder",
+      label: "send greeting with a retryable command ID",
+      threadId: thread,
+      build: () =>
+        Effect.succeed({
+          type: "message.dispatch",
+          commandId: CommandId.make("bot-greeting"),
+          messageId: MessageId.make("bot-greeting"),
+          threadId: thread,
+          text: "在吗？",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          deliveryIntent: "steer",
+          dispatchMode: { type: "start_immediately" },
+        } as const),
+    } as const;
+    return story(
+      Story.runningTurn(thread, "Verify the release"),
+      Story.when(greeting, greeting, Thread.queue(thread, "How's the progress?")),
+      Story.runs(thread, ["running"]),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(
+          p.visibleTurnItems.flatMap(({ item }) =>
+            item.runId === null &&
+            (item.type === "user_message" || item.type === "assistant_message")
+              ? [item.text]
+              : [],
+          ),
+          ["在吗？", "在，直接说。", "How's the progress?", "This turn is still running."],
+        );
+      }),
+      Story.emit(Provider.assistantMessage(thread, "Release checks passed.")),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed"]),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(
+          p.messages
+            .filter((message) => message.role === "user")
+            .map((message) => message.text)
+            .sort(),
+          ["How's the progress?", "Verify the release", "在吗？"],
+        );
+        assert.include(
+          p.messages.map((message) => message.text),
+          "Release checks passed.",
+        );
+      }),
+    );
+  });
+
+  it.effect("steers a Bot correction and keeps later input behind an earlier queued send", () => {
+    const thread = botConversationThreadId(BotId.make("ordered-follow-ups"), 1);
+    return story(
+      Story.runningTurn(thread, "Compare two options"),
+      Story.when(Thread.send(thread, "用第二个", { deliveryIntent: "steer" })),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "用第二个" }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(thread, ["running"]),
+      Story.when(
+        Thread.queue(thread, "Review the implications"),
+        Thread.send(thread, "改看第一项", { deliveryIntent: "steer" }),
+      ),
+      Story.runs(thread, ["running", "queued", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "Review the implications"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "改看第一项"),
+    );
+  });
+
+  it.effect("keeps a Bot follow-up queued when steering would interrupt tools", () => {
+    const thread = botConversationThreadId(BotId.make("interrupting-tools"), 1);
+    const interrupting = Story.make({
+      name: "bot-interrupting-tools",
+      providers: {
+        codex: {
+          driver: "codex",
+          capabilities: { turns: { activeSteeringInterruptsTools: true } },
+        },
+      },
+    });
+    return interrupting(
+      Story.runningTurn(thread, "Compare the options"),
+      Story.when(Thread.send(thread, "换个方向，先看费用", { deliveryIntent: "auto" })),
+      Story.runs(thread, ["running", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "换个方向，先看费用"),
+    );
   });
 
   it.effect("[#59277] steers launch completions while other system notices stay queued", () =>
@@ -129,15 +230,21 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect(
-    "promotes a steering message to the next run when completion wins during delivery",
-    () => {
-      const t1 = Thread.ref("steer-race-delivery");
+  it.effect.each([false, true])(
+    "promotes a steering message to the next run when completion wins during delivery (Bot: %s)",
+    (isBot) => {
+      const t1 = isBot
+        ? botConversationThreadId(BotId.make("steer-race-delivery"), 1)
+        : Thread.ref("steer-race-delivery");
       return story(
         Story.runningTurn(t1, "first"),
 
         // User steers while turn 1 is running; steerTurn suspends at the provider boundary.
-        Story.when(Thread.steer(t1, "follow-up")),
+        Story.when(
+          isBot
+            ? Thread.send(t1, "follow-up", { deliveryIntent: "steer" })
+            : Thread.steer(t1, "follow-up"),
+        ),
         Story.call(Provider.steerTurn, { threadId: t1, text: "follow-up" }),
 
         // Before steerTurn responds, turn 1 finishes and the provider rejects the late steer.

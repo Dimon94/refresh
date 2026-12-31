@@ -178,6 +178,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { botSideReply } from "../bots/conversations/BotSideReply.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -8285,6 +8286,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
     readonly stopRuledOut?: boolean;
+    readonly queueIfUnavailable?: boolean;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
@@ -8377,6 +8379,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (Option.isNone(sessionOption)) {
+      if (input.queueIfUnavailable) return "queue" as const;
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
@@ -8385,6 +8388,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const session = sessionOption.value;
+    const turns = session.providerSession.capabilities.turns;
+    if (
+      input.queueIfUnavailable &&
+      (!turns.supportsActiveSteering ||
+        turns.activeSteeringInterruptsTools === true ||
+        (input.attachments.length > 0 && turns.activeSteeringAcceptsAttachments === false))
+    ) {
+      return "queue" as const;
+    }
     const now = yield* DateTime.now;
     const emitEvent = emit(input.events, input.command);
     const selectionChanged = !modelSelectionsEqual(targetRun.modelSelection, input.modelSelection);
@@ -9178,6 +9190,96 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const recordBotSideReply = Effect.fn("Orchestrator.recordBotSideReply")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    projection: OrchestrationV2ThreadProjection,
+    reply: string,
+  ) {
+    const now = yield* DateTime.now;
+    const ordinal = yield* nextTurnItemOrdinal(projection);
+    const emitEvent = emit(events, command);
+    const replyId = MessageId.make(`bot-side-reply:${command.commandId}`);
+    // Runless chat rows are visible in the conversation without becoming provider input or output.
+    const location = { threadId: command.threadId, runId: null, nodeId: null };
+    const timestamps = { createdAt: now, updatedAt: now };
+    const item = {
+      ...location,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    } as const;
+    const user = {
+      createdBy: command.createdBy,
+      creationSource: command.creationSource,
+      text: command.text,
+      attachments: [],
+    };
+    yield* emitEvent({
+      type: "message.updated",
+      threadId: command.threadId,
+      occurredAt: now,
+      payload: {
+        ...location,
+        ...timestamps,
+        ...user,
+        id: command.messageId,
+        role: "user",
+        streaming: false,
+      },
+    });
+    yield* emitEvent({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      occurredAt: now,
+      payload: {
+        ...item,
+        ...user,
+        id: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+        ordinal,
+        type: "user_message",
+        messageId: command.messageId,
+        inputIntent: "turn_start",
+      },
+    });
+    yield* emitEvent({
+      type: "message.updated",
+      threadId: command.threadId,
+      occurredAt: now,
+      payload: {
+        ...location,
+        ...timestamps,
+        id: replyId,
+        role: "assistant",
+        createdBy: "agent",
+        creationSource: "server",
+        text: reply,
+        attachments: [],
+        streaming: false,
+      },
+    });
+    yield* emitEvent({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      occurredAt: now,
+      payload: {
+        ...item,
+        id: TurnItemId.make(replyId),
+        ordinal: ordinal + 1,
+        type: "assistant_message",
+        messageId: replyId,
+        text: reply,
+        streaming: false,
+      },
+    });
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9701,6 +9803,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
+    const botConversationSend =
+      sentByUserFromClient &&
+      options === undefined &&
+      command.guestMessageId === undefined &&
+      parseBotConversationThreadId(command.threadId) !== null;
+    const botFollowUp =
+      botConversationSend &&
+      (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
+      command.dispatchMode.type !== "steer_active";
+    if (botConversationSend) {
+      const active = projection.runs.findLast(isActiveRun);
+      if (active !== undefined) {
+        const reply =
+          goalCommand === null &&
+          command.deliveryIntent !== "restart" &&
+          command.dispatchMode.type !== "restart_active" &&
+          command.explicitQueue !== true &&
+          command.attachments.length === 0 &&
+          command.context === undefined &&
+          command.outputSchema === undefined &&
+          command.freshContext !== true &&
+          command.sourcePlanRef === undefined &&
+          modelSelectionsEqual(active.modelSelection, modelSelection) &&
+          !projection.runtimeRequests.some((request) => request.status === "pending") &&
+          (active.status !== "running" ||
+            projection.providerTurns.some(
+              (turn) => turn.runAttemptId === active.activeAttemptId && turn.status === "running",
+            ))
+            ? botSideReply(command.text, active.status)
+            : undefined;
+        if (reply !== undefined && !(yield* stopReachedRun(command, command.threadId, active.id))) {
+          yield* recordBotSideReply(command, events, projection, reply);
+          return;
+        }
+        if (
+          botFollowUp &&
+          (dispatchMode.type === "restart_active" ||
+            (dispatchMode.type === "steer_active" &&
+              (projection.runs.some((run) => run.status === "queued") ||
+                !unattendedSteerAllowed(
+                  projection,
+                  dispatchMode.targetRunId,
+                  modelSelection,
+                  command.attachments.length > 0,
+                ))))
+        ) {
+          dispatchMode = { type: "queue_after_active" };
+        }
+      }
+    }
     // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
     let runWithoutStop: RunId | undefined;
     if (
@@ -10142,7 +10294,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-      yield* dispatchSteerIntoRun({
+      const { targetRunId } = dispatchMode;
+      const result = yield* dispatchSteerIntoRun({
         command,
         events,
         effects,
@@ -10150,12 +10303,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection:
           delegatedCompletion === undefined && notification === undefined
             ? modelSelection
-            : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
+            : (projection.runs.find((run) => run.id === targetRunId)?.modelSelection ??
               modelSelection),
         delegatedCompletion,
         askingProviderThreadId,
         ...(notification === undefined ? {} : { notification }),
-        targetRunId: dispatchMode.targetRunId,
+        targetRunId,
         messageId: command.messageId,
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
@@ -10169,9 +10322,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         forceRestart: dispatchMode.type === "restart_active",
-        stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
+        stopRuledOut: targetRunId === runWithoutStop,
+        queueIfUnavailable: botFollowUp,
       });
-      return;
+      if (result !== "queue") return;
+      dispatchMode = { type: "queue_after_active" };
     }
 
     // The session was checked above; the projection may have been read again since.

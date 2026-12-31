@@ -124,12 +124,7 @@ describe("BotHomeFiles", () => {
         expect(agentsMd).toContain("Verify build health and coordinate releases.");
         expect(agentsMd).toContain("## Owner Local Override\nNever overwrite this paragraph.");
 
-        // Verify all 5 excellence principles and neutrality (no CEO naming).
-        expect(agentsMd).toContain("Reactive Relay");
-        expect(agentsMd).toContain("Act Before Replying & Verify Before Claiming");
-        expect(agentsMd).toContain("Strict Owner-Only Gate");
-        expect(agentsMd).toContain("Smart Quiet & High-Signal Rhythm");
-        expect(agentsMd).toContain("Live Awareness + Progressive Disclosure");
+        expect(agentsMd).toContain("Verify live state and concrete results");
         expect(agentsMd).not.toMatch(/\bCEO\b/i);
 
         // Verify progressive disclosure pointers and one-line skill summaries.
@@ -223,8 +218,12 @@ describe("BotHomeFiles", () => {
           const agentsMd = yield* fs.readFileString(synced.agentsPath);
 
           // Runtime guardrails are present and concise.
-          expect(agentsMd).toContain("Front-load already-read conclusions");
-          expect(agentsMd).toContain("Never run bare `sleep` commands");
+          expect(agentsMd).toContain(
+            "Give workers the paths, findings, and acceptance criteria you already have",
+          );
+          expect(agentsMd).toContain(
+            "completion wakes, and `<bot_live_awareness>` updates instead of polling",
+          );
 
           // All 6 built-in skills are synced to both .agents/skills and .claude/skills and indexed as 1-line summaries.
           for (const expectedName of expectedBuiltIns) {
@@ -532,22 +531,13 @@ describe("BotHomeFiles", () => {
         });
         const seededSoul = yield* fs.readFileString(fresh.soulPath);
         expect(seededSoul).toBe(BOT_DEFAULT_SOUL);
-        expect(seededSoul).toContain("Act & rhythm");
-        expect(seededSoul).toContain("Verify before presenting");
-        expect(seededSoul).toContain("Thin router & own reversible calls");
-        expect(seededSoul).toContain("Human taste & direct accountability");
-        expect(seededSoul).toContain("Evidence over chitchat");
-
         const freshAgents = yield* fs.readFileString(fresh.agentsPath);
-        expect(freshAgents).toContain("Thin router & delivery verification");
-        expect(freshAgents).toContain("Verify before presenting");
+        expect(freshAgents).toContain(BOT_DEFAULT_SOUL.trim());
+        expect(freshAgents).toContain("Continue the same work");
 
-        // 2. Voice protocols encode all 5 partner behaviors concisely across direct and run channels.
-        expect(voice.direct).toContain("execute real tools and finish the task in the same turn");
-        expect(voice.direct).toContain("accountable partner, not a relay");
-        expect(voice.direct).toContain("real visual captures");
-        expect(voice.direct).toContain("filler closing questions");
-        expect(voice.direct).toContain("voice-transcription slips");
+        expect(voice.direct).toContain("answer identity questions truthfully");
+        expect(voice.direct).toContain("reuse its outcomeTodoId");
+        expect(voice.direct).toContain("one short line");
         expect(voice.run).toContain("routine wakes, intermediate steps, and duplicate receipts");
 
         // 3. Existing user-customized SOUL.md must NEVER be overwritten on sync.

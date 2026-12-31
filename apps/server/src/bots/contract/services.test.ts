@@ -702,9 +702,9 @@ it.effect(
       const agentsText = yield* fs.readFileString(agentsPath);
       expect(agentsText).toContain(template.soul);
       expect(agentsText).toContain(template.prompt);
-      expect(agentsText).toContain("Reactive Relay");
+      expect(agentsText).toContain("check what you can advance now");
       expect(agentsText).toContain("t3_thread_launch");
-      expect(firstPrompt).toContain("For long work send one short progress sentence");
+      expect(firstPrompt).toContain("For longer work, acknowledge briefly once when helpful");
       expect(firstPrompt).not.toContain("Default is silence");
       expect(firstPrompt).not.toContain(template.soul);
       expect(firstPrompt).not.toContain(template.prompt);

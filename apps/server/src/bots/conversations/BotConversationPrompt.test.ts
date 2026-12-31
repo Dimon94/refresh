@@ -277,7 +277,7 @@ describe("BotConversationPrompt", () => {
           });
           expect(turn1).toBeDefined();
           expect(turn1).toContain("execute real tools and finish the task in the same turn");
-          expect(turn1).toContain("accountable partner, not a relay");
+          expect(turn1).toContain("Act as an accountable partner.");
           expect(turn1).toContain("Autonomy mode: auto (");
           expect(turn1).toContain("Never tell the user you remembered or saved a rule");
           expect(turn1).toContain("memory_confirm");
@@ -313,7 +313,10 @@ describe("BotConversationPrompt", () => {
           // Verify home AGENTS.md and CLAUDE.md were synced on turn 1 with built-in progressive disclosure summaries.
           const agentsMd = yield* fs.readFileString(path.join(homeDir, "AGENTS.md"));
           expect(agentsMd).toContain("You verify the Refresh Bot runtime");
-          expect(agentsMd).toContain("Reactive Relay");
+          expect(agentsMd).toContain("check what you can advance now");
+          expect(agentsMd).toContain(
+            "reuse its `outcomeTodoId` through delegation and corrections",
+          );
           expect(agentsMd).not.toMatch(/scopeReady|scopeRevision|criterionId|selfCheckExcerpt/);
           expect(agentsMd).toContain("bot_todo_upsert");
           expect(agentsMd).toContain("- **bot-dispatch**:");
@@ -404,7 +407,7 @@ describe("BotConversationPrompt", () => {
           });
           expect(inlineTurn).toContain("# Ops Companion");
           expect(inlineTurn).toContain("You verify the Refresh Bot runtime");
-          expect(inlineTurn).toContain("Reactive Relay");
+          expect(inlineTurn).toContain("check what you can advance now");
           expect(inlineTurn).toContain("- **bot-dispatch**:");
           expect(inlineTurn).not.toContain("## 5. 2-Strike Failure Circuit Breaker");
 
@@ -504,8 +507,7 @@ describe("BotConversationPrompt", () => {
             driverKind: "codex",
             turn: { text: "", owner: false, messageId: runMessageId(bgRunId) },
           });
-          expect(bgPrompt).toContain("Follow all active standing_rules in <refresh_memory_hot>");
-          expect(bgPrompt).toContain("Before dispatching or delegating any work");
+          expect(bgPrompt).toContain("Before every task dispatch or delegation");
           expect(bgPrompt).toContain("standing_rules");
           expect(bgPrompt).toContain(
             "Read latest delivery-pipeline-setup before choosing dispatch models.",

@@ -92,7 +92,8 @@ export const make = Effect.gen(function* () {
         messageId: initialMessage.messageId,
         text: initialMessage.text,
         attachments: [],
-        dispatchMode: { type: "queue_after_active" },
+        deliveryIntent: "auto",
+        dispatchMode: { type: "start_immediately" },
       })
       .pipe(Effect.orDie);
 
