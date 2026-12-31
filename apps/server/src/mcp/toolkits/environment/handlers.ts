@@ -45,6 +45,7 @@ export function preferences(settings: ServerSettings) {
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     backgroundActivity: { profile: backgroundActivity.profile },
+    botProactiveCheckIns: settings.refresh.botNotifications.proactiveCheckIns === true,
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
       customInstructions: instructions.text,

@@ -1,3 +1,4 @@
+import { makeProactiveCheckIn } from "./proactiveCheckIn.ts";
 import { runPool, decodeAttempts } from "./modelPools.ts";
 import { registerBotRunOpening } from "./BotRunPresentation.ts";
 import {
@@ -456,6 +457,80 @@ export const make = Effect.gen(function* () {
       : `Run ended without a report. Its last message:\n\n${last}`;
   });
 
+  const postConversationReport = Effect.fn("BotRunService.postConversationReport")(function* (
+    conversationThreadId: ThreadId,
+    reportId: string,
+    text: string,
+    senderThreadId: ThreadId | null,
+  ) {
+    const now = yield* DateTime.now;
+    const commandId = CommandId.make(reportId);
+    const messageId = MessageId.make(reportId);
+    const nodeId = NodeId.make(reportId);
+    yield* eventSink.write({
+      events: [
+        {
+          id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
+          type: "message.updated",
+          threadId: conversationThreadId,
+          occurredAt: now,
+          payload: {
+            createdBy: "agent",
+            creationSource: "server",
+            id: messageId,
+            threadId: conversationThreadId,
+            runId: null,
+            nodeId,
+            role: "assistant",
+            text,
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            ...(senderThreadId === null ? {} : { senderThreadId }),
+          },
+        },
+        // The timeline renders turn items; the message alone would never show.
+        {
+          id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
+          type: "turn-item.updated",
+          threadId: conversationThreadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(reportId),
+            threadId: conversationThreadId,
+            runId: null,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            // EventSink allocates the real position.
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "assistant_message",
+            messageId,
+            text,
+            streaming: false,
+          },
+        },
+        {
+          id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
+          type: "thread.result-recorded",
+          threadId: conversationThreadId,
+          occurredAt: now,
+          payload: {
+            lastResultAt: now,
+          },
+        },
+      ],
+    });
+  });
+
   const postRunReportToConversation = Effect.fn("BotRunService.postRunReportToConversation")(
     function* (row: Pick<RunRow, "id" | "bot_id" | "thread_id">, reportId: string, report: string) {
       const environmentId = yield* serverEnv.getEnvironmentId;
@@ -475,72 +550,7 @@ export const make = Effect.gen(function* () {
               runTitle || `Run ${row.id.slice(0, 8)}`,
             );
       const text = link === null ? report : `${report}\n\n${link}`;
-      const now = yield* DateTime.now;
-      const commandId = CommandId.make(reportId);
-      const messageId = MessageId.make(reportId);
-      const nodeId = NodeId.make(reportId);
-      yield* eventSink.write({
-        events: [
-          {
-            id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
-            type: "message.updated",
-            threadId: conversationThreadId,
-            occurredAt: now,
-            payload: {
-              createdBy: "agent",
-              creationSource: "server",
-              id: messageId,
-              threadId: conversationThreadId,
-              runId: null,
-              nodeId,
-              role: "assistant",
-              text,
-              attachments: [],
-              streaming: false,
-              createdAt: now,
-              updatedAt: now,
-              ...(row.thread_id === null ? {} : { senderThreadId: row.thread_id }),
-            },
-          },
-          // The timeline renders turn items; the message alone would never show.
-          {
-            id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
-            type: "turn-item.updated",
-            threadId: conversationThreadId,
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make(reportId),
-              threadId: conversationThreadId,
-              runId: null,
-              nodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              // EventSink allocates the real position.
-              ordinal: 0,
-              status: "completed",
-              title: null,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              type: "assistant_message",
-              messageId,
-              text,
-              streaming: false,
-            },
-          },
-          {
-            id: yield* ids.allocate.event({ threadId: conversationThreadId, commandId }),
-            type: "thread.result-recorded",
-            threadId: conversationThreadId,
-            occurredAt: now,
-            payload: {
-              lastResultAt: now,
-            },
-          },
-        ],
-      });
+      yield* postConversationReport(conversationThreadId, reportId, text, row.thread_id);
     },
   );
 
@@ -2049,7 +2059,16 @@ export const make = Effect.gen(function* () {
     return { outcome: scheduleOutcome(result.success.outcome), gateState: input.gateState };
   });
 
-  const unregisterRunner = yield* tasks.registerBotScheduleRunner(runScheduled);
+  const checkIn = Option.isSome(serverSettingsOption)
+    ? yield* makeProactiveCheckIn({
+        sql,
+        settings: serverSettingsOption.value,
+        readThread: threads.getThreadShell,
+        post: (threadId, messageId, text) =>
+          postConversationReport(threadId, messageId, text, null),
+      })
+    : undefined;
+  const unregisterRunner = yield* tasks.registerBotScheduleRunner(runScheduled, checkIn);
   yield* Effect.addFinalizer(() => {
     unregisterRunner();
     return Effect.void;

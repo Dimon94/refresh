@@ -21,6 +21,7 @@ const DEFAULT_BOT_QUIET_HOURS: BotQuietHours = {
 };
 
 export const BotNotificationSettings = Schema.Struct({
+  proactiveCheckIns: Schema.optionalKey(Schema.Boolean),
   directReply: BotNotificationDelivery.pipe(
     Schema.withDecodingDefault(Effect.succeed("notify" as const)),
   ),

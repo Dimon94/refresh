@@ -76,6 +76,35 @@ function safeText(value: string, limit: number) {
   return value.trim();
 }
 
+type PrecheckDecision =
+  | { readonly status: "wake"; readonly brief?: string }
+  | { readonly status: "skipped_precheck" | "errored"; readonly reason: string };
+
+export function evaluateWakePrecheck(
+  value: Awaited<ReturnType<BotScheduleProbe>>,
+): PrecheckDecision {
+  if (!value || typeof value !== "object")
+    return { status: "errored", reason: "Invalid precheck result." };
+  if ("exitCode" in value) {
+    if (value.exitCode === 1) return { status: "skipped_precheck", reason: "No work found." };
+    if (value.exitCode !== 0) return { status: "errored", reason: "Precheck script failed." };
+    const brief = safeText(value.stdout, 4000);
+    if (typeof value.stdout !== "string" || (value.stdout && !brief))
+      return { status: "errored", reason: "Invalid precheck signal." };
+    return { status: "wake", ...(brief ? { brief } : {}) };
+  }
+  if (value.hasWork === false && typeof value.reason === "string") {
+    return {
+      status: "skipped_precheck",
+      reason: safeText(value.reason, 240) || "No work found.",
+    };
+  }
+  const brief = value.hasWork === true ? safeText(value.signal, 4000) : "";
+  return brief
+    ? { status: "wake", brief }
+    : { status: "errored", reason: "Invalid precheck signal." };
+}
+
 /** The shared precheck/gate evaluation both the task scheduler and the Bot runner use. */
 export const makeWakeEvaluator = Effect.gen(function* () {
   const text = yield* Effect.serviceOption(PromptGeneration);
@@ -152,32 +181,11 @@ export const makeWakeEvaluator = Effect.gen(function* () {
       }).pipe(Effect.timeout((precheck.timeoutSeconds ?? 60) * 1000), Effect.option);
       if (Option.isNone(result))
         return { status: "errored", reason: "Precheck failed or timed out.", gateState: state };
-      const value = result.value;
-      if (
-        (input.botId && probes.get(key(input.botId, precheck.probeId)) !== probe) ||
-        !value ||
-        typeof value !== "object"
-      )
+      if (input.botId && probes.get(key(input.botId, precheck.probeId)) !== probe)
         return { status: "errored", reason: "Invalid precheck result.", gateState: state };
-      if ("exitCode" in value) {
-        if (value.exitCode === 1)
-          return { status: "skipped_precheck", reason: "No work found.", gateState: state };
-        if (value.exitCode !== 0)
-          return { status: "errored", reason: "Precheck script failed.", gateState: state };
-        signal = safeText(value.stdout, 4000);
-        if (typeof value.stdout !== "string" || (value.stdout && !signal))
-          return { status: "errored", reason: "Invalid precheck signal.", gateState: state };
-      } else if (value.hasWork === false && typeof value.reason === "string") {
-        return {
-          status: "skipped_precheck",
-          reason: safeText(value.reason, 240) || "No work found.",
-          gateState: state,
-        };
-      } else {
-        signal = value.hasWork === true ? safeText(value.signal, 4000) : "";
-        if (!signal)
-          return { status: "errored", reason: "Invalid precheck signal.", gateState: state };
-      }
+      const decision = evaluateWakePrecheck(result.value);
+      if (decision.status !== "wake") return { ...decision, gateState: state };
+      signal = decision.brief ?? "";
     }
     if (!gate) return { status: "wake", ...(signal ? { brief: signal } : {}), gateState: state };
     if (state.remaining > 0) {

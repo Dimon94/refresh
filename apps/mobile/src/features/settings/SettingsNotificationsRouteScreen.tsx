@@ -678,20 +678,23 @@ function BotNotificationsMobileSection({
     serverSettings?.refresh?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
 
   const updateBotNotifications = (
-    patch: Omit<Partial<BotNotificationSettings>, "quietHours"> & {
+    patch: Omit<Partial<BotNotificationSettings>, "quietHours" | "proactiveCheckIns"> & {
       readonly quietHours?: Partial<BotNotificationSettings["quietHours"]>;
     },
   ) => {
     void updateServerSettings({
       environmentId,
       input: {
-        refresh: {
-          botNotifications: {
-            ...botNotifications,
-            ...patch,
-            quietHours: {
-              ...botNotifications.quietHours,
-              ...patch.quietHours,
+        patch: {
+          refresh: {
+            botNotifications: {
+              directReply: botNotifications.directReply,
+              backgroundRun: botNotifications.backgroundRun,
+              ...patch,
+              quietHours: {
+                ...botNotifications.quietHours,
+                ...patch.quietHours,
+              },
             },
           },
         },
@@ -719,6 +722,16 @@ function BotNotificationsMobileSection({
         value={botNotifications.backgroundRun === "notify"}
         onValueChange={(enabled) =>
           updateBotNotifications({ backgroundRun: enabled ? "notify" : "unread_only" })
+        }
+      />
+      <SettingsSwitchRow
+        icon="person.badge.clock"
+        label={gt`Proactive check-ins`}
+        subtitle={gt`Let Bots follow up on recent work at 09:30, 13:30, 17:30, or 21:30 (server time).`}
+        disabled={!canUpdate}
+        value={botNotifications.proactiveCheckIns === true}
+        onValueChange={(botProactiveCheckIns) =>
+          void updateServerSettings({ environmentId, input: { patch: { botProactiveCheckIns } } })
         }
       />
       <SettingsSwitchRow

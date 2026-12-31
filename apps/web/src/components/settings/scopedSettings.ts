@@ -43,7 +43,10 @@ interface ScopedSettingsEnvironment {
   } | null;
 }
 
-const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
+const SERVER_KEYS = new Set<string>([
+  ...Object.keys(ServerSettings.fields),
+  "botProactiveCheckIns",
+]);
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
 const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
 
@@ -640,6 +643,11 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
       )
         ? [key]
         : [];
+    }
+    if (key === "botProactiveCheckIns") {
+      const before = write.previous.refresh.botNotifications.proactiveCheckIns === true;
+      const after = saved.refresh.botNotifications.proactiveCheckIns === true;
+      return value !== before && before === after ? [key] : [];
     }
     return writeWasDropped(
       value,

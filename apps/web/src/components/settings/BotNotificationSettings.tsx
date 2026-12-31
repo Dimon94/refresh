@@ -56,14 +56,15 @@ export function BotNotificationSettings() {
   const updateSettings = useUpdateScopedSettings();
 
   const updateBotNotifications = (
-    patch: Omit<Partial<typeof botNotifications>, "quietHours"> & {
+    patch: Omit<Partial<typeof botNotifications>, "quietHours" | "proactiveCheckIns"> & {
       readonly quietHours?: Partial<typeof botNotifications.quietHours>;
     },
   ) => {
     updateSettings({
       refresh: {
         botNotifications: {
-          ...botNotifications,
+          directReply: botNotifications.directReply,
+          backgroundRun: botNotifications.backgroundRun,
           ...patch,
           quietHours: {
             ...botNotifications.quietHours,
@@ -96,6 +97,17 @@ export function BotNotificationSettings() {
               value={botNotifications.backgroundRun}
               ariaLabel={gt`Routine runs & Bot collaboration`}
               onChange={(backgroundRun) => updateBotNotifications({ backgroundRun })}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("bot-proactive-check-ins")}
+          description={gt`Let Bots follow up on recent work at 09:30, 13:30, 17:30, or 21:30 (server time).`}
+          control={
+            <Switch
+              checked={botNotifications.proactiveCheckIns === true}
+              onCheckedChange={(botProactiveCheckIns) => updateSettings({ botProactiveCheckIns })}
+              aria-label={gt`Proactive check-ins`}
             />
           }
         />

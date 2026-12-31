@@ -377,20 +377,23 @@ function BotNotificationsNitroSection({
     serverSettings?.refresh?.botNotifications ?? DEFAULT_BOT_NOTIFICATION_SETTINGS;
 
   const updateBotNotifications = (
-    patch: Omit<Partial<BotNotificationSettings>, "quietHours"> & {
+    patch: Omit<Partial<BotNotificationSettings>, "quietHours" | "proactiveCheckIns"> & {
       readonly quietHours?: Partial<BotNotificationSettings["quietHours"]>;
     },
   ) => {
     void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
       environmentId,
       input: {
-        refresh: {
-          botNotifications: {
-            ...botNotifications,
-            ...patch,
-            quietHours: {
-              ...botNotifications.quietHours,
-              ...patch.quietHours,
+        patch: {
+          refresh: {
+            botNotifications: {
+              directReply: botNotifications.directReply,
+              backgroundRun: botNotifications.backgroundRun,
+              ...patch,
+              quietHours: {
+                ...botNotifications.quietHours,
+                ...patch.quietHours,
+              },
             },
           },
         },
@@ -420,6 +423,20 @@ function BotNotificationsNitroSection({
         disabled={!canUpdate}
         onChange={(enabled) =>
           updateBotNotifications({ backgroundRun: enabled ? "notify" : "unread_only" })
+        }
+      />
+      <ToggleRow
+        title={m(msg("Proactive check-ins"))}
+        description={m(
+          msg("Let Bots follow up on recent work at 09:30, 13:30, 17:30, or 21:30 (server time)."),
+        )}
+        disabled={!canUpdate}
+        value={botNotifications.proactiveCheckIns === true}
+        onChange={(botProactiveCheckIns) =>
+          void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+            environmentId,
+            input: { patch: { botProactiveCheckIns } },
+          })
         }
       />
       <ToggleRow

@@ -460,6 +460,7 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
+    botProactiveCheckIns,
     setProjectMcpServer: projectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
@@ -575,6 +576,17 @@ export function applyServerSettingsPatch(
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
+    ...(botProactiveCheckIns === undefined
+      ? {}
+      : {
+          refresh: {
+            ...next.refresh,
+            botNotifications: {
+              ...next.refresh.botNotifications,
+              proactiveCheckIns: botProactiveCheckIns,
+            },
+          },
+        }),
     disabledAgentMcpServers: setAgentMcpServerOff
       ? setMembership(
           next.disabledAgentMcpServers,

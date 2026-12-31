@@ -1457,6 +1457,8 @@
   "44d404fa377e0a50": "When a Bot finishes replying to you in a conversation.",
   "576437f90d0e3294": "Routine runs & Bot collaboration",
   "d7337e0e6a849e07": "Notifies only when a background run has new findings. Quiet runs stay in run history without posting to DM.",
+  "5affd9ed5ed5d269": "Proactive check-ins",
+  "8cab8cb8e0ee3798": "Let Bots follow up on recent work at 09:30, 13:30, 17:30, or 21:30 (server time).",
   "613af07c8a76e2ec": "Quiet hours",
   "3dfa2ec1e6a20d6f": "Failures and approvals still notify.",
   "1e8223fc8961f22c": "During quiet hours, Bot replies and routine findings mark unread only without alerts or sounds. Applies across Web, Desktop, and Mobile.",

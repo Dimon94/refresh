@@ -62,6 +62,14 @@ const make = Effect.gen(function* () {
         created_by_json TEXT NOT NULL
       )
     `;
+      yield* sql`
+      CREATE TABLE IF NOT EXISTS bot_proactive_check_ins (
+        slot TEXT PRIMARY KEY NOT NULL,
+        checked_at INTEGER NOT NULL,
+        source TEXT UNIQUE,
+        thread_id TEXT
+      )
+    `;
       const [legacy] = yield* sql`
         SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_runs'
           AND instr(sql, 'skipped_precheck') = 0
@@ -986,6 +994,13 @@ const make = Effect.gen(function* () {
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_board_items_by_bot_lane
         ON bot_board_items (bot_id, lane, priority ASC, updated_at DESC)
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_board_check_in_candidates
+        ON bot_board_items (updated_at DESC, id)
+        WHERE lane IN ('needs_action', 'done') AND linked_inbox_id IS NULL
+          AND linked_run_id IS NULL AND linked_delegated_task_id IS NULL
+          AND linked_commitment_id IS NULL
     `;
       yield* sql`
       CREATE INDEX IF NOT EXISTS bot_board_items_by_linked_thread

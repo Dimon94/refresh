@@ -4,7 +4,10 @@ import { expect, it } from "@effect/vitest";
 import { botConversationThreadId } from "@t3tools/contracts/bots";
 import { EventId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { type BotNotificationSettings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_BOT_NOTIFICATION_SETTINGS,
+  type BotNotificationSettings,
+} from "@t3tools/contracts/settings";
 import {
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
@@ -17,11 +20,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
+import { PromptGeneration } from "../../textGeneration/PromptGeneration.ts";
+import * as BotDb from "../BotDatabase.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
@@ -62,6 +68,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
       settled: boolean;
     }
   >();
+  const providerLaunches: ThreadId[] = [];
   const dmReports: Array<{ threadId: ThreadId; text: string }> = [];
   const dispatchedMessages: Array<{
     readonly threadId: ThreadId;
@@ -73,6 +80,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   const resultRecordedEvents: Array<{ threadId: ThreadId; lastResultAt: DateTime.Utc }> = [];
   const settledThreads: ThreadId[] = [];
   const activeRunIdByThread = new Map<ThreadId, RunId>();
+  const userReplies = new Map<ThreadId, DateTime.Utc>();
   const reactorEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent["event"]>();
   let seq = 1;
 
@@ -80,6 +88,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
     launch: (input: Parameters<ThreadLaunchService["Service"]["launch"]>[0]) =>
       Effect.gen(function* () {
         const threadId = input.threadId ?? ThreadId.make(`thread-${seq++}`);
+        providerLaunches.push(threadId);
         const run: OrchestrationV2Run = {
           id: RunId.make(`run-${seq++}`),
           threadId,
@@ -211,6 +220,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
                     id,
                     projectId: ProjectId.make("bot-home"),
                     activeRunId,
+                    latestUserAuthoredMessageAt: userReplies.get(id) ?? null,
                     deletedAt: null,
                     archivedAt: null,
                     settledOverride: null,
@@ -219,6 +229,7 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
                     id,
                     projectId: t.projection.thread.projectId,
                     activeRunId,
+                    latestUserAuthoredMessageAt: userReplies.get(id) ?? null,
                     deletedAt: null,
                     archivedAt: null,
                     settledOverride: t.settled ? "settled" : null,
@@ -290,9 +301,22 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   } as unknown as ProviderInstanceRegistry["Service"]);
 
   const serverConfigLayer = ServerConfig.layerTest(home, home);
+  const scanCheckIns = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const manualScheduler = Layer.succeed(Scheduler.Scheduler, {
-    register: () => Effect.void,
-  } as unknown as Scheduler.Scheduler["Service"]);
+    register: Effect.fnUntraced(function* <E, R>(name: string, work: Effect.Effect<void, E, R>) {
+      if (name !== "bot-proactive-check-in") return;
+      const context = yield* Effect.context<R>();
+      yield* Ref.set(scanCheckIns, work.pipe(Effect.provideContext(context), Effect.orDie));
+    }),
+  });
+  const modelCalls: string[] = [];
+  const textGeneration = Layer.succeed(PromptGeneration, {
+    generate: ({ prompt }: Parameters<PromptGeneration["Service"]["generate"]>[0]) =>
+      Effect.sync(() => {
+        modelCalls.push(prompt);
+        return { text: '{"shouldWake":true,"focusedBrief":"unexpected"}' };
+      }),
+  } as PromptGeneration["Service"]);
 
   const scheduledTasks = ScheduledTaskService.layer.pipe(
     Layer.provide(
@@ -315,6 +339,8 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   const base = Layer.mergeAll(
     serverConfigLayer,
     settingsLayer,
+    textGeneration,
+    BotDb.layer.pipe(Layer.provide(serverConfigLayer)),
     folders,
     providers,
     launch,
@@ -410,6 +436,12 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
   return {
     bot,
     dmThreadId,
+    scanCheckIns: Ref.get(scanCheckIns).pipe(Effect.flatten),
+    settings: Context.get(ctx, ServerSettings.ServerSettingsService),
+    botSql: Context.get(ctx, BotDb.BotDatabase),
+    userReplies,
+    modelCalls,
+    providerLaunches,
     registry,
     runs,
     dmReports,
@@ -422,6 +454,94 @@ const makeFixture = Effect.fnUntraced(function* (botNotifications?: BotNotificat
     followUp,
   };
 });
+
+it.effect(
+  "only sends useful proactive check-ins in opted-in local slots, without waking a model",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const { bot, dmThreadId, dmReports, dispatchedMessages, modelCalls, botSql, scanCheckIns } =
+        fixture;
+      const local = (day: number, hours: number, minutes: number) =>
+        DateTime.makeZonedUnsafe(
+          { year: 2026, month: 7, day, hour: hours, minute: minutes },
+          {
+            timeZone: DateTime.zoneMakeLocal(),
+            adjustForTimeZone: true,
+          },
+        );
+      const at = (day: number, hours: number, minutes: number) =>
+        TestClock.setTime(DateTime.toEpochMillis(local(day, hours, minutes)));
+      const settings = (enabled: boolean) =>
+        fixture.settings.updateSettings({
+          botProactiveCheckIns: enabled,
+        });
+      const block = (id: string, title: string, detail: string) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* botSql`
+        INSERT INTO bot_board_items (id, bot_id, title, lane, blocker_kind, blocker_summary, created_at, updated_at)
+        VALUES (${id}, ${bot.id}, ${title}, 'needs_action', 'decision', ${detail}, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)})
+      `;
+        });
+      yield* at(1, 9, 0);
+      yield* fixture.registry.setEnabled(bot.id, true);
+      yield* botSql`UPDATE bots SET conversation_thread_id = ${dmThreadId} WHERE id = ${bot.id}`;
+      fixture.userReplies.set(dmThreadId, DateTime.toUtc(local(1, 9, 0)));
+      yield* at(1, 9, 30);
+      yield* settings(true);
+      yield* scanCheckIns;
+      expect(dmReports).toEqual([]);
+
+      yield* block("first", "Choose the deployment window", "Which maintenance window works?");
+      yield* settings(false);
+      yield* at(1, 13, 30);
+      yield* scanCheckIns;
+      expect(dmReports).toEqual([]);
+
+      yield* settings(true);
+      yield* at(1, 17, 29);
+      yield* scanCheckIns;
+      expect(dmReports).toEqual([]);
+      yield* at(1, 17, 30);
+      yield* scanCheckIns;
+      yield* scanCheckIns;
+      expect(dmReports).toEqual([
+        { threadId: dmThreadId, text: expect.stringContaining("Which maintenance window works?") },
+      ]);
+
+      yield* block("second", "Choose an owner", "Who should take the rollout?");
+      yield* at(1, 21, 30);
+      yield* scanCheckIns;
+      expect(dmReports).toHaveLength(1);
+
+      fixture.userReplies.set(dmThreadId, DateTime.toUtc(local(2, 8, 0)));
+      yield* fixture.settings.updateSettings({
+        refresh: {
+          botNotifications: {
+            ...DEFAULT_BOT_NOTIFICATION_SETTINGS,
+            quietHours: { enabled: true, start: "21:00", end: "11:00" },
+          },
+        },
+      });
+      yield* at(2, 9, 30);
+      yield* scanCheckIns;
+      expect(dmReports).toHaveLength(1);
+
+      yield* at(2, 13, 30);
+      yield* scanCheckIns;
+      expect(dmReports).toHaveLength(2);
+      expect(dmReports[1]?.text).toContain("Who should take the rollout?");
+
+      fixture.userReplies.set(dmThreadId, DateTime.toUtc(local(2, 15, 0)));
+      yield* at(2, 17, 30);
+      yield* scanCheckIns;
+      expect(dmReports).toHaveLength(2);
+      expect(dispatchedMessages).toEqual([]);
+      expect(modelCalls).toEqual([]);
+      expect(fixture.providerLaunches).toEqual([]);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 
 it.effect("suppresses DM report and settles run thread when runFinish marks quiet: true", () =>
   Effect.gen(function* () {

@@ -986,6 +986,11 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("bot quiet background run notification")],
   },
   {
+    id: "bot-proactive-check-ins",
+    title: msg("Proactive check-ins"),
+    to: "/settings/general",
+  },
+  {
     id: "bot-urgent-notifications",
     title: msg("Failures & approvals"),
     to: "/settings/general",

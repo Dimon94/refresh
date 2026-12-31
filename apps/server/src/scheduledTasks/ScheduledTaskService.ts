@@ -62,6 +62,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -396,7 +397,10 @@ export class ScheduledTaskService extends Context.Service<
       enabled: boolean,
     ) => Effect.Effect<void, ScheduledTaskError>;
     /** Internal: BotRunService registers the runner that turns a due Bot task into a Run. */
-    readonly registerBotScheduleRunner: (runner: BotScheduleRunner) => Effect.Effect<() => void>;
+    readonly registerBotScheduleRunner: (
+      runner: BotScheduleRunner,
+      checkIn?: Effect.Effect<void>,
+    ) => Effect.Effect<() => void, never, Scope.Scope>;
   }
 >()("t3/scheduledTasks/ScheduledTaskService") {}
 
@@ -4166,13 +4170,13 @@ export const layer = Layer.effect(
     });
 
     const registerBotScheduleRunner: ScheduledTaskService["Service"]["registerBotScheduleRunner"] =
-      (runner) =>
-        Effect.sync(() => {
-          botRunner = runner;
-          return () => {
-            if (botRunner === runner) botRunner = null;
-          };
-        });
+      Effect.fn("ScheduledTaskService.registerBotScheduleRunner")(function* (runner, checkIn) {
+        if (checkIn !== undefined) yield* scheduler.register("bot-proactive-check-in", checkIn);
+        botRunner = runner;
+        return () => {
+          if (botRunner === runner) botRunner = null;
+        };
+      });
 
     return ScheduledTaskService.of({
       list,

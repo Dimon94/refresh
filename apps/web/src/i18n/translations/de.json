@@ -8108,6 +8108,8 @@
   "13f5d2cfc8866911": "Direct replies",
   "d7337e0e6a849e07": "Notifies only when a background run has new findings. Quiet runs stay in run history without posting to DM.",
   "576437f90d0e3294": "Routine runs & Bot collaboration",
+  "5affd9ed5ed5d269": "Proaktive Rückfragen",
+  "8cab8cb8e0ee3798": "Bots können um 09:30, 13:30, 17:30 oder 21:30 Uhr (Serverzeit) auf aktuelle Aufgaben zurückkommen.",
   "708b32dfdf60a936": "Run failures, timeouts, and approval requests always notify, even during Do Not Disturb.",
   "3ce07fc1d249fcb9": "Always notify",
   "2ef3ae8943716798": "Do Not Disturb",
