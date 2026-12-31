@@ -311,6 +311,7 @@ const syncBuiltInSkills = Effect.fn("BotHomeFiles.syncBuiltInSkills")(function* 
     const prevHash = previousByDir.get(skill.dirName);
     const nextHash = hashSkillContent(skill.content);
     const skillNameKey = parseSkillSummary(skill.content, skill.dirName).name.toLowerCase();
+    const currentCopies = new Set<string>();
 
     if (prevHash === undefined) {
       const existsInAgents = yield* fs.exists(path.join(agentsSkillsDir, skill.dirName));
@@ -322,7 +323,9 @@ const syncBuiltInSkills = Effect.fn("BotHomeFiles.syncBuiltInSkills")(function* 
       let userModified = false;
       for (const root of [agentsSkillsDir, claudeSkillsDir]) {
         const existing = yield* readOptionalFileString(path.join(root, skill.dirName, "SKILL.md"));
-        if (existing !== null) {
+        if (existing === skill.content) {
+          currentCopies.add(root);
+        } else if (existing !== null) {
           const existingHash = hashSkillContent(existing);
           if (existingHash !== prevHash && existingHash !== nextHash) {
             userModified = true;
@@ -336,6 +339,7 @@ const syncBuiltInSkills = Effect.fn("BotHomeFiles.syncBuiltInSkills")(function* 
     }
 
     for (const root of [agentsSkillsDir, claudeSkillsDir]) {
+      if (currentCopies.has(root)) continue;
       const targetDir = path.join(root, skill.dirName);
       const targetFile = path.join(targetDir, "SKILL.md");
       const existing = yield* readOptionalFileString(targetFile);
@@ -481,6 +485,7 @@ export const scanBotHomeSkills = Effect.fn("BotHomeFiles.scanBotHomeSkills")(fun
 
 export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
   input: SyncBotHomeInput,
+  onMemorySeeded: Effect.Effect<void> = Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -501,17 +506,17 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
       ),
     );
 
-  yield* seedIfMissing(path.join(homeDir, "MEMORY.md"), "# Memory\n");
-  yield* seedIfMissing(path.join(homeDir, "HEARTBEAT.md"), BOT_HEARTBEAT_TEMPLATE);
-
   const soulPath = path.join(homeDir, "SOUL.md");
   const initialSoul = input.soul?.trim() ? `${input.soul.trim()}\n` : BOT_DEFAULT_SOUL;
-  yield* seedIfMissing(soulPath, initialSoul);
+  const claudePath = path.join(homeDir, "CLAUDE.md");
 
+  yield* seedIfMissing(path.join(homeDir, "MEMORY.md"), "# Memory\n");
+  yield* onMemorySeeded;
+  yield* seedIfMissing(path.join(homeDir, "HEARTBEAT.md"), BOT_HEARTBEAT_TEMPLATE);
+  yield* seedIfMissing(soulPath, initialSoul);
   const existingSoul = yield* readOptionalFileString(soulPath);
   const resolvedSoul = input.soul?.trim() || existingSoul?.trim() || BOT_DEFAULT_SOUL.trim();
 
-  const claudePath = path.join(homeDir, "CLAUDE.md");
   yield* seedIfMissing(claudePath, CLAUDE_BRIDGE_CONTENT);
 
   yield* syncBuiltInSkills(homeDir, builtInSkills, input.templateDir);

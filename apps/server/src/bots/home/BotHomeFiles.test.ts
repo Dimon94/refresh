@@ -392,6 +392,38 @@ describe("BotHomeFiles", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("reads each managed copy once for synchronization and once for the live index", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-skill-readback-" });
+      const input = { homeDir, name: "Original" };
+      yield* syncBotHome(input);
+      const skillPath = path.join(homeDir, ".agents", "skills", "bot-dispatch", "SKILL.md");
+      let reads = 0;
+      const observe = {
+        ...fs,
+        readFileString: (...args: Parameters<typeof fs.readFileString>) =>
+          Effect.suspend(() => {
+            if (args[0] === skillPath) reads++;
+            return fs.readFileString(...args);
+          }),
+      };
+      const unchanged = yield* syncBotHome(input).pipe(
+        Effect.provideService(FileSystem.FileSystem, observe),
+      );
+      expect(reads).toBe(2);
+      expect(unchanged.managedBody).toContain("Original");
+
+      const custom = "---\nname: bot-dispatch\ndescription: Fresh owner edit.\n---\n";
+      yield* fs.writeFileString(skillPath, custom);
+      const renamed = yield* syncBotHome({ ...input, name: "Renamed" });
+      expect(renamed.managedBody).toContain("Renamed");
+      expect(renamed.managedBody).toContain("Fresh owner edit.");
+      expect(yield* fs.readFileString(skillPath)).toBe(custom);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "seeds default 5-principle partner SOUL.md for new Bots, embeds partner voice rules, and never overwrites user-edited SOUL.md",
     () =>

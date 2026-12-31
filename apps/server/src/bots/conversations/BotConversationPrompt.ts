@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts/bots";
 import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -204,19 +205,41 @@ const make = Effect.gen(function* () {
         : undefined;
     const instructionsPrompt = template?.prompt ?? bot.manual_prompt ?? undefined;
 
+    const turnMemory = promptMemoryForTurn({
+      home,
+      text: run ? (run.input ?? "") : (turn?.text ?? ""),
+      owner: isOwner,
+      messageId: turn?.messageId,
+      scope,
+      includeHotMemory: true,
+    });
     let inlineManagedSummary: string | undefined;
+    let memoryContext: string;
     if (isConversation && Option.isSome(fs)) {
-      const synced = yield* syncBotHome({
-        homeDir: home,
-        name: bot.name,
-        soul: template?.soul,
-        prompt: instructionsPrompt,
-        templateDir: template?.dir,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs.value),
-        Effect.provideService(Path.Path, path),
-        Effect.orElseSucceed(() => undefined),
+      const memorySeeded = yield* Deferred.make<void>();
+      const signalMemorySeeded = Deferred.succeed(memorySeeded, undefined).pipe(Effect.asVoid);
+      const [synced, context] = yield* Effect.all(
+        [
+          syncBotHome(
+            {
+              homeDir: home,
+              name: bot.name,
+              soul: template?.soul,
+              prompt: instructionsPrompt,
+              templateDir: template?.dir,
+            },
+            signalMemorySeeded,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs.value),
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => undefined),
+            Effect.ensuring(signalMemorySeeded),
+          ),
+          Deferred.await(memorySeeded).pipe(Effect.andThen(turnMemory)),
+        ],
+        { concurrency: 2 },
       );
+      memoryContext = context;
       if (isInline) {
         inlineManagedSummary =
           synced?.managedBody ??
@@ -227,30 +250,24 @@ const make = Effect.gen(function* () {
             skills: [],
           });
       }
-    } else if (isInline) {
-      const skills = Option.isSome(fs)
-        ? yield* scanBotHomeSkills(home, template?.dir).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs.value),
-            Effect.provideService(Path.Path, path),
-            Effect.orElseSucceed(() => [] as const),
-          )
-        : [];
-      inlineManagedSummary = renderManagedAgentsBody({
-        name: bot.name,
-        soul: template?.soul,
-        prompt: instructionsPrompt,
-        skills,
-      });
+    } else {
+      if (isInline) {
+        const skills = Option.isSome(fs)
+          ? yield* scanBotHomeSkills(home, template?.dir).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs.value),
+              Effect.provideService(Path.Path, path),
+              Effect.orElseSucceed(() => [] as const),
+            )
+          : [];
+        inlineManagedSummary = renderManagedAgentsBody({
+          name: bot.name,
+          soul: template?.soul,
+          prompt: instructionsPrompt,
+          skills,
+        });
+      }
+      memoryContext = yield* turnMemory;
     }
-
-    const memoryContext = yield* promptMemoryForTurn({
-      home,
-      text: run ? (run.input ?? "") : (turn?.text ?? ""),
-      owner: isOwner,
-      messageId: turn?.messageId,
-      scope,
-      includeHotMemory: true,
-    });
 
     let groupContext: string | undefined;
     if (parsedGroup !== null && isBotGroupThread(threadId)) {
