@@ -18,6 +18,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
@@ -500,6 +501,110 @@ describe("BotAwarenessService integration", () => {
           }
         }),
       ),
+  );
+
+  it.effect("reads new activity after a quiet cursor and persists each visible transition", () =>
+    withAwareness((projection) =>
+      Effect.gen(function* () {
+        yield* seedBots();
+        const sql = yield* BotDatabase.BotDatabase;
+        const awareness = yield* BotAwarenessService.BotAwarenessService;
+        const store = yield* BotAwarenessStore.BotAwarenessStore;
+        const workspaceThread = ThreadId.make("brief-work-session");
+        const identity = { botId: primaryBotId, threadId: convThreadId };
+        const render = (ordinal: number) =>
+          awareness.renderForTurn({
+            ...identity,
+            providerThreadId: "stable-provider-thread",
+            latestCompactionItemId: null,
+            ordinal,
+          });
+        expect((yield* render(1)).mode).toBe("snapshot");
+
+        const verifyTurn = Effect.fnUntraced(function* (ordinal: number) {
+          const cursor = yield* store.readCursor(convThreadId);
+          expect(cursor).not.toBeNull();
+          const expected = yield* awareness.collectSnapshot({
+            ...identity,
+            recentSinceIso: cursor!.lastEventAt,
+          });
+          const expectedText = renderAwarenessDelta(
+            computeAwarenessDelta(cursor!.snapshot, expected, expected.recentEvents),
+          );
+          const queries: string[] = [];
+          const turn = yield* render(ordinal).pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              queries.push(statement.compile()[0].trim());
+              return Effect.succeed(statement);
+            }),
+          );
+          expect(turn).toEqual({
+            mode: expectedText === undefined ? "noop" : "delta",
+            text: expectedText,
+            reanchored: false,
+          });
+          expect(yield* store.readCursor(convThreadId)).toEqual(
+            expectedText === undefined
+              ? cursor
+              : {
+                  ...cursor,
+                  snapshot: expected,
+                  lastEventAt: expected.capturedAt,
+                  updatedAt: expected.capturedAt,
+                },
+          );
+          return { turn, queries };
+        });
+
+        const quiet = yield* verifyTurn(2);
+        expect(quiet.turn.mode).toBe("noop");
+        expect(
+          quiet.queries.some((query) => query.startsWith("SELECT thread_id, relation, at")),
+        ).toBe(false);
+
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* sql`
+          INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+          VALUES (${primaryBotId}, ${workspaceThread}, 'launched', ${isoAt(1000)})
+        `;
+        projection.shells.set(
+          workspaceThread,
+          makeShell(workspaceThread, { title: "Short review" }),
+        );
+        const added = yield* verifyTurn(3);
+        expect(added.turn.text).toContain("Added:");
+        expect(added.turn.text).toContain("Short review");
+        expect(
+          added.queries.some((query) => query.startsWith("SELECT thread_id, relation, at")),
+        ).toBe(true);
+
+        yield* TestClock.adjust(Duration.seconds(1));
+        projection.shells.set(
+          workspaceThread,
+          makeShell(workspaceThread, {
+            title: "Short review",
+            status: "waiting",
+            updatedAt: utcAt(2000),
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("review-confirmation"),
+              kind: "user_input",
+              createdAt: utcAt(2000),
+            },
+          }),
+        );
+        const changed = yield* verifyTurn(4);
+        expect(changed.turn.text).toContain("Changed:");
+        expect(changed.turn.text).toContain("waiting_input:user_input");
+        expect(added.queries).toHaveLength(changed.queries.length);
+
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* sql`DELETE FROM bot_thread_links WHERE bot_id = ${primaryBotId} AND thread_id = ${workspaceThread}`;
+        const removed = yield* verifyTurn(5);
+        expect(removed.turn.text).toContain("Resolved:");
+        expect(removed.turn.text).toContain("Short review");
+        expect((yield* verifyTurn(6)).queries).toHaveLength(quiet.queries.length);
+      }),
+    ),
   );
 
   it.effect(

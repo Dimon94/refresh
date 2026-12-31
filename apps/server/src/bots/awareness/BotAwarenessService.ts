@@ -183,6 +183,14 @@ function startOfUtcDayIso(nowMs: number): string {
   );
 }
 
+const hasActivity = (snapshot: BotLiveAwarenessSnapshot) =>
+  snapshot.activeDelegatedTasks.length > 0 ||
+  snapshot.activeWorkSessions.length > 0 ||
+  snapshot.activeBackgroundRuns.length > 0 ||
+  snapshot.activeSubagents.length > 0 ||
+  snapshot.recentEvents.length > 0 ||
+  snapshot.board !== undefined;
+
 export class BotAwarenessService extends Context.Service<
   BotAwarenessService,
   {
@@ -205,6 +213,7 @@ const make = Effect.gen(function* () {
     readonly botId: BotId;
     readonly threadId: ThreadId;
     readonly recentSinceIso?: string;
+    readonly probeForActivity?: boolean;
   }) {
     const nowMs = yield* Clock.currentTimeMillis;
     const capturedAt = isoFromMillis(nowMs);
@@ -214,23 +223,8 @@ const make = Effect.gen(function* () {
 
     const todayStartIso = startOfUtcDayIso(nowMs);
 
-    const [
-      [
-        activeTaskRows,
-        recentTaskRows,
-        workSessionLinks,
-        activeRunRows,
-        recentRunRows,
-        metadataRows,
-      ],
-      boardRows,
-      hotMemoryRevision,
-      subagents,
-    ] = yield* Effect.all(
-      [
-        sql
-          .batch([
-            sql<ActiveDelegatedTaskRow>`
+    const sourceQueries = [
+      sql<ActiveDelegatedTaskRow>`
           SELECT
             t.id,
             COALESCE(t.root_task_id, t.id) AS root_task_id,
@@ -250,7 +244,7 @@ const make = Effect.gen(function* () {
           ORDER BY t.created_at DESC, t.id DESC
           LIMIT 24
         `,
-            sql<RecentDelegatedTaskRow>`
+      sql<RecentDelegatedTaskRow>`
           SELECT
             t.id,
             t.from_bot_id,
@@ -273,7 +267,7 @@ const make = Effect.gen(function* () {
           ORDER BY COALESCE(t.completed_at, t.created_at) DESC, t.id DESC
           LIMIT 16
         `,
-            sql<WorkSessionLinkRow>`
+      sql<WorkSessionLinkRow>`
           SELECT thread_id, relation, at
           FROM bot_thread_links
           WHERE bot_id = ${input.botId}
@@ -281,14 +275,14 @@ const make = Effect.gen(function* () {
           ORDER BY at DESC, thread_id DESC
           LIMIT 40
         `,
-            sql<ActiveBackgroundRunRow>`
+      sql<ActiveBackgroundRunRow>`
           SELECT id, trigger_json, thread_id, started_at
           FROM bot_runs
           WHERE bot_id = ${input.botId} AND status = 'running'
           ORDER BY started_at DESC, id DESC
           LIMIT 12
         `,
-            sql<RecentBackgroundRunRow>`
+      sql<RecentBackgroundRunRow>`
           SELECT id, trigger_json, thread_id, status, finish_summary, error_reason, failure_class, ended_at
           FROM bot_runs
           WHERE bot_id = ${input.botId}
@@ -306,12 +300,32 @@ const make = Effect.gen(function* () {
           ORDER BY ended_at DESC, id DESC
           LIMIT 12
         `,
-            sql<{
-              readonly open_commitments: number;
-              readonly pending_inbox: number;
-              readonly open_user_todos: number;
-              readonly autonomy_mode: string | null;
-            }>`
+    ] as const;
+    const boardQuery = sql<BoardAwarenessRow>`
+          SELECT
+            id, title, lane, priority, project_id, blocker_kind, blocker_summary,
+            steps_json, linked_thread_id, created_at, updated_at, completed_at
+          FROM bot_board_items
+          WHERE bot_id = ${input.botId}
+            AND (
+              lane IN ('needs_action', 'in_progress', 'backlog')
+              OR (lane = 'done' AND COALESCE(completed_at, updated_at) >= ${todayStartIso})
+            )
+          ORDER BY priority ASC, updated_at DESC, id DESC
+          LIMIT 64
+        `;
+    const presence = sql`
+      EXISTS (${sourceQueries[0]}) OR EXISTS (${sourceQueries[1]}) OR
+      EXISTS (${sourceQueries[2]}) OR EXISTS (${sourceQueries[3]}) OR
+      EXISTS (${sourceQueries[4]}) OR EXISTS (${boardQuery})
+    `;
+    const metadata = (probe: boolean) => sql<{
+      readonly open_commitments: number;
+      readonly pending_inbox: number;
+      readonly open_user_todos: number;
+      readonly autonomy_mode: string | null;
+      readonly has_activity: number;
+    }>`
           SELECT
             (SELECT COUNT(*) FROM bot_commitments
               WHERE bot_id = ${input.botId} AND status = 'open') AS open_commitments,
@@ -324,23 +338,16 @@ const make = Effect.gen(function* () {
                 )) AS pending_inbox,
             (SELECT COUNT(*) FROM bot_user_todos
               WHERE bot_id = ${input.botId} AND status IN ('in_progress', 'waiting', 'pending')) AS open_user_todos,
-            (SELECT autonomy_mode FROM bots WHERE id = ${input.botId}) AS autonomy_mode
-        `,
-          ])
-          .pipe(Effect.orDie),
-        sql<BoardAwarenessRow>`
-          SELECT
-            id, title, lane, priority, project_id, blocker_kind, blocker_summary,
-            steps_json, linked_thread_id, created_at, updated_at, completed_at
-          FROM bot_board_items
-          WHERE bot_id = ${input.botId}
-            AND (
-              lane IN ('needs_action', 'in_progress', 'backlog')
-              OR (lane = 'done' AND COALESCE(completed_at, updated_at) >= ${todayStartIso})
-            )
-          ORDER BY priority ASC, updated_at DESC, id DESC
-          LIMIT 64
-        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<BoardAwarenessRow>)),
+            (SELECT autonomy_mode FROM bots WHERE id = ${input.botId}) AS autonomy_mode,
+            ${probe ? presence : sql`1`} AS has_activity
+        `;
+
+    const common = Effect.all(
+      [
+        (input.probeForActivity === true
+          ? metadata(true).pipe(Effect.catchTags({ SqlError: () => metadata(false) }))
+          : metadata(false)
+        ).pipe(Effect.orDie),
         readStructuredMemoryRevision(sql, input.botId).pipe(Effect.orElseSucceed(() => undefined)),
         Option.match(projectionStore, {
           onNone: () => Effect.succeed([] as ReadonlyArray<OrchestrationV2Subagent>),
@@ -355,6 +362,55 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
+    const details = () =>
+      Effect.all(
+        [
+          sql.batch(sourceQueries).pipe(Effect.orDie),
+          boardQuery.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<BoardAwarenessRow>)),
+        ],
+        { concurrency: "unbounded" },
+      );
+    const [
+      [metadataRows, hotMemoryRevision, subagents],
+      [[activeTaskRows, recentTaskRows, workSessionLinks, activeRunRows, recentRunRows], boardRows],
+    ] = yield* input.probeForActivity === true
+      ? Effect.flatMap(common, (values) =>
+          values[0][0]?.has_activity === 0
+            ? Effect.succeed([
+                values,
+                [[[], [], [], [], []], []] as Effect.Success<ReturnType<typeof details>>,
+              ] as const)
+            : Effect.map(details(), (rows) => [values, rows] as const),
+        )
+      : Effect.all([common, details()], { concurrency: "unbounded" });
+
+    const metadataRow = metadataRows[0];
+    const resolvedAutonomyMode = Option.getOrElse(
+      decodeAutonomyMode(metadataRow?.autonomy_mode),
+      () => DEFAULT_BOT_AUTONOMY_MODE,
+    );
+    const baseSnapshot = {
+      capturedAt,
+      counts: {
+        openCommitments: metadataRow?.open_commitments ?? 0,
+        pendingInbox: metadataRow?.pending_inbox ?? 0,
+        openUserTodos: metadataRow?.open_user_todos ?? 0,
+      },
+      ...(resolvedAutonomyMode !== DEFAULT_BOT_AUTONOMY_MODE
+        ? { autonomyMode: resolvedAutonomyMode }
+        : {}),
+      ...(hotMemoryRevision !== undefined ? { hotMemoryRevision } : {}),
+    };
+    if (metadataRow?.has_activity === 0 && subagents.length === 0) {
+      return {
+        ...baseSnapshot,
+        activeDelegatedTasks: [],
+        activeWorkSessions: [],
+        activeBackgroundRuns: [],
+        activeSubagents: [],
+        recentEvents: [],
+      } satisfies BotLiveAwarenessSnapshot;
+    }
 
     const candidateThreadIds = new Map<string, ThreadId>();
     const collectCandidateThread = (raw: string | null) => {
@@ -780,28 +836,14 @@ const make = Effect.gen(function* () {
         }
       : undefined;
 
-    const resolvedAutonomyMode = Option.getOrElse(
-      decodeAutonomyMode(metadataRows[0]?.autonomy_mode),
-      () => DEFAULT_BOT_AUTONOMY_MODE,
-    );
-
     return {
-      capturedAt,
+      ...baseSnapshot,
       activeDelegatedTasks: activeDelegatedTasks.slice(0, MAX_ACTIVE_DELEGATED_TASKS),
       activeWorkSessions: activeWorkSessions.slice(0, MAX_ACTIVE_WORK_SESSIONS),
       activeBackgroundRuns: activeBackgroundRuns.slice(0, MAX_ACTIVE_BACKGROUND_RUNS),
       activeSubagents: activeSubagents.slice(0, MAX_ACTIVE_SUBAGENTS),
       recentEvents: sortedRecentEvents,
-      counts: {
-        openCommitments: metadataRows[0]?.open_commitments ?? 0,
-        pendingInbox: metadataRows[0]?.pending_inbox ?? 0,
-        openUserTodos: metadataRows[0]?.open_user_todos ?? 0,
-      },
-      ...(resolvedAutonomyMode !== DEFAULT_BOT_AUTONOMY_MODE
-        ? { autonomyMode: resolvedAutonomyMode }
-        : {}),
       ...(boardSummary !== undefined ? { board: boardSummary } : {}),
-      ...(hotMemoryRevision !== undefined ? { hotMemoryRevision } : {}),
     } satisfies BotLiveAwarenessSnapshot;
   });
 
@@ -825,6 +867,7 @@ const make = Effect.gen(function* () {
     const snapshot = yield* collectSnapshot({
       botId: input.botId,
       threadId: input.threadId,
+      probeForActivity: cursor === null || !hasActivity(cursor.snapshot),
       ...(shouldReanchor ? {} : { recentSinceIso: cursor.lastEventAt }),
     });
 
@@ -852,9 +895,21 @@ const make = Effect.gen(function* () {
       } satisfies BotAwarenessTurnResult;
     }
 
+    const previous = cursor.snapshot;
+    const memoryChanged = previous.hotMemoryRevision !== snapshot.hotMemoryRevision;
+    if (
+      !memoryChanged &&
+      !hasActivity(previous) &&
+      !hasActivity(snapshot) &&
+      previous.autonomyMode === snapshot.autonomyMode &&
+      previous.counts.openCommitments === snapshot.counts.openCommitments &&
+      previous.counts.pendingInbox === snapshot.counts.pendingInbox &&
+      previous.counts.openUserTodos === snapshot.counts.openUserTodos
+    ) {
+      return { mode: "noop", text: undefined, reanchored: false } satisfies BotAwarenessTurnResult;
+    }
     const delta = computeAwarenessDelta(cursor.snapshot, snapshot, snapshot.recentEvents);
     const text = renderAwarenessDelta(delta, DEFAULT_DELTA_BUDGET_CHARS);
-    const memoryChanged = cursor.snapshot.hotMemoryRevision !== snapshot.hotMemoryRevision;
     const todosChanged = delta.counts?.openUserTodos !== undefined;
     if (text === undefined && !memoryChanged && !todosChanged) {
       return {
