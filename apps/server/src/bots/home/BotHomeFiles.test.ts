@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
@@ -421,6 +423,95 @@ describe("BotHomeFiles", () => {
       expect(renamed.managedBody).toContain("Renamed");
       expect(renamed.managedBody).toContain("Fresh owner edit.");
       expect(yield* fs.readFileString(skillPath)).toBe(custom);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("preserves owner bytes through overlapping Home writes and a failed retry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-home-write-race-" });
+      const agentsPath = path.join(homeDir, "AGENTS.md");
+      const ownerPreface = "# Hand-authored preface\n\nKeep this.\n";
+      const ownerTail = "\n## Hand-authored tail\n\nPreserve whitespace.  \n";
+      const previous = ownerPreface + mergeManagedAgentsMd(null, "Old Bot") + ownerTail;
+      yield* fs.writeFileString(agentsPath, previous, { mode: 0o640 });
+      const before = yield* fs.readFileString(agentsPath);
+      const beforeMode = (yield* fs.stat(agentsPath)).mode;
+
+      const truncated = yield* Deferred.make<void>();
+      const allowFirst = yield* Deferred.make<void>();
+      const firstWritten = yield* Deferred.make<void>();
+      let current = before;
+      const readSnapshots: string[] = [];
+      const writeSnapshots: string[] = [];
+      let attempts = 0;
+      const controlled = {
+        ...fs,
+        makeDirectory: () => Effect.void,
+        readDirectoryEntries: () => Effect.succeed([]),
+        readFileString: (file: string) =>
+          Effect.sync(() => {
+            if (file !== agentsPath) return "";
+            readSnapshots.push(current);
+            return current;
+          }),
+        writeFileString: (file: string, contents: string) =>
+          Effect.gen(function* () {
+            if (file !== agentsPath) return;
+            const first = attempts++ === 0;
+            if (first) {
+              yield* fs.writeFileString(file, "");
+              current = "";
+              yield* Deferred.succeed(truncated, undefined);
+              yield* Deferred.await(allowFirst);
+            } else {
+              yield* Deferred.await(firstWritten);
+            }
+            yield* fs.writeFileString(file, contents);
+            current = contents;
+            writeSnapshots.push(contents);
+            if (first) yield* Deferred.succeed(firstWritten, undefined);
+          }),
+      };
+      const input = { homeDir, name: "Renamed Bot", builtInSkills: [] };
+      const sync = syncBotHome(input).pipe(
+        Effect.provideService(FileSystem.FileSystem, controlled),
+        Effect.zipWith(
+          fs.readFileString(agentsPath),
+          (result, persisted) => [result, persisted] as const,
+        ),
+      );
+      const first = yield* sync.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(truncated);
+      expect(yield* fs.readFileString(agentsPath)).toBe("");
+      const second = yield* sync.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(allowFirst, undefined);
+      const [firstResult, firstReadback] = yield* Fiber.join(first);
+      const [secondResult, secondReadback] = yield* Fiber.join(second);
+      const expected = mergeManagedAgentsMd(previous, firstResult.managedBody);
+      expect(secondResult).toEqual(firstResult);
+      expect([firstReadback, secondReadback]).toEqual([expected, expected]);
+      expect(yield* fs.readFileString(agentsPath)).toBe(expected);
+      expect(readSnapshots).toEqual([previous, expected]);
+      expect(writeSnapshots).toEqual([expected]);
+      expect((yield* fs.stat(agentsPath)).mode).toBe(beforeMode);
+
+      const denied = yield* syncBotHome({ ...input, name: "Retry Bot" }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          writeFileString: (file, contents, options) =>
+            fs.writeFileString(file, contents, file === agentsPath ? { flag: "wx" } : options),
+        }),
+        Effect.exit,
+      );
+      expect(denied._tag).toBe("Failure");
+      expect(yield* fs.readFileString(agentsPath)).toBe(expected);
+      const retried = yield* syncBotHome({ ...input, name: "Retry Bot" });
+      expect(yield* fs.readFileString(agentsPath)).toBe(
+        mergeManagedAgentsMd(previous, retried.managedBody),
+      );
+      expect((yield* fs.stat(agentsPath)).mode).toBe(beforeMode);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

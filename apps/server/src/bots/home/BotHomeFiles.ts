@@ -1,3 +1,4 @@
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -24,6 +25,7 @@ const BUILTIN_SKILLS_MANIFEST = ".refresh-builtin-skills.json";
 const MAX_SKILL_DESCRIPTION_CHARS = 180;
 
 const NATIVE_BOT_HOME_DRIVERS = new Set(["codex", "claudeAgent", "antigravity"]);
+const managedAgentsWrites = Effect.runSync(KeyedLock.make<string>());
 
 const managedSkillsManifestCodec = Schema.fromJsonString(
   Schema.Struct({
@@ -527,43 +529,29 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
 
   const skills = yield* scanBotHomeSkills(homeDir, input.templateDir, builtInSkills);
   const agentsPath = path.join(homeDir, "AGENTS.md");
-  const existing = yield* fs.readFileString(agentsPath).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed(null),
-    ),
-  );
-
-  const hasManagedMarkers =
-    existing !== null &&
-    existing.includes(MANAGED_BLOCK_START) &&
-    existing.includes(MANAGED_BLOCK_END);
-
-  if (input.onlyIfMissingOrLegacy && hasManagedMarkers) {
-    return {
-      agentsPath,
-      claudePath,
-      soulPath,
-      skills,
-      managedBody: renderManagedAgentsBody({
-        name: input.name,
-        soul: resolvedSoul,
-        prompt: input.prompt,
-        skills,
-      }),
-    };
-  }
-
   const managedBody = renderManagedAgentsBody({
     name: input.name,
     soul: resolvedSoul,
     prompt: input.prompt,
     skills,
   });
-  const nextAgents = mergeManagedAgentsMd(existing, managedBody);
-  if (nextAgents !== existing) {
-    yield* fs.writeFileString(agentsPath, nextAgents);
-  }
+  yield* managedAgentsWrites.withLock(
+    path.resolve(agentsPath),
+    Effect.gen(function* () {
+      const existing = yield* readOptionalFileString(agentsPath);
+      if (
+        input.onlyIfMissingOrLegacy &&
+        existing?.includes(MANAGED_BLOCK_START) &&
+        existing.includes(MANAGED_BLOCK_END)
+      ) {
+        return;
+      }
+      const next = mergeManagedAgentsMd(existing, managedBody);
+      if (next !== existing) {
+        yield* Effect.uninterruptible(fs.writeFileString(agentsPath, next));
+      }
+    }),
+  );
 
   return {
     agentsPath,
