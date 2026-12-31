@@ -257,6 +257,11 @@ const make = Effect.gen(function* () {
       CREATE INDEX IF NOT EXISTS bot_thread_links_by_thread ON bot_thread_links (thread_id)
     `;
       yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_thread_links_recent_work
+      ON bot_thread_links (bot_id, at DESC, thread_id DESC)
+      WHERE relation IN ('launched', 'handed_to')
+    `;
+      yield* sql`
       CREATE TABLE IF NOT EXISTS bot_groups (
         id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,

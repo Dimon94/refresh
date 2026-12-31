@@ -456,13 +456,33 @@ describe("BotAwarenessService integration", () => {
           );
           projection.subagentsByThread.set(convThreadId, [makeSubagent(convThreadId, "sub-1")]);
 
-          const turn1 = yield* awareness.renderForTurn({
-            botId: primaryBotId,
-            threadId: convThreadId,
-            providerThreadId: "pth-1",
-            latestCompactionItemId: null,
-            ordinal: 1,
-          });
+          let workLinks: ReturnType<Statement.Statement<unknown>["compile"]> | undefined;
+          const observeWorkLinks: Statement.Transformer = (statement) => {
+            const compiled = statement.compile();
+            if (compiled[0].includes("FROM bot_thread_links") && compiled[0].includes("LIMIT 40")) {
+              workLinks = compiled;
+            }
+            return Effect.succeed(statement);
+          };
+          const turn1 = yield* awareness
+            .renderForTurn({
+              botId: primaryBotId,
+              threadId: convThreadId,
+              providerThreadId: "pth-1",
+              latestCompactionItemId: null,
+              ordinal: 1,
+            })
+            .pipe(Effect.provideService(Statement.CurrentTransformer, observeWorkLinks));
+          if (workLinks === undefined) throw new Error("Work link query did not run");
+          const [query, parameters] = workLinks;
+          const plan = yield* sql.unsafe<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${query}`,
+            parameters,
+          );
+          expect(plan.some((row) => row.detail.includes("bot_thread_links_recent_work"))).toBe(
+            true,
+          );
+          expect(plan.some((row) => row.detail.includes("TEMP B-TREE"))).toBe(false);
 
           expect(turn1.mode).toBe("snapshot");
           expect(turn1.reanchored).toBe(true);
