@@ -238,10 +238,19 @@ export const renderOpenTodosBlock = Effect.fn("BotUserTodosService.renderOpenTod
 export function makeBotUserTodos(
   sql: SqlClient.SqlClient,
   random: SecureRandom.SecureRandom["Service"],
-  changes?: PubSub.PubSub<BotId>,
+  changes?: PubSub.PubSub<BotId> & { readonly recoveryWake?: PubSub.PubSub<void> },
 ) {
-  const notifyChanged = (botId: BotId) =>
-    changes ? sql.afterCommit(PubSub.publish(changes, botId).pipe(Effect.asVoid)) : Effect.void;
+  const notifyChanged = (botId: BotId, wakeRecovery = true) => {
+    if (changes === undefined) return Effect.void;
+    const publish = PubSub.publish(changes, botId);
+    const recoveryWake = changes.recoveryWake;
+    return sql.afterCommit(
+      (wakeRecovery && recoveryWake !== undefined
+        ? publish.pipe(Effect.andThen(PubSub.publish(recoveryWake, undefined)))
+        : publish
+      ).pipe(Effect.asVoid),
+    );
+  };
 
   const acceptance = BotOutcomeAcceptance.make(sql, notifyChanged);
   const atomic = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -797,7 +806,7 @@ export function makeBotUserTodos(
     const summary = clampOutcomeSummary(input.summary);
     const now = yield* nowIso;
     const applyReceipt = Effect.gen(function* () {
-      const changed = yield* sql<{ todo_id: string; was_open: number }>`
+      const changed = yield* sql<{ todo_id: string; notification: "todo" | "recovery" | null }>`
         UPDATE bot_todo_links SET
           outcome = CASE WHEN outcome IS NOT NULL AND outcome <> ${input.outcome}
             AND ${input.sourceSequence ?? null} IS source_sequence
@@ -818,13 +827,19 @@ export function makeBotUserTodos(
             WHERE t.id = todo_id AND t.scope_revision = revision AND b.status = 'enabled'
               AND t.status <> 'cancelled' AND t.completed_by IS NOT 'user'
               AND (${input.originThreadId ?? null} IS NULL OR t.origin_thread_id = ${input.originThreadId ?? null}))
-        RETURNING todo_id, EXISTS (
+        RETURNING todo_id, CASE WHEN EXISTS (
           SELECT 1 FROM bot_user_todos t
           WHERE t.id = todo_id AND t.status IN ('pending', 'in_progress', 'waiting')
-        ) AS was_open
+        ) THEN CASE WHEN outcome = 'completed' THEN 'todo' ELSE 'recovery' END
+          ELSE NULL END AS notification
       `;
       if (input.readBack === false && (changed.length === 0 || input.outcome === "completed")) {
-        if (changed.some((link) => link.was_open === 1)) yield* notifyChanged(input.botId);
+        if (changed.some((link) => link.notification !== null)) {
+          yield* notifyChanged(
+            input.botId,
+            changed.some((link) => link.notification === "recovery"),
+          );
+        }
         return null;
       }
       if (changed.length === 0) return yield* findOpenByLinkedTask(input.botId, input.linkedTaskId);

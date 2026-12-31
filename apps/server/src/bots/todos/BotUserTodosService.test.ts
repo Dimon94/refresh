@@ -15,6 +15,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -538,6 +540,132 @@ describe("BotUserTodosService", () => {
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+  it.effect("keeps receipt updates visible without rescheduling an ordinary success", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(BASE_MS);
+      const layer = yield* makeTodosLayer();
+      yield* Effect.gen(function* () {
+        const todos = yield* BotUserTodosService.BotUserTodosService;
+        const changes = yield* BotDatabase.BotUserTodoChanges;
+        const botId = BotId.make("bot-receipt-wake");
+        const originThreadId = botConversationThreadId(botId, 1);
+        const originMessageId = MessageId.make("fixture-wake-delivery");
+        const criteria = [{ id: "audit", required: true, description: "Read the fixture output" }];
+        yield* insertBot(botId, "Receipt fixture");
+        const todo = yield* todos.upsert({
+          botId,
+          originThreadId,
+          originMessageId,
+          title: "Audit a queued result",
+          criteria,
+          scopeReady: true,
+        });
+        const scope = { id: todo.id, botId, originThreadId, scopeRevision: 1 };
+        const linkedTaskId = "delegate:wake-fixture";
+        const dispatchKey = "wake-fixture";
+        yield* todos.reserveDispatch({
+          ...scope,
+          criterionId: "audit",
+          dispatchKey,
+          plannedLink: linkedTaskId,
+        });
+        yield* todos.autoTrackDelegation({
+          botId,
+          callerThreadId: originThreadId,
+          outcomeTodoId: todo.id,
+          title: todo.title,
+          scopeRevision: 1,
+          criterionId: "audit",
+          dedupeKey: dispatchKey,
+          linkedTaskId,
+        });
+        const ui = yield* PubSub.subscribe(changes);
+        const recovery = yield* PubSub.subscribe(changes.recoveryWake);
+        const receipt = (sourceSequence: number, outcome: "completed" | "failed") =>
+          todos.syncLinkedTaskOutcome({
+            botId,
+            originThreadId,
+            linkedTaskId,
+            readBack: false,
+            outcome,
+            sourceSequence,
+            summary: `Receipt ${sourceSequence}`,
+          });
+
+        yield* receipt(1, "failed");
+        expect(yield* PubSub.takeUpTo(ui, 32)).toEqual([botId]);
+        expect(yield* PubSub.takeUpTo(recovery, 1)).toHaveLength(1);
+        expect((yield* todos.list({ botId, id: todo.id }))[0]?.status).toBe("waiting");
+        const scheduled = yield* todos.nextRecoveryWake();
+        const before = yield* todos.getAcceptance(scope);
+
+        yield* receipt(2, "completed");
+        expect(yield* PubSub.takeUpTo(ui, 32)).toEqual([botId]);
+        expect(yield* PubSub.takeUpTo(recovery, 1)).toEqual([]);
+        expect(yield* todos.nextRecoveryWake()).toEqual(scheduled);
+        expect((yield* todos.getAcceptance(scope))?.nextCheckAt).toBe(before?.nextCheckAt);
+        expect(yield* todos.claimDue()).toEqual([]);
+
+        yield* receipt(3, "failed");
+        yield* PubSub.takeUpTo(ui, 32);
+        yield* PubSub.takeUpTo(recovery, 1);
+        yield* receipt(3, "completed");
+        expect(yield* PubSub.takeUpTo(ui, 32)).toEqual([botId]);
+        expect(yield* PubSub.takeUpTo(recovery, 1)).toHaveLength(1);
+        expect((yield* todos.getAcceptance(scope))?.links[0]?.outcome).toBe("conflict");
+        yield* receipt(4, "completed");
+        yield* PubSub.takeUpTo(ui, 32);
+
+        const evidence = {
+          ...scope,
+          criterionId: "audit",
+          linkedTaskId,
+          evidenceId: "fixture-waking-evidence",
+          sourceVersion: "fixture-v1",
+          method: "readback",
+          verdict: "pass" as const,
+        };
+        yield* todos.recordAcceptance({
+          ...evidence,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(BASE_MS + 1_000)),
+        });
+        for (let sequence = 5; sequence <= 37; sequence++) yield* receipt(sequence, "completed");
+        expect(yield* PubSub.takeUpTo(ui, 32)).toEqual(Array.from({ length: 32 }, () => botId));
+        expect(yield* PubSub.takeUpTo(recovery, 1)).toHaveLength(1);
+        expect(yield* todos.nextRecoveryWake()).toEqual(Option.some(1_000));
+        const [updated] = yield* todos.list({ botId, id: todo.id });
+        expect(updated).toMatchObject({
+          status: "in_progress",
+          resultSummary: "Receipt 37",
+          completedBy: null,
+        });
+        expect((yield* todos.getAcceptance(scope))?.links[0]?.outcome).toBe("completed");
+
+        const final = delivery(
+          originThreadId,
+          originMessageId,
+          "wake-fixture-final",
+          "Fixture verified",
+        );
+        yield* todos.complete({ ...scope, run: final.run });
+        yield* todos.recordDelivery(final.run, final.message);
+        yield* PubSub.takeUpTo(recovery, 1);
+        yield* todos.revokeAcceptance(scope, evidence.evidenceId, "Source withdrawn");
+        expect(yield* PubSub.takeUpTo(recovery, 1)).toHaveLength(1);
+        expect((yield* todos.list({ botId, id: todo.id }))[0]?.status).toBe("waiting");
+
+        yield* todos.upsert({
+          ...scope,
+          title: todo.title,
+          scopeReady: true,
+          criteria: [{ id: "new-audit", required: true, description: "Use the amended evidence" }],
+        });
+        expect(yield* PubSub.takeUpTo(recovery, 1)).toHaveLength(1);
+        expect((yield* todos.list({ botId, id: todo.id }))[0]?.scopeRevision).toBe(2);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("explains a parked dispatch while retaining progress and stops polling", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(BASE_MS);

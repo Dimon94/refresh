@@ -26,9 +26,10 @@ export class BotMailChanges extends Context.Service<BotMailChanges, PubSub.PubSu
   "t3/bots/BotDatabase/BotMailChanges",
 ) {}
 
-export class BotUserTodoChanges extends Context.Service<BotUserTodoChanges, PubSub.PubSub<BotId>>()(
-  "t3/bots/BotDatabase/BotUserTodoChanges",
-) {}
+export class BotUserTodoChanges extends Context.Service<
+  BotUserTodoChanges,
+  PubSub.PubSub<BotId> & { readonly recoveryWake: PubSub.PubSub<void> }
+>()("t3/bots/BotDatabase/BotUserTodoChanges") {}
 
 export class BotBoardChanges extends Context.Service<BotBoardChanges, PubSub.PubSub<BotId>>()(
   "t3/bots/BotDatabase/BotBoardChanges",
@@ -982,7 +983,14 @@ const layerFromHome = (baseDir: string) =>
         Layer.effect(BotScheduleResults, PubSub.sliding<void>(1)),
         Layer.effect(DelegatedTaskWake, PubSub.sliding<BotId>(16)),
         Layer.effect(BotMailChanges, PubSub.sliding<void>(1)),
-        Layer.effect(BotUserTodoChanges, PubSub.sliding<BotId>(32)),
+        Layer.effect(
+          BotUserTodoChanges,
+          Effect.gen(function* () {
+            const changes = yield* PubSub.sliding<BotId>(32);
+            const recoveryWake = yield* PubSub.sliding<void>(1);
+            return Object.assign(changes, { recoveryWake });
+          }),
+        ),
         Layer.effect(BotBoardChanges, PubSub.sliding<BotId>(16)),
         Layer.effect(BotThreadLinkChanges, PubSub.sliding<void>(1)),
       );

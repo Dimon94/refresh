@@ -296,7 +296,7 @@ export const botTodoSyncReactorLayer = Layer.effectDiscard(
     yield* forkParked(
       Effect.scoped(
         Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(changes);
+          const subscription = yield* PubSub.subscribe(changes.recoveryWake);
           const cycle = Effect.gen(function* () {
             const next = yield* todos.nextRecoveryWake();
             const delay = Option.getOrElse(next, () => 45 * 60 * 1_000);
