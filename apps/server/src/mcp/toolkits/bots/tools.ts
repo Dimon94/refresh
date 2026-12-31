@@ -45,7 +45,7 @@ const BotTodoUpsertTool = Tool.make(BOT_TODO_UPSERT_MCP_TOOL, {
 
 const BotTodoCompleteTool = Tool.make(BOT_TODO_COMPLETE_MCP_TOOL, {
   description:
-    "Mark a Bot outcome todo completed with a verified 1-line resultSummary before delivering your final answer.",
+    "Stage the current Bot outcome for delivery. The host closes it after validating the current checklist and saving the final reply. A summary alone is a progress note.",
   parameters: BotTodoCompleteMcpInput,
   success: Schema.Struct({ result: Schema.Json }),
   failure: Schema.Union([BotNotImplementedError, OrchestratorMcpFailure]),

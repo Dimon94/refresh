@@ -4,7 +4,9 @@ import { describe, expect, it } from "@effect/vitest";
 import { MessageId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { BotId, botConversationThreadId } from "@t3tools/contracts/bots";
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -48,6 +50,23 @@ const insertBot = Effect.fnUntraced(function* (id: BotId, name: string) {
     )
   `.pipe(Effect.orDie);
 });
+
+const delivery = (threadId: ThreadId, userMessageId: MessageId, runName: string, text: string) => {
+  const id = RunId.make(runName);
+  const completedAt = DateTime.makeUnsafe(BASE_MS + 6_000);
+  return {
+    run: { id, threadId, userMessageId, status: "completed", completedAt } as OrchestrationV2Run,
+    message: {
+      id: MessageId.make(`reply:${id}`),
+      threadId,
+      runId: id,
+      role: "assistant",
+      text,
+      streaming: false,
+      createdBy: "agent",
+    } as OrchestrationV2ConversationMessage,
+  };
+};
 
 describe("BotUserTodosService", () => {
   it.effect(
@@ -113,14 +132,27 @@ describe("BotUserTodosService", () => {
 
           // Bot completes the todo with verified result summary.
           yield* TestClock.adjust("2 minutes");
-          const completed = yield* todos.complete({
+          const resultText = "The pricing comparison contains four annual plans.";
+          const final = delivery(
+            created.originThreadId!,
+            created.originMessageId!,
+            "run-pricing",
+            resultText,
+          );
+          yield* todos.complete({
             botId: botA,
             id: created.id,
-            resultSummary: "Published 4-vendor pricing table to Feishu",
+            originThreadId: created.originThreadId!,
+            run: final.run,
+            selfCheckExcerpt: resultText,
+            resultSummary: "Compared four annual plans",
           });
-          expect(completed.status).toBe("completed");
-          expect(completed.completedBy).toBe("bot");
-          expect(completed.completedAt).not.toBeNull();
+          yield* todos.recordDelivery(final.run, final.message);
+          const [completed] = yield* todos.list({ botId: botA, id: created.id });
+          expect(completed?.acceptance).toBe("self_check");
+          expect(completed?.status).toBe("completed");
+          expect(completed?.completedBy).toBe("bot");
+          expect(completed?.completedAt).not.toBeNull();
 
           // After completion, a new task with the same dedupeKey creates a fresh item.
           yield* TestClock.adjust("1 minute");
@@ -196,7 +228,7 @@ describe("BotUserTodosService", () => {
   );
 
   it.effect(
-    "emits cold-start 0-open anchor, auto-tracks delegations idempotently, and syncs settled linked tasks at turn end without touching chitchat",
+    "keeps all linked tasks and leaves an unverified outcome open after an acknowledgment",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(BASE_MS);
@@ -351,7 +383,7 @@ describe("BotUserTodosService", () => {
           } as unknown as OrchestrationV2DomainEvent);
 
           const blockedLink = yield* todos.findOpenByLinkedTask(bot, `delegate:${blockedId}`);
-          expect(blockedLink).toBeNull();
+          expect(blockedLink?.id).toBe(first!.id);
 
           // The parent acknowledges the receipt without examining the result.
           yield* handleBotTodoSyncEvent(deps, {
@@ -377,13 +409,13 @@ describe("BotUserTodosService", () => {
           } as unknown as OrchestrationV2DomainEvent);
 
           const afterTurn2 = yield* todos.list({ botId: bot });
-          expect(afterTurn2.find((item) => item.id === first!.id)?.status).toBe("completed");
-          expect(afterTurn2.find((item) => item.id === manual.id)?.status).toBe("completed");
+          expect(afterTurn2.find((item) => item.id === first!.id)?.status).toBe("waiting");
+          expect(afterTurn2.find((item) => item.id === manual.id)?.status).toBe("in_progress");
           expect(afterTurn2.find((item) => item.id === manual.id)?.resultSummary).toBe(
             "p95 reduced from 420ms to 110ms",
           );
 
-          // Pure chitchat turn after all todos are closed creates ZERO todos.
+          // An unrelated turn leaves the two outcomes alone.
           yield* handleBotTodoSyncEvent(deps, {
             type: "run.updated",
             threadId: convThreadId,
@@ -393,6 +425,116 @@ describe("BotUserTodosService", () => {
             },
           } as unknown as OrchestrationV2DomainEvent);
           expect((yield* todos.list({ botId: bot })).length).toBe(2);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+  it.effect(
+    "requires current, scoped evidence and a delivered reply before closing; revokes only the dependent Bot decision",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const layer = yield* makeTodosLayer();
+        yield* Effect.gen(function* () {
+          const todos = yield* BotUserTodosService.BotUserTodosService;
+          const botId = BotId.make("bot-outcome");
+          yield* insertBot(botId, "Same name");
+          const otherBot = BotId.make("bot-outcome-other");
+          yield* insertBot(otherBot, "Same name");
+          const originThreadId = botConversationThreadId(botId, 1);
+          const originMessageId = MessageId.make("required-report");
+          const todo = yield* todos.upsert({
+            botId,
+            title: "Deliver the comparison",
+            originThreadId,
+            originMessageId,
+            scopeReady: true,
+            criteria: [
+              { id: "audit", required: true, description: "Read the actual comparison" },
+              { id: "extra", required: false, description: "Optional example" },
+            ],
+          });
+          const scope = { botId, id: todo.id, originThreadId, scopeRevision: 1 };
+          for (const id of ["audit", "extra"]) {
+            const dispatch = { ...scope, criterionId: id, dispatchKey: `dispatch:${id}` };
+            yield* todos.reserveDispatch(dispatch);
+            yield* todos.autoTrackDelegation({
+              botId,
+              callerThreadId: originThreadId,
+              title: todo.title,
+              scopeRevision: 1,
+              outcomeTodoId: todo.id,
+              criterionId: id,
+              dedupeKey: dispatch.dispatchKey,
+              linkedTaskId: `delegate:${id}`,
+            });
+            yield* todos.syncLinkedTaskOutcome({
+              botId,
+              linkedTaskId: `delegate:${id}`,
+              originThreadId,
+              outcome: id === "extra" ? "failed" : "completed",
+              sourceSequence: 1,
+            });
+          }
+          const final = delivery(
+            originThreadId,
+            originMessageId,
+            "run-delivery",
+            "Comparison delivered.",
+          );
+          const request = { ...scope, run: final.run, resultSummary: "Comparison delivered" };
+          expect((yield* Effect.result(todos.complete(request)))._tag).toBe("Failure");
+          const proof = {
+            ...scope,
+            criterionId: "audit",
+            linkedTaskId: "delegate:audit",
+            evidenceId: "readback-17",
+            sourceVersion: "v1",
+            method: "readback",
+            verdict: "pass" as const,
+          };
+          expect(
+            (yield* Effect.result(todos.recordAcceptance({ ...proof, botId: otherBot })))._tag,
+          ).toBe("Failure");
+          yield* todos.recordAcceptance(proof);
+          yield* todos.recordAcceptance(proof);
+          yield* todos.complete(request);
+          expect((yield* todos.list({ botId, id: todo.id }))[0]?.status).toBe("in_progress");
+          yield* todos.recordDelivery(final.run, { ...final.message, streaming: true });
+          expect((yield* todos.getAcceptance(scope))?.deliveredMessageId).toBeNull();
+          yield* todos.recordDelivery(final.run, final.message);
+          yield* todos.recordDelivery(final.run, final.message);
+          expect((yield* todos.list({ botId, id: todo.id }))[0]).toMatchObject({
+            status: "completed",
+            completedBy: "bot",
+            acceptance: "verified",
+          });
+          const accepted = yield* todos.getAcceptance(scope);
+          expect(accepted?.deliveredMessageId).toBe(final.message.id);
+          expect(accepted?.links.map((link) => [link.criterion_id, link.outcome])).toEqual([
+            ["audit", "completed"],
+            ["extra", "failed"],
+          ]);
+          expect(accepted?.evidence.map((entry) => entry.evidence_id)).toEqual([proof.evidenceId]);
+          yield* todos.revokeAcceptance(scope, proof.evidenceId, "Comparison source was withdrawn");
+          expect((yield* todos.list({ botId, id: todo.id }))[0]).toMatchObject({
+            status: "waiting",
+            completedBy: null,
+            acceptance: "unknown",
+          });
+          yield* todos.toggle({ botId, id: todo.id, completed: true });
+          yield* todos.revokeAcceptance(scope, proof.evidenceId, "Duplicate withdrawal");
+          expect((yield* todos.list({ botId, id: todo.id }))[0]).toMatchObject({
+            status: "completed",
+            completedBy: "user",
+            acceptance: "manual",
+          });
+          yield* todos.toggle({ botId, id: todo.id, completed: false });
+          yield* todos.recordDelivery(final.run, final.message);
+          expect(yield* todos.getAcceptance(scope)).toBeNull();
+          expect((yield* todos.list({ botId, id: todo.id }))[0]).toMatchObject({
+            status: "pending",
+            scopeRevision: 2,
+          });
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

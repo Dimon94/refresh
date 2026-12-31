@@ -1,7 +1,9 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { parseBotConversationThreadId, type BotUserTodo } from "@t3tools/contracts/bots";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { parseBotConversationThreadId, TaskReport } from "@t3tools/contracts/bots";
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -16,13 +18,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as BotDatabase from "../BotDatabase.ts";
-import {
-  BotUserTodosService,
-  clampOutcomeSummary,
-  type makeBotUserTodos,
-} from "./BotUserTodosService.ts";
-
-const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+import { BotUserTodosService, type makeBotUserTodos } from "./BotUserTodosService.ts";
 
 export interface BotTodoSyncDeps {
   readonly sql: SqlClient.SqlClient;
@@ -31,11 +27,20 @@ export interface BotTodoSyncDeps {
   readonly getSubagents: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Subagent>>;
+  readonly readDelivery?: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<{
+    readonly run: OrchestrationV2Run;
+    readonly message: OrchestrationV2ConversationMessage;
+  } | null>;
+  readonly readLinkedRun?: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<OrchestrationV2Run | null>;
 }
 
-const mapTerminalSubagentOutcome = (
-  status: OrchestrationV2Subagent["status"],
-): "completed" | "failed" | "cancelled" | null => {
+const terminalOutcome = (status: string) => {
   switch (status) {
     case "completed":
       return "completed";
@@ -43,157 +48,125 @@ const mapTerminalSubagentOutcome = (
       return "failed";
     case "cancelled":
     case "interrupted":
+    case "stopped":
       return "cancelled";
     default:
       return null;
   }
 };
 
-const PENDING_VERIFICATION_MARKERS = new Set([
-  "Work session finished, awaiting Bot verification",
-  "Delegated subagent finished, awaiting Bot verification",
-  "Delegated work finished, awaiting Bot verification",
-]);
-
-const resolveAutoCompleteSummary = (
-  existingSummary: string | null,
-  linkedSummary: string | null,
-): string => {
-  if (existingSummary !== null && !PENDING_VERIFICATION_MARKERS.has(existingSummary)) {
-    return existingSummary;
-  }
-  return linkedSummary ?? "Completed delegated work";
-};
-
-const isBeforeOrAt = (candidateMs: number | null, referenceMs: number): boolean =>
-  candidateMs !== null && Number.isFinite(candidateMs) && candidateMs <= referenceMs;
-
-const checkLinkedTaskCompletedBefore = Effect.fn("BotTodoSyncReactor.checkLinkedTaskCompleted")(
-  function* (
-    deps: BotTodoSyncDeps,
-    conversationThreadId: ThreadId,
-    todo: BotUserTodo,
-    runCompletedMs: number,
-  ): Effect.fn.Return<{ readonly completed: boolean; readonly summary: string | null }> {
-    const linked = todo.linkedTaskId;
-    if (linked === null) return { completed: false, summary: null };
-
-    if (linked.startsWith("mail:")) {
-      const mailId = linked.slice("mail:".length);
-      const [row] = yield* deps.sql<{
-        readonly state: string;
-        readonly receipt_status: string | null;
-        readonly receipt_summary: string | null;
-        readonly completed_at: string | null;
-      }>`
-        SELECT state, receipt_status, receipt_summary, completed_at
-        FROM delegated_tasks
-        WHERE id = ${mailId} AND from_bot_id = ${todo.botId}
-        LIMIT 1
-      `.pipe(Effect.orDie);
-      if (row === undefined) return { completed: false, summary: null };
-      const completedMs = row.completed_at === null ? null : Date.parse(row.completed_at);
-      const isCompleted =
-        (row.state === "delivered" || row.state === "closed") &&
-        (row.receipt_status === "succeeded" || row.receipt_status === "completed") &&
-        isBeforeOrAt(completedMs, runCompletedMs);
-      return {
-        completed: isCompleted,
-        summary: clampOutcomeSummary(row.receipt_summary),
-      };
-    }
-
-    if (linked.startsWith("thread:")) {
-      const rawId = linked.slice("thread:".length);
-      const targetId = decodeThreadId(rawId);
-      if (Option.isNone(targetId)) return { completed: false, summary: null };
-      const shell = yield* deps
-        .getThreadShell(targetId.value)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (shell === null || shell.activeRunId !== null) return { completed: false, summary: null };
-      const completedAt = shell.latestRunCompletedAt ?? shell.updatedAt;
-      const completedMs = DateTime.toEpochMillis(completedAt);
-      return {
-        completed: shell.status === "completed" && isBeforeOrAt(completedMs, runCompletedMs),
-        summary: clampOutcomeSummary(shell.title),
-      };
-    }
-
-    if (linked.startsWith("delegate:")) {
-      const taskId = linked.slice("delegate:".length);
-      const subagents = yield* deps
-        .getSubagents(conversationThreadId)
-        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2Subagent>));
-      const matched = subagents.find((entry) => entry.id === taskId);
-      if (matched === undefined || matched.status !== "completed") {
-        return { completed: false, summary: null };
-      }
-      const completedAt = matched.completedAt ?? matched.updatedAt;
-      const completedMs = DateTime.toEpochMillis(completedAt);
-      return {
-        completed: isBeforeOrAt(completedMs, runCompletedMs),
-        summary: clampOutcomeSummary(matched.result),
-      };
-    }
-
-    return { completed: false, summary: null };
-  },
-);
-
 export const handleBotTodoSyncEvent = Effect.fn("BotTodoSyncReactor.handleEvent")(function* (
   deps: BotTodoSyncDeps,
   event: OrchestrationV2DomainEvent,
 ) {
-  const conversation = parseBotConversationThreadId(event.threadId);
-  if (conversation === null) return;
-
-  if (event.type === "subagent.updated") {
-    const outcome = mapTerminalSubagentOutcome(event.payload.status);
-    if (outcome === null) return;
-    yield* deps.todos
-      .syncLinkedTaskOutcome({
-        botId: conversation.botId,
-        linkedTaskId: `delegate:${event.payload.id}`,
-        outcome,
-        summary:
-          event.payload.result ??
-          (outcome === "completed"
-            ? "Delegated subagent finished, awaiting Bot verification"
-            : `Delegated subagent ${outcome}`),
-      })
-      .pipe(Effect.ignoreCause({ log: true }));
+  if (
+    event.type === "run.updated" &&
+    event.payload.status === "completed" &&
+    event.payload.completedAt !== null &&
+    deps.readDelivery !== undefined &&
+    (yield* deps.todos.pendingRun(event.payload.id))
+  ) {
+    const delivery = yield* deps.readDelivery(event.threadId, event.payload.id);
+    if (delivery !== null) yield* deps.todos.recordDelivery(delivery.run, delivery.message);
     return;
   }
+  if (event.type !== "subagent.updated") return;
+  const conversation = parseBotConversationThreadId(event.threadId);
+  if (conversation === null || event.payload.threadId !== event.threadId) return;
+  const outcome = terminalOutcome(event.payload.status);
+  if (outcome === null) return;
+  yield* deps.todos.syncLinkedTaskOutcome({
+    botId: conversation.botId,
+    originThreadId: event.threadId,
+    linkedTaskId: `delegate:${event.payload.id}`,
+    outcome,
+    sourceRunId: event.payload.runId ?? undefined,
+    sourceSequence: DateTime.toEpochMillis(event.payload.updatedAt),
+    summary:
+      event.payload.result ??
+      (outcome === "completed"
+        ? "Delegated subagent finished, awaiting Bot verification"
+        : `Delegated subagent ${outcome}`),
+  });
+});
 
-  if (event.type === "run.updated") {
-    const run = event.payload;
-    if (run.status !== "completed" || run.completedAt === null) return;
-    const openLinked = yield* deps.todos.listOpenLinkedForThread(
-      conversation.botId,
-      event.threadId,
-    );
-    if (openLinked.length === 0) return;
-    const runCompletedMs = DateTime.toEpochMillis(run.completedAt);
-    for (const todo of openLinked) {
-      if (todo.status !== "in_progress") continue;
-      const check = yield* checkLinkedTaskCompletedBefore(
-        deps,
-        event.threadId,
-        todo,
-        runCompletedMs,
-      );
-      if (!check.completed) continue;
-      const summary = resolveAutoCompleteSummary(todo.resultSummary, check.summary);
-      yield* deps.todos
-        .complete({
-          botId: conversation.botId,
-          id: todo.id,
-          completedBy: "bot",
-          resultSummary: summary,
-        })
-        .pipe(Effect.ignoreCause({ log: true }));
+const decodeReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReport));
+
+export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(function* (
+  deps: BotTodoSyncDeps,
+) {
+  const scopes = yield* deps.todos.claimDue();
+  for (const scope of scopes) {
+    const details = yield* deps.todos.getAcceptance(scope);
+    if (details === null) continue;
+    for (const link of details.links) {
+      const id = link.linked_task_id;
+      if (link.active !== 1 || id === null || link.outcome !== null) continue;
+      const sync = (
+        outcome: "completed" | "failed" | "needs_input" | "cancelled",
+        summary?: string | null,
+        sequence?: number,
+      ) =>
+        deps.todos.syncLinkedTaskOutcome({
+          botId: scope.botId,
+          originThreadId: scope.originThreadId,
+          linkedTaskId: id,
+          sourceRunId: link.source_run_id ?? undefined,
+          sourceSequence: sequence,
+          outcome,
+          summary,
+        });
+      if (id.startsWith("delegate:")) {
+        const subagents = yield* deps.getSubagents(scope.originThreadId);
+        const child = subagents.find(
+          (entry) =>
+            entry.id === id.slice("delegate:".length) &&
+            (link.source_run_id === null || entry.runId === link.source_run_id),
+        );
+        const outcome = child === undefined ? null : terminalOutcome(child.status);
+        if (child !== undefined && outcome !== null) {
+          yield* sync(outcome, child.result, DateTime.toEpochMillis(child.updatedAt));
+        }
+      } else if (
+        id.startsWith("thread:") &&
+        link.source_run_id !== null &&
+        deps.readLinkedRun !== undefined
+      ) {
+        const run = yield* deps.readLinkedRun(
+          ThreadId.make(id.slice("thread:".length)),
+          RunId.make(link.source_run_id),
+        );
+        const outcome = run === null ? null : terminalOutcome(run.status);
+        if (run?.completedAt != null && outcome !== null)
+          yield* sync(outcome, null, DateTime.toEpochMillis(run.completedAt));
+      } else if (id.startsWith("mail:")) {
+        const [row] = yield* deps.sql<{ report_json: string; failure_class: string | null }>`
+          SELECT d.report_json, d.failure_class FROM delegated_tasks d
+          LEFT JOIN delegated_task_senders s ON s.bot_id = d.from_bot_id
+          WHERE d.from_bot_id = ${scope.botId} AND d.id = ${id.slice("mail:".length)}
+            AND d.generation = COALESCE(s.generation, 0) AND d.run_id = ${link.source_run_id}
+            AND d.report_json IS NOT NULL
+        `.pipe(Effect.orDie);
+        if (row !== undefined) {
+          const report = decodeReport(row.report_json);
+          if (Option.isSome(report)) {
+            yield* sync(
+              row.failure_class === "quality_rejected" || report.value.gateVerdict === "block"
+                ? "failed"
+                : report.value.status,
+              report.value.summary,
+            );
+          }
+        }
+      }
     }
+    if (scope.finishRunId !== null && deps.readDelivery !== undefined) {
+      const delivery = yield* deps.readDelivery(scope.originThreadId, scope.finishRunId);
+      if (delivery !== null) yield* deps.todos.recordDelivery(delivery.run, delivery.message);
+    }
+    yield* deps.todos.finishRecoveryCheck(scope);
   }
+  return scopes.length;
 });
 
 export const botTodoSyncReactorLayer = Layer.effectDiscard(
@@ -209,10 +182,43 @@ export const botTodoSyncReactorLayer = Layer.effectDiscard(
       getThreadShell: (threadId) =>
         threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)),
       getSubagents: (threadId) =>
-        threads.getThreadProjection(threadId).pipe(
-          Effect.map((projection) => projection?.subagents ?? []),
+        threads.getThreadRecords(threadId, ["subagents"]).pipe(
+          Effect.map((projection) => projection.subagents),
           Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2Subagent>),
         ),
+      readLinkedRun: (threadId, runId) =>
+        threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] }).pipe(
+          Effect.map((records) => records.runs[0] ?? null),
+          Effect.orElseSucceed(() => null),
+        ),
+      readDelivery: Effect.fn("BotTodoSyncReactor.readDelivery")(function* (threadId, runId) {
+        const records = yield* threads
+          .getThreadRecords(threadId, ["runs", "messages"], {
+            runIds: [runId],
+            messageRunIds: [runId],
+            messageRoles: ["assistant"],
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        const run = records?.runs[0];
+        const message = records?.messages.findLast(
+          (entry) => !entry.streaming && entry.text.trim() !== "",
+        );
+        if (run?.completedAt == null || message === undefined) return null;
+        const latest = yield* threads
+          .getThreadRecords(threadId, ["messages"], {
+            messageRoles: ["user"],
+            recentMessageLimit: 1,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        const input = latest?.messages.at(-1);
+        if (
+          latest === null ||
+          (input?.createdBy === "user" &&
+            DateTime.toEpochMillis(input.createdAt) > DateTime.toEpochMillis(run.completedAt))
+        )
+          return null;
+        return { run, message };
+      }),
     };
     yield* forkParked(
       Stream.runForEach(threads.streamDomainEvents, (event) =>
@@ -227,6 +233,20 @@ export const botTodoSyncReactorLayer = Layer.effectDiscard(
       ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("BotTodoSyncReactor stream failed", { cause }),
+        ),
+      ),
+    );
+    yield* forkParked(
+      Effect.forever(
+        Effect.gen(function* () {
+          for (let page = 0; page < 10; page++) {
+            if ((yield* recoverBotOutcomes(deps)) < 50) break;
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("BotTodoSyncReactor recovery failed", { cause }),
+          ),
+          Effect.andThen(Effect.sleep("5 seconds")),
         ),
       ),
     );

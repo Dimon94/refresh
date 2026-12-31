@@ -112,7 +112,7 @@ export const formatTaskReport = (
   }
   if (options?.outcomeTodoId !== undefined) {
     sections.push(
-      `Linked outcome todo: \`${options.outcomeTodoId}\` (call \`bot_todo_complete\` with 1-line verified evidence when delivering to the user).`,
+      `Linked outcome todo: \`${options.outcomeTodoId}\` (read the checklist and verify the result before closing).`,
     );
   }
   return sections.join("\n\n");

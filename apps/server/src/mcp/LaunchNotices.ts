@@ -156,11 +156,13 @@ const make = Effect.gen(function* () {
     const where = environmentId === null ? "" : ` environmentId ${environmentId}`;
     const botConversation = parseBotConversationThreadId(notice.callerId);
     const linkedTodo =
-      botConversation !== null && Option.isSome(userTodosOpt)
+      environmentId === null && botConversation !== null && Option.isSome(userTodosOpt)
         ? yield* userTodosOpt.value
             .syncLinkedTaskOutcome({
               botId: botConversation.botId,
               linkedTaskId: `thread:${threadId}`,
+              originThreadId: notice.callerId,
+              sourceRunId: notice.runId,
               outcome:
                 status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled",
               summary:
@@ -173,7 +175,7 @@ const make = Effect.gen(function* () {
     const todoHint =
       linkedTodo === null
         ? ""
-        : ` Linked outcome todo: ${linkedTodo.id} (call bot_todo_complete with 1-line verified evidence when delivering to the user).`;
+        : ` Linked outcome todo: ${linkedTodo.id} (read the checklist and verify the result before closing).`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:launch-notice:${key}`),

@@ -1,10 +1,10 @@
-import { IsoDateTime, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BotId,
   BotRunId,
   BotUserTodoId,
   BotValidationError,
-  isBotConversationThread,
+  parseBotConversationThreadId,
   type BotUserTodo,
   type BotUserTodoActiveStatus,
   type BotUserTodoCompletedBy,
@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as BotDatabase from "../BotDatabase.ts";
+import * as BotOutcomeAcceptance from "./BotOutcomeAcceptance.ts";
 
 const MAX_TITLE_CHARS = 120;
 const MAX_SUMMARY_CHARS = 180;
@@ -40,7 +41,7 @@ const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 200;
 
 export const EMPTY_OPEN_TODOS_ANCHOR =
-  "Outcomes: 0 open (use bot_todo_upsert before taking on a substantive user task; call bot_todo_complete with 1-line evidence before your final reply).";
+  "Outcomes: 0 open (use bot_todo_upsert before taking on a substantive user task; call bot_todo_complete after verification to stage delivery).";
 
 export interface AutoTrackDelegationInput {
   readonly botId: BotId;
@@ -49,6 +50,9 @@ export interface AutoTrackDelegationInput {
   readonly title: string;
   readonly dedupeKey: string;
   readonly outcomeTodoId?: BotUserTodoId | undefined;
+  readonly scopeRevision?: number | undefined;
+  readonly criterionId?: string | undefined;
+  readonly sourceRunId?: string | undefined;
   readonly trackOutcomeTitle?: string | undefined;
   readonly resultSummary?: string | undefined;
 }
@@ -58,7 +62,9 @@ export interface SyncLinkedTaskOutcomeInput {
   readonly linkedTaskId: string;
   readonly outcome: "completed" | "failed" | "needs_input" | "cancelled";
   readonly summary?: string | null | undefined;
-  readonly completeTodo?: boolean | undefined;
+  readonly originThreadId?: ThreadId | undefined;
+  readonly sourceRunId?: string | undefined;
+  readonly sourceSequence?: number | undefined;
 }
 
 interface BotUserTodoRow {
@@ -76,6 +82,9 @@ interface BotUserTodoRow {
   readonly created_at: string;
   readonly updated_at: string;
   readonly completed_at: string | null;
+  readonly scope_revision: number;
+  readonly scope_ready: number;
+  readonly acceptance: BotUserTodo["acceptance"] | null;
 }
 
 const invalid = (message: string) => new BotValidationError({ message });
@@ -83,6 +92,9 @@ const invalid = (message: string) => new BotValidationError({ message });
 const toRecord = (row: BotUserTodoRow): BotUserTodo => ({
   id: BotUserTodoId.make(row.id),
   botId: BotId.make(row.bot_id),
+  scopeRevision: row.scope_revision,
+  scopeReady: row.scope_ready === 1,
+  ...(row.acceptance == null ? {} : { acceptance: row.acceptance }),
   title: row.title,
   status: row.status,
   resultSummary: row.result_summary,
@@ -221,6 +233,10 @@ export function makeBotUserTodos(
   const notifyChanged = (botId: BotId) =>
     changes ? sql.afterCommit(PubSub.publish(changes, botId).pipe(Effect.asVoid)) : Effect.void;
 
+  const acceptance = BotOutcomeAcceptance.make(sql, notifyChanged);
+  const atomic = <A, E>(effect: Effect.Effect<A, E>) =>
+    sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: Effect.die }));
+
   const ensureBotExists = Effect.fn("BotUserTodosService.ensureBotExists")(function* (
     botId: BotId,
   ) {
@@ -233,7 +249,11 @@ export function makeBotUserTodos(
   });
 
   const upsert = Effect.fn("BotUserTodosService.upsert")(function* (
-    input: BotUserTodoUpsertInput & { readonly botId: BotId },
+    input: BotUserTodoUpsertInput & {
+      readonly botId: BotId;
+      readonly callerThreadId?: ThreadId | undefined;
+      readonly callerMessageId?: MessageId | undefined;
+    },
   ): Effect.fn.Return<BotUserTodo, BotValidationError> {
     yield* ensureBotExists(input.botId);
     const title = yield* validateTitle(input.title);
@@ -241,6 +261,22 @@ export function makeBotUserTodos(
     const dedupeKey = yield* validateDedupeKey(input.dedupeKey);
     const nextStatus: BotUserTodoActiveStatus = input.status ?? "in_progress";
     const now = yield* nowIso;
+    const criteria = input.criteria;
+    const originThreadId = input.callerThreadId ?? input.originThreadId;
+    const originMessageId = input.callerMessageId ?? input.originMessageId;
+    if (
+      criteria !== undefined &&
+      new Set(criteria.map((criterion) => criterion.id)).size !== criteria.length
+    ) {
+      return yield* invalid("Outcome checklist ids must be unique.");
+    }
+    if (
+      input.scopeReady === true &&
+      criteria !== undefined &&
+      !criteria.some((criterion) => criterion.required)
+    ) {
+      return yield* invalid("A ready outcome checklist needs a required item.");
+    }
 
     return yield* sql
       .withTransaction(
@@ -261,6 +297,7 @@ export function makeBotUserTodos(
               SELECT * FROM bot_user_todos
               WHERE bot_id = ${input.botId}
                 AND dedupe_key = ${dedupeKey}
+                AND (${input.callerThreadId ?? null} IS NULL OR origin_thread_id = ${input.callerThreadId ?? null})
                 AND status IN ('pending', 'in_progress', 'waiting')
               LIMIT 1
             `;
@@ -268,12 +305,74 @@ export function makeBotUserTodos(
           }
 
           if (existing !== undefined) {
+            if (existing.status === "completed" || existing.status === "cancelled") {
+              return yield* invalid("This outcome already has a terminal decision.");
+            }
+            if (
+              input.callerThreadId !== undefined &&
+              existing.origin_thread_id !== input.callerThreadId
+            ) {
+              return yield* invalid("This outcome is outside the calling conversation.");
+            }
+            if (
+              (input.scopeRevision !== undefined &&
+                input.scopeRevision !== existing.scope_revision) ||
+              (existing.scope_revision > 1 &&
+                input.scopeRevision === undefined &&
+                input.callerThreadId !== undefined)
+            ) {
+              return yield* invalid("Read the current outcome scope before updating.");
+            }
+            if (
+              originThreadId !== undefined &&
+              existing.origin_thread_id !== null &&
+              originThreadId !== existing.origin_thread_id
+            ) {
+              return yield* invalid("An outcome cannot move to a different conversation.");
+            }
+            const [scope] = yield* sql<{ criteria_json: string }>`
+              SELECT criteria_json FROM bot_todo_scopes
+              WHERE todo_id = ${existing.id} AND revision = ${existing.scope_revision}
+            `;
+            const criteriaJson =
+              criteria === undefined
+                ? undefined
+                : yield* BotOutcomeAcceptance.encodeCriteria(criteria).pipe(Effect.orDie);
+            const scopeChanged =
+              title !== existing.title ||
+              (criteriaJson !== undefined && criteriaJson !== (scope?.criteria_json ?? "[]"));
+            const nextRevision = existing.scope_revision + Number(scopeChanged);
+            const nextReady =
+              input.scopeReady === undefined
+                ? !scopeChanged && existing.scope_ready === 1
+                : input.scopeReady;
+            const nextCriteria = criteriaJson ?? scope?.criteria_json ?? "[]";
+            if (nextReady && nextCriteria === "[]") {
+              return yield* invalid(
+                "Register the required items before marking the checklist ready.",
+              );
+            }
+            if (scopeChanged) {
+              yield* sql`
+                UPDATE bot_todo_scopes SET recovery_at = NULL
+                WHERE todo_id = ${existing.id} AND revision = ${existing.scope_revision}
+              `;
+            }
+            yield* sql`
+              INSERT INTO bot_todo_scopes (todo_id, revision, criteria_json)
+              VALUES (${existing.id}, ${nextRevision}, ${nextCriteria})
+              ON CONFLICT (todo_id, revision) DO NOTHING
+            `;
             const nextSummary = summary === undefined ? existing.result_summary : summary;
             const nextDedupe = dedupeKey ?? existing.dedupe_key;
-            const nextOriginThread = input.originThreadId ?? existing.origin_thread_id;
-            const nextOriginMessage = input.originMessageId ?? existing.origin_message_id;
+            const nextOriginThread = originThreadId ?? existing.origin_thread_id;
+            const nextOriginMessage = scopeChanged
+              ? (originMessageId ?? existing.origin_message_id)
+              : (existing.origin_message_id ?? originMessageId ?? null);
             const nextLinkedRun = input.linkedRunId ?? existing.linked_run_id;
-            const nextLinkedTask = input.linkedTaskId ?? existing.linked_task_id;
+            const nextLinkedTask = scopeChanged
+              ? null
+              : (existing.linked_task_id ?? input.linkedTaskId ?? null);
             const [updated] = yield* sql<BotUserTodoRow>`
               UPDATE bot_user_todos
               SET title = ${title},
@@ -284,6 +383,9 @@ export function makeBotUserTodos(
                   origin_message_id = ${nextOriginMessage},
                   linked_run_id = ${nextLinkedRun},
                   linked_task_id = ${nextLinkedTask},
+                  scope_revision = ${nextRevision},
+                  scope_ready = ${Number(nextReady)},
+                  acceptance = NULL,
                   completed_by = NULL,
                   completed_at = NULL,
                   updated_at = ${now}
@@ -294,21 +396,44 @@ export function makeBotUserTodos(
             return toRecord(updated!);
           }
 
+          if (input.scopeRevision !== undefined) {
+            return yield* invalid("An outcome revision can only update an existing outcome.");
+          }
+          if (input.scopeReady === true && criteria === undefined) {
+            return yield* invalid(
+              "Register the required items before marking the checklist ready.",
+            );
+          }
+          if (
+            input.callerThreadId !== undefined &&
+            originMessageId !== undefined &&
+            dedupeKey !== undefined
+          ) {
+            const [terminal] = yield* sql<{ id: string }>`
+              SELECT id FROM bot_user_todos
+              WHERE bot_id = ${input.botId} AND origin_thread_id = ${input.callerThreadId}
+                AND origin_message_id = ${originMessageId} AND dedupe_key = ${dedupeKey}
+                AND status IN ('cancelled', 'completed')
+            `;
+            if (terminal !== undefined)
+              return yield* invalid("This request already has a terminal outcome.");
+          }
           const id = yield* random.uuidV4().pipe(Effect.orDie);
           const [inserted] = yield* sql<BotUserTodoRow>`
             INSERT INTO bot_user_todos (
               id, bot_id, title, status, result_summary, dedupe_key,
               origin_thread_id, origin_message_id, linked_run_id, linked_task_id,
-              completed_by, created_at, updated_at, completed_at
+              completed_by, created_at, updated_at, completed_at, scope_ready
             )
             VALUES (
               ${id}, ${input.botId}, ${title}, ${nextStatus}, ${summary ?? null}, ${dedupeKey ?? null},
-              ${input.originThreadId ?? null}, ${input.originMessageId ?? null},
+              ${originThreadId ?? null}, ${originMessageId ?? null},
               ${input.linkedRunId ?? null}, ${input.linkedTaskId ?? null},
-              NULL, ${now}, ${now}, NULL
+              NULL, ${now}, ${now}, NULL, ${Number(input.scopeReady === true)}
             )
             RETURNING *
           `;
+          yield* acceptance.init(BotUserTodoId.make(id), 1, criteria ?? []);
           yield* notifyChanged(input.botId);
           return toRecord(inserted!);
         }),
@@ -317,65 +442,56 @@ export function makeBotUserTodos(
   });
 
   const complete = Effect.fn("BotUserTodosService.complete")(function* (
-    input: BotUserTodoCompleteInput & { readonly botId: BotId },
+    input: BotUserTodoCompleteInput & {
+      readonly botId: BotId;
+      readonly originThreadId?: ThreadId | undefined;
+      readonly run?: BotOutcomeAcceptance.OutcomeRun | undefined;
+    },
   ): Effect.fn.Return<BotUserTodo, BotValidationError> {
     const summary = yield* validateSummary(input.resultSummary);
-    const completedBy: BotUserTodoCompletedBy = input.completedBy ?? "bot";
-    const now = yield* nowIso;
-
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const [existing] = yield* sql<BotUserTodoRow>`
-            SELECT * FROM bot_user_todos
-            WHERE id = ${input.id} AND bot_id = ${input.botId}
-            LIMIT 1
-          `;
-          if (existing === undefined) {
-            return yield* invalid(`Todo "${input.id}" was not found for this Bot.`);
-          }
-          if (existing.status === "completed") {
-            if (summary !== undefined && summary !== existing.result_summary) {
-              const [updated] = yield* sql<BotUserTodoRow>`
-                UPDATE bot_user_todos
-                SET result_summary = ${summary}, updated_at = ${now}
-                WHERE id = ${existing.id} AND bot_id = ${input.botId}
-                RETURNING *
-              `;
-              yield* notifyChanged(input.botId);
-              return toRecord(updated!);
-            }
-            return toRecord(existing);
-          }
-          const nextSummary = summary === undefined ? existing.result_summary : summary;
-          const [updated] = yield* sql<BotUserTodoRow>`
-            UPDATE bot_user_todos
-            SET status = 'completed',
-                result_summary = ${nextSummary},
-                completed_by = ${completedBy},
-                completed_at = ${now},
-                updated_at = ${now}
-            WHERE id = ${existing.id} AND bot_id = ${input.botId}
-            RETURNING *
-          `;
-          yield* notifyChanged(input.botId);
-          return toRecord(updated!);
-        }),
-      )
-      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+    const { originThreadId, run } = input;
+    if (input.completedBy === "user" || originThreadId === undefined || run === undefined) {
+      return yield* invalid("Outcome acceptance requires the active Bot delivery turn.");
+    }
+    return yield* atomic(
+      Effect.gen(function* () {
+        const [existing] = yield* sql<BotUserTodoRow>`
+        SELECT * FROM bot_user_todos WHERE id = ${input.id}
+          AND bot_id = ${input.botId} AND origin_thread_id = ${originThreadId}
+      `;
+        if (existing === undefined)
+          return yield* invalid("This outcome is outside the calling conversation.");
+        if ((input.scopeRevision ?? 1) !== existing.scope_revision) {
+          return yield* invalid("Read the current outcome scope before requesting acceptance.");
+        }
+        if (existing.status === "completed" && existing.completed_by === "bot")
+          return toRecord(existing);
+        if (
+          input.selfCheckExcerpt !== undefined &&
+          (existing.linked_task_id !== null || existing.origin_message_id !== run.userMessageId)
+        ) {
+          return yield* invalid("Self-check requires the original undelegated delivery turn.");
+        }
+        yield* acceptance.prepare(
+          {
+            id: input.id,
+            botId: input.botId,
+            scopeRevision: existing.scope_revision,
+            originThreadId,
+          },
+          run,
+          input,
+          summary,
+        );
+        return toRecord(existing);
+      }),
+    );
   });
 
   const toggle = Effect.fn("BotUserTodosService.toggle")(function* (
     input: BotUserTodoToggleInput,
   ): Effect.fn.Return<BotUserTodo, BotValidationError> {
-    if (input.completed) {
-      return yield* complete({
-        botId: input.botId,
-        id: input.id,
-        completedBy: "user",
-        ...(input.resultSummary === undefined ? {} : { resultSummary: input.resultSummary }),
-      });
-    }
+    const summary = yield* validateSummary(input.resultSummary);
     const now = yield* nowIso;
     return yield* sql
       .withTransaction(
@@ -388,12 +504,36 @@ export function makeBotUserTodos(
           if (existing === undefined) {
             return yield* invalid(`Todo "${input.id}" was not found for this Bot.`);
           }
-          if (existing.status !== "completed") {
-            return toRecord(existing);
+          if (existing.status === "cancelled") return toRecord(existing);
+          if (input.completed) {
+            if (existing.status === "completed") return toRecord(existing);
+            const [updated] = yield* sql<BotUserTodoRow>`
+              UPDATE bot_user_todos SET status = 'completed', completed_by = 'user',
+                completed_at = ${now}, updated_at = ${now}, acceptance = 'manual',
+                result_summary = ${summary === undefined ? existing.result_summary : summary}
+              WHERE id = ${input.id} AND bot_id = ${input.botId}
+              RETURNING *
+            `;
+            yield* sql`
+              UPDATE bot_todo_scopes SET recovery_at = NULL
+              WHERE todo_id = ${existing.id} AND revision = ${existing.scope_revision}
+            `;
+            yield* notifyChanged(input.botId);
+            return toRecord(updated!);
           }
+          if (existing.status !== "completed") return toRecord(existing);
+          yield* sql`
+            INSERT INTO bot_todo_scopes (todo_id, revision, criteria_json)
+            SELECT todo_id, revision + 1, criteria_json FROM bot_todo_scopes
+            WHERE todo_id = ${existing.id} AND revision = ${existing.scope_revision}
+          `;
           const [updated] = yield* sql<BotUserTodoRow>`
             UPDATE bot_user_todos
             SET status = 'pending',
+                scope_revision = scope_revision + 1,
+                scope_ready = 0,
+                acceptance = NULL,
+                linked_task_id = NULL,
                 completed_by = NULL,
                 completed_at = NULL,
                 updated_at = ${now}
@@ -426,11 +566,17 @@ export function makeBotUserTodos(
           const [updated] = yield* sql<BotUserTodoRow>`
             UPDATE bot_user_todos
             SET status = 'cancelled',
+                acceptance = NULL,
+                scope_ready = 0,
                 completed_by = NULL,
                 completed_at = NULL,
                 updated_at = ${now}
             WHERE id = ${existing.id} AND bot_id = ${input.botId}
             RETURNING *
+          `;
+          yield* sql`
+            UPDATE bot_todo_scopes SET recovery_at = NULL
+            WHERE todo_id = ${existing.id} AND revision = ${existing.scope_revision}
           `;
           yield* notifyChanged(input.botId);
           return toRecord(updated!);
@@ -440,17 +586,24 @@ export function makeBotUserTodos(
   });
 
   const list = Effect.fn("BotUserTodosService.list")(function* (
-    input: BotUserTodoListInput & { readonly botId: BotId },
+    input: BotUserTodoListInput & { readonly botId: BotId; readonly originThreadId?: ThreadId },
   ): Effect.fn.Return<ReadonlyArray<BotUserTodo>, BotValidationError> {
     const limit = clampLimit(input.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT);
     const nowMs = yield* Clock.currentTimeMillis;
     const recentSinceIso = DateTime.formatIso(
       DateTime.makeUnsafe(nowMs - RECENT_COMPLETED_WINDOW_MS),
     );
-    const rows = input.includeHistory
-      ? yield* sql<BotUserTodoRow>`
+    const rows =
+      input.id !== undefined
+        ? yield* sql<BotUserTodoRow>`
+          SELECT * FROM bot_user_todos WHERE id = ${input.id} AND bot_id = ${input.botId}
+            AND (${input.originThreadId ?? null} IS NULL OR origin_thread_id = ${input.originThreadId ?? null})
+        `.pipe(Effect.orDie)
+        : input.includeHistory
+          ? yield* sql<BotUserTodoRow>`
           SELECT * FROM bot_user_todos
           WHERE bot_id = ${input.botId} AND status <> 'cancelled'
+            AND (${input.originThreadId ?? null} IS NULL OR origin_thread_id = ${input.originThreadId ?? null})
           ORDER BY CASE status
             WHEN 'in_progress' THEN 0
             WHEN 'waiting' THEN 1
@@ -459,9 +612,10 @@ export function makeBotUserTodos(
           END, COALESCE(completed_at, updated_at) DESC, rowid DESC
           LIMIT ${limit}
         `.pipe(Effect.orDie)
-      : yield* sql<BotUserTodoRow>`
+          : yield* sql<BotUserTodoRow>`
           SELECT * FROM bot_user_todos
           WHERE bot_id = ${input.botId}
+            AND (${input.originThreadId ?? null} IS NULL OR origin_thread_id = ${input.originThreadId ?? null})
             AND (
               status IN ('in_progress', 'waiting', 'pending')
               OR (status = 'completed' AND completed_at >= ${recentSinceIso})
@@ -518,11 +672,15 @@ export function makeBotUserTodos(
     linkedTaskId: string,
   ) {
     const [row] = yield* sql<BotUserTodoRow>`
-      SELECT * FROM bot_user_todos
-      WHERE bot_id = ${botId}
-        AND linked_task_id = ${linkedTaskId}
-        AND status IN ('in_progress', 'waiting', 'pending')
-      ORDER BY updated_at DESC, rowid DESC
+      SELECT t.* FROM bot_todo_links l JOIN bot_user_todos t ON t.id = l.todo_id
+      WHERE l.bot_id = ${botId} AND l.linked_task_id = ${linkedTaskId}
+        AND l.active = 1 AND l.revision = t.scope_revision
+        AND t.status IN ('in_progress', 'waiting', 'pending')
+      UNION ALL
+      SELECT t.* FROM bot_user_todos t
+      WHERE t.bot_id = ${botId} AND t.linked_task_id = ${linkedTaskId} AND t.scope_revision = 1
+        AND NOT EXISTS (SELECT 1 FROM bot_todo_scopes s WHERE s.todo_id = t.id AND s.revision = 1)
+        AND t.status IN ('in_progress', 'waiting', 'pending')
       LIMIT 1
     `.pipe(Effect.orDie);
     return row === undefined ? null : toRecord(row);
@@ -531,121 +689,218 @@ export function makeBotUserTodos(
   const autoTrackDelegation = Effect.fn("BotUserTodosService.autoTrackDelegation")(function* (
     input: AutoTrackDelegationInput,
   ): Effect.fn.Return<BotUserTodo | null> {
-    if (!isBotConversationThread(input.callerThreadId)) return null;
-    const [botRow] = yield* sql<{ id: string }>`
-      SELECT id FROM bots WHERE id = ${input.botId} AND status <> 'deleted' LIMIT 1
-    `.pipe(Effect.orDie);
-    if (botRow === undefined) return null;
-
-    if (input.outcomeTodoId !== undefined) {
-      const [existing] = yield* sql<BotUserTodoRow>`
-        SELECT * FROM bot_user_todos
-        WHERE id = ${input.outcomeTodoId} AND bot_id = ${input.botId}
+    if (parseBotConversationThreadId(input.callerThreadId)?.botId !== input.botId) return null;
+    const summary = clampOutcomeSummary(input.resultSummary);
+    return yield* atomic(
+      Effect.gen(function* () {
+        const [bot] =
+          yield* sql`SELECT 1 FROM bots WHERE id = ${input.botId} AND status = 'enabled'`;
+        if (bot === undefined) return null;
+        const [bound] = yield* sql<BotUserTodoRow>`
+        SELECT t.* FROM bot_todo_links l JOIN bot_user_todos t ON t.id = l.todo_id
+        WHERE l.bot_id = ${input.botId} AND l.linked_task_id = ${input.linkedTaskId}
+          AND l.source_run_id IS ${input.sourceRunId ?? null} AND l.active = 1
+          AND t.origin_thread_id = ${input.callerThreadId} AND l.revision = t.scope_revision
+          AND (${input.outcomeTodoId ?? null} IS NULL OR t.id = ${input.outcomeTodoId ?? null})
         LIMIT 1
-      `.pipe(Effect.orDie);
-      if (existing !== undefined) {
-        if (existing.status === "completed") return toRecord(existing);
-        if (existing.status !== "cancelled") {
-          const updatedTitle =
-            input.trackOutcomeTitle !== undefined
-              ? normalizeOutcomeTitle(input.trackOutcomeTitle, existing.title)
-              : existing.title;
-          const summary = clampOutcomeSummary(input.resultSummary);
-          return yield* upsert({
+      `;
+        if (bound !== undefined) return toRecord(bound);
+
+        let id = input.outcomeTodoId;
+        if (id === undefined) {
+          const created = yield* upsert({
             botId: input.botId,
-            id: BotUserTodoId.make(existing.id),
-            title: updatedTitle,
+            title: normalizeOutcomeTitle(input.trackOutcomeTitle ?? input.title),
             status: "in_progress",
             originThreadId: input.callerThreadId,
-            linkedTaskId: input.linkedTaskId,
             ...(summary === null ? {} : { resultSummary: summary }),
-          }).pipe(Effect.orElseSucceed(() => toRecord(existing)));
+          });
+          id = created.id;
         }
-      }
-    }
-
-    const existingLinked = yield* findOpenByLinkedTask(input.botId, input.linkedTaskId);
-    if (existingLinked !== null) return existingLinked;
-
-    const title = normalizeOutcomeTitle(input.trackOutcomeTitle ?? input.title);
-    const dedupeKey = input.dedupeKey.trim().slice(0, MAX_DEDUPE_KEY_CHARS);
-    const summary = clampOutcomeSummary(input.resultSummary);
-    return yield* upsert({
-      botId: input.botId,
-      title,
-      status: "in_progress",
-      ...(dedupeKey.length > 0 ? { dedupeKey } : {}),
-      originThreadId: input.callerThreadId,
-      linkedTaskId: input.linkedTaskId,
-      ...(summary === null ? {} : { resultSummary: summary }),
-    }).pipe(Effect.orElseSucceed(() => null));
+        const [existing] = yield* sql<BotUserTodoRow>`
+        SELECT * FROM bot_user_todos WHERE id = ${id} AND bot_id = ${input.botId}
+      `;
+        if (
+          existing === undefined ||
+          existing.status === "completed" ||
+          existing.status === "cancelled" ||
+          (existing.origin_thread_id !== null &&
+            existing.origin_thread_id !== input.callerThreadId) ||
+          existing.scope_revision !== (input.scopeRevision ?? 1)
+        )
+          return null;
+        const registered = input.criterionId !== undefined;
+        if (!registered && existing.scope_ready === 1) return null;
+        const scope = {
+          id,
+          botId: input.botId,
+          originThreadId: input.callerThreadId,
+          scopeRevision: existing.scope_revision,
+          criterionId: input.criterionId ?? input.linkedTaskId,
+          dispatchKey: input.dedupeKey,
+        };
+        yield* acceptance.init(id, existing.scope_revision, []);
+        if (registered) {
+          const [intent] = yield* sql<{ linked_task_id: string | null }>`
+          SELECT linked_task_id FROM bot_todo_links WHERE todo_id = ${id}
+            AND revision = ${existing.scope_revision} AND criterion_id = ${scope.criterionId}
+            AND dispatch_key = ${input.dedupeKey} AND active = 1
+        `;
+          if (
+            intent === undefined ||
+            (intent.linked_task_id !== null && intent.linked_task_id !== input.linkedTaskId)
+          )
+            return null;
+        }
+        yield* acceptance.attach(scope, input.linkedTaskId, input.sourceRunId ?? null, registered);
+        yield* acceptance.schedule(scope);
+        const now = yield* nowIso;
+        const [updated] = yield* sql<BotUserTodoRow>`
+        UPDATE bot_user_todos SET linked_task_id = ${input.linkedTaskId},
+          origin_thread_id = ${input.callerThreadId},
+          status = CASE WHEN status = 'waiting' THEN status ELSE 'in_progress' END,
+          result_summary = COALESCE(${summary}, result_summary), updated_at = ${now}
+        WHERE id = ${id}
+        RETURNING *
+      `;
+        yield* notifyChanged(input.botId);
+        return toRecord(updated!);
+      }),
+    ).pipe(Effect.orElseSucceed(() => null));
   });
 
   const syncLinkedTaskOutcome = Effect.fn("BotUserTodosService.syncLinkedTaskOutcome")(function* (
     input: SyncLinkedTaskOutcomeInput,
   ): Effect.fn.Return<BotUserTodo | null> {
-    const existing = yield* findOpenByLinkedTask(input.botId, input.linkedTaskId);
-    if (existing === null) return null;
     const summary = clampOutcomeSummary(input.summary);
     const now = yield* nowIso;
-
-    if (input.outcome === "completed" && input.completeTodo === true) {
-      return yield* complete({
-        botId: input.botId,
-        id: existing.id,
-        completedBy: "bot",
-        ...(summary !== null ? { resultSummary: summary } : {}),
-      }).pipe(Effect.orElseSucceed(() => existing));
-    }
-
-    const nextStatus: BotUserTodoActiveStatus =
-      input.outcome === "completed" ? "in_progress" : "waiting";
-    const nextSummary =
-      summary ??
-      existing.resultSummary ??
-      (input.outcome === "completed"
-        ? "Delegated work finished, awaiting Bot verification"
-        : input.outcome === "needs_input"
-          ? "Waiting on user input"
-          : input.outcome === "failed"
-            ? "Delegated work failed"
-            : "Delegated work cancelled");
-
-    return yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const [updated] = yield* sql<BotUserTodoRow>`
-            UPDATE bot_user_todos
-            SET status = ${nextStatus},
-                result_summary = ${nextSummary},
-                updated_at = ${now}
-            WHERE id = ${existing.id}
-              AND bot_id = ${input.botId}
-              AND status IN ('in_progress', 'waiting', 'pending')
-            RETURNING *
+    return yield* atomic(
+      Effect.gen(function* () {
+        const changed = yield* sql<{ todo_id: string; revision: number }>`
+        UPDATE bot_todo_links SET
+          outcome = CASE WHEN source_sequence IS NULL AND outcome IS NOT NULL
+            AND outcome <> ${input.outcome} AND ${input.sourceSequence ?? null} IS NULL
+            THEN 'conflict' ELSE ${input.outcome} END,
+          source_sequence = COALESCE(${input.sourceSequence ?? null}, source_sequence)
+        WHERE bot_id = ${input.botId} AND linked_task_id = ${input.linkedTaskId} AND active = 1
+          AND (source_run_id IS NULL OR source_run_id = ${input.sourceRunId ?? null})
+          AND (
+            outcome IS NULL
+            OR (${input.sourceSequence ?? null} IS NOT NULL AND
+              (source_sequence IS NULL OR ${input.sourceSequence ?? null} > source_sequence))
+            OR (${input.sourceSequence ?? null} IS source_sequence
+              AND outcome NOT IN (${input.outcome}, 'conflict'))
+          )
+          AND EXISTS (SELECT 1 FROM bot_user_todos t JOIN bots b ON b.id = t.bot_id
+            WHERE t.id = todo_id AND t.scope_revision = revision AND b.status = 'enabled'
+              AND t.status <> 'cancelled' AND t.completed_by IS NOT 'user'
+              AND (${input.originThreadId ?? null} IS NULL OR t.origin_thread_id = ${input.originThreadId ?? null}))
+        RETURNING todo_id, revision
+      `;
+        if (changed.length === 0)
+          return yield* findOpenByLinkedTask(input.botId, input.linkedTaskId);
+        const rows = yield* sql<BotUserTodoRow>`
+        UPDATE bot_user_todos AS t SET
+          status = CASE WHEN EXISTS (SELECT 1 FROM bot_todo_links l
+            JOIN bot_todo_scopes s ON s.todo_id = l.todo_id AND s.revision = l.revision
+            WHERE l.todo_id = t.id AND l.revision = t.scope_revision AND l.active = 1
+              AND l.outcome IN ('failed', 'needs_input', 'cancelled', 'conflict')
+              AND (s.criteria_json = '[]' OR EXISTS (
+                SELECT 1 FROM json_each(s.criteria_json) c
+                WHERE json_extract(c.value, '$.id') = l.criterion_id
+                  AND json_extract(c.value, '$.required') = 1
+              ))) THEN 'waiting' ELSE 'in_progress' END,
+          result_summary = COALESCE(${summary}, t.result_summary), updated_at = ${now}
+        WHERE t.id IN ${sql.in(changed.map((row) => row.todo_id))}
+          AND t.status IN ('pending', 'in_progress', 'waiting')
+        RETURNING *
+      `;
+        for (const link of changed) {
+          const active = rows.find((row) => row.id === link.todo_id);
+          if (active === undefined && input.outcome !== "completed") {
+            const [existing] = yield* sql<BotUserTodoRow>`
+            SELECT * FROM bot_user_todos WHERE id = ${link.todo_id}
           `;
-          if (updated === undefined) return existing;
-          yield* notifyChanged(input.botId);
-          return toRecord(updated);
-        }),
-      )
-      .pipe(Effect.catchTags({ SqlError: Effect.die }));
+            if (existing?.origin_thread_id != null) {
+              yield* acceptance.reopenIfUnsupported(
+                {
+                  id: BotUserTodoId.make(existing.id),
+                  botId: input.botId,
+                  originThreadId: ThreadId.make(existing.origin_thread_id),
+                  scopeRevision: link.revision,
+                },
+                "A required result needs verification",
+              );
+            }
+          }
+        }
+        if (rows.length > 0) yield* notifyChanged(input.botId);
+        return rows[0] === undefined ? null : toRecord(rows[0]);
+      }),
+    );
   });
 
-  const listOpenLinkedForThread = Effect.fn("BotUserTodosService.listOpenLinkedForThread")(
-    function* (botId: BotId, originThreadId: ThreadId) {
-      const rows = yield* sql<BotUserTodoRow>`
-        SELECT * FROM bot_user_todos
-        WHERE bot_id = ${botId}
-          AND origin_thread_id = ${originThreadId}
-          AND linked_task_id IS NOT NULL
-          AND status IN ('in_progress', 'waiting', 'pending')
-        ORDER BY updated_at DESC, rowid DESC
-        LIMIT 20
-      `.pipe(Effect.orDie);
-      return rows.map(toRecord);
-    },
+  const reserveDispatch = Effect.fn("BotUserTodosService.reserveDispatch")(
+    (input: BotOutcomeAcceptance.OutcomeDispatch) => atomic(acceptance.reserveDispatch(input)),
   );
+  const recordAcceptance = Effect.fn("BotUserTodosService.recordAcceptance")(
+    (input: BotOutcomeAcceptance.OutcomeAcceptanceEvidence) => atomic(acceptance.record(input)),
+  );
+  const revokeAcceptance = Effect.fn("BotUserTodosService.revokeAcceptance")(
+    (
+      scope: { readonly botId: BotId; readonly originThreadId: ThreadId },
+      evidenceId: string,
+      reason: string,
+    ) =>
+      atomic(
+        acceptance.revoke(
+          scope.botId,
+          scope.originThreadId,
+          evidenceId,
+          reason.slice(0, MAX_SUMMARY_CHARS),
+        ),
+      ),
+  );
+  const recordDelivery = Effect.fn("BotUserTodosService.recordDelivery")(
+    (...input: Parameters<typeof acceptance.settleRun>) => atomic(acceptance.settleRun(...input)),
+  );
+  const getAcceptance = Effect.fn("BotUserTodosService.getAcceptance")(
+    (scope: BotOutcomeAcceptance.OutcomeScope) => acceptance.details(scope).pipe(Effect.orDie),
+  );
+  const claimDue = Effect.fn("BotUserTodosService.claimDue")(() => atomic(acceptance.claimDue()));
+  const pendingRun = Effect.fn("BotUserTodosService.pendingRun")(function* (runId: RunId) {
+    const [scope] = yield* sql`
+      SELECT 1 FROM bot_todo_scopes s JOIN bot_user_todos t ON t.id = s.todo_id
+      WHERE s.finish_run_id = ${runId} AND s.revision = t.scope_revision
+        AND t.status IN ('pending', 'in_progress', 'waiting')
+    `.pipe(Effect.orDie);
+    return scope !== undefined;
+  });
+
+  const finishRecoveryCheck = Effect.fn("BotUserTodosService.finishRecoveryCheck")(function* (
+    scope: BotOutcomeAcceptance.OutcomeScope & {
+      readonly leaseUntil: string;
+      readonly finalCheck: boolean;
+    },
+  ) {
+    yield* atomic(
+      Effect.gen(function* () {
+        const claimed = yield* acceptance.finishCheck(scope);
+        if (!claimed || !scope.finalCheck) return;
+        const now = yield* nowIso;
+        const updated = yield* sql<{ id: string }>`
+      UPDATE bot_user_todos SET status = 'waiting', updated_at = ${now},
+        result_summary = COALESCE(result_summary, 'Awaiting a verified result or a new user decision')
+      WHERE id = ${scope.id} AND bot_id = ${scope.botId} AND origin_thread_id = ${scope.originThreadId}
+        AND scope_revision = ${scope.scopeRevision} AND status IN ('pending', 'in_progress')
+        AND EXISTS (SELECT 1 FROM bot_todo_scopes s WHERE s.todo_id = ${scope.id}
+          AND s.revision = ${scope.scopeRevision} AND s.recovery_at IS NULL AND s.recovery_checks >= 2)
+      RETURNING id
+    `.pipe(Effect.orDie);
+        if (updated.length !== 0) yield* notifyChanged(scope.botId);
+      }),
+    );
+  });
 
   return {
     upsert,
@@ -657,7 +912,14 @@ export function makeBotUserTodos(
     subscribe,
     countOpen,
     findOpenByLinkedTask,
-    listOpenLinkedForThread,
+    reserveDispatch,
+    recordAcceptance,
+    revokeAcceptance,
+    recordDelivery,
+    getAcceptance,
+    claimDue,
+    pendingRun,
+    finishRecoveryCheck,
     autoTrackDelegation,
     syncLinkedTaskOutcome,
     renderOpenTodosBlock: (

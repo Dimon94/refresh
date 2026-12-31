@@ -1,5 +1,6 @@
 import {
   autoTrackBotDelegationOutcome,
+  reserveBotDelegationOutcome,
   botActiveStandingRules,
   botThreadCaller,
 } from "../thread/botGuard.ts";
@@ -593,6 +594,15 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      const todoDispatchKey =
+        input.clientRequestId === undefined ? undefined : `launch:${input.clientRequestId}`;
+      yield* reserveBotDelegationOutcome({
+        callerThreadId: caller?.id,
+        outcomeTodoId: input.outcomeTodoId,
+        scopeRevision: input.scopeRevision,
+        criterionId: input.criterionId,
+        dispatchKey: todoDispatchKey,
+      });
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -668,15 +678,6 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
-        yield* (yield* LaunchNotices.LaunchNotices).watch({
-          callerId: caller.id,
-          environmentId: null,
-          threadId: thread.id,
-          projectId: thread.projectId,
-          runId: run.id,
-          link: link ?? null,
-        });
       const standingRules = bot !== null ? yield* botActiveStandingRules(caller?.id) : undefined;
       const shouldTrackOutcome =
         bot !== null &&
@@ -689,16 +690,25 @@ const launchesThread = McpToolAccess.startsThreads(
             callerThreadId: caller.id,
             linkedTaskId: `thread:${thread.id}`,
             title: thread.title,
-            dedupeKey:
-              input.clientRequestId !== undefined
-                ? `launch:${input.clientRequestId}`
-                : `launch:${thread.id}`,
+            dedupeKey: todoDispatchKey ?? `launch:${thread.id}`,
+            scopeRevision: input.scopeRevision,
+            criterionId: input.criterionId,
+            sourceRunId: run?.id,
             ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
             ...(input.trackOutcomeTitle === undefined
               ? {}
               : { trackOutcomeTitle: input.trackOutcomeTitle }),
           })
         : undefined;
+      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
+        yield* (yield* LaunchNotices.LaunchNotices).watch({
+          callerId: caller.id,
+          environmentId: null,
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: run.id,
+          link: link ?? null,
+        });
       return {
         threadId: thread.id,
         link,

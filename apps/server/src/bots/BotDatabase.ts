@@ -725,6 +725,99 @@ const make = Effect.gen(function* () {
         ON bot_user_todos (bot_id, completed_at DESC)
         WHERE status = 'completed'
     `;
+      const todoColumns = yield* sql<{ name: string }>`PRAGMA table_info(bot_user_todos)`;
+      if (!todoColumns.some(({ name }) => name === "scope_revision")) {
+        yield* sql`ALTER TABLE bot_user_todos ADD COLUMN scope_revision INTEGER NOT NULL DEFAULT 1`;
+        yield* sql`ALTER TABLE bot_user_todos ADD COLUMN scope_ready INTEGER NOT NULL DEFAULT 0`;
+        yield* sql`ALTER TABLE bot_user_todos ADD COLUMN acceptance TEXT`;
+      }
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_todo_scopes (
+          todo_id TEXT NOT NULL REFERENCES bot_user_todos(id),
+          revision INTEGER NOT NULL,
+          criteria_json TEXT NOT NULL,
+          finish_run_id TEXT,
+          finish_message_id TEXT,
+          finish_summary TEXT,
+          self_check_excerpt TEXT,
+          delivered_message_id TEXT,
+          recovery_at TEXT,
+          recovery_lease_until TEXT,
+          recovery_checks INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (todo_id, revision)
+        )
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_scopes_recovery
+          ON bot_todo_scopes (recovery_at, todo_id, revision) WHERE recovery_at IS NOT NULL
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_scopes_run
+          ON bot_todo_scopes (finish_run_id) WHERE finish_run_id IS NOT NULL
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_todo_links (
+          todo_id TEXT NOT NULL REFERENCES bot_user_todos(id),
+          revision INTEGER NOT NULL,
+          criterion_id TEXT NOT NULL,
+          bot_id TEXT NOT NULL,
+          dispatch_key TEXT NOT NULL,
+          dispatch_target TEXT,
+          linked_task_id TEXT,
+          source_run_id TEXT,
+          source_sequence INTEGER,
+          outcome TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          PRIMARY KEY (todo_id, revision, criterion_id, dispatch_key)
+        )
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_links_by_source
+          ON bot_todo_links (bot_id, linked_task_id) WHERE active = 1
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_user_todos_legacy_link
+          ON bot_user_todos (bot_id, linked_task_id) WHERE linked_task_id IS NOT NULL
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS bot_todo_evidence (
+          todo_id TEXT NOT NULL REFERENCES bot_user_todos(id),
+          revision INTEGER NOT NULL,
+          criterion_id TEXT NOT NULL,
+          dispatch_key TEXT NOT NULL,
+          evidence_id TEXT NOT NULL,
+          source_version TEXT NOT NULL,
+          method TEXT NOT NULL,
+          observed_at TEXT NOT NULL,
+          expires_at TEXT,
+          verdict TEXT NOT NULL CHECK (verdict IN ('pass', 'fail', 'unknown')),
+          revoked_reason TEXT,
+          PRIMARY KEY (todo_id, revision, criterion_id, evidence_id)
+        )
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS bot_todo_evidence_by_source
+          ON bot_todo_evidence (evidence_id)
+      `;
+      yield* sql`
+        INSERT INTO bot_todo_links (
+          todo_id, revision, criterion_id, bot_id, dispatch_key, linked_task_id
+        )
+        SELECT id, scope_revision, linked_task_id, bot_id, linked_task_id, linked_task_id
+        FROM bot_user_todos t
+        WHERE t.origin_thread_id IS NOT NULL AND t.linked_task_id IS NOT NULL
+          AND t.status IN ('pending', 'in_progress', 'waiting')
+          AND NOT EXISTS (SELECT 1 FROM bot_todo_scopes s
+            WHERE s.todo_id = t.id AND s.revision = t.scope_revision)
+        ON CONFLICT DO NOTHING
+      `;
+      yield* sql`
+        INSERT INTO bot_todo_scopes (todo_id, revision, criteria_json, recovery_at)
+        SELECT id, scope_revision, '[]', created_at FROM bot_user_todos
+        WHERE origin_thread_id IS NOT NULL AND linked_task_id IS NOT NULL
+          AND status IN ('pending', 'in_progress', 'waiting')
+        ON CONFLICT (todo_id, revision) DO NOTHING
+      `;
       yield* sql`
       CREATE TABLE IF NOT EXISTS bot_board_items (
         id TEXT PRIMARY KEY NOT NULL,

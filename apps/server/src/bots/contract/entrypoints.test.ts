@@ -58,6 +58,9 @@ const botTables = [
   "bot_runs",
   "bot_structured_memories",
   "bot_thread_links",
+  "bot_todo_evidence",
+  "bot_todo_links",
+  "bot_todo_scopes",
   "bot_topic_pending",
   "bot_topic_rules",
   "bot_user_profile",
@@ -623,8 +626,17 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
         id: upsertedTodoId!,
         resultSummary: "Verified via standalone bot_todo_complete",
       });
-      expect(completedTodo.isError).not.toBe(true);
-      expect(JSON.stringify(completedTodo.content)).toContain("completed");
+      expect(completedTodo.isError).toBe(true);
+      const pretendUser = yield* call(REFRESH_BOTS_MCP_TOOL, {
+        action: "todo_complete",
+        id: upsertedTodoId!,
+        completedBy: "user",
+        resultSummary: "Claimed user decision",
+      });
+      expect(pretendUser.isError).toBe(true);
+      expect(
+        parseMcpResult(yield* call(BOT_TODO_LIST_MCP_TOOL, { id: upsertedTodoId! }))?.result,
+      ).toMatchObject([{ id: upsertedTodoId, status: "in_progress", completedBy: null }]);
       bots
         .prepare(`UPDATE bot_runs SET trigger_json = '{"kind":"manual","by":"user"}' WHERE id = ?`)
         .run(fixtureRunId);

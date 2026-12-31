@@ -4,7 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
 import { AuthMcpClientAccess } from "./auth.ts";
-import { BotUserTodoId } from "./bots.ts";
+import { botOutcomeDispatchFields, BotUserTodoId } from "./bots.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -226,6 +226,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  ...botOutcomeDispatchFields,
   outcomeTodoId: Schema.optional(
     BotUserTodoId.annotate({
       description: "Existing Bot outcome todo id to link.",

@@ -299,7 +299,12 @@ export const DelegatedTaskAction = Schema.Union([
   Schema.Struct({ action: Schema.Literal("setMounted"), mounted: Schema.Boolean }),
 ]);
 export type DelegatedTaskAction = typeof DelegatedTaskAction.Type;
+export const botOutcomeDispatchFields = {
+  scopeRevision: Schema.optionalKey(PositiveInt),
+  criterionId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(60))),
+};
 export const DelegatedTaskSendInput = Schema.Struct({
+  ...botOutcomeDispatchFields,
   toBotId: BotId,
   text: TrimmedNonEmptyString,
   dispatchKey: Schema.optionalKey(TrimmedNonEmptyString),
@@ -1092,7 +1097,40 @@ export type BotUserTodoStatus = typeof BotUserTodoStatus.Type;
 export const BotUserTodoCompletedBy = Schema.Literals(["bot", "user"]);
 export type BotUserTodoCompletedBy = typeof BotUserTodoCompletedBy.Type;
 
+const BotOutcomeCriterionId = TrimmedNonEmptyString.check(Schema.isMaxLength(60));
+export const BotOutcomeCriterion = Schema.Struct({
+  id: BotOutcomeCriterionId,
+  description: TrimmedNonEmptyString.check(Schema.isMaxLength(240)),
+  required: Schema.Boolean,
+  check: Schema.optionalKey(
+    Schema.Struct({
+      kind: Schema.Literal("delivery_contains"),
+      text: TrimmedNonEmptyString.check(Schema.isMaxLength(240)),
+    }),
+  ),
+});
+export type BotOutcomeCriterion = typeof BotOutcomeCriterion.Type;
+
+const botOutcomeScopeFields = {
+  scopeRevision: Schema.optionalKey(PositiveInt),
+  criteria: Schema.optionalKey(Schema.Array(BotOutcomeCriterion).check(Schema.isMaxLength(32))),
+  scopeReady: Schema.optionalKey(Schema.Boolean),
+};
+
+const botOutcomeCompleteFields = {
+  scopeRevision: Schema.optionalKey(PositiveInt),
+  selfCheckExcerpt: Schema.optionalKey(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(240)).annotate({
+      description:
+        "Excerpt of the final reply for a fresh, undelegated text-only outcome. The host checks the saved reply and labels the result as a self-check.",
+    }),
+  ),
+};
+
 export const BotUserTodo = Schema.Struct({
+  scopeRevision: Schema.optionalKey(PositiveInt),
+  scopeReady: Schema.optionalKey(Schema.Boolean),
+  acceptance: Schema.optionalKey(Schema.Literals(["verified", "self_check", "manual", "unknown"])),
   id: BotUserTodoId,
   botId: BotId,
   title: TrimmedNonEmptyString,
@@ -1111,6 +1149,7 @@ export const BotUserTodo = Schema.Struct({
 export type BotUserTodo = typeof BotUserTodo.Type;
 
 export const BotUserTodoUpsertInput = Schema.Struct({
+  ...botOutcomeScopeFields,
   id: Schema.optionalKey(BotUserTodoId),
   botId: Schema.optionalKey(BotId),
   title: TrimmedNonEmptyString,
@@ -1125,6 +1164,7 @@ export const BotUserTodoUpsertInput = Schema.Struct({
 export type BotUserTodoUpsertInput = typeof BotUserTodoUpsertInput.Type;
 
 export const BotUserTodoCompleteInput = Schema.Struct({
+  ...botOutcomeCompleteFields,
   id: BotUserTodoId,
   botId: Schema.optionalKey(BotId),
   resultSummary: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1133,6 +1173,7 @@ export const BotUserTodoCompleteInput = Schema.Struct({
 export type BotUserTodoCompleteInput = typeof BotUserTodoCompleteInput.Type;
 
 export const BotUserTodoListInput = Schema.Struct({
+  id: Schema.optionalKey(BotUserTodoId),
   botId: Schema.optionalKey(BotId),
   includeHistory: Schema.optionalKey(Schema.Boolean),
   limit: Schema.optionalKey(PositiveInt),
@@ -1160,6 +1201,7 @@ export const BotUserTodoDismissInput = Schema.Struct({
 export type BotUserTodoDismissInput = typeof BotUserTodoDismissInput.Type;
 
 export const BotUserTodoClientUpsertInput = Schema.Struct({
+  ...botOutcomeScopeFields,
   id: Schema.optionalKey(BotUserTodoId),
   botId: BotId,
   title: TrimmedNonEmptyString,
@@ -1180,6 +1222,7 @@ const describedTodoId = (description: string) =>
   Schema.String.annotate({ description }).pipe(Schema.decodeTo(BotUserTodoId));
 
 export const BotTodoUpsertMcpInput = Schema.Struct({
+  ...botOutcomeScopeFields,
   title: describedTrimmed("Concise user-facing outcome title (1-120 chars)."),
   id: Schema.optionalKey(describedTodoId("Existing outcome id to update.")),
   dedupeKey: Schema.optionalKey(
@@ -1199,6 +1242,7 @@ export const BotTodoUpsertMcpInput = Schema.Struct({
 export type BotTodoUpsertMcpInput = typeof BotTodoUpsertMcpInput.Type;
 
 export const BotTodoCompleteMcpInput = Schema.Struct({
+  ...botOutcomeCompleteFields,
   id: describedTodoId("Outcome id from <bot_open_todos>, bot_todo_upsert, or bot_todo_list."),
   resultSummary: Schema.optionalKey(
     Schema.NullOr(Schema.String).annotate({
@@ -1209,6 +1253,7 @@ export const BotTodoCompleteMcpInput = Schema.Struct({
 export type BotTodoCompleteMcpInput = typeof BotTodoCompleteMcpInput.Type;
 
 export const BotTodoListMcpInput = Schema.Struct({
+  id: Schema.optionalKey(BotUserTodoId),
   includeHistory: Schema.optionalKey(
     Schema.Boolean.annotate({
       description: "Include older completed outcomes (default false).",

@@ -78,6 +78,8 @@ export const DELEGATED_TASK_TOOLS: ReadonlyArray<{
           "Optional id of a delegated task whose report you are answering; the new task joins that task's root.",
         ),
         outcomeTodoId: stringProp("Optional existing Bot outcome todo id to link."),
+        scopeRevision: { type: "integer", minimum: 1 },
+        criterionId: stringProp("Current outcome criterion id."),
         trackOutcomeTitle: stringProp("Optional short title to auto-track in Bot Outcomes."),
       },
     },
@@ -794,6 +796,9 @@ export const make = (deps: DelegatedTaskDeps) => {
                 botId: fromBotId,
                 callerThreadId,
                 linkedTaskId: `mail:${existing.id}`,
+                scopeRevision: input.scopeRevision,
+                criterionId: input.criterionId,
+                sourceRunId: existing.run_id,
                 title: input.text,
                 dedupeKey:
                   input.dispatchKey !== undefined
@@ -929,6 +934,9 @@ export const make = (deps: DelegatedTaskDeps) => {
             botId: fromBotId,
             callerThreadId,
             linkedTaskId: `mail:${mailId}`,
+            scopeRevision: input.scopeRevision,
+            criterionId: input.criterionId,
+            sourceRunId: ticket.runId,
             title: input.text,
             dedupeKey:
               input.dispatchKey !== undefined ? `mail:${input.dispatchKey}` : `mail:${mailId}`,
@@ -962,6 +970,29 @@ export const make = (deps: DelegatedTaskDeps) => {
       return yield* new BotNotFoundError({ botId: input.toBotId });
     if (!enabled.some((row) => row.id === fromBotId))
       return yield* invalid("The sending Bot is not enabled.");
+    if (input.scopeRevision !== undefined || input.criterionId !== undefined) {
+      if (
+        replyTo.kind !== "thread" ||
+        replyTo.threadId !== callerThreadId ||
+        input.outcomeTodoId === undefined ||
+        input.scopeRevision === undefined ||
+        input.criterionId === undefined ||
+        input.dispatchKey === undefined
+      ) {
+        return yield* invalid(
+          "An outcome dispatch requires the owning conversation, todo id, revision, criterion and dispatchKey.",
+        );
+      }
+      yield* userTodos.reserveDispatch({
+        botId: fromBotId,
+        id: input.outcomeTodoId,
+        originThreadId: callerThreadId,
+        scopeRevision: input.scopeRevision,
+        criterionId: input.criterionId,
+        dispatchKey: `mail:${input.dispatchKey}`,
+        dispatchTarget: input.toBotId,
+      });
+    }
     return yield* deliver(fromBotId, replyTo, callerThreadId, input, SecureRandom.uuidV4Unsafe());
   });
 
@@ -1274,6 +1305,8 @@ export const make = (deps: DelegatedTaskDeps) => {
       readonly botId: BotId;
       readonly linkedTaskId: string;
       readonly outcome: "completed" | "failed" | "needs_input";
+      readonly sourceRunId: BotRunId;
+      readonly originThreadId: ThreadId;
       readonly summary: string;
     }> = [];
     yield* sql
@@ -1310,12 +1343,20 @@ export const make = (deps: DelegatedTaskDeps) => {
               failure_class = COALESCE(${failureClass}, failure_class),
               completed_at = ${now}, next_attempt_at = ${now}
               WHERE id = ${mail.id} AND state = 'running'`;
-            todoSyncs.push({
-              botId: mail.from_bot_id,
-              linkedTaskId: `mail:${mail.id}`,
-              outcome: report.status,
-              summary: report.summary,
-            });
+            const replyTo = decodeReplyTo(mail.reply_to_json);
+            if (replyTo.kind === "thread") {
+              todoSyncs.push({
+                botId: mail.from_bot_id,
+                linkedTaskId: `mail:${mail.id}`,
+                originThreadId: replyTo.threadId,
+                sourceRunId: runId,
+                outcome:
+                  failureClass === "quality_rejected" || report.gateVerdict === "block"
+                    ? "failed"
+                    : report.status,
+                summary: report.summary,
+              });
+            }
           }
         }),
       )

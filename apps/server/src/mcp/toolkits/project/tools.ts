@@ -8,7 +8,7 @@ import {
   RunId,
   ProjectId,
 } from "@t3tools/contracts/baseSchemas";
-import { BotUserTodoId } from "@t3tools/contracts/bots";
+import { botOutcomeDispatchFields, BotUserTodoId } from "@t3tools/contracts/bots";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   OrchestrationV2DelegatedFrom,
@@ -246,6 +246,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    ...botOutcomeDispatchFields,
     outcomeTodoId: Schema.optional(
       BotUserTodoId.annotate({
         description: "Existing Bot outcome todo id to link.",

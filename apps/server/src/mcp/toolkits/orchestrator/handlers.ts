@@ -15,6 +15,7 @@ import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 import {
   autoTrackBotDelegationOutcome,
+  reserveBotDelegationOutcome,
   botActiveStandingRules,
   botThreadCaller,
   botThreadFailure,
@@ -43,16 +44,24 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const todoDispatchKey =
+        input.clientRequestId === undefined ? undefined : `delegate:${input.clientRequestId}`;
+      yield* reserveBotDelegationOutcome({
+        callerThreadId: scope.thread?.threadId,
+        outcomeTodoId: input.outcomeTodoId,
+        scopeRevision: input.scopeRevision,
+        criterionId: input.criterionId,
+        dispatchKey: todoDispatchKey,
+      });
       const result = yield* service.delegateTask(scope, input);
       const standingRules = yield* botActiveStandingRules(scope.thread?.threadId);
       const outcomeTodoId = yield* autoTrackBotDelegationOutcome({
         callerThreadId: scope.thread?.threadId,
         linkedTaskId: `delegate:${result.taskId}`,
         title: input.title ?? input.task,
-        dedupeKey:
-          input.clientRequestId !== undefined
-            ? `delegate:${input.clientRequestId}`
-            : `delegate:${result.taskId}`,
+        dedupeKey: todoDispatchKey ?? `delegate:${result.taskId}`,
+        scopeRevision: input.scopeRevision,
+        criterionId: input.criterionId,
         ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
         ...(input.trackOutcomeTitle === undefined
           ? {}

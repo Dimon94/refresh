@@ -1,8 +1,10 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BOT_TODO_COMPLETE_MCP_TOOL,
   BOT_TODO_LIST_MCP_TOOL,
   BOT_TODO_UPSERT_MCP_TOOL,
   BotGroupId,
+  type BotId,
   BotRunTrigger,
   GLOBAL_STRUCTURED_MEMORY_SCOPE,
   botStructuredMemoryScope,
@@ -29,6 +31,7 @@ import { isLockedMemoryError, memory, wakeScope } from "../../../bots/memory/Bot
 import { makeStructuredMemory } from "../../../bots/memory/StructuredMemoryService.ts";
 import { makeBotUserTodos } from "../../../bots/todos/BotUserTodosService.ts";
 import { ServerConfig } from "../../../config.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { botHomeDirectory } from "../../../project/ManagedProjectFolders.ts";
 import { BotDatabase, BotUserTodoChanges } from "../../../bots/BotDatabase.ts";
 import * as TopicBusLive from "../../../bots/bus/TopicBus.ts";
@@ -302,6 +305,53 @@ export const layer = McpToolAccess.toLayer(
     const guard = yield* BotServices.BotThreadGuard;
     const mapValidationError = (error: BotValidationError) =>
       new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
+    const resolveTodoCaller = Effect.fn("mcp.botTodos.resolveCaller")(function* () {
+      const { thread, client } = yield* McpInvocationContext.McpInvocationContext;
+      if (thread === undefined || client !== undefined || thread.subagent === true) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Outcome tools require the owning Bot conversation.",
+        });
+      }
+      const group = parseBotGroupThreadId(thread.threadId);
+      const botId = group?.botId ?? (yield* guard.actingBot(thread.threadId));
+      if (botId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Outcome tools require the owning Bot conversation.",
+        });
+      }
+      return { botId, threadId: thread.threadId };
+    });
+    const currentOutcomeRun = Effect.fn("mcp.botTodos.currentRun")(function* (threadId: ThreadId) {
+      const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+      if (Option.isNone(threads)) return undefined;
+      const shell = yield* threads.value
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell?.activeRunId == null) return undefined;
+      const records = yield* threads.value
+        .getThreadRecords(threadId, ["runs"], { runIds: [shell.activeRunId] })
+        .pipe(Effect.orElseSucceed(() => null));
+      return records?.runs[0];
+    });
+    const readTodos = Effect.fn("mcp.botTodos.read")(function* (
+      caller: { readonly botId: BotId; readonly threadId: ThreadId },
+      request: BotTodoListMcpInput,
+    ) {
+      const records = yield* userTodos
+        .list({ ...request, botId: caller.botId, originThreadId: caller.threadId })
+        .pipe(Effect.mapError(mapValidationError));
+      if (request.id === undefined || records[0]?.scopeRevision === undefined)
+        return yield* result(records);
+      const details = yield* userTodos.getAcceptance({
+        id: request.id,
+        botId: caller.botId,
+        originThreadId: caller.threadId,
+        scopeRevision: records[0].scopeRevision,
+      });
+      return yield* result(records.map((record) => ({ ...record, acceptanceDetails: details })));
+    });
     const restricted = Effect.fn("mcp.refreshBots.restricted")(function* (
       request: RefreshBotsRequest,
     ) {
@@ -314,46 +364,39 @@ export const layer = McpToolAccess.toLayer(
         case "todo_list":
         case "todo_upsert":
         case "todo_complete": {
-          const group = thread ? parseBotGroupThreadId(thread.threadId) : null;
-          const actingBotId =
-            group?.botId ?? (thread ? yield* guard.actingBot(thread.threadId) : null);
-          if (
-            actingBotId !== null &&
-            request.botId !== undefined &&
-            request.botId !== actingBotId
-          ) {
-            return yield* denied;
-          }
-          const targetBotId = request.botId ?? actingBotId;
-          if (targetBotId === null || targetBotId === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "Specify botId when calling user todo actions outside a Bot thread.",
-            });
-          }
+          const caller = yield* resolveTodoCaller();
+          if (request.botId !== undefined && request.botId !== caller.botId) return yield* denied;
           switch (request.action) {
-            case "todo_list": {
-              const { action: _action, ...params } = request;
-              return yield* userTodos
-                .list({ ...params, botId: targetBotId })
-                .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
-            }
+            case "todo_list":
+              return yield* readTodos(caller, request);
             case "todo_upsert": {
-              const { action: _action, ...params } = request;
+              const run = yield* currentOutcomeRun(caller.threadId);
+              const {
+                action: _action,
+                originThreadId: _originThreadId,
+                originMessageId: _originMessageId,
+                linkedTaskId: _linkedTaskId,
+                linkedRunId: _linkedRunId,
+                ...params
+              } = request;
               return yield* userTodos
                 .upsert({
                   ...params,
-                  botId: targetBotId,
-                  ...(params.originThreadId === undefined && thread !== undefined
-                    ? { originThreadId: thread.threadId }
-                    : {}),
+                  botId: caller.botId,
+                  callerThreadId: caller.threadId,
+                  callerMessageId: run?.userMessageId,
                 })
                 .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
             }
             case "todo_complete": {
-              const { action: _action, ...params } = request;
+              const run = yield* currentOutcomeRun(caller.threadId);
               return yield* userTodos
-                .complete({ ...params, botId: targetBotId })
+                .complete({
+                  ...request,
+                  botId: caller.botId,
+                  originThreadId: caller.threadId,
+                  run,
+                })
                 .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
             }
           }
@@ -752,54 +795,37 @@ export const layer = McpToolAccess.toLayer(
           return trigger(request).pipe(Effect.provide(services));
       }
     };
-    const resolveStandaloneTodoBot = Effect.fn("mcp.botTodos.resolveBot")(function* () {
-      const { thread } = yield* McpInvocationContext.McpInvocationContext;
-      const group = thread ? parseBotGroupThreadId(thread.threadId) : null;
-      const actingBotId = group?.botId ?? (thread ? yield* guard.actingBot(thread.threadId) : null);
-      if (actingBotId === null) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: "Bot outcome todo tools can only be called from a Bot thread.",
-        });
-      }
-      return { botId: actingBotId, thread };
-    });
-
     return {
       [BOT_TODO_UPSERT_MCP_TOOL]: McpToolAccess.writes((request: BotTodoUpsertMcpInput) =>
         Effect.gen(function* () {
-          const { botId, thread } = yield* resolveStandaloneTodoBot();
+          const caller = yield* resolveTodoCaller();
+          const run = yield* currentOutcomeRun(caller.threadId);
           return yield* userTodos
             .upsert({
               ...request,
-              botId,
-              ...(thread === undefined ? {} : { originThreadId: thread.threadId }),
+              botId: caller.botId,
+              callerThreadId: caller.threadId,
+              callerMessageId: run?.userMessageId,
             })
             .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
         }),
       ),
       [BOT_TODO_COMPLETE_MCP_TOOL]: McpToolAccess.writes((request: BotTodoCompleteMcpInput) =>
         Effect.gen(function* () {
-          const { botId } = yield* resolveStandaloneTodoBot();
+          const caller = yield* resolveTodoCaller();
+          const run = yield* currentOutcomeRun(caller.threadId);
           return yield* userTodos
             .complete({
               ...request,
-              botId,
-              completedBy: "bot",
+              botId: caller.botId,
+              originThreadId: caller.threadId,
+              run,
             })
             .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
         }),
       ),
       [BOT_TODO_LIST_MCP_TOOL]: McpToolAccess.reads((request: BotTodoListMcpInput) =>
-        Effect.gen(function* () {
-          const { botId } = yield* resolveStandaloneTodoBot();
-          return yield* userTodos
-            .list({
-              ...request,
-              botId,
-            })
-            .pipe(Effect.mapError(mapValidationError), Effect.flatMap(result));
-        }),
+        Effect.flatMap(resolveTodoCaller(), (caller) => readTodos(caller, request)),
       ),
       [REFRESH_BOTS_MCP_TOOL]: McpToolAccess.either(
         ({ action }) =>

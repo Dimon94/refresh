@@ -38,6 +38,65 @@ export const botActiveStandingRules = Effect.fn("mcp.botActiveStandingRules")(fu
   return rules.length > 0 ? rules : undefined;
 });
 
+const outcomeService = Effect.fn("mcp.botTodos.service")(function* () {
+  const service = yield* Effect.serviceOption(BotUserTodosService);
+  if (Option.isSome(service)) return service.value;
+  const db = yield* Effect.serviceOption(BotDatabase);
+  const random = yield* Effect.serviceOption(SecureRandom.SecureRandom);
+  if (Option.isNone(db) || Option.isNone(random)) return undefined;
+  const changes = yield* Effect.serviceOption(BotUserTodoChanges);
+  return makeBotUserTodos(db.value, random.value, Option.getOrUndefined(changes));
+});
+
+export const reserveBotDelegationOutcome = Effect.fn("mcp.reserveBotDelegationOutcome")(
+  function* (input: {
+    readonly callerThreadId: ThreadId | undefined;
+    readonly outcomeTodoId?: BotUserTodoId | undefined;
+    readonly scopeRevision?: number | undefined;
+    readonly criterionId?: string | undefined;
+    readonly dispatchKey?: string | undefined;
+  }) {
+    if (input.scopeRevision === undefined && input.criterionId === undefined) return;
+    const { callerThreadId, outcomeTodoId, scopeRevision, criterionId, dispatchKey } = input;
+    const bot = yield* botThreadCaller(callerThreadId);
+    const service = yield* outcomeService();
+    if (
+      callerThreadId === undefined ||
+      !isBotConversationThread(callerThreadId) ||
+      bot === null ||
+      service === undefined ||
+      outcomeTodoId === undefined ||
+      scopeRevision === undefined ||
+      criterionId === undefined ||
+      dispatchKey === undefined
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "An outcome dispatch requires the owning conversation, todo id, revision, criterion and clientRequestId.",
+      });
+    }
+    yield* service
+      .reserveDispatch({
+        botId: bot.botId,
+        originThreadId: callerThreadId,
+        id: outcomeTodoId,
+        scopeRevision,
+        criterionId,
+        dispatchKey,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: cause.message,
+            }),
+        ),
+      );
+  },
+);
+
 export const autoTrackBotDelegationOutcome = Effect.fn("mcp.autoTrackBotDelegationOutcome")(
   function* (input: {
     readonly callerThreadId: ThreadId | undefined;
@@ -45,45 +104,23 @@ export const autoTrackBotDelegationOutcome = Effect.fn("mcp.autoTrackBotDelegati
     readonly title: string;
     readonly dedupeKey: string;
     readonly outcomeTodoId?: BotUserTodoId | undefined;
+    readonly scopeRevision?: number | undefined;
+    readonly criterionId?: string | undefined;
+    readonly sourceRunId?: string | undefined;
     readonly trackOutcomeTitle?: string | undefined;
     readonly resultSummary?: string | undefined;
   }): Effect.fn.Return<BotUserTodoId | undefined> {
-    if (input.callerThreadId === undefined || !isBotConversationThread(input.callerThreadId)) {
-      return undefined;
-    }
-    const bot = yield* botThreadCaller(input.callerThreadId);
+    const { callerThreadId } = input;
+    if (callerThreadId === undefined || !isBotConversationThread(callerThreadId)) return undefined;
+    const bot = yield* botThreadCaller(callerThreadId);
     if (bot === null) return undefined;
-
-    const payload = {
+    const service = yield* outcomeService();
+    if (service === undefined) return undefined;
+    const tracked = yield* service.autoTrackDelegation({
+      ...input,
       botId: bot.botId,
-      callerThreadId: input.callerThreadId,
-      linkedTaskId: input.linkedTaskId,
-      title: input.title,
-      dedupeKey: input.dedupeKey,
-      ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
-      ...(input.trackOutcomeTitle === undefined
-        ? {}
-        : { trackOutcomeTitle: input.trackOutcomeTitle }),
-      ...(input.resultSummary === undefined ? {} : { resultSummary: input.resultSummary }),
-    };
-
-    const todosService = yield* Effect.serviceOption(BotUserTodosService);
-    if (Option.isSome(todosService)) {
-      const tracked = yield* todosService.value.autoTrackDelegation(payload);
-      return tracked?.id;
-    }
-
-    const db = yield* Effect.serviceOption(BotDatabase);
-    if (Option.isNone(db)) return undefined;
-    const random = yield* Effect.serviceOption(SecureRandom.SecureRandom);
-    if (Option.isNone(random)) return undefined;
-    const todoChanges = yield* Effect.serviceOption(BotUserTodoChanges);
-    const todos = makeBotUserTodos(
-      db.value,
-      random.value,
-      Option.isSome(todoChanges) ? todoChanges.value : undefined,
-    );
-    const tracked = yield* todos.autoTrackDelegation(payload);
+      callerThreadId,
+    });
     return tracked?.id;
   },
 );
