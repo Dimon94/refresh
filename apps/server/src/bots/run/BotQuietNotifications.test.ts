@@ -476,12 +476,15 @@ it.effect(
         fixture.settings.updateSettings({
           botProactiveCheckIns: enabled,
         });
-      const block = (id: string, title: string, detail: string) =>
+      const title = "Review the deployment notes";
+      const detail = "The deployment notes include the maintenance window.";
+      const blockedReport = { threadId: dmThreadId, text: `“${title}” is blocked. ${detail}` };
+      const block = (id: string) =>
         Effect.gen(function* () {
           const now = yield* DateTime.now;
           yield* botSql`
-        INSERT INTO bot_board_items (id, bot_id, title, lane, blocker_kind, blocker_summary, created_at, updated_at)
-        VALUES (${id}, ${bot.id}, ${title}, 'needs_action', 'decision', ${detail}, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)})
+        INSERT INTO bot_board_items (id, bot_id, kind, title, lane, blocker_kind, blocker_summary, created_at, updated_at)
+        VALUES (${id}, ${bot.id}, 'outcome', ${title}, 'needs_action', 'decision', ${detail}, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)})
       `;
         });
       yield* at(1, 9, 0);
@@ -493,7 +496,7 @@ it.effect(
       yield* scanCheckIns;
       expect(dmReports).toEqual([]);
 
-      yield* block("first", "Choose the deployment window", "Which maintenance window works?");
+      yield* block("first");
       yield* settings(false);
       yield* at(1, 13, 30);
       yield* scanCheckIns;
@@ -506,11 +509,9 @@ it.effect(
       yield* at(1, 17, 30);
       yield* scanCheckIns;
       yield* scanCheckIns;
-      expect(dmReports).toEqual([
-        { threadId: dmThreadId, text: expect.stringContaining("Which maintenance window works?") },
-      ]);
+      expect(dmReports).toEqual([blockedReport]);
 
-      yield* block("second", "Choose an owner", "Who should take the rollout?");
+      yield* block("second");
       yield* at(1, 21, 30);
       yield* scanCheckIns;
       expect(dmReports).toHaveLength(1);
@@ -530,13 +531,33 @@ it.effect(
 
       yield* at(2, 13, 30);
       yield* scanCheckIns;
-      expect(dmReports).toHaveLength(2);
-      expect(dmReports[1]?.text).toContain("Who should take the rollout?");
+      expect(dmReports).toEqual([blockedReport, blockedReport]);
 
       fixture.userReplies.set(dmThreadId, DateTime.toUtc(local(2, 15, 0)));
+      yield* botSql`
+        UPDATE bot_board_items SET updated_at = ${DateTime.formatIso(local(2, 15, 0))}
+        WHERE id = 'first'
+      `;
       yield* at(2, 17, 30);
       yield* scanCheckIns;
-      expect(dmReports).toHaveLength(2);
+      expect(dmReports).toEqual([blockedReport, blockedReport]);
+
+      yield* at(3, 13, 29);
+      const completedAt = yield* DateTime.now;
+      yield* botSql`
+        UPDATE bot_board_items
+        SET lane = 'done', outcome_summary = blocker_summary,
+          blocker_kind = NULL, blocker_summary = NULL,
+          completed_at = ${DateTime.formatIso(completedAt)}, updated_at = ${DateTime.formatIso(completedAt)}
+        WHERE id = 'first'
+      `;
+      yield* at(3, 13, 30);
+      yield* scanCheckIns;
+      expect(dmReports).toEqual([
+        blockedReport,
+        blockedReport,
+        { threadId: dmThreadId, text: `“${title}” is complete. ${detail}` },
+      ]);
       expect(dispatchedMessages).toEqual([]);
       expect(modelCalls).toEqual([]);
       expect(fixture.providerLaunches).toEqual([]);
