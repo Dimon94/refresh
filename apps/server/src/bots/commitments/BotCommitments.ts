@@ -42,6 +42,11 @@ interface Row {
   readonly execution_thread_id: ThreadId | null;
 }
 
+type DueCommitment = Pick<
+  Row,
+  "id" | "bot_id" | "origin_thread_id" | "execution_thread_id" | "nudges" | "next_due_at"
+>;
+
 const receipt = (row: Row) => ({
   id: row.id,
   botId: row.bot_id,
@@ -277,7 +282,7 @@ export const make = Effect.gen(function* () {
 
   const runDue = Effect.fn("BotCommitments.runDue")(function* (
     activity: Stream.Stream<unknown>,
-    trigger: (row: Row) => Effect.Effect<unknown>,
+    trigger: (row: DueCommitment) => Effect.Effect<unknown>,
   ) {
     const ownChanges = yield* PubSub.subscribe(changes);
     const wake = yield* Queue.sliding<void>(1);
@@ -289,8 +294,9 @@ export const make = Effect.gen(function* () {
     );
     return yield* Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const rows = yield* sql<Row>`
-        SELECT c.* FROM bot_commitments c JOIN bots b ON b.id=c.bot_id
+      const rows = yield* sql<DueCommitment>`
+        SELECT c.id,c.bot_id,c.origin_thread_id,c.execution_thread_id,c.nudges,c.next_due_at
+        FROM bot_commitments c JOIN bots b ON b.id=c.bot_id
         WHERE c.status='open' AND b.status='enabled'
           AND NOT EXISTS(SELECT 1 FROM bot_runs WHERE bot_id=c.bot_id AND status='running')
           AND NOT EXISTS(SELECT 1 FROM bot_wake_breakers
