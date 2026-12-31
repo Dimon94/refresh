@@ -1,3 +1,4 @@
+import { botPromiseRecoveryMessageId } from "@t3tools/contracts/bots";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
@@ -240,6 +241,7 @@ import {
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
+import { readCandidate as readBotPromiseCandidate } from "../bots/conversations/promiseRecoveryCandidate.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
@@ -656,6 +658,12 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: DispatchCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  readonly dispatchPromiseRecovery: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly user: string;
+    readonly answer: string;
+  }) => Effect.Effect<void, OrchestratorV2Error>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -21681,6 +21689,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : dispatch;
   });
 
+  const dispatchPromiseRecovery: OrchestratorV2Shape["dispatchPromiseRecovery"] = Effect.fn(
+    "Orchestrator.dispatchPromiseRecovery",
+  )(function* ({ threadId, runId, user, answer }) {
+    const key = `bot-promise-recovery:${runId}`;
+    const command = {
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:${key}`),
+      threadId,
+      messageId: botPromiseRecoveryMessageId(runId),
+      text: "Continue the preceding turn. Carry out only the immediate action the user already requested and you just promised, then report the result. Review the preceding turn so you do not repeat work. Follow the current permissions and ask the user before any action that requires approval. Do not make an irreversible change.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    } satisfies DispatchCommand;
+
+    yield* messageIntake.withLock(
+      threadId,
+      threadDispatch.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const current = yield* readBotPromiseCandidate(projectionStore, threadId, runId).pipe(
+            mapDispatchError(command),
+          );
+          if (current?.user !== user || current.answer !== answer) return;
+          yield* dispatchWithReceiptEffect(command);
+        }),
+      ),
+    );
+  });
+
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
     Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command) {
       return yield* threadDispatch.withLock(
@@ -22572,6 +22611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cancelDelegatedTask,
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
+    dispatchPromiseRecovery,
     recoveredQuestionPending: Effect.fn("OrchestratorV2.recoveredQuestionPending")(
       function (threadId, run, pendingRuntimeRequests) {
         return awaitsRecoveredQuestion(threadId, run, false, pendingRuntimeRequests).pipe(

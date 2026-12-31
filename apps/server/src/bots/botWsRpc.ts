@@ -174,7 +174,10 @@ const layerBotManagementWsRpc = BotManagementWsRpcGroup.toLayer(
           .importTemplate(dir, syncExistingBots === undefined ? undefined : { syncExistingBots })
           .pipe(Effect.map(presentTemplate)),
       [WS_METHODS.botsOpenConversation]: ({ botId, initialMessage }) =>
-        conversations.open(botId, initialMessage),
+        conversations.open(
+          botId,
+          initialMessage === undefined ? undefined : { ...initialMessage, creationSource: "web" },
+        ),
       [WS_METHODS.botsResetConversation]: ({ botId, expectedThreadId }) =>
         conversations.resetConversation(botId, expectedThreadId),
       [WS_METHODS.botsClearConversation]: ({ botId, expectedThreadId }) =>

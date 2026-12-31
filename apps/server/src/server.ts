@@ -9,6 +9,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as AgentPullRequestEnds from "./orchestration-v2/AgentPullRequestEnds.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
+import * as BotPromiseRecovery from "./bots/conversations/BotPromiseRecovery.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -111,6 +112,7 @@ import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts"
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
 import * as PromptGeneration from "./textGeneration/PromptGeneration.ts";
+import * as AuxiliaryModel from "./textGeneration/AuxiliaryModel.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as MessageTranslation from "./textGeneration/MessageTranslation.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
@@ -820,7 +822,16 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerBotPromiseRecovery = Layer.effectDiscard(
+  Effect.flatMap(BotPromiseRecovery.BotPromiseRecovery, (service) => service.start()),
+).pipe(
+  Layer.provide(BotPromiseRecovery.layer),
+  Layer.provideMerge(AuxiliaryModel.layer),
+  Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  layerBotPromiseRecovery,
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,

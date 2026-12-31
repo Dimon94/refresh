@@ -5,6 +5,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   IsoDateTime,
   MessageId,
+  type RunId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -806,6 +807,20 @@ export function parseBotConversationThreadId(
     ? { botId: BotId.make(threadId.slice(botConversationThreadPrefix.length, separator)), ordinal }
     : null;
 }
+
+const botPromiseRecoveryMessagePrefix = "message:bot-promise-recovery:";
+
+export const botPromiseRecoveryMessageId = (runId: RunId): MessageId =>
+  MessageId.make(`${botPromiseRecoveryMessagePrefix}${runId}`);
+
+export const isBotPromiseRecoveryMessage = (message: {
+  readonly messageId?: MessageId;
+  readonly createdBy?: string;
+  readonly creationSource?: string;
+}): boolean =>
+  message.createdBy === "agent" &&
+  message.creationSource === "server" &&
+  message.messageId?.startsWith(botPromiseRecoveryMessagePrefix) === true;
 
 export interface PluginBotBus {
   publish(

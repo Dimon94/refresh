@@ -39,6 +39,7 @@ const decodeConversationBot = Schema.decodeUnknownSync(
 export interface InitialMessage {
   readonly messageId: MessageId;
   readonly text: string;
+  readonly creationSource?: "web";
   /** Makes delivery repeatable: resending the same command never posts the message twice. */
   readonly commandId?: CommandId;
 }
@@ -87,7 +88,7 @@ export const make = Effect.gen(function* () {
         type: "message.dispatch",
         commandId: initialMessage.commandId ?? CommandId.make(SecureRandom.uuidV4Unsafe()),
         createdBy: "user",
-        creationSource: "web",
+        creationSource: initialMessage.creationSource ?? "server",
         threadId,
         messageId: initialMessage.messageId,
         text: initialMessage.text,
@@ -128,7 +129,7 @@ export const make = Effect.gen(function* () {
               }
             : {}),
           createdBy: "user",
-          creationSource: "server",
+          creationSource: initialMessage?.creationSource ?? "server",
         })
         .pipe(Effect.orDie);
     }

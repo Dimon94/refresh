@@ -32,12 +32,13 @@ const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
 export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
-  readonly operation: Operation;
+  readonly operation: Operation | "generateAuxiliary";
   readonly cwd: string;
   readonly prompt: string;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly allowFallback?: boolean;
+  readonly maxOutputTokens?: number;
   readonly verbatimReply?: boolean;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
@@ -54,7 +55,10 @@ export interface Request<S extends Schema.Top> {
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
 
-export const investigationUnsupported = (operation: Operation, provider: string) =>
+export const investigationUnsupported = (
+  operation: Request<Schema.Top>["operation"],
+  provider: string,
+) =>
   new TextGenerationError({
     operation,
     detail: `${provider} cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set.`,

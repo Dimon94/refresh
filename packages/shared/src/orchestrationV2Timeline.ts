@@ -1,3 +1,4 @@
+import { isBotPromiseRecoveryMessage } from "@t3tools/contracts/bots";
 import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
@@ -27,6 +28,9 @@ type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> & {
 };
 type TimelineRunAttempt = Pick<OrchestrationV2RunAttempt, "runId" | "rootNodeId" | "status">;
 type TimelineTurnItem = Pick<OrchestrationV2TurnItem, "type" | "runId" | "nodeId"> & {
+  readonly messageId?: Extract<OrchestrationV2TurnItem, { type: "user_message" }>["messageId"];
+  readonly createdBy?: string;
+  readonly creationSource?: string;
   readonly status?: OrchestrationV2TurnItem["status"];
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
@@ -73,6 +77,7 @@ export function isOrchestrationV2TurnItemVisible(input: {
   readonly items: ReadonlyArray<TimelineTurnItem>;
 }): boolean {
   const { item } = input;
+  if (item.type === "user_message" && isBotPromiseRecoveryMessage(item)) return false;
   // Runs are in ordinal order, so a streaming item's run is usually the last one.
   const run = item.runId === null ? undefined : input.runs.findLast(({ id }) => id === item.runId);
   if (run?.status === "rolled_back") return false;
@@ -115,7 +120,8 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     if (roots === undefined) supersededRoots.set(attempt.runId, (roots = new Set()));
     roots.add(attempt.rootNodeId);
   }
-  if (statuses.size === 0 && supersededRoots.size === 0) return () => true;
+  if (statuses.size === 0 && supersededRoots.size === 0)
+    return (item) => item.type !== "user_message" || !isBotPromiseRecoveryMessage(item);
   const interruptRuns = new Set<TimelineTurnItem["runId"]>();
   if (supersededRoots.size > 0) {
     for (const item of input.items) {
@@ -125,6 +131,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     }
   }
   return (item) => {
+    if (item.type === "user_message" && isBotPromiseRecoveryMessage(item)) return false;
     const status = item.runId === null ? undefined : statuses.get(item.runId);
     if (status === "rolled_back") return false;
     if (

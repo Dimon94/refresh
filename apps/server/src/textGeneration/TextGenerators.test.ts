@@ -5,13 +5,16 @@ import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TextGeneratorConfig } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
+import * as AuxiliaryModel from "./AuxiliaryModel.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
@@ -280,4 +283,74 @@ it.effect.each([
     expect(tested.testedModel).toBe(expected);
     expect(sentModel).toBe(expected);
   }),
+);
+
+it.effect("uses only the explicitly selected text API for a bounded auxiliary request", () =>
+  Effect.gen(function* () {
+    const auxiliary = yield* AuxiliaryModel.AuxiliaryModel;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        model: request.modelSelection.model,
+        max_tokens: 256,
+        messages: [{ role: "user", content: "Classify the reply." }],
+      });
+      return Response.json({ choices: [{ message: { content: '{"confirmed":true}' } }] });
+    });
+    const classify = auxiliary
+      .generate({
+        prompt: "Classify the reply.",
+        outputSchema: Schema.Struct({ confirmed: Schema.Boolean }),
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(yield* classify).toBeUndefined();
+    expect(upstream).not.toHaveBeenCalled();
+
+    yield* settings.updateSettings({ textGenerationModelSelection: request.modelSelection });
+    expect(yield* classify).toEqual({ confirmed: true });
+    expect(upstream).toHaveBeenCalledTimes(1);
+
+    upstream.mockResolvedValueOnce(
+      Response.json({ choices: [{ message: { content: "ambiguous" } }] }),
+    );
+    expect(yield* classify).toBeUndefined();
+    expect(upstream).toHaveBeenCalledTimes(2);
+  }).pipe(
+    Effect.provide(
+      AuxiliaryModel.layer.pipe(Layer.provideMerge(layer({ enabled: true, apiKey: "test-key" }))),
+    ),
+  ),
+);
+
+it.effect("drops an auxiliary generation that exceeds the total deadline", () =>
+  Effect.gen(function* () {
+    const auxiliary = yield* AuxiliaryModel.AuxiliaryModel;
+    const pending = yield* auxiliary
+      .generate({
+        prompt: "Classify the reply.",
+        outputSchema: Schema.Boolean,
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* Fiber.join(pending)).toBeUndefined();
+  }).pipe(
+    Effect.provide(
+      AuxiliaryModel.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            ServerSettings.layerTest({
+              textGenerationModelSelection: request.modelSelection,
+              textGenerators: {
+                [ID]: { kind: "openaiCompatible", baseUrl: "https://api.test/v1", enabled: true },
+              },
+            }),
+            Layer.succeed(TextGenerators.TextGenerators, {
+              runner: () => Effect.succeed(() => Effect.never),
+              listModels: () => Effect.die("Auxiliary generation must not enumerate models"),
+            }),
+          ),
+        ),
+      ),
+    ),
+  ),
 );
