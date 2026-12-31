@@ -72,15 +72,27 @@ interface ReadyEvent {
   readonly due: number;
 }
 
-const ready = (
-  sql: BotDatabase["Service"],
-) => sql<ReadyEvent>`SELECT p.bot_id,p.seq,m.topic,m.id,m.payload_json,
-  MAX(p.due,COALESCE((SELECT CAST(ROUND(unixepoch(started_at,'subsec')*1000) AS INTEGER)+${cooldownMs}
-    FROM bot_runs WHERE bot_id=p.bot_id AND json_extract(trigger_json,'$.kind')='topic'
-    ORDER BY started_at DESC LIMIT 1),0)) AS due
-  FROM bot_topic_pending p JOIN topic_messages m ON m.seq=p.seq
-  JOIN bots b ON b.id=p.bot_id AND b.status='enabled'
-  ORDER BY p.seq`;
+type DeliveryRow = ReadyEvent | { readonly seq: null; readonly due: number };
+
+const ready = (sql: BotDatabase["Service"], now: number) => sql<DeliveryRow>`
+  WITH pending AS MATERIALIZED (
+    SELECT b.id AS bot_id,(SELECT MIN(p.due) FROM bot_topic_pending p WHERE p.bot_id=b.id) AS first_due
+    FROM (SELECT 1 WHERE EXISTS (SELECT 1 FROM bot_topic_pending)) AS work
+    CROSS JOIN bots b WHERE b.status='enabled'
+  ), deadlines AS MATERIALIZED (
+    SELECT p.bot_id,MAX(p.first_due,COALESCE((
+      SELECT CAST(ROUND(unixepoch(started_at,'subsec')*1000) AS INTEGER)+${cooldownMs}
+      FROM bot_runs WHERE bot_id=p.bot_id AND json_extract(trigger_json,'$.kind')='topic'
+      ORDER BY started_at DESC LIMIT 1
+    ),0)) AS due
+    FROM pending p WHERE p.first_due IS NOT NULL
+  )
+  SELECT d.bot_id,m.seq,m.topic,m.id,m.payload_json,MAX(d.due,COALESCE(p.due,d.due)) AS due
+  FROM deadlines d
+  LEFT JOIN bot_topic_pending p ON p.bot_id=d.bot_id AND d.due<=${now} AND p.due<=${now}
+  LEFT JOIN topic_messages m ON m.seq=p.seq
+  WHERE p.seq IS NULL OR m.seq IS NOT NULL
+  ORDER BY m.seq`;
 
 export const runTopicTriggers = Effect.fn("BotRunService.runTopicTriggers")(function* (
   sql: BotDatabase["Service"],
@@ -88,17 +100,24 @@ export const runTopicTriggers = Effect.fn("BotRunService.runTopicTriggers")(func
   request: (event: ReadyEvent) => Effect.Effect<unknown, BotNotFoundError>,
 ) {
   const wake = yield* Queue.sliding<void>(1);
+  let collectedThrough: number | undefined;
   yield* Stream.runForEach(commits, () => Queue.offer(wake, undefined)).pipe(Effect.forkScoped);
   return yield* Effect.gen(function* () {
     // Finish the captured backlog before reserving so one debounce window cannot split across pages.
-    const [watermark] = yield* sql<{
-      seq: number;
-    }>`SELECT COALESCE(MAX(seq),0) AS seq FROM topic_messages`;
-    if (watermark)
+    const [watermark] = yield* sql<{ seq: number; pending: number }>`
+      SELECT (SELECT COALESCE(MAX(seq),0) FROM topic_messages) AS seq,
+        EXISTS(SELECT 1 FROM bot_topic_pending) AS pending
+    `;
+    if (watermark !== undefined && watermark.seq !== collectedThrough) {
       yield* collect(sql, watermark.seq).pipe(Effect.repeat({ while: (more) => more }));
-    const rows = yield* ready(sql);
-    const now = yield* Clock.currentTimeMillis;
-    const due = rows.filter((r) => r.due <= now);
+      // Rules added or re-enabled after this point start at the current Topic watermark.
+      collectedThrough = watermark.seq;
+    } else if (watermark?.pending === 0) {
+      yield* Queue.take(wake);
+      return;
+    }
+    const rows = yield* ready(sql, yield* Clock.currentTimeMillis);
+    const due = rows.filter((row) => row.seq !== null);
     if (due.length) {
       yield* Effect.forEach(
         due,
@@ -115,10 +134,11 @@ export const runTopicTriggers = Effect.fn("BotRunService.runTopicTriggers")(func
     }
     const changed = Queue.take(wake);
     if (!rows.length) yield* changed;
-    else
-      yield* changed.pipe(
-        Effect.timeoutOption(Math.max(0, Math.min(...rows.map((r) => r.due)) - now)),
-      );
+    else {
+      const now = yield* Clock.currentTimeMillis;
+      const nextDue = rows.reduce((first, row) => Math.min(first, row.due), Infinity);
+      yield* changed.pipe(Effect.timeoutOption(Math.max(0, nextDue - now)));
+    }
   }).pipe(
     Effect.retry({
       schedule: Schedule.exponential("250 millis").pipe(Schedule.jittered),

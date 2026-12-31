@@ -119,6 +119,10 @@ const make = Effect.gen(function* () {
         ON bot_runs (bot_id, started_at DESC, id)
     `;
       yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_topic_runs_by_bot_start
+        ON bot_runs (bot_id, started_at DESC) WHERE json_extract(trigger_json,'$.kind')='topic'
+    `;
+      yield* sql`
         CREATE TABLE IF NOT EXISTS bot_commitments (
           id TEXT PRIMARY KEY NOT NULL,
           bot_id TEXT NOT NULL REFERENCES bots(id),
@@ -203,6 +207,10 @@ const make = Effect.gen(function* () {
         due INTEGER NOT NULL,
         PRIMARY KEY (bot_id, seq)
       )
+    `;
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS bot_topic_pending_by_bot_due
+        ON bot_topic_pending (bot_id, due)
     `;
       yield* sql`
       CREATE TABLE IF NOT EXISTS desk_decisions (
