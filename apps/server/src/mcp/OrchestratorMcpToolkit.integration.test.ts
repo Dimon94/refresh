@@ -5,9 +5,12 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
@@ -38,6 +41,12 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeRun,
+  makeTurnItem,
+  runEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -598,6 +607,7 @@ describe("orchestrator MCP toolkit", () => {
           delegated.resultContextTransferId,
         );
         const transferReads: Array<string> = [];
+        const subagentReadsWithoutPrompt: Array<string> = [];
         const messageReads: Array<string> = [];
         const runReads: Array<string> = [];
         const projectionTableReads: Array<string> = [];
@@ -626,11 +636,19 @@ describe("orchestrator MCP toolkit", () => {
               if (/SELECT[\s\S]*FROM orchestration_v2_projection_context_transfers/i.test(query)) {
                 transferReads.push(query);
               }
+              if (
+                query.includes("FROM orchestration_v2_projection_subagents AS subagent") &&
+                query.includes("'$.prompt'")
+              ) {
+                subagentReadsWithoutPrompt.push(query);
+              }
               if (/SELECT\s+payload_json\s+FROM orchestration_v2_projection_runs/i.test(query)) {
                 runReads.push(query);
               }
               if (
-                /SELECT\s+payload_json\s+FROM orchestration_v2_projection_messages/i.test(query)
+                /SELECT\s+(?:payload_json|CASE WHEN role[^\n]+AS payload_json)\s+FROM orchestration_v2_projection_messages/i.test(
+                  query,
+                )
               ) {
                 messageReads.push(query);
               }
@@ -675,6 +693,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(
           messageReads.filter((query) => !query.includes("$.notification.source.kind")),
         ).toHaveLength(0);
+        const messageReadsBeforeParentless = messageReads.length;
         const parentlessRead = yield* invoke(
           "t3_thread_read",
           {
@@ -685,6 +704,12 @@ describe("orchestrator MCP toolkit", () => {
           { ...invocation, thread: undefined },
         ).pipe(Effect.withTracer(tracer));
         expect(parentlessRead.isError).not.toBe(true);
+        const readsForTimeline = messageReads.slice(messageReadsBeforeParentless);
+        expect(
+          readsForTimeline.some(
+            (query) => query.includes("json_replace") && query.includes("CASE WHEN role"),
+          ),
+        ).toBe(true);
         expect(transferReads).toHaveLength(0);
         const afterParentlessRead = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(
@@ -761,6 +786,8 @@ describe("orchestrator MCP toolkit", () => {
         expect(new Set(projectionTableReads.slice(tableReadsBeforeCapabilities))).toEqual(
           new Set(["threads"]),
         );
+        const messageReadsBeforeStatus = messageReads.length;
+        const subagentReadsWithoutPromptBeforeStatus = subagentReadsWithoutPrompt.length;
         const runReadsBeforeStatus = runReads.length;
         const transferReadsBeforeStatus = transferReads.length;
         const threadRecordReadsBeforeStatus = threadRecordReads.length;
@@ -768,6 +795,14 @@ describe("orchestrator MCP toolkit", () => {
           Effect.withTracer(tracer),
         );
         expect(statusAgain.isError).not.toBe(true);
+        expect(statusAgain.structuredContent).toEqual(finalStatusCall.structuredContent);
+        expect(subagentReadsWithoutPrompt).toHaveLength(subagentReadsWithoutPromptBeforeStatus + 1);
+        const statusMessageReads = messageReads.slice(messageReadsBeforeStatus);
+        expect(
+          statusMessageReads.filter(
+            (query) => query.includes("AND role IN") && query.includes("'$.text'"),
+          ),
+        ).toHaveLength(1);
         // A task wait reads result transfers and runs from the child; the parent's stay unread.
         expect(runReads).toHaveLength(runReadsBeforeStatus + 1);
         expect(transferReads).toHaveLength(transferReadsBeforeStatus + 1);
@@ -778,12 +813,136 @@ describe("orchestrator MCP toolkit", () => {
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
 
+        // A read after delivery returns the same report without fetching the task result again.
+        const reportRead = {
+          threadId: delegated.childThreadId,
+          itemId: finalItem!.itemId,
+          textOffset: result.length - 100,
+          maxCharsPerItem: 100,
+        };
+        const readsBeforeRefetch = threadRecordReads.length;
+        const reportAgain = yield* invoke("t3_thread_read", reportRead);
+        expect(reportAgain.isError).not.toBe(true);
+        const reportPage = yield* decodeThreadRead(reportAgain.structuredContent);
+        expect(reportPage.items[0]).toMatchObject({
+          itemId: finalItem!.itemId,
+          text: result.slice(-100),
+        });
+        expect(
+          threadRecordReads
+            .slice(readsBeforeRefetch)
+            .filter(({ fields }) => fields.includes("turnItems")),
+        ).toEqual([]);
+
+        const renamedTitle = "Renamed replay parent";
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:mcp-replay-parent:rename"),
+          threadId: parentThreadId,
+          title: renamedTitle,
+        });
+        const renamedStatus = yield* invoke("task_status", { taskId: delegated.taskId });
+        expect(renamedStatus).toEqual(statusAgain);
+
+        const otherThreadId = ThreadId.make("thread:mcp-orchestrator-same-title");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("command:mcp-replay-same-title:create"),
+          threadId: otherThreadId,
+          projectId,
+          title: renamedTitle,
+          modelSelection: codexSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const otherRunId = RunId.make("run:mcp-orchestrator-same-title");
+        yield* projectionStore.apply(
+          runEvent(
+            "run:mcp-orchestrator-same-title",
+            "run.created",
+            makeRun(otherThreadId, otherRunId, finishedParent.thread.createdAt, {
+              status: "running",
+            }),
+          ),
+        );
+        const otherStatus = yield* invoke(
+          "task_status",
+          { taskId: delegated.taskId },
+          {
+            ...invocation,
+            thread: { ...invocation.thread!, threadId: otherThreadId },
+          },
+        );
+        expect(otherStatus.isError).toBe(true);
+        expect(JSON.stringify(otherStatus.content)).toContain("task_not_found");
+        expect(JSON.stringify(otherStatus.content)).not.toContain(delegatedResult);
+
         // Archiving detaches the provider session, so it must not land under the caller's own turn.
         const beforeSelfArchive = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(beforeSelfArchive.runs.map((run) => run.status)).toContain("running");
         yield* invoke("t3_thread_organize", { action: "archive" });
         const afterSelfArchive = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(afterSelfArchive.thread.archivedAt).toBeNull();
+
+        // A failed task's report can be the error activity item alone.
+        const failedRun = finalProjection.runs.find((run) => run.id === queuedFollowup.runId)!;
+        const failedTask = afterRead.subagents.find((task) => task.id === queuedFollowup.taskId)!;
+        const failureText = "Synthetic provider failure.";
+        const errorItem = makeTurnItem(
+          failedRun.threadId,
+          TurnItemId.make("item:mcp-replay-failed-result"),
+          failedRun.requestedAt,
+          {
+            type: "error",
+            runId: failedRun.id,
+            ordinal: Math.max(...finalProjection.turnItems.map((item) => item.ordinal)) + 1,
+            failure: {
+              class: "provider_error",
+              message: failureText,
+              code: null,
+              retryable: false,
+            },
+          },
+        );
+        yield* projectionStore.apply(
+          runEvent("run:mcp-replay-failed-result", "run.updated", {
+            ...failedRun,
+            status: "failed",
+          }),
+        );
+        yield* projectionStore.apply(
+          turnItemUpdatedEvent("item:mcp-replay-failed-result", errorItem),
+        );
+        yield* projectionStore.apply({
+          id: EventId.make("task:mcp-replay-failed-result"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          occurredAt: failedRun.requestedAt,
+          payload: {
+            ...failedTask,
+            status: "failed",
+            result: failureText,
+            completionDelivery: { ...failedTask.completionDelivery!, state: "claimed" },
+          },
+        });
+        const failureRead = yield* invoke("t3_thread_read", {
+          threadId: failedRun.threadId,
+          itemId: errorItem.id,
+          view: "activity",
+        });
+        expect(failureRead.isError).not.toBe(true);
+        const failurePage = yield* decodeThreadRead(failureRead.structuredContent);
+        expect(failurePage.items[0]).toMatchObject({ itemId: errorItem.id, text: failureText });
+        const afterFailureRead = yield* orchestrator.getThreadProjection(parentThreadId);
+        expect(
+          afterFailureRead.subagents.find((task) => task.id === failedTask.id)?.completionDelivery
+            ?.state,
+        ).toBe("acknowledged");
       }).pipe(Effect.provide(layerTest));
     }),
   );

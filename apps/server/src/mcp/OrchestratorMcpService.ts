@@ -2079,7 +2079,7 @@ const make = Effect.gen(function* () {
           { runtimeRequestStatuses: ["pending"] },
         )
         .pipe(Effect.mapError(threadManagementFailure));
-      return { parent, target, shell, runCount: target.runs.length } as const;
+      return { taskParent: parent, target, shell, runCount: target.runs.length } as const;
     }
     // Long threads hold thousands of runs; the read shows only the recent and active ones.
     const [records, runCount] = yield* Effect.all([
@@ -2099,7 +2099,7 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(threadManagementFailure));
     const target = { ...records, providerTurns, contextTransfers: [] };
-    return { parent, target, shell, runCount } as const;
+    return { taskParent: undefined, target, shell, runCount } as const;
   });
 
   const loadProviders = providerRegistry.getProviders;
@@ -2436,7 +2436,11 @@ const make = Effect.gen(function* () {
     acknowledgementOperation = "task-status-acknowledge",
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     yield* requireCapability(scope);
-    const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+    const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
+      subagentIds: [taskId],
+      omitSubagentPrompt: true,
+    });
+    const task = subagents.find(
       (candidate) =>
         candidate.id === taskId &&
         candidate.origin === "app_owned" &&
@@ -2464,6 +2468,7 @@ const make = Effect.gen(function* () {
         // Progress reads only active or undelivered tasks under the child.
         {
           messageRoles: ["user"],
+          omitMessageContentForRole: "user",
           omitSettledLeafNodes: true,
           omitSettledSubagents: true,
           providerThreadsWithPendingBackgroundTasksOnly: true,
@@ -4448,7 +4453,7 @@ const make = Effect.gen(function* () {
         (input.itemId !== undefined || input.afterPosition !== undefined
           ? 0
           : DEFAULT_THREAD_RUN_LIMIT);
-      const { parent, target, shell, runCount } = yield* loadReadableThread(
+      const { taskParent, target, shell, runCount } = yield* loadReadableThread(
         scope,
         input.threadId,
         requestedRunLimit,
@@ -4521,10 +4526,16 @@ const make = Effect.gen(function* () {
       const sourceMessages = yield* Effect.forEach(
         [...messageIdsByThread],
         ([threadId, messageIds]) =>
-          threadManagement.getThreadRecords(threadId, ["messages"], { messageIds }).pipe(
-            Effect.map((records) => [threadId, records.messages] as const),
-            Effect.mapError(threadManagementFailure),
-          ),
+          threadManagement
+            .getThreadRecords(threadId, ["messages"], {
+              messageIds,
+              // The turn item holds the report. Only user message content can classify an idle compaction.
+              omitMessageContentForRole: "assistant",
+            })
+            .pipe(
+              Effect.map((records) => [threadId, records.messages] as const),
+              Effect.mapError(threadManagementFailure),
+            ),
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
@@ -4574,28 +4585,37 @@ const make = Effect.gen(function* () {
         pageFor,
       );
       const page = timeline.items.slice(start, start + items.length);
-      const returnedRunIds = new Set(
-        page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
-      );
-      const tasks =
-        parent === undefined
-          ? []
-          : directAppOwnedChildTasks(
-              {
-                thread: parent.thread,
-                subagents: yield* loadTasks(
-                  parent.thread.id,
-                  directChildTaskIds(target, returnedRunIds),
-                ),
-              },
-              target,
-              returnedRunIds,
-            );
       // A read past the end of an item's text shows the agent nothing to acknowledge.
       const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
-      if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
+      if (
+        taskParent !== undefined &&
+        scope.thread !== undefined &&
+        !readPastEnd &&
+        items.some(
+          (item) =>
+            item.sourceThreadId === target.thread.id &&
+            SUBAGENT_RESULT_TURN_ITEM_TYPES.some((type) => type === item.type) &&
+            item.text !== null &&
+            !item.textTruncated,
+        )
+      ) {
+        const returnedRunIds = new Set(
+          page
+            .filter((row) => row.sourceThreadId === target.thread.id)
+            .map((row) => row.item.runId),
+        );
+        const { subagents } = yield* loadThreadRecords(taskParent.thread.id, ["subagents"], {
+          subagentIds: directChildTaskIds(target, returnedRunIds),
+          omitAcknowledgedOrDisposedSubagents: true,
+          omitSubagentPrompt: true,
+        });
+        const tasks = directAppOwnedChildTasks(
+          { thread: taskParent.thread, subagents },
+          target,
+          returnedRunIds,
+        );
         for (const task of tasks) {
-          const transfer = taskResultTransfer(parent.thread.id, target, task);
+          const transfer = taskResultTransfer(taskParent.thread.id, target, task);
           if (transfer === undefined) continue;
           const run =
             transfer.sourcePoint.runId === undefined

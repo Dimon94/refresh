@@ -683,6 +683,8 @@ export interface ProjectionRecordFilter {
   readonly supersededAttemptsOnly?: boolean;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
+  /** Keeps message metadata without decoding text or attachments for this role. */
+  readonly omitMessageContentForRole?: "user" | "assistant";
   readonly recentMessageLimit?: number;
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
@@ -744,6 +746,9 @@ export interface ProjectionRecordFilter {
   readonly subagentIds?: ReadonlyArray<NodeId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentStatuses?: ReadonlyArray<OrchestrationV2Subagent["status"]>;
+  /** Keeps legacy null states eligible for acknowledgement. */
+  readonly omitAcknowledgedOrDisposedSubagents?: true;
+  readonly omitSubagentPrompt?: true;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
   readonly subagentRemoteResult?: {
     readonly environmentId: EnvironmentId;
@@ -6671,7 +6676,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
-            SELECT payload_json
+            SELECT ${
+              filter?.omitSubagentPrompt === true
+                ? sql`json_replace(payload_json, '$.prompt', '') AS payload_json`
+                : sql`payload_json`
+            }
             FROM orchestration_v2_projection_subagents AS subagent
               ${
                 // This index holds run_id, so other runs' tasks are skipped without loading them.
@@ -6705,6 +6714,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `
               }
               ${filter?.subagentRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentRunIds)}))`}
+              ${
+                filter?.omitAcknowledgedOrDisposedSubagents === true
+                  ? sql`AND completion_delivery_state IS NOT 'acknowledged' AND completion_delivery_state IS NOT 'disposed'`
+                  : sql``
+              }
               ${
                 filter?.omitSettledSubagents === true
                   ? sql`AND subagent.rowid IN (${unsettledSubagentRowids(threadId)})`
@@ -7024,7 +7038,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
-                SELECT payload_json FROM orchestration_v2_projection_messages
+                SELECT ${
+                  filter?.omitMessageContentForRole !== undefined
+                    ? sql`CASE WHEN role = ${filter.omitMessageContentForRole} THEN json_replace(payload_json, '$.text', '', '$.attachments', json('[]')) ELSE payload_json END AS payload_json`
+                    : sql`payload_json`
+                } FROM orchestration_v2_projection_messages
                 ${filter?.messageRunIds === undefined ? recentRunIndex("messages_run_idx") : sql`INDEXED BY orchestration_v2_projection_messages_run_idx`}
                 WHERE ${recentRunIds === null ? threadColumn(filter?.messageIds) : sql.literal("thread_id")} = ${threadId}
                   ${inRecentRuns("run_id")}
