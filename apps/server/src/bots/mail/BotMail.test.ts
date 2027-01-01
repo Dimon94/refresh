@@ -8,6 +8,7 @@ import {
   BotId,
   BotNotFoundError,
   BotPatch,
+  BotUserTodoId,
   TaskReport,
   BotRunId,
   BotRunTrigger,
@@ -23,7 +24,9 @@ import {
   type ProjectId,
 } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -51,6 +54,7 @@ import { makeBotEvidence } from "../groups/botEvidence.ts";
 import { makeCeoEvidence } from "../groups/ceoEvidence.ts";
 import {
   DELEGATED_TASK_TOOLS,
+  THREAD_BATCH_WINDOW_MS,
   applyLegacyMailMounts,
   deliveryBusy,
   deliveryOk,
@@ -65,6 +69,7 @@ import {
 import * as Wakes from "../run/wakeQueue.ts";
 import {
   formatTaskReport,
+  formatTaskReportBatch,
   makeThreadDelivery,
   TASK_REPORT_SUMMARY_MAX_CHARS,
 } from "./threadDelivery.ts";
@@ -2892,6 +2897,325 @@ it.effect(
           result_summary: "Added 2 composite indexes; p95 down 48%",
         });
         expect(deliveries.at(-1)?.outcomeTodoId).toBe(first.outcomeTodoId);
+      }),
+    ),
+);
+
+it.effect(
+  "formatTaskReport tightens summary budget to 1500 chars with drill-down hint while keeping all structured fields",
+  () =>
+    Effect.sync(() => {
+      expect(TASK_REPORT_SUMMARY_MAX_CHARS).toBe(1_500);
+      const executorThread = threadId("exec-slim");
+      const envId = EnvironmentId.make("env-slim");
+      const todoId = BotUserTodoId.make("todo-slim-1");
+      const oversizedSummary = "Detailed analysis line. ".repeat(400);
+      const report: TaskReport = {
+        taskId: "mail-slim-1",
+        rootTaskId: "mail-root-1",
+        parentTaskId: "mail-root-1",
+        requesterBotId: botId("req"),
+        executorBotId: botId("exec"),
+        executorThreadId: executorThread,
+        executorRunId: BotRunId.make("run-slim-1"),
+        status: "needs_input",
+        gateVerdict: "block",
+        failureClass: "quality_rejected",
+        summary: oversizedSummary,
+        artifacts: [{ url: "https://example.com/diff", title: "Diff" }],
+        questions: ["Should we proceed with option B?"],
+        synthesized: false,
+      };
+      const withThread = formatTaskReport(report, "Worker", {
+        environmentId: envId,
+        outcomeTodoId: todoId,
+      });
+      expect(withThread).toContain("Needs input · Gate: BLOCK · Class: quality_rejected");
+      expect(withThread).toContain(`${DELEGATED_TASK_STATUS_TOOL}({ mailId: "mail-slim-1" })`);
+      expect(withThread).toContain(`t3_thread_read({ threadId: "${executorThread}" })`);
+      expect(withThread).toContain("**Questions**\n- Should we proceed with option B?");
+      expect(withThread).toContain("- [Diff](https://example.com/diff)");
+      expect(withThread).toContain("inReplyTo `mail-slim-1`");
+      expect(withThread).toContain(`Linked outcome todo: \`${todoId}\``);
+      expect(withThread.length).toBeLessThan(2_200);
+
+      const withoutThread = formatTaskReport({ ...report, executorThreadId: null }, "Worker", {
+        outcomeTodoId: todoId,
+      });
+      expect(withoutThread).toContain(`${DELEGATED_TASK_STATUS_TOOL}({ mailId: "mail-slim-1" })`);
+      expect(withoutThread).not.toContain("t3_thread_read");
+
+      const batchText = formatTaskReportBatch([
+        { report, executorName: "Worker A", options: { environmentId: envId } },
+        {
+          report: { ...report, taskId: "mail-slim-2", status: "completed", questions: [] },
+          executorName: "Worker B",
+          options: { environmentId: envId },
+        },
+      ]);
+      expect(batchText).toContain("**Task Reports (2)**");
+      expect(batchText).toContain("mail-slim-1");
+      expect(batchText).toContain("mail-slim-2");
+    }),
+);
+
+it.effect(
+  "coalesces same-thread receipts inside the short window and flushes backlogs as one message without starving stragglers",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const sql = yield* BotDatabase.BotDatabase;
+        const wake = yield* BotDatabase.DelegatedTaskWake;
+        const dispatched: Array<{
+          readonly commandId: string;
+          readonly messageId: string;
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }> = [];
+        const threadDeliver = makeThreadDelivery(((command: {
+          readonly commandId: string;
+          readonly messageId: string;
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }) => {
+          dispatched.push(command);
+          return Effect.void;
+        }) as never);
+        const mail = make({
+          sql,
+          runs: { requestWake: fakeRequestWake(sql, yield* SecureRandom.SecureRandom) },
+          bus: { subscribe: () => Stream.never, emit: () => Effect.die("unused") },
+          wake,
+          lastAssistantText: () => Effect.undefined,
+          delivery: {
+            group: () => Effect.succeed(deliveryOk),
+            thread: threadDeliver,
+            run: () => Effect.succeed(deliveryOk),
+          },
+        });
+
+        const sender = botId("batch-sender");
+        const alpha = botId("batch-alpha");
+        const beta = botId("batch-beta");
+        const caller = threadId("batch-caller");
+        yield* insertBot(sql, sender, { conversationThreadId: caller });
+        yield* insertBot(sql, alpha);
+        yield* insertBot(sql, beta);
+
+        // Two siblings finishing within the short coalescing window merge into one dispatch.
+        const sentA = yield* mail.send(caller, { toBotId: alpha, text: "task a" });
+        const sentB = yield* mail.send(caller, { toBotId: beta, text: "task b" });
+        yield* endRun(sql, sentA.runId, "succeeded", { summary: "alpha done" });
+        const firstDelivery = yield* Effect.forkChild(mail.onRunEnded(sentA.runId));
+        yield* TestClock.adjust("500 millis");
+        expect(dispatched).toHaveLength(0);
+
+        yield* endRun(sql, sentB.runId, "succeeded", { summary: "beta done" });
+        yield* mail.onRunEnded(sentB.runId);
+        yield* Fiber.join(firstDelivery);
+
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]!.commandId).toMatch(/^bot-mail-receipt-batch:/);
+        expect(dispatched[0]!.messageId).toMatch(/^bot-mail-batch:/);
+        expect(dispatched[0]!.threadId).toBe(caller);
+        expect(dispatched[0]!.text).toContain("**Task Reports (2)**");
+        expect(dispatched[0]!.text).toContain("alpha done");
+        expect(dispatched[0]!.text).toContain("beta done");
+
+        const deliveredRows = yield* sql<{ id: string; state: string; attempts: number }>`
+          SELECT id, state, attempts FROM delegated_tasks
+          WHERE id IN (${sentA.taskId}, ${sentB.taskId})
+          ORDER BY rowid ASC
+        `.pipe(Effect.orDie);
+        expect(deliveredRows).toEqual([
+          { id: sentA.taskId, state: "delivered", attempts: 1 },
+          { id: sentB.taskId, state: "delivered", attempts: 1 },
+        ]);
+
+        // When a sibling takes longer than the coalescing window, the ready receipt flushes on expiry.
+        const sentC = yield* mail.send(caller, { toBotId: alpha, text: "task c" });
+        const sentD = yield* mail.send(caller, { toBotId: beta, text: "task d" });
+        yield* endRun(sql, sentC.runId, "succeeded", { summary: "gamma done" });
+        const windowDelivery = yield* Effect.forkChild(mail.onRunEnded(sentC.runId));
+        yield* TestClock.adjust(`${THREAD_BATCH_WINDOW_MS} millis`);
+        yield* Fiber.join(windowDelivery);
+
+        expect(dispatched).toHaveLength(2);
+        expect(dispatched[1]!.commandId).toBe(`bot-mail-receipt:${sentC.taskId}`);
+        expect(dispatched[1]!.text).toContain("gamma done");
+
+        // The remaining sibling delivers immediately once no other running sibling exists.
+        yield* endRun(sql, sentD.runId, "succeeded", { summary: "delta done" });
+        yield* mail.onRunEnded(sentD.runId);
+        expect(dispatched).toHaveLength(3);
+        expect(dispatched[2]!.commandId).toBe(`bot-mail-receipt:${sentD.taskId}`);
+        expect(dispatched[2]!.text).toContain("delta done");
+
+        // Receipts backlogged while paused flush as a single batch upon resume/reconcile.
+        yield* mail.applyAction(sender, { action: "pause" });
+        const [backlogA, backlogB] = [
+          yield* mail.send(caller, { toBotId: alpha, text: "paused a" }).pipe(Effect.flip),
+          yield* mail.send(caller, { toBotId: beta, text: "paused b" }).pipe(Effect.flip),
+        ];
+        expect(backlogA._tag).toBe("BotValidationError");
+        expect(backlogB._tag).toBe("BotValidationError");
+
+        yield* mail.applyAction(sender, { action: "resume" });
+        const sentE = yield* mail.send(caller, { toBotId: alpha, text: "backlog e" });
+        const sentF = yield* mail.send(caller, { toBotId: beta, text: "backlog f" });
+        yield* mail.applyAction(sender, { action: "pause" });
+        yield* endRun(sql, sentE.runId, "succeeded", { summary: "backlog e done" });
+        yield* endRun(sql, sentF.runId, "succeeded", { summary: "backlog f done" });
+        yield* mail.onRunEnded(sentE.runId);
+        yield* mail.onRunEnded(sentF.runId);
+        expect(dispatched).toHaveLength(3);
+
+        yield* mail.applyAction(sender, { action: "resume" });
+        yield* mail.reconcile(sender);
+        expect(dispatched).toHaveLength(4);
+        expect(dispatched[3]!.commandId).toMatch(/^bot-mail-receipt-batch:/);
+        expect(dispatched[3]!.text).toContain("backlog e done");
+        expect(dispatched[3]!.text).toContain("backlog f done");
+      }),
+    ),
+);
+
+it.effect(
+  "preserves per-mailId retry budgets, failure transitions, and stale-lease isolation across batched thread deliveries",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const sql = yield* BotDatabase.BotDatabase;
+        const wake = yield* BotDatabase.DelegatedTaskWake;
+        let mode: "transient" | "ok" | "gated" = "transient";
+        const batchStarted = yield* Deferred.make<void>();
+        const releaseBatch = yield* Deferred.make<void>();
+        const dispatched: Array<{ readonly commandId: string; readonly text: string }> = [];
+        const threadDeliver = makeThreadDelivery(((command: {
+          readonly commandId: string;
+          readonly text: string;
+        }) => {
+          dispatched.push(command);
+          if (mode === "transient") {
+            return Effect.fail(dispatchError(new Error("SqlError: database is locked")));
+          }
+          if (mode === "gated") {
+            return Deferred.succeed(batchStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseBatch)),
+            );
+          }
+          return Effect.void;
+        }) as never);
+        const mail = make({
+          sql,
+          runs: { requestWake: fakeRequestWake(sql, yield* SecureRandom.SecureRandom) },
+          bus: { subscribe: () => Stream.never, emit: () => Effect.die("unused") },
+          wake,
+          lastAssistantText: () => Effect.undefined,
+          delivery: {
+            group: () => Effect.succeed(deliveryOk),
+            thread: threadDeliver,
+            run: () => Effect.succeed(deliveryOk),
+          },
+        });
+
+        const sender = botId("iso-sender");
+        const alpha = botId("iso-alpha");
+        const beta = botId("iso-beta");
+        const caller = threadId("iso-caller");
+        yield* insertBot(sql, sender, { conversationThreadId: caller });
+        yield* insertBot(sql, alpha);
+        yield* insertBot(sql, beta);
+
+        // Two receipts batched together where one is on attempt 1 and the other is on its final attempt 3.
+        const fresh = yield* mail.send(caller, { toBotId: alpha, text: "fresh" });
+        const exhausted = yield* mail.send(caller, { toBotId: beta, text: "exhausted" });
+        yield* mail.applyAction(sender, { action: "pause" });
+        yield* endRun(sql, fresh.runId, "succeeded", { summary: "fresh done" });
+        yield* endRun(sql, exhausted.runId, "succeeded", { summary: "exhausted done" });
+        yield* mail.onRunEnded(fresh.runId);
+        yield* mail.onRunEnded(exhausted.runId);
+        yield* sql`UPDATE delegated_tasks SET attempts = 2 WHERE id = ${exhausted.taskId}`.pipe(
+          Effect.orDie,
+        );
+        yield* mail.applyAction(sender, { action: "resume" });
+
+        // Transient batch failure fails only the exhausted receipt and schedules backoff for the fresh one.
+        yield* mail.reconcile(sender);
+        expect(dispatched).toHaveLength(1);
+        const afterFailure = yield* sql<{
+          id: string;
+          state: string;
+          attempts: number;
+          next_attempt_at: string | null;
+        }>`
+          SELECT id, state, attempts, next_attempt_at FROM delegated_tasks
+          WHERE id IN (${fresh.taskId}, ${exhausted.taskId})
+          ORDER BY rowid ASC
+        `.pipe(Effect.orDie);
+        expect(afterFailure[0]).toMatchObject({
+          id: fresh.taskId,
+          state: "pending",
+          attempts: 1,
+        });
+        expect(afterFailure[0]!.next_attempt_at).not.toBeNull();
+        expect(afterFailure[1]).toMatchObject({
+          id: exhausted.taskId,
+          state: "failed",
+          attempts: 3,
+          next_attempt_at: null,
+        });
+
+        // After backoff, the surviving receipt retries independently and delivers cleanly.
+        mode = "ok";
+        yield* TestClock.adjust("10 seconds");
+        yield* mail.reconcile(sender);
+        expect(dispatched).toHaveLength(2);
+        expect(dispatched[1]!.commandId).toBe(`bot-mail-receipt:${fresh.taskId}`);
+        const afterRetry = yield* sql<{ id: string; state: string }>`
+          SELECT id, state FROM delegated_tasks
+          WHERE id IN (${fresh.taskId}, ${exhausted.taskId})
+          ORDER BY rowid ASC
+        `.pipe(Effect.orDie);
+        expect(afterRetry).toEqual([
+          { id: fresh.taskId, state: "delivered" },
+          { id: exhausted.taskId, state: "failed" },
+        ]);
+
+        // Stale lease isolation: reclaiming one mail mid-batch must not be overwritten when the stale batch finishes.
+        const m3 = yield* mail.send(caller, { toBotId: alpha, text: "lease 3" });
+        const m4 = yield* mail.send(caller, { toBotId: beta, text: "lease 4" });
+        yield* mail.applyAction(sender, { action: "pause" });
+        yield* endRun(sql, m3.runId, "succeeded", { summary: "lease 3 done" });
+        yield* endRun(sql, m4.runId, "succeeded", { summary: "lease 4 done" });
+        yield* mail.onRunEnded(m3.runId);
+        yield* mail.onRunEnded(m4.runId);
+        yield* mail.applyAction(sender, { action: "resume" });
+
+        mode = "gated";
+        const inFlight = yield* Effect.forkChild(mail.reconcile(sender));
+        yield* Deferred.await(batchStarted);
+        yield* sql`
+          UPDATE delegated_tasks
+          SET attempts = attempts + 1, lease_owner = 'other-worker', lease_expires_at = '2099-01-01T00:00:00.000Z'
+          WHERE id = ${m3.taskId}
+        `.pipe(Effect.orDie);
+        yield* Deferred.succeed(releaseBatch, undefined);
+        yield* Fiber.join(inFlight);
+
+        const afterLeaseRace = yield* sql<{
+          id: string;
+          state: string;
+          lease_owner: string | null;
+        }>`
+          SELECT id, state, lease_owner FROM delegated_tasks
+          WHERE id IN (${m3.taskId}, ${m4.taskId})
+          ORDER BY rowid ASC
+        `.pipe(Effect.orDie);
+        expect(afterLeaseRace).toEqual([
+          { id: m3.taskId, state: "pending", lease_owner: "other-worker" },
+          { id: m4.taskId, state: "delivered", lease_owner: null },
+        ]);
       }),
     ),
 );

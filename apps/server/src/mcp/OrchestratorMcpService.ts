@@ -6,6 +6,7 @@ import {
   NodeId,
   TurnItemId,
   ThreadId,
+  type EnvironmentId,
   type RunId,
   type ProjectId,
 } from "@t3tools/contracts/baseSchemas";
@@ -229,6 +230,26 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_RESULT_MAX_BYTES = 30_000;
+export const DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS = 4_000;
+const TASK_STATUS_READ_MAX_CHARS = 6_000;
+
+export function truncateTaskStatusSummary(
+  summary: string | null,
+  target: {
+    readonly threadId: ThreadId;
+    readonly environmentId?: EnvironmentId | undefined;
+  } | null,
+  maxChars: number = DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS,
+): string | null {
+  if (summary === null || summary.length <= maxChars) return summary;
+  const pointer =
+    target === null
+      ? ""
+      : target.environmentId === undefined
+        ? ` Read the full output with t3_thread_read({ threadId: "${target.threadId}", maxCharsPerItem: ${TASK_STATUS_READ_MAX_CHARS} }) and paginate with textOffset=nextTextOffset.`
+        : ` Read the full output with t3_thread_read({ threadId: "${target.threadId}", environmentId: "${target.environmentId}", maxCharsPerItem: ${TASK_STATUS_READ_MAX_CHARS} }) and paginate with textOffset=nextTextOffset.`;
+  return `${summary.slice(0, maxChars).trimEnd()}…\n\n[Summary truncated: showing first ${maxChars} of ${summary.length} chars.${pointer}]`;
+}
 
 function promptTitle(prompt: string): string {
   return graphemePrefix(firstLineTitle(prompt) ?? "", 80);
@@ -2595,6 +2616,9 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const rawLatestTerminalSummary =
+      latestTerminalSummary === derivedResult ? null : latestTerminalSummary;
+    const summaryTarget = { threadId: task.childThreadId };
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2611,12 +2635,12 @@ const make = Effect.gen(function* () {
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
-      summary: derivedResult,
+      summary: truncateTaskStatusSummary(derivedResult, summaryTarget),
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,
       latestTerminalStatus:
         terminalStatus !== null && isTerminalTaskStatus(terminalStatus) ? terminalStatus : null,
-      latestTerminalSummary: latestTerminalSummary === derivedResult ? null : latestTerminalSummary,
+      latestTerminalSummary: truncateTaskStatusSummary(rawLatestTerminalSummary, summaryTarget),
       latestTerminalResultContextTransferId:
         latestTerminalResultContextTransferId === resultContextTransferId
           ? null
@@ -2824,7 +2848,12 @@ const make = Effect.gen(function* () {
       model: task.model,
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
-      summary: task.result,
+      summary: truncateTaskStatusSummary(
+        task.result,
+        task.remoteChild === undefined
+          ? null
+          : { threadId: task.remoteChild.threadId, environmentId: task.remoteChild.environmentId },
+      ),
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal

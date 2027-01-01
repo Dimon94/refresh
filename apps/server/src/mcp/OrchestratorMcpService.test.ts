@@ -988,6 +988,45 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         assert.equal(quiet.summary, silent);
         assert.equal(quiet.latestTerminalSummary, "REPORT-B");
         assert.equal((yield* service.taskStatus(scope, taskB)).summary, "REPORT-B");
+
+        // Oversized summaries (> DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS) are truncated with a
+        // t3_thread_read pagination pointer, while distinct long summaries sharing a prefix stay distinct.
+        const sharedPrefix = "X".repeat(
+          OrchestratorMcpService.DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS,
+        );
+        const longReportA = `${sharedPrefix}${"A".repeat(21_000)}`;
+        const longReportB = `${sharedPrefix}${"B".repeat(21_000)}`;
+        reports = [
+          [1, longReportA],
+          [3, longReportB],
+        ];
+        const bounded = yield* service.taskStatus(scope, taskA);
+        assert.isNotNull(bounded.summary);
+        assert.isBelow(bounded.summary!.length, 4_500);
+        assert.include(
+          bounded.summary!,
+          `[Summary truncated: showing first ${OrchestratorMcpService.DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS} of ${longReportA.length} chars.`,
+        );
+        assert.include(
+          bounded.summary!,
+          `t3_thread_read({ threadId: "${childThreadId}", maxCharsPerItem: 6000 })`,
+        );
+        assert.include(bounded.summary!, "textOffset=nextTextOffset");
+        assert.isNotNull(bounded.latestTerminalSummary);
+        assert.include(
+          bounded.latestTerminalSummary!,
+          `showing first ${OrchestratorMcpService.DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS} of ${longReportB.length} chars.`,
+        );
+
+        const remoteTruncated = OrchestratorMcpService.truncateTaskStatusSummary(longReportA, {
+          threadId: childThreadId,
+          environmentId: EnvironmentId.make("env:remote-task"),
+        });
+        assert.isNotNull(remoteTruncated);
+        assert.include(
+          remoteTruncated!,
+          `t3_thread_read({ threadId: "${childThreadId}", environmentId: "env:remote-task", maxCharsPerItem: 6000 })`,
+        );
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({

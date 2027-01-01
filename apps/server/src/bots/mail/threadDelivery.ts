@@ -1,5 +1,9 @@
 import { CommandId, type EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { BotUserTodoId, TaskReport } from "@t3tools/contracts/bots";
+import {
+  DELEGATED_TASK_STATUS_TOOL,
+  type BotUserTodoId,
+  type TaskReport,
+} from "@t3tools/contracts/bots";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -38,11 +42,17 @@ const classifyThreadDispatchError = (
     : "transient";
 };
 
-export const TASK_REPORT_SUMMARY_MAX_CHARS = 4_000;
+export const TASK_REPORT_SUMMARY_MAX_CHARS = 1_500;
 
 export interface FormatTaskReportOptions {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly outcomeTodoId?: BotUserTodoId | undefined;
+}
+
+export interface FormattedTaskReportEntry {
+  readonly report: TaskReport;
+  readonly executorName: string;
+  readonly options?: FormatTaskReportOptions | undefined;
 }
 
 export const formatTaskReport = (
@@ -77,13 +87,15 @@ export const formatTaskReport = (
         : `thread \`${report.executorThreadId}\``,
     );
   }
+  const drillDownHint =
+    report.executorThreadId !== null
+      ? `Read full details with \`${DELEGATED_TASK_STATUS_TOOL}({ mailId: "${report.taskId}" })\` or \`t3_thread_read({ threadId: "${report.executorThreadId}" })\`.`
+      : `Read full details with \`${DELEGATED_TASK_STATUS_TOOL}({ mailId: "${report.taskId}" })\`.`;
+  const truncationSuffix = `…\n\n_Summary truncated (${report.summary.length} chars). ${drillDownHint}_`;
+  const prefixBudget = Math.max(0, TASK_REPORT_SUMMARY_MAX_CHARS - truncationSuffix.length);
   const summary =
     report.summary.length > TASK_REPORT_SUMMARY_MAX_CHARS
-      ? `${report.summary.slice(0, TASK_REPORT_SUMMARY_MAX_CHARS).trimEnd()}…\n\n${
-          report.executorThreadId !== null
-            ? `_Summary truncated (${report.summary.length} chars). Read the full output with \`t3_thread_read({ threadId: "${report.executorThreadId}" })\`._`
-            : `_Summary truncated (${report.summary.length} chars)._`
-        }`
+      ? `${report.summary.slice(0, prefixBudget).trimEnd()}${truncationSuffix}`
       : report.summary;
   const sections = [
     `**Task Report** from ${executorName} · ${headerStatus}\n${taskLineParts.join(" · ")}`,
@@ -118,61 +130,143 @@ export const formatTaskReport = (
   return sections.join("\n\n");
 };
 
+export const formatTaskReportBatch = (entries: ReadonlyArray<FormattedTaskReportEntry>): string => {
+  if (entries.length === 0) return "";
+  if (entries.length === 1) {
+    const [only] = entries;
+    return formatTaskReport(only!.report, only!.executorName, only!.options);
+  }
+  const body = entries
+    .map(
+      (entry, index) =>
+        `### ${index + 1}. ${formatTaskReport(entry.report, entry.executorName, entry.options)}`,
+    )
+    .join("\n\n---\n\n");
+  return `**Task Reports (${entries.length})**\n\n${body}`;
+};
+
+const fnv1a64 = (input: string, seed: bigint): string => {
+  let hash = seed;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= BigInt(input.charCodeAt(i));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, "0");
+};
+
+const batchReceiptKey = (receipts: ReadonlyArray<Mail.DelegatedTaskReceipt>): string => {
+  const canonical = receipts
+    .map((receipt) => receipt.mailId)
+    .toSorted()
+    .join("\0");
+  return `${fnv1a64(canonical, 0xcbf29ce484222325n)}${fnv1a64(canonical, 0x84222325cbf29ce4n)}`;
+};
+
 const defaultExecutorName = (receipt: Mail.DelegatedTaskReceipt): Effect.Effect<string> =>
   Effect.succeed(receipt.executorName ?? receipt.toBotId);
 
 const noEnvironmentId = (): Effect.Effect<EnvironmentId | undefined> => Effect.undefined;
 
-export const makeThreadDelivery =
-  (
-    dispatch: ThreadDispatch,
-    resolveExecutorName: (
-      receipt: Mail.DelegatedTaskReceipt,
-    ) => Effect.Effect<string> = defaultExecutorName,
-    resolveEnvironmentId: () => Effect.Effect<EnvironmentId | undefined> = noEnvironmentId,
-  ) =>
-  (receipt: Mail.DelegatedTaskReceipt): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> => {
+export const makeThreadDelivery = (
+  dispatch: ThreadDispatch,
+  resolveExecutorName: (
+    receipt: Mail.DelegatedTaskReceipt,
+  ) => Effect.Effect<string> = defaultExecutorName,
+  resolveEnvironmentId: () => Effect.Effect<EnvironmentId | undefined> = noEnvironmentId,
+): Mail.ThreadReceiptDelivery => {
+  const dispatchReceiptMessage = (input: {
+    readonly commandId: CommandId;
+    readonly messageId: MessageId;
+    readonly threadId: Extract<
+      Mail.DelegatedTaskReceipt["replyTo"],
+      { kind: "thread" }
+    >["threadId"];
+    readonly text: string;
+  }): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> =>
+    dispatch({
+      type: "message.dispatch",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      messageId: input.messageId,
+      text: input.text,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "system",
+      creationSource: "server",
+    }).pipe(
+      Effect.as(Mail.deliveryOk),
+      Effect.catchTags({
+        OrchestratorDispatchError: (error) =>
+          classifyThreadDispatchError(error) === "permanent"
+            ? Effect.succeed(Mail.deliveryPermanent("The target thread is unwritable."))
+            : Effect.succeed(Mail.deliveryTransient("Thread delivery failed; it will be retried.")),
+        // A rejected dispatch commits nothing: the target thread is deleted or
+        // unwritable for this exact command id, and retrying it cannot change that.
+        OrchestratorCommandRejectedError: () =>
+          Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
+        OrchestratorCommandPreviouslyRejectedError: () =>
+          Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logError("Delegated task thread delivery failed", cause).pipe(
+          Effect.as(Mail.deliveryTransient("Thread delivery failed unexpectedly.")),
+        ),
+      ),
+    );
+
+  const deliverOne = (
+    receipt: Mail.DelegatedTaskReceipt,
+  ): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> => {
     const replyTo = receipt.replyTo;
     if (replyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
     return Effect.flatMap(
       Effect.zip(resolveExecutorName(receipt), resolveEnvironmentId()),
       ([executorName, environmentId]) =>
-        dispatch({
-          type: "message.dispatch",
+        dispatchReceiptMessage({
           commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
-          threadId: replyTo.threadId,
           messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
+          threadId: replyTo.threadId,
           text: formatTaskReport(receipt.report, executorName, {
             environmentId,
             ...(receipt.outcomeTodoId === undefined
               ? {}
               : { outcomeTodoId: receipt.outcomeTodoId }),
           }),
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "system",
-          creationSource: "server",
-        }).pipe(
-          Effect.as(Mail.deliveryOk),
-          Effect.catchTags({
-            OrchestratorDispatchError: (error) =>
-              classifyThreadDispatchError(error) === "permanent"
-                ? Effect.succeed(Mail.deliveryPermanent("The target thread is unwritable."))
-                : Effect.succeed(
-                    Mail.deliveryTransient("Thread delivery failed; it will be retried."),
-                  ),
-            // A rejected dispatch commits nothing: the target thread is deleted or
-            // unwritable for this exact command id, and retrying it cannot change that.
-            OrchestratorCommandRejectedError: () =>
-              Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
-            OrchestratorCommandPreviouslyRejectedError: () =>
-              Effect.succeed(Mail.deliveryPermanent("The target thread rejected the receipt.")),
-          }),
-          Effect.catchCause((cause) =>
-            Effect.logError("Delegated task thread delivery failed", cause).pipe(
-              Effect.as(Mail.deliveryTransient("Thread delivery failed unexpectedly.")),
-            ),
-          ),
-        ),
+        }),
     );
   };
+
+  const deliverBatch = (
+    receipts: ReadonlyArray<Mail.DelegatedTaskReceipt>,
+  ): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> => {
+    if (receipts.length === 0) return Effect.succeed(Mail.deliveryOk);
+    if (receipts.length === 1) return deliverOne(receipts[0]!);
+    const firstReplyTo = receipts[0]!.replyTo;
+    if (firstReplyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
+    return Effect.flatMap(
+      Effect.zip(Effect.forEach(receipts, resolveExecutorName), resolveEnvironmentId()),
+      ([executorNames, environmentId]) => {
+        const key = batchReceiptKey(receipts);
+        return dispatchReceiptMessage({
+          commandId: CommandId.make(`bot-mail-receipt-batch:${key}`),
+          messageId: MessageId.make(`bot-mail-batch:${key}`),
+          threadId: firstReplyTo.threadId,
+          text: formatTaskReportBatch(
+            receipts.map((receipt, index) => ({
+              report: receipt.report,
+              executorName: executorNames[index]!,
+              options: {
+                environmentId,
+                ...(receipt.outcomeTodoId === undefined
+                  ? {}
+                  : { outcomeTodoId: receipt.outcomeTodoId }),
+              },
+            })),
+          ),
+        });
+      },
+    );
+  };
+
+  return Object.assign(deliverOne, { deliverBatch });
+};

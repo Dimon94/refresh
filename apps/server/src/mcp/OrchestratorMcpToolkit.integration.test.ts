@@ -594,8 +594,16 @@ describe("orchestrator MCP toolkit", () => {
           hasPendingChildRuns: false,
           latestTerminalRunId: queuedFollowup.runId,
           latestTerminalStatus: "completed",
-          latestTerminalSummary: result,
         });
+        expect(finalStatus.latestTerminalSummary).not.toBeNull();
+        expect(
+          finalStatus.latestTerminalSummary!.startsWith(result.slice(0, 4_000).trimEnd()),
+        ).toBe(true);
+        expect(finalStatus.latestTerminalSummary).toContain("[Summary truncated:");
+        expect(finalStatus.latestTerminalSummary).toContain(
+          `t3_thread_read({ threadId: "${delegated.childThreadId}", maxCharsPerItem: 6000 })`,
+        );
+        expect(finalStatus.latestTerminalSummary!.length).toBeLessThan(result.length);
         const followupTransfer = finishedParent.contextTransfers.find(
           (transfer) =>
             transfer.type === "subagent_result" &&

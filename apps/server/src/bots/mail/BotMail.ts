@@ -24,6 +24,8 @@ import {
 import { IsoDateTime, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -150,9 +152,16 @@ export const deliveryPermanent = (reason: string): DelegatedTaskDeliveryOutcome 
   reason,
 });
 
+export interface ThreadReceiptDelivery {
+  (receipt: DelegatedTaskReceipt): Effect.Effect<DelegatedTaskDeliveryOutcome>;
+  readonly deliverBatch?: (
+    receipts: ReadonlyArray<DelegatedTaskReceipt>,
+  ) => Effect.Effect<DelegatedTaskDeliveryOutcome>;
+}
+
 export interface DelegatedTaskDeliveryAdapter {
   readonly group: (receipt: DelegatedTaskReceipt) => Effect.Effect<DelegatedTaskDeliveryOutcome>;
-  readonly thread: (receipt: DelegatedTaskReceipt) => Effect.Effect<DelegatedTaskDeliveryOutcome>;
+  readonly thread: ThreadReceiptDelivery;
   readonly run: (receipt: DelegatedTaskReceipt) => Effect.Effect<DelegatedTaskDeliveryOutcome>;
 }
 
@@ -436,6 +445,8 @@ export interface DelegatedTaskRuns {
   ) => Effect.Effect<WakeTicket | undefined, BotNotFoundError>;
 }
 
+export const THREAD_BATCH_WINDOW_MS = 2_000;
+
 export interface DelegatedTaskDeps {
   readonly sql: SqlClient.SqlClient;
   readonly runs: DelegatedTaskRuns;
@@ -445,6 +456,7 @@ export interface DelegatedTaskDeps {
   readonly todoChanges?: PubSub.PubSub<BotId> | undefined;
   readonly delivery: DelegatedTaskDeliveryAdapter;
   readonly lastAssistantText: (runId: BotRunId) => Effect.Effect<string | undefined>;
+  readonly threadBatchWindowMs?: number | undefined;
 }
 
 interface RunReceiptRow {
@@ -474,7 +486,20 @@ const RECONCILE_INTERVAL_SECONDS = 10;
 
 export const make = (deps: DelegatedTaskDeps) => {
   const { sql, runs, bus, wake, delivery, lastAssistantText } = deps;
+  const threadBatchWindowMs = Math.max(0, deps.threadBatchWindowMs ?? THREAD_BATCH_WINDOW_MS);
   const followUpLock = Semaphore.makeUnsafe(1);
+  const threadLocks = new Map<ThreadId, Semaphore.Semaphore>();
+  const threadLockFor = (threadId: ThreadId): Semaphore.Semaphore => {
+    const existing = threadLocks.get(threadId);
+    if (existing !== undefined) return existing;
+    const created = Semaphore.makeUnsafe(1);
+    threadLocks.set(threadId, created);
+    return created;
+  };
+  const pendingThreadWindows = new Map<
+    ThreadId,
+    { readonly wake: Deferred.Deferred<void>; readonly done: Deferred.Deferred<void> }
+  >();
   const instanceId = SecureRandom.uuidV4Unsafe();
   const userTodos = makeBotUserTodos(
     sql,
@@ -1412,6 +1437,82 @@ export const make = (deps: DelegatedTaskDeps) => {
     `.pipe(Effect.orDie);
   });
 
+  const buildReceipt = Effect.fn("DelegatedTasks.buildReceipt")(function* (claimed: MailRow) {
+    const { report, executorName } = yield* reportForDelivery(claimed);
+    const linkedTodo = yield* userTodos.findOpenByLinkedTask(
+      claimed.from_bot_id,
+      `mail:${claimed.id}`,
+    );
+    return {
+      mailId: claimed.id,
+      fromBotId: claimed.from_bot_id,
+      toBotId: claimed.to_bot_id,
+      runId: claimed.run_id,
+      replyTo: decodeReplyTo(claimed.reply_to_json),
+      status: claimed.receipt_status ?? "unknown",
+      summary: claimed.receipt_summary,
+      report,
+      executorName,
+      ...(linkedTodo === null ? {} : { outcomeTodoId: linkedTodo.id }),
+    } satisfies DelegatedTaskReceipt;
+  });
+
+  // Every finalization is keyed on the exact claim: owner, attempt count, and expiry.
+  // After a lease expires, another worker's re-claim increments attempts, so a stale
+  // worker's writes match no row and cannot overwrite the live claim.
+  const finalizeClaim = Effect.fn("DelegatedTasks.finalizeClaim")(function* (
+    claim: { readonly mailId: string; readonly attempt: number; readonly expiry: string },
+    outcome: DelegatedTaskDeliveryOutcome,
+    finishAt: DateTime.Utc,
+  ) {
+    const now = DateTime.formatIso(finishAt);
+    if (outcome.ok) {
+      yield* sql`UPDATE delegated_tasks SET state = 'delivered', lease_owner = NULL,
+        lease_expires_at = NULL, next_attempt_at = NULL, failure_reason = NULL
+        WHERE id = ${claim.mailId} AND lease_owner = ${instanceId}
+          AND attempts = ${claim.attempt} AND lease_expires_at = ${claim.expiry}`.pipe(
+        Effect.orDie,
+      );
+      return;
+    }
+    if ("busy" in outcome) {
+      // A busy target is not a miss: the claim's attempt increment is refunded in
+      // the same keyed write, so attempts counts genuine misses only.
+      yield* sql`UPDATE delegated_tasks SET lease_owner = NULL, lease_expires_at = NULL,
+        attempts = attempts - 1
+        WHERE id = ${claim.mailId} AND lease_owner = ${instanceId}
+          AND attempts = ${claim.attempt} AND lease_expires_at = ${claim.expiry}`.pipe(
+        Effect.orDie,
+      );
+      return;
+    }
+    if (outcome.permanent || claim.attempt >= MAX_DELIVERY_ATTEMPTS) {
+      const deliveryFailureClass = classifyBotFailure({
+        reason: outcome.reason,
+        permanent: outcome.permanent,
+      });
+      yield* sql`UPDATE delegated_tasks SET state = 'failed', failure_reason = ${outcome.reason},
+        failure_class = ${deliveryFailureClass},
+        completed_at = ${now}, lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL
+        WHERE id = ${claim.mailId} AND lease_owner = ${instanceId}
+          AND attempts = ${claim.attempt} AND lease_expires_at = ${claim.expiry}`.pipe(
+        Effect.orDie,
+      );
+      if (deps.mailChanges !== undefined) {
+        yield* PubSub.publish(deps.mailChanges, undefined);
+      }
+      return;
+    }
+    const backoff = DELIVERY_BACKOFF_MS * 2 ** (claim.attempt - 1);
+    const retryAt = DateTime.formatIso(
+      DateTime.makeUnsafe(DateTime.toEpochMillis(finishAt) + backoff),
+    );
+    yield* sql`UPDATE delegated_tasks SET lease_owner = NULL, lease_expires_at = NULL,
+      next_attempt_at = ${retryAt}, failure_reason = ${outcome.reason}
+      WHERE id = ${claim.mailId} AND lease_owner = ${instanceId}
+        AND attempts = ${claim.attempt} AND lease_expires_at = ${claim.expiry}`.pipe(Effect.orDie);
+  });
+
   // A delivery attempt touches the outside world outside any transaction. Finalization is
   // keyed on the exact claim, and terminal states are only ever written forward: delivered
   // after the adapter confirmed, failed with a visible reason when the target is permanent
@@ -1425,84 +1526,171 @@ export const make = (deps: DelegatedTaskDeps) => {
     const expiry = DateTime.formatIso(DateTime.makeUnsafe(nowMs + DELIVERY_LEASE_MS));
     const [claimed] = yield* claimAttempts(mailId, prior.attempts, expiry);
     if (claimed === undefined) return;
-    const attempt = claimed.attempts;
-    const { report, executorName } = yield* reportForDelivery(claimed);
-    const linkedTodo = yield* userTodos.findOpenByLinkedTask(
-      claimed.from_bot_id,
-      `mail:${claimed.id}`,
-    );
-    const outcome = yield* delivery[decodeReplyTo(claimed.reply_to_json).kind]({
-      mailId: claimed.id,
-      fromBotId: claimed.from_bot_id,
-      toBotId: claimed.to_bot_id,
-      runId: claimed.run_id,
-      replyTo: decodeReplyTo(claimed.reply_to_json),
-      status: claimed.receipt_status ?? "unknown",
-      summary: claimed.receipt_summary,
-      report,
-      executorName,
-      ...(linkedTodo === null ? {} : { outcomeTodoId: linkedTodo.id }),
-    } satisfies DelegatedTaskReceipt).pipe(
+    const receipt = yield* buildReceipt(claimed);
+    const outcome = yield* delivery[receipt.replyTo.kind](receipt).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Delegated task delivery attempt failed", cause).pipe(
           Effect.as(deliveryTransient("delivery attempt raised")),
         ),
       ),
     );
-    const finishAt = yield* DateTime.now;
-    const now = DateTime.formatIso(finishAt);
-    // Every finalization is keyed on the exact claim: owner, attempt count, and expiry.
-    // After a lease expires, another worker's re-claim increments attempts, so a stale
-    // worker's writes match no row and cannot overwrite the live claim.
-    if (outcome.ok) {
-      yield* sql`UPDATE delegated_tasks SET state = 'delivered', lease_owner = NULL,
-        lease_expires_at = NULL, next_attempt_at = NULL, failure_reason = NULL
-        WHERE id = ${mailId} AND lease_owner = ${instanceId}
-          AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
-      return;
-    }
-    if ("busy" in outcome) {
-      // A busy target is not a miss: the claim's attempt increment is refunded in
-      // the same keyed write, so attempts counts genuine misses only. A stale
-      // worker's refund matches no row because any live re-claim has already moved
-      // the count forward.
-      yield* sql`UPDATE delegated_tasks SET lease_owner = NULL, lease_expires_at = NULL,
-        attempts = attempts - 1
-        WHERE id = ${mailId} AND lease_owner = ${instanceId}
-          AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
-      return;
-    }
-    if (outcome.permanent || attempt >= MAX_DELIVERY_ATTEMPTS) {
-      const deliveryFailureClass = classifyBotFailure({
-        reason: outcome.reason,
-        permanent: outcome.permanent,
-      });
-      yield* sql`UPDATE delegated_tasks SET state = 'failed', failure_reason = ${outcome.reason},
-        failure_class = ${deliveryFailureClass},
-        completed_at = ${now}, lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL
-        WHERE id = ${mailId} AND lease_owner = ${instanceId}
-          AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
-      if (deps.mailChanges !== undefined) {
-        yield* PubSub.publish(deps.mailChanges, undefined);
-      }
-      return;
-    }
-    const backoff = DELIVERY_BACKOFF_MS * 2 ** (attempt - 1);
-    const retryAt = DateTime.formatIso(
-      DateTime.makeUnsafe(DateTime.toEpochMillis(finishAt) + backoff),
+    yield* finalizeClaim(
+      { mailId, attempt: claimed.attempts, expiry },
+      outcome,
+      yield* DateTime.now,
     );
-    yield* sql`UPDATE delegated_tasks SET lease_owner = NULL, lease_expires_at = NULL,
-      next_attempt_at = ${retryAt}, failure_reason = ${outcome.reason}
-      WHERE id = ${mailId} AND lease_owner = ${instanceId}
-        AND attempts = ${attempt} AND lease_expires_at = ${expiry}`.pipe(Effect.orDie);
+  });
+
+  // Serializes delivery per target thread so receipts arriving while one dispatch is in
+  // flight accumulate in SQLite and flush together on the next turn without losing per-mail claims.
+  const attemptThreadBatchDelivery = Effect.fn("DelegatedTasks.attemptThreadBatchDelivery")(
+    function* (threadId: ThreadId, fromBotId?: BotId) {
+      const replyToJson = encodeReplyTo({ kind: "thread", threadId });
+      const nowMs = yield* Clock.currentTimeMillis;
+      const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+      const expiry = DateTime.formatIso(DateTime.makeUnsafe(nowMs + DELIVERY_LEASE_MS));
+      const candidates = yield* sql<{ id: string; attempts: number }>`
+        SELECT id, attempts FROM delegated_tasks
+        WHERE state = 'pending'
+          AND reply_to_json = ${replyToJson}
+          ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
+          AND (next_attempt_at IS NULL OR next_attempt_at <= ${nowIso})
+          AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at <= ${nowIso})
+          AND NOT EXISTS (
+            SELECT 1 FROM delegated_task_senders s
+            WHERE s.bot_id = delegated_tasks.from_bot_id AND s.paused = 1
+          )
+        ORDER BY rowid ASC
+      `.pipe(Effect.orDie);
+      if (candidates.length === 0) return;
+      const claimedItems: Array<{
+        readonly mailId: string;
+        readonly attempt: number;
+        readonly expiry: string;
+        readonly receipt: DelegatedTaskReceipt;
+      }> = [];
+      for (const candidate of candidates) {
+        const [claimed] = yield* claimAttempts(candidate.id, candidate.attempts, expiry);
+        if (claimed === undefined) continue;
+        claimedItems.push({
+          mailId: claimed.id,
+          attempt: claimed.attempts,
+          expiry,
+          receipt: yield* buildReceipt(claimed),
+        });
+      }
+      if (claimedItems.length === 0) return;
+      const deliverBatch = delivery.thread.deliverBatch;
+      if (claimedItems.length === 1 || deliverBatch === undefined) {
+        for (const item of claimedItems) {
+          const outcome = yield* delivery
+            .thread(item.receipt)
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError("Delegated task delivery attempt failed", cause).pipe(
+                  Effect.as(deliveryTransient("delivery attempt raised")),
+                ),
+              ),
+            );
+          yield* finalizeClaim(item, outcome, yield* DateTime.now);
+        }
+        return;
+      }
+      const outcome = yield* deliverBatch(claimedItems.map((item) => item.receipt)).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("Delegated task batch delivery attempt failed", cause).pipe(
+            Effect.as(deliveryTransient("delivery attempt raised")),
+          ),
+        ),
+      );
+      const finishAt = yield* DateTime.now;
+      for (const item of claimedItems) {
+        yield* finalizeClaim(item, outcome, finishAt);
+      }
+    },
+    (effect, threadId, _fromBotId?: BotId) => threadLockFor(threadId).withPermits(1)(effect),
+  );
+
+  const deliverThreadCoalesced = Effect.fn("DelegatedTasks.deliverThreadCoalesced")(function* (
+    threadId: ThreadId,
+  ) {
+    if (delivery.thread.deliverBatch === undefined || threadBatchWindowMs === 0) {
+      return yield* attemptThreadBatchDelivery(threadId);
+    }
+    const replyToJson = encodeReplyTo({ kind: "thread", threadId });
+    const [runningSibling] = yield* sql<{ found: number }>`
+      SELECT 1 AS found FROM delegated_tasks
+      WHERE state = 'running' AND reply_to_json = ${replyToJson}
+      LIMIT 1
+    `.pipe(Effect.orDie);
+    const hasRunningSibling = runningSibling !== undefined;
+    const existingWindow = pendingThreadWindows.get(threadId);
+    if (existingWindow !== undefined) {
+      if (!hasRunningSibling) {
+        yield* Deferred.succeed(existingWindow.wake, undefined);
+      }
+      yield* Deferred.await(existingWindow.done);
+      return yield* attemptThreadBatchDelivery(threadId);
+    }
+    if (!hasRunningSibling) {
+      return yield* attemptThreadBatchDelivery(threadId);
+    }
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const [dueUnpaused] = yield* sql<{ found: number }>`
+      SELECT 1 AS found FROM delegated_tasks
+      WHERE state = 'pending' AND reply_to_json = ${replyToJson}
+        AND (next_attempt_at IS NULL OR next_attempt_at <= ${nowIso})
+        AND NOT EXISTS (
+          SELECT 1 FROM delegated_task_senders s
+          WHERE s.bot_id = delegated_tasks.from_bot_id AND s.paused = 1
+        )
+      LIMIT 1
+    `.pipe(Effect.orDie);
+    if (dueUnpaused === undefined) return;
+    const window = {
+      wake: yield* Deferred.make<void>(),
+      done: yield* Deferred.make<void>(),
+    };
+    pendingThreadWindows.set(threadId, window);
+    yield* Effect.raceFirst(
+      Deferred.await(window.wake),
+      Effect.sleep(Duration.millis(threadBatchWindowMs)),
+    ).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (pendingThreadWindows.get(threadId) === window) {
+            pendingThreadWindows.delete(threadId);
+          }
+        }),
+      ),
+      Effect.andThen(attemptThreadBatchDelivery(threadId)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (pendingThreadWindows.get(threadId) === window) {
+            pendingThreadWindows.delete(threadId);
+          }
+        }).pipe(Effect.andThen(Deferred.succeed(window.done, undefined))),
+      ),
+    );
   });
 
   const processRun = Effect.fn("DelegatedTasks.processRun")(function* (runId: BotRunId) {
     yield* recordReceipt(runId);
-    const mails = yield* sql<{ id: string }>`
-      SELECT id FROM delegated_tasks WHERE run_id = ${runId} AND state = 'pending' ORDER BY rowid
+    const mails = yield* sql<{ id: string; reply_to_json: string }>`
+      SELECT id, reply_to_json FROM delegated_tasks
+      WHERE run_id = ${runId} AND state = 'pending' ORDER BY rowid
     `.pipe(Effect.orDie);
-    yield* Effect.forEach(mails, (mail) => attemptDelivery(mail.id), { discard: true });
+    const seenThreads = new Set<ThreadId>();
+    for (const mail of mails) {
+      const replyTo = decodeReplyTo(mail.reply_to_json);
+      if (replyTo.kind === "thread") {
+        if (seenThreads.has(replyTo.threadId)) continue;
+        seenThreads.add(replyTo.threadId);
+        yield* deliverThreadCoalesced(replyTo.threadId);
+      } else {
+        yield* attemptDelivery(mail.id);
+      }
+    }
   });
 
   const onRunEnded = Effect.fn("DelegatedTasks.onRunEnded")(function* (runId: BotRunId) {
@@ -1520,22 +1708,31 @@ export const make = (deps: DelegatedTaskDeps) => {
       yield* sql`UPDATE delegated_tasks SET lease_owner = NULL, lease_expires_at = NULL
           WHERE state = 'pending' AND lease_owner IS NOT NULL`.pipe(Effect.orDie);
     }
-    const rows = yield* sql<{ run_id: BotRunId; id: string; state: string }>`
-        SELECT run_id, id, state FROM delegated_tasks WHERE state IN ('running', 'pending')
-        ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
-      `.pipe(Effect.orDie);
-    yield* Effect.forEach(
-      rows,
-      (row) =>
-        Effect.gen(function* () {
-          yield* recordReceipt(row.run_id);
-          const [pending] = yield* sql<{ id: string }>`
-              SELECT id FROM delegated_tasks WHERE id = ${row.id} AND state = 'pending'
-            `;
-          if (pending !== undefined) yield* attemptDelivery(row.id);
-        }),
-      { discard: true },
-    );
+    const runningRuns = yield* sql<{ run_id: BotRunId }>`
+      SELECT DISTINCT run_id FROM delegated_tasks WHERE state = 'running'
+      ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
+    `.pipe(Effect.orDie);
+    yield* Effect.forEach(runningRuns, (row) => recordReceipt(row.run_id), { discard: true });
+    const pending = yield* sql<{ id: string; reply_to_json: string }>`
+      SELECT id, reply_to_json FROM delegated_tasks WHERE state = 'pending'
+      ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
+      ORDER BY rowid ASC
+    `.pipe(Effect.orDie);
+    const seenThreads = new Set<ThreadId>();
+    for (const row of pending) {
+      const replyTo = decodeReplyTo(row.reply_to_json);
+      if (replyTo.kind === "thread") {
+        if (seenThreads.has(replyTo.threadId)) continue;
+        seenThreads.add(replyTo.threadId);
+        const activeWindow = pendingThreadWindows.get(replyTo.threadId);
+        if (activeWindow !== undefined) {
+          yield* Deferred.succeed(activeWindow.wake, undefined);
+        }
+        yield* attemptThreadBatchDelivery(replyTo.threadId, fromBotId);
+      } else {
+        yield* attemptDelivery(row.id);
+      }
+    }
   });
 
   // Reconcile after the subscription cursor is fixed so a completion during startup
@@ -1555,13 +1752,15 @@ export const make = (deps: DelegatedTaskDeps) => {
         Stream.filter(
           (ended): ended is { readonly runId: BotRunId; readonly botId: BotId } => ended !== null,
         ),
-        Stream.mapEffect((ended) =>
-          onRunEnded(ended.runId).pipe(
-            Effect.andThen(reconcile(ended.botId)),
-            Effect.catchCause((cause) =>
-              Effect.logError("Delegated task receipt delivery failed", cause),
+        Stream.mapEffect(
+          (ended) =>
+            onRunEnded(ended.runId).pipe(
+              Effect.andThen(reconcile(ended.botId)),
+              Effect.catchCause((cause) =>
+                Effect.logError("Delegated task receipt delivery failed", cause),
+              ),
             ),
-          ),
+          { concurrency: "unbounded" },
         ),
       ),
       Stream.merge(

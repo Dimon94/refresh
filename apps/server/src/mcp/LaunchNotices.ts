@@ -10,6 +10,7 @@ import { parseBotConversationThreadId } from "@t3tools/contracts/bots";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,12 +32,55 @@ const NOTICE_WAIT = Duration.hours(24);
 /** A notice that expired while the server was down still gets one look at its run. */
 const MIN_WAIT = Duration.minutes(1);
 const REMOTE_WAIT_MS = 45_000;
+export const LOCAL_LAUNCH_NOTICE_BATCH_WINDOW_MS = 2_000;
+export const LAUNCH_NOTICE_READ_MAX_CHARS = 6_000;
 const retryBackoff = Schedule.exponential(Duration.seconds(2)).pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(5))),
   ),
   Schedule.upTo({ duration: NOTICE_WAIT }),
 );
+
+const formatThreadReadHint = (threadId: ThreadId, environmentId: EnvironmentId | null): string =>
+  environmentId === null
+    ? `t3_thread_read({ threadId: "${threadId}", maxCharsPerItem: ${LAUNCH_NOTICE_READ_MAX_CHARS} })`
+    : `t3_thread_read({ threadId: "${threadId}", environmentId: "${environmentId}", maxCharsPerItem: ${LAUNCH_NOTICE_READ_MAX_CHARS} })`;
+
+const toNotificationOutcome = (status: string): "completed" | "failed" | "cancelled" | "unknown" =>
+  status === "completed" || status === "failed"
+    ? status
+    : status === "cancelled" || status === "interrupted"
+      ? "cancelled"
+      : "unknown";
+
+const combineBatchOutcome = (
+  statuses: ReadonlyArray<string>,
+): "completed" | "failed" | "cancelled" | "unknown" => {
+  const outcomes = statuses.map(toNotificationOutcome);
+  if (outcomes.includes("failed")) return "failed";
+  if (outcomes.includes("cancelled")) return "cancelled";
+  if (outcomes.every((outcome) => outcome === "completed")) return "completed";
+  return "unknown";
+};
+
+const fnv1a64 = (input: string, seed: bigint): string => {
+  let hash = seed;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= BigInt(input.charCodeAt(i));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, "0");
+};
+
+const localBatchHash = (keys: ReadonlyArray<string>): string => {
+  const canonical = keys.toSorted().join("\0");
+  return `${fnv1a64(canonical, 0xcbf29ce484222325n)}${fnv1a64(canonical, 0x84222325cbf29ce4n)}`;
+};
+
+const isRetryableNoticeError = (error: { readonly _tag?: string }): boolean =>
+  error._tag === "ThreadManagementProjectionLoadError" ||
+  error._tag === "OrchestratorProjectionError" ||
+  error._tag === "OrchestratorDispatchError";
 
 export interface LaunchNotice {
   readonly callerId: ThreadId;
@@ -161,53 +205,118 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const deliver = Effect.fn("LaunchNotices.deliver")(function* (notice: StoredNotice) {
+  interface ReadyLocalNotice {
+    readonly notice: StoredNotice;
+    readonly status: string;
+    readonly todoOutcome: "completed" | "failed" | "cancelled" | null | undefined;
+  }
+
+  interface LocalCallerBatch {
+    readonly ready: Array<ReadyLocalNotice>;
+    wake: Deferred.Deferred<void>;
+    flushing: boolean;
+  }
+
+  const trackedKeys = new Set<string>();
+  const activeLocalWatches = new Map<ThreadId, Set<string>>();
+  const localBatches = new Map<ThreadId, LocalCallerBatch>();
+
+  const removeActiveLocalWatch = (callerId: ThreadId, key: string): boolean => {
+    const active = activeLocalWatches.get(callerId);
+    if (active === undefined) return true;
+    active.delete(key);
+    if (active.size === 0) {
+      activeLocalWatches.delete(callerId);
+      return true;
+    }
+    return false;
+  };
+
+  const syncOutcomeTodo = Effect.fn("LaunchNotices.syncOutcomeTodo")(function* (
+    notice: StoredNotice,
+    status: string,
+    todoOutcome: "completed" | "failed" | "cancelled" | null | undefined,
+  ) {
+    const botConversation = parseBotConversationThreadId(notice.callerId);
+    const effectiveOutcome =
+      todoOutcome ??
+      (status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled");
+    return notice.environmentId === null && botConversation !== null && Option.isSome(userTodosOpt)
+      ? yield* userTodosOpt.value
+          .syncLinkedTaskOutcome({
+            botId: botConversation.botId,
+            linkedTaskId: `thread:${notice.threadId}`,
+            originThreadId: notice.callerId,
+            sourceRunId: notice.runId,
+            outcome: effectiveOutcome,
+            summary:
+              effectiveOutcome === "completed"
+                ? "Work session finished, awaiting Bot verification"
+                : `Work session ${effectiveOutcome === "failed" && status === "completed" ? "failed" : status}`,
+          })
+          .pipe(Effect.orElseSucceed(() => null))
+      : null;
+  });
+
+  const formatSingleNoticeText = (
+    notice: StoredNotice,
+    status: string,
+    linkedTodoId: string | null,
+  ): string => {
+    const todoHint =
+      linkedTodoId === null
+        ? ""
+        : ` Linked outcome todo: ${linkedTodoId} (read the checklist and verify the result before closing).`;
+    return `The thread you launched, ${notice.link ?? notice.threadId}, ended: ${status}. Read it with ${formatThreadReadHint(notice.threadId, notice.environmentId)} (paginate with textOffset=nextTextOffset if truncated).${todoHint}`;
+  };
+
+  const formatBatchNoticeText = (
+    entries: ReadonlyArray<{
+      readonly notice: StoredNotice;
+      readonly status: string;
+      readonly linkedTodoId: string | null;
+    }>,
+  ): string => {
+    const lines = entries.map((entry) => {
+      const todoHint =
+        entry.linkedTodoId === null
+          ? ""
+          : ` Linked outcome todo: ${entry.linkedTodoId} (read the checklist and verify the result before closing).`;
+      return `- ${entry.notice.link ?? entry.notice.threadId}: ${entry.status}. Read with ${formatThreadReadHint(entry.notice.threadId, null)}.${todoHint}`;
+    });
+    return `${entries.length} threads you launched ended:\n${lines.join("\n")}\nPaginate with textOffset=nextTextOffset if any item is truncated.`;
+  };
+
+  const deleteStoredNotices = (keys: ReadonlyArray<string>) =>
+    Effect.forEach(keys, (key) => sql`DELETE FROM launch_notices WHERE notice_key = ${key}`, {
+      discard: true,
+    }).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          for (const key of keys) trackedKeys.delete(key);
+        }),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
+
+  const deliverRemote = Effect.fn("LaunchNotices.deliverRemote")(function* (notice: StoredNotice) {
     const ended = yield* awaitEnd(notice);
     if (ended === undefined || (yield* readCaller(notice.callerId)) === undefined) return;
     const { status, todoOutcome } = ended;
     const { environmentId, threadId } = notice;
     // Stable ids make a second delivery of the same notice a replay.
     const key = noticeKey(notice);
-    const where = environmentId === null ? "" : ` environmentId ${environmentId}`;
-    const botConversation = parseBotConversationThreadId(notice.callerId);
-    const effectiveOutcome =
-      todoOutcome ??
-      (status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled");
-    const linkedTodo =
-      environmentId === null && botConversation !== null && Option.isSome(userTodosOpt)
-        ? yield* userTodosOpt.value
-            .syncLinkedTaskOutcome({
-              botId: botConversation.botId,
-              linkedTaskId: `thread:${threadId}`,
-              originThreadId: notice.callerId,
-              sourceRunId: notice.runId,
-              outcome: effectiveOutcome,
-              summary:
-                effectiveOutcome === "completed"
-                  ? "Work session finished, awaiting Bot verification"
-                  : `Work session ${effectiveOutcome === "failed" && status === "completed" ? "failed" : status}`,
-            })
-            .pipe(Effect.orElseSucceed(() => null))
-        : null;
-    const todoHint =
-      linkedTodo === null
-        ? ""
-        : ` Linked outcome todo: ${linkedTodo.id} (read the checklist and verify the result before closing).`;
+    const linkedTodo = yield* syncOutcomeTodo(notice, status, todoOutcome);
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:launch-notice:${key}`),
       threadId: notice.callerId,
       messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}${key}`),
-      text: `The thread you launched, ${notice.link ?? threadId}, ended: ${status}. Read it with t3_thread_read threadId ${threadId}${where}.${todoHint}`,
+      text: formatSingleNoticeText(notice, status, linkedTodo?.id ?? null),
       notification: {
         source: { kind: "system", launchedThreadId: threadId },
         threads: [{ threadId, ...(environmentId === null ? {} : { environmentId }) }],
-        outcome:
-          status === "completed" || status === "failed"
-            ? status
-            : status === "cancelled" || status === "interrupted"
-              ? "cancelled"
-              : "unknown",
+        outcome: toNotificationOutcome(status),
         summary: `Launched thread ${status}`,
       },
       attachments: [],
@@ -217,32 +326,242 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const follow = (notice: StoredNotice) =>
-    deliver(notice).pipe(
+  const deliverLocalBatch = Effect.fn("LaunchNotices.deliverLocalBatch")(function* (
+    callerId: ThreadId,
+    initialEntries: ReadonlyArray<ReadyLocalNotice>,
+  ) {
+    let entries = initialEntries;
+    const dispatchOnce = Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const expired = entries.filter(
+        (entry) => !DateTime.isLessThan(now, DateTime.makeUnsafe(entry.notice.expiresAt)),
+      );
+      if (expired.length > 0) {
+        yield* deleteStoredNotices(expired.map((entry) => noticeKey(entry.notice)));
+        entries = entries.filter((entry) =>
+          DateTime.isLessThan(now, DateTime.makeUnsafe(entry.notice.expiresAt)),
+        );
+      }
+      if (entries.length === 0) return;
+      if ((yield* readCaller(callerId)) === undefined) return;
+      const enriched: Array<{
+        readonly notice: StoredNotice;
+        readonly status: string;
+        readonly linkedTodoId: string | null;
+      }> = [];
+      for (const entry of entries) {
+        const linkedTodo = yield* syncOutcomeTodo(entry.notice, entry.status, entry.todoOutcome);
+        enriched.push({
+          notice: entry.notice,
+          status: entry.status,
+          linkedTodoId: linkedTodo?.id ?? null,
+        });
+      }
+      if (enriched.length === 1) {
+        const only = enriched[0]!;
+        const key = noticeKey(only.notice);
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:launch-notice:${key}`),
+          threadId: callerId,
+          messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}${key}`),
+          text: formatSingleNoticeText(only.notice, only.status, only.linkedTodoId),
+          notification: {
+            source: { kind: "system", launchedThreadId: only.notice.threadId },
+            threads: [{ threadId: only.notice.threadId }],
+            outcome: toNotificationOutcome(only.status),
+            summary: `Launched thread ${only.status}`,
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        return;
+      }
+      const keys = enriched.map((entry) => noticeKey(entry.notice));
+      const hash = localBatchHash(keys);
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:launch-notice-batch:${hash}`),
+        threadId: callerId,
+        messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}batch:${hash}`),
+        text: formatBatchNoticeText(enriched),
+        notification: {
+          source: { kind: "system", launchedThreadId: enriched[0]!.notice.threadId },
+          threads: enriched.map((entry) => ({ threadId: entry.notice.threadId })),
+          outcome: combineBatchOutcome(enriched.map((entry) => entry.status)),
+          summary: `${enriched.length} launched threads finished`,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    });
+
+    yield* dispatchOnce.pipe(
       Effect.retry({
         schedule: retryBackoff,
-        // A recorded rejection comes back as OrchestratorCommandPreviouslyRejectedError and ends this.
         while: (error) =>
-          error._tag === "ThreadManagementProjectionLoadError" ||
-          error._tag === "OrchestratorProjectionError" ||
-          error._tag === "OrchestratorDispatchError"
-            ? Effect.map(DateTime.now, DateTime.isLessThan(DateTime.makeUnsafe(notice.expiresAt)))
+          isRetryableNoticeError(error)
+            ? Effect.map(DateTime.now, (now) =>
+                entries.some((entry) =>
+                  DateTime.isLessThan(now, DateTime.makeUnsafe(entry.notice.expiresAt)),
+                ),
+              )
             : false,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
           : Effect.logWarning("A launch notice was dropped", {
-              threadId: notice.threadId,
+              callerId,
+              threadIds: entries.map((entry) => entry.notice.threadId),
               cause,
             }),
       ),
-      Effect.andThen(sql`DELETE FROM launch_notices WHERE notice_key = ${noticeKey(notice)}`),
+      Effect.andThen(deleteStoredNotices(entries.map((entry) => noticeKey(entry.notice)))),
+    );
+  });
+
+  const flushLocalBatch = Effect.fn("LaunchNotices.flushLocalBatch")(function* (
+    callerId: ThreadId,
+  ) {
+    yield* Effect.gen(function* () {
+      while (true) {
+        const batch = localBatches.get(callerId);
+        if (batch === undefined || batch.ready.length === 0) return;
+        const hasActiveSiblings = (activeLocalWatches.get(callerId)?.size ?? 0) > 0;
+        if (hasActiveSiblings) {
+          yield* Effect.raceFirst(
+            Deferred.await(batch.wake),
+            Effect.sleep(Duration.millis(LOCAL_LAUNCH_NOTICE_BATCH_WINDOW_MS)),
+          );
+        }
+        const entries = batch.ready.splice(0, batch.ready.length);
+        batch.wake = yield* Deferred.make<void>();
+        if (entries.length === 0) return;
+        yield* deliverLocalBatch(callerId, entries);
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          const batch = localBatches.get(callerId);
+          if (batch === undefined) return;
+          batch.flushing = false;
+          if (batch.ready.length === 0) {
+            localBatches.delete(callerId);
+          }
+        }),
+      ),
       Effect.ignoreCause({ log: true }),
+    );
+  });
+
+  const enqueueLocalNotice = Effect.fn("LaunchNotices.enqueueLocalNotice")(function* (
+    ready: ReadyLocalNotice,
+  ) {
+    const callerId = ready.notice.callerId;
+    const key = noticeKey(ready.notice);
+    const allSiblingsDone = removeActiveLocalWatch(callerId, key);
+    let batch = localBatches.get(callerId);
+    if (batch === undefined) {
+      batch = {
+        ready: [],
+        wake: yield* Deferred.make<void>(),
+        flushing: false,
+      };
+      localBatches.set(callerId, batch);
+    }
+    batch.ready.push(ready);
+    if (!batch.flushing) {
+      batch.flushing = true;
+      yield* flushLocalBatch(callerId).pipe(withoutParentSpan, Effect.forkIn(waits), Effect.asVoid);
+      return;
+    }
+    if (allSiblingsDone) {
+      yield* Deferred.succeed(batch.wake, undefined);
+    }
+  });
+
+  const follow = Effect.fn("LaunchNotices.follow")(function* (notice: StoredNotice) {
+    const key = noticeKey(notice);
+    if (trackedKeys.has(key)) return;
+    trackedKeys.add(key);
+    if (notice.environmentId !== null) {
+      yield* deliverRemote(notice).pipe(
+        Effect.retry({
+          schedule: retryBackoff,
+          // A recorded rejection comes back as OrchestratorCommandPreviouslyRejectedError and ends this.
+          while: (error) =>
+            isRetryableNoticeError(error)
+              ? Effect.map(DateTime.now, DateTime.isLessThan(DateTime.makeUnsafe(notice.expiresAt)))
+              : false,
+        }),
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("A launch notice was dropped", {
+                threadId: notice.threadId,
+                cause,
+              }),
+        ),
+        Effect.andThen(deleteStoredNotices([key])),
+        withoutParentSpan,
+        Effect.forkIn(waits),
+        Effect.asVoid,
+      );
+      return;
+    }
+    let active = activeLocalWatches.get(notice.callerId);
+    if (active === undefined) {
+      active = new Set();
+      activeLocalWatches.set(notice.callerId, active);
+    }
+    active.add(key);
+    const releaseActiveWatch = Effect.gen(function* () {
+      const allSiblingsDone = removeActiveLocalWatch(notice.callerId, key);
+      if (allSiblingsDone) {
+        const batch = localBatches.get(notice.callerId);
+        if (batch !== undefined) {
+          yield* Deferred.succeed(batch.wake, undefined);
+        }
+      }
+    });
+    yield* awaitEnd(notice).pipe(
+      Effect.retry({
+        schedule: retryBackoff,
+        while: (error) =>
+          isRetryableNoticeError(error)
+            ? Effect.map(DateTime.now, DateTime.isLessThan(DateTime.makeUnsafe(notice.expiresAt)))
+            : false,
+      }),
+      Effect.flatMap((ended) =>
+        ended === undefined
+          ? releaseActiveWatch.pipe(Effect.andThen(deleteStoredNotices([key])))
+          : enqueueLocalNotice({
+              notice,
+              status: ended.status,
+              todoOutcome: ended.todoOutcome,
+            }),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? releaseActiveWatch.pipe(
+              Effect.andThen(Effect.sync(() => trackedKeys.delete(key))),
+              Effect.andThen(Effect.interrupt),
+            )
+          : Effect.logWarning("A launch notice was dropped", {
+              threadId: notice.threadId,
+              cause,
+            }).pipe(Effect.andThen(releaseActiveWatch), Effect.andThen(deleteStoredNotices([key]))),
+      ),
       withoutParentSpan,
       Effect.forkIn(waits),
       Effect.asVoid,
     );
+  });
 
   const watch: LaunchNotices["Service"]["watch"] = Effect.fn("LaunchNotices.watch")(
     function* (notice) {
