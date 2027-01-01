@@ -1,13 +1,23 @@
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type {
+  MessageId,
+  NodeId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { delegatedCompletionNotification } from "@t3tools/provider-core/server/notification";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as DateTime from "effect/DateTime";
 
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
   return taskIds.length === 1
@@ -127,4 +137,67 @@ export function isUndeliveredMailboxSteer(
       latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status ===
         "completed")
   );
+}
+
+export function isPendingDeterministicDelegatedNotification(
+  task: Pick<OrchestrationV2Subagent, "origin" | "completionDelivery">,
+): boolean {
+  return (
+    task.origin === "app_owned" &&
+    task.completionDelivery?.state === "pending" &&
+    task.completionDelivery.route === "deterministic_notify" &&
+    task.completionDelivery.notificationItemId !== undefined
+  );
+}
+
+export function deterministicDelegatedNotificationItemId(
+  idAllocator: Pick<IdAllocator.IdAllocatorV2["Service"], "derive">,
+  parentRunId: RunId,
+  taskId: NodeId,
+): TurnItemId {
+  return idAllocator.derive.runSignalTurnItem({
+    runId: parentRunId,
+    signal: `delegated-task-deterministic-notify:${taskId}`,
+  });
+}
+
+export function deterministicDelegatedNotificationTurnItem(input: {
+  readonly id: TurnItemId;
+  readonly threadId: ThreadId;
+  readonly parentRunId: RunId;
+  readonly providerThreadId: ProviderThreadId | null;
+  readonly ordinal: number;
+  readonly task: OrchestrationV2Subagent;
+  readonly detail: string;
+  readonly sourceRunId?: RunId;
+  readonly occurredAt: DateTime.Utc;
+}): Extract<OrchestrationV2TurnItem, { readonly type: "notification" }> {
+  const notice = delegatedCompletionNotification(
+    {
+      parentRunId: input.parentRunId,
+      generation: 1,
+      taskIds: [input.task.id],
+    },
+    [input.task],
+  );
+  return {
+    id: input.id,
+    threadId: input.threadId,
+    runId: input.parentRunId,
+    nodeId: input.task.id,
+    providerThreadId: input.providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: input.ordinal,
+    status: "completed",
+    title: null,
+    startedAt: input.occurredAt,
+    completedAt: input.occurredAt,
+    updatedAt: input.occurredAt,
+    type: "notification",
+    ...notice,
+    ...(input.sourceRunId === undefined ? {} : { sourceRunId: input.sourceRunId }),
+    detail: input.detail,
+  };
 }

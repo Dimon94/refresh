@@ -19,6 +19,7 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
+import { parseBotConversationThreadId } from "@t3tools/contracts/bots";
 import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
 import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
@@ -227,10 +228,14 @@ import {
   restartContinuationBlockReason,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
+import { BotUserTodosService } from "../bots/todos/BotUserTodosService.ts";
 import {
+  deterministicDelegatedNotificationItemId,
+  deterministicDelegatedNotificationTurnItem,
   isBufferedProviderNotification,
   isDelegatedResultItem,
   isLaunchCompletion,
+  isPendingDeterministicDelegatedNotification,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
@@ -1287,6 +1292,7 @@ function legacyPullRequestLink(
 }
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
+const IDLE_DELEGATED_COMPLETION_BATCH_MS = 250;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
 function delegatedCompletionWakeDetail(
@@ -2196,6 +2202,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const botUserTodosOption = yield* Effect.serviceOption(BotUserTodosService);
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
   const resolveCheckpointCwd = (thread: OrchestrationV2AppThread, modelSelection: ModelSelection) =>
@@ -2753,7 +2760,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const offerDelegatedCompletionDelivery =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
+    Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      parentRunId: RunId,
+      options: Pick<
+        ProviderContinuationRequests.ProviderContinuationRequest,
+        "delayMs" | "delegatedCompletionBatch"
+      > = {},
+    ) {
       const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
         runIds: [parentRunId],
       });
@@ -2806,7 +2820,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: providerThread.driver,
         detail: null,
         delivery: "message_text",
-        ...(delayMs === undefined ? {} : { delayMs }),
+        ...options,
         delegatedCompletion: {
           parentRunId,
           generation: delivery.generation,
@@ -2887,6 +2901,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 task.origin === "app_owned" &&
                 task.runId === parentRun.id &&
                 task.completionDelivery?.state === "pending" &&
+                task.completionDelivery.route !== "deterministic_notify" &&
                 isTerminalDelegatedTaskStatus(task.status) &&
                 (!parentIsLive || task.completionWake === "always"),
             )
@@ -4841,7 +4856,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const resolution =
       command.type === "delegated_task.completion-delivery.acknowledge" &&
       task.completionDelivery?.state !== "disposed"
-        ? { state: "acknowledged" as const, observedByRunId: command.observedByRunId }
+        ? {
+            state: "acknowledged" as const,
+            observedByRunId: command.observedByRunId,
+            ...(task.completionDelivery?.route === undefined
+              ? {}
+              : { route: task.completionDelivery.route }),
+            ...(task.completionDelivery?.notificationItemId === undefined
+              ? {}
+              : { notificationItemId: task.completionDelivery.notificationItemId }),
+            ...(task.completionDelivery?.sourceRunId === undefined
+              ? {}
+              : { sourceRunId: task.completionDelivery.sourceRunId }),
+          }
         : { state: "disposed" as const, observedByRunId: null };
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -12400,6 +12427,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(command.completionDeliveryMode === undefined
+          ? {}
+          : { completionDeliveryMode: command.completionDeliveryMode }),
         status: "running",
         result: null,
         startedAt: now,
@@ -18851,6 +18881,206 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const hasOpenOutcomeTodo = Effect.fn("Orchestrator.hasOpenOutcomeTodo")(function* (
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+  ) {
+    if (Option.isNone(botUserTodosOption)) {
+      // Fail closed on Bot conversations when BotUserTodosService is unavailable.
+      return parseBotConversationThreadId(parentThreadId) !== null;
+    }
+    return yield* botUserTodosOption.value
+      .hasOpenLinkedTask(parentThreadId, `delegate:${taskId}`)
+      .pipe(Effect.catchCause(() => Effect.succeed(true)));
+  });
+
+  const canUseDeterministicDelegatedNotify = Effect.fn(
+    "Orchestrator.canUseDeterministicDelegatedNotify",
+  )(function* (input: {
+    readonly parentThreadId: ThreadId;
+    readonly parentProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly parentRun: OrchestrationV2Run | undefined;
+    readonly task: OrchestrationV2Subagent;
+    readonly originalTaskId: NodeId;
+    readonly childThreadId: ThreadId;
+    readonly childRun: OrchestrationV2Run;
+    readonly reportRuns: ReadonlyArray<OrchestrationV2Run>;
+    readonly outcome: OrchestrationV2Run["status"];
+    readonly terminalStatus: OrchestrationV2Subagent["status"];
+    readonly resultText: string | null;
+    readonly cancelled: boolean;
+    readonly stopped: boolean;
+    readonly followedUpAfterSettle: boolean;
+    readonly quietFollowup: boolean;
+  }) {
+    const { parentRun, task } = input;
+    if (
+      task.completionDeliveryMode !== "deterministic_notify" ||
+      task.origin !== "app_owned" ||
+      task.childThreadId !== input.childThreadId ||
+      task.remoteChild !== undefined ||
+      task.id !== input.originalTaskId ||
+      task.completionWake !== "always" ||
+      task.completionDelivery?.state === "acknowledged" ||
+      task.completionDelivery?.state === "delivered" ||
+      task.completionDelivery?.state === "disposed" ||
+      input.cancelled ||
+      input.stopped ||
+      input.followedUpAfterSettle ||
+      input.quietFollowup ||
+      input.outcome !== "completed" ||
+      input.terminalStatus !== "completed" ||
+      input.childRun.permissionDenied === true ||
+      input.reportRuns.some((run) => run.permissionDenied === true) ||
+      input.resultText === null ||
+      input.resultText.trim().length === 0 ||
+      parentRun === undefined ||
+      parentRun.status !== "completed" ||
+      parentRun.completedAt === null ||
+      parentRun.permissionDenied === true ||
+      runOutcome(parentRun) !== "completed" ||
+      input.parentProjection.thread.archivedAt !== null ||
+      input.parentProjection.thread.deletedAt !== null ||
+      (parentRun.delegatedCompletion !== undefined &&
+        (parentRun.delegatedCompletion.disposition !== "open" ||
+          parentRun.delegatedCompletion.delivery !== null))
+    ) {
+      return false;
+    }
+    const candidates = yield* projectionStore
+      .getThreadRecords(input.parentThreadId, ["runs", "providerThreads", "subagents"], {
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+        ...(parentRun.providerThreadId === null
+          ? {}
+          : { providerThreadIds: [parentRun.providerThreadId] }),
+        subagentRunIds: [parentRun.id],
+      })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (candidates === undefined || candidates.runs.length > 0) return false;
+    if (
+      parentRun.providerThreadId !== null &&
+      !candidates.providerThreads.some(
+        (providerThread) =>
+          providerThread.status !== "active" &&
+          (providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+      )
+    ) {
+      return false;
+    }
+    const hasSibling = candidates.subagents.some(
+      (sibling) =>
+        sibling.id !== task.id &&
+        (sibling.origin === "app_owned"
+          ? sibling.completionDelivery?.state !== "disposed"
+          : !isTerminalDelegatedTaskStatus(sibling.status)),
+    );
+    if (hasSibling) return false;
+    if (yield* hasOpenOutcomeTodo(input.parentThreadId, task.id)) return false;
+    return true;
+  });
+
+  const deliverPendingDeterministicNotification = Effect.fn(
+    "Orchestrator.deliverPendingDeterministicNotification",
+  )(function* (
+    parentThreadId: ThreadId,
+    task: OrchestrationV2Subagent,
+    fallbackSourceRunId?: RunId,
+  ) {
+    const delivery = task.completionDelivery;
+    if (
+      !isPendingDeterministicDelegatedNotification(task) ||
+      delivery?.notificationItemId === undefined
+    ) {
+      return;
+    }
+    const notificationItemId = delivery.notificationItemId;
+    const records = yield* projectionStore.getThreadRecords(parentThreadId, ["runs"], {
+      runIds: task.runId === null ? [] : [task.runId],
+    });
+    const parentRun = task.runId === null ? undefined : records.runs[0];
+    const now = yield* DateTime.now;
+    const cohort = parentRun?.delegatedCompletion;
+    if (
+      parentRun === undefined ||
+      records.thread.archivedAt !== null ||
+      records.thread.deletedAt !== null ||
+      (cohort !== undefined && cohort.disposition !== "open")
+    ) {
+      yield* writeSystemEvents([
+        {
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          ...(task.runId === null ? {} : { runId: task.runId }),
+          nodeId: task.id,
+          driver: task.driver,
+          providerInstanceId: task.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...task,
+            completionDelivery: { state: "disposed", observedByRunId: null },
+            updatedAt: now,
+          },
+        },
+      ]);
+      return;
+    }
+    const sourceRunId = delivery.sourceRunId ?? fallbackSourceRunId;
+    const deliveredTask: OrchestrationV2Subagent = {
+      ...task,
+      completionDelivery: {
+        state: "delivered",
+        observedByRunId: null,
+        route: "deterministic_notify",
+        notificationItemId,
+        ...(sourceRunId === undefined ? {} : { sourceRunId }),
+      },
+      updatedAt: now,
+    };
+    const existingItem = yield* projectionStore
+      .getTurnItem({ threadId: parentThreadId, itemId: notificationItemId })
+      .pipe(Effect.orElseSucceed(() => null));
+    const notificationItem =
+      existingItem !== null
+        ? undefined
+        : deterministicDelegatedNotificationTurnItem({
+            id: notificationItemId,
+            threadId: parentThreadId,
+            parentRunId: parentRun.id,
+            providerThreadId: parentRun.providerThreadId,
+            ordinal: yield* nextTurnItemOrdinal(records),
+            task: deliveredTask,
+            detail: delegatedCompletionWakeDetail([deliveredTask.id], [deliveredTask]),
+            ...(sourceRunId === undefined ? {} : { sourceRunId }),
+            occurredAt: now,
+          });
+    yield* writeSystemEvents([
+      ...(notificationItem === undefined
+        ? []
+        : [
+            {
+              type: "turn-item.updated" as const,
+              threadId: parentThreadId,
+              runId: parentRun.id,
+              nodeId: task.id,
+              driver: task.driver,
+              providerInstanceId: parentRun.providerInstanceId,
+              occurredAt: now,
+              payload: notificationItem,
+            },
+          ]),
+      {
+        type: "subagent.updated",
+        threadId: parentThreadId,
+        ...(task.runId === null ? {} : { runId: task.runId }),
+        nodeId: task.id,
+        driver: task.driver,
+        providerInstanceId: task.providerInstanceId,
+        occurredAt: now,
+        payload: deliveredTask,
+      },
+    ]);
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -19075,6 +19305,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         existingResultTransfer !== undefined &&
         (task.id === forkedFrom.nodeId || task.completedAt !== null)
       ) {
+        if (isPendingDeterministicDelegatedNotification(task)) {
+          yield* deliverPendingDeterministicNotification(parentThreadId, task, childRun.id);
+        }
         return;
       }
 
@@ -19123,13 +19356,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
           : {}),
       };
-      const completionPlan = yield* planDelegatedCompletionDelivery({
+      const useDeterministicNotify = yield* canUseDeterministicDelegatedNotify({
+        parentThreadId,
         parentProjection,
         parentRun,
         task,
-        updatedTask,
-        now,
+        originalTaskId: forkedFrom.nodeId,
+        childThreadId,
+        childRun,
+        reportRuns,
+        outcome,
+        terminalStatus,
+        resultText: result.text,
+        cancelled,
+        stopped,
+        followedUpAfterSettle,
+        quietFollowup: isQuietFollowup(task, childControls.thread),
       });
+      const deterministicNotificationItemId =
+        useDeterministicNotify && parentRun !== undefined
+          ? deterministicDelegatedNotificationItemId(idAllocator, parentRun.id, task.id)
+          : undefined;
+      const completionPlan =
+        useDeterministicNotify &&
+        parentRun !== undefined &&
+        deterministicNotificationItemId !== undefined
+          ? {
+              task: {
+                ...updatedTask,
+                completionDelivery: {
+                  state: "delivered" as const,
+                  observedByRunId: null,
+                  route: "deterministic_notify" as const,
+                  notificationItemId: deterministicNotificationItemId,
+                  sourceRunId: childRun.id,
+                },
+              },
+              parentRun: undefined,
+              message: undefined,
+              offer: false,
+            }
+          : yield* planDelegatedCompletionDelivery({
+              parentProjection,
+              parentRun,
+              task,
+              updatedTask,
+              now,
+            });
+      const deterministicNotificationItem =
+        useDeterministicNotify &&
+        parentRun !== undefined &&
+        deterministicNotificationItemId !== undefined
+          ? deterministicDelegatedNotificationTurnItem({
+              id: deterministicNotificationItemId,
+              threadId: parentThreadId,
+              parentRunId: parentRun.id,
+              providerThreadId: parentRun.providerThreadId,
+              ordinal: yield* nextTurnItemOrdinal(parentProjection),
+              task: completionPlan.task,
+              detail: delegatedCompletionWakeDetail(
+                [completionPlan.task.id],
+                [completionPlan.task],
+              ),
+              sourceRunId: childRun.id,
+              occurredAt: now,
+            })
+          : undefined;
       const resultTransferId = yield* idAllocator.allocate.contextTransfer({
         sourceThreadId: childThreadId,
         targetThreadId: parentThreadId,
@@ -19211,6 +19503,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 },
               },
             ]),
+        ...(deterministicNotificationItem === undefined || parentRun === undefined
+          ? []
+          : [
+              {
+                type: "turn-item.updated" as const,
+                threadId: parentThreadId,
+                runId: parentRun.id,
+                nodeId: task.id,
+                driver: task.driver,
+                providerInstanceId: parentRun.providerInstanceId,
+                occurredAt: now,
+                payload: deterministicNotificationItem,
+              },
+            ]),
         {
           type: "context-transfer.created",
           threadId: parentThreadId,
@@ -19224,7 +19530,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
 
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
-        yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
+        const parentRunId = completionPlan.parentRun.id;
+        let delegatedCompletionBatch: ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletionBatch"];
+        if (parentRun?.delegatedCompletion?.delivery != null) {
+          delegatedCompletionBatch = {
+            type: "result",
+            taskId: task.id,
+            urgent: completionPlan.task.status !== "completed",
+          };
+        } else if (
+          parentRun?.status === "completed" &&
+          parentRun.providerThreadId !== null &&
+          task.completionWake === "always" &&
+          completionPlan.task.status === "completed"
+        ) {
+          const candidates = yield* projectionStore
+            .getThreadRecords(parentThreadId, ["runs", "providerThreads", "subagents"], {
+              runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+              providerThreadIds: [parentRun.providerThreadId],
+              subagentRunIds: [parentRunId],
+              subagentStatuses: ["pending", "running"],
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          // Leave a live turn eligible for steering and each follow-up to the same child independent.
+          if (
+            candidates?.runs.length === 0 &&
+            candidates.providerThreads.some(
+              (providerThread) =>
+                providerThread.status !== "active" &&
+                (providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+            )
+          ) {
+            const siblingTaskIds = candidates.subagents
+              .filter(
+                (sibling) =>
+                  sibling.origin === "app_owned" &&
+                  sibling.childThreadId !== null &&
+                  sibling.childThreadId !== childThreadId &&
+                  sibling.completionWake === "always" &&
+                  sibling.completionDelivery?.state !== "disposed",
+              )
+              .map((sibling) => sibling.id);
+            if (siblingTaskIds.length > 0) {
+              delegatedCompletionBatch = {
+                type: "wait",
+                delayMs: IDLE_DELEGATED_COMPLETION_BATCH_MS,
+                siblingTaskIds,
+              };
+            }
+          }
+        }
+        yield* offerDelegatedCompletionDelivery(
+          parentThreadId,
+          parentRunId,
+          delegatedCompletionBatch === undefined ? {} : { delegatedCompletionBatch },
+        );
       }
     },
   );
@@ -19265,7 +19625,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (task) =>
         task.origin === "app_owned" &&
         task.childThreadId === childThreadId &&
-        !(task.result !== null && resultSent),
+        (!(task.result !== null && resultSent) ||
+          isPendingDeterministicDelegatedNotification(task)),
     );
     const { controls: childControls, progress } = yield* readDelegatedChildControls(
       childThreadId,
@@ -19389,6 +19750,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             task.origin === "app_owned" &&
             task.runId === parentRun.id &&
             isTerminalDelegatedTaskStatus(task.status) &&
+            task.completionDelivery?.route !== "deterministic_notify" &&
             (task.completionDelivery?.state === "pending" ||
               nextTaskStates.get(task.id)?.state === "pending"),
         )
@@ -19472,7 +19834,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { updateDelegatedCompletionOnly: true },
       );
       if (nextDelivery !== null) {
-        yield* offerDelegatedCompletionDelivery(threadId, parentRun.id, input.retryDelayMs);
+        yield* offerDelegatedCompletionDelivery(
+          threadId,
+          parentRun.id,
+          input.retryDelayMs === undefined ? {} : { delayMs: input.retryDelayMs },
+        );
       }
     },
   );
@@ -21754,7 +22120,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .withLock(
                 threadId,
                 Effect.gen(function* () {
-                  const projection = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+                  const projection = yield* projectionStore.getThreadRecords(threadId, [
+                    "runs",
+                    "subagents",
+                  ]);
+                  for (const task of projection.subagents) {
+                    if (isPendingDeterministicDelegatedNotification(task)) {
+                      yield* deliverPendingDeterministicNotification(threadId, task);
+                    }
+                  }
                   // Only the current delivery's run can settle its cohort; revisiting historical delivery runs repeatedly reloads the thread.
                   const openDeliveryMessageIds = new Set(
                     projection.runs.flatMap((run) =>

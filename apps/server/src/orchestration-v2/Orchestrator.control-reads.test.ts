@@ -21,17 +21,21 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { BotId, botConversationThreadId } from "@t3tools/contracts/bots";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -42,6 +46,9 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as BotDatabase from "../bots/BotDatabase.ts";
+import * as BotUserTodosService from "../bots/todos/BotUserTodosService.ts";
+import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
@@ -5389,4 +5396,318 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     assert.equal((yield* send("joins-owner", "wake")).delegatedTaskId, first.delegatedTaskId);
     assert.lengthOf(yield* tasks, 4);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "deterministic_notify skips parent wake on an unlinked Bot conversation and falls back when an open BotUserTodo is linked",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-det-notify-todos-" });
+      const offered: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const layerDb = SqlitePersistence.layerMemory;
+      const configLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const todosLayer = BotUserTodosService.layer.pipe(
+        Layer.provide(configLayer),
+        Layer.provide(NodeCrypto.layer),
+      );
+      const botDbLayer = BotDatabase.layer.pipe(Layer.provide(configLayer));
+      const layer = Layer.mergeAll(
+        layerDb,
+        botDbLayer,
+        todosLayer,
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDb)),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "deterministic-notify-todos" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          {
+            databaseLayer: layerDb,
+            runEffectWorker: false,
+            continuationRequests: Layer.succeed(
+              ProviderContinuationRequests.ProviderContinuationRequests,
+              {
+                offer: (request) =>
+                  Effect.sync(() => {
+                    offered.push(request);
+                  }),
+                take: Effect.never,
+              },
+            ),
+          },
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const botSql = yield* BotDatabase.BotDatabase;
+        const todos = yield* BotUserTodosService.BotUserTodosService;
+        const now = yield* DateTime.now;
+        const botId = BotId.make("bot-det-test");
+        yield* botSql`
+          INSERT INTO bots (
+            id, name, avatar_json, home_project_id, conversation_thread_id,
+            model_selection_json, credential_refs_json, allowed_topics_json,
+            source_json, manual_prompt, status, created_by_json
+          ) VALUES (
+            ${botId}, 'Helper', '{}', 'project:det-bot', NULL,
+            '{}', '[]', '[]',
+            '{"kind":"manual"}', NULL, 'enabled', '{"kind":"user"}'
+          )
+        `.pipe(Effect.orDie);
+
+        const runCase = Effect.fnUntraced(function* (convNumber: number, bindOpenTodo: boolean) {
+          offered.length = 0;
+          const parentThreadId = botConversationThreadId(botId, convNumber);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`det-bot-create-${convNumber}`),
+            threadId: parentThreadId,
+            projectId: ProjectId.make("project:det-bot"),
+            title: `Bot conv ${convNumber}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`det-bot-msg-${convNumber}`),
+            threadId: parentThreadId,
+            messageId: MessageId.make(`msg:det-bot:${convNumber}`),
+            text: "check deployment status",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+          const parentProviderThread = (yield* projections.getThreadProjection(parentThreadId))
+            .providerThreads[0]!;
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make(`det-bot-delegate-${convNumber}`),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "verify deployment health",
+            completionWake: "always",
+            completionDeliveryMode: "deterministic_notify",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+          const childThreadId = task.childThreadId!;
+          if (bindOpenTodo) {
+            const todo = yield* todos.upsert({
+              botId,
+              callerThreadId: parentThreadId,
+              title: "Verify deployment outcome",
+            });
+            yield* todos.autoTrackDelegation({
+              botId,
+              callerThreadId: parentThreadId,
+              outcomeTodoId: todo.id,
+              linkedTaskId: `delegate:${task.id}`,
+              title: todo.title,
+              dedupeKey: `delegate:${task.id}`,
+            });
+          }
+          // Finish parent turn normally (idle provider thread).
+          yield* eventSink.write({
+            commandId: CommandId.make(`command:runtime-reconcile:parent-${convNumber}`),
+            events: [
+              {
+                id: EventId.make(`event:det-parent-pt-${convNumber}`),
+                type: "provider-thread.updated",
+                threadId: parentThreadId,
+                occurredAt: now,
+                payload: { ...parentProviderThread, status: "idle", updatedAt: now },
+              },
+              {
+                id: EventId.make(`event:det-parent-done-${convNumber}`),
+                type: "run.updated",
+                threadId: parentThreadId,
+                runId: parentRun.id,
+                occurredAt: now,
+                payload: { ...parentRun, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          // Finish child run with an assistant message and run completion.
+          const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
+          const childMsgId = MessageId.make(`msg:det-child-reply:${convNumber}`);
+          yield* eventSink.write({
+            commandId: CommandId.make(`command:runtime-reconcile:child-${convNumber}`),
+            events: [
+              {
+                id: EventId.make(`event:det-child-msg-${convNumber}`),
+                type: "message.updated",
+                threadId: childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: {
+                  id: childMsgId,
+                  threadId: childThreadId,
+                  runId: childRun.id,
+                  nodeId: childRun.rootNodeId,
+                  role: "assistant",
+                  text: "BOT_CHECK_OK",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make(`event:det-child-item-${convNumber}`),
+                type: "turn-item.updated",
+                threadId: childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`item:det-child-reply:${convNumber}`),
+                  threadId: childThreadId,
+                  runId: childRun.id,
+                  nodeId: childRun.rootNodeId,
+                  providerThreadId: childRun.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 200,
+                  status: "completed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "assistant_message",
+                  messageId: childMsgId,
+                  text: "BOT_CHECK_OK",
+                  streaming: false,
+                },
+              },
+              {
+                id: EventId.make(`event:det-child-done-${convNumber}`),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: { ...childRun, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          yield* orchestrator.recoverDelegatedTask(childThreadId);
+          return {
+            parentProjection: yield* projections.getThreadProjection(parentThreadId),
+            offeredWakes: [...offered],
+            taskId: task.id,
+            childThreadId,
+          };
+        });
+
+        // Case 1: Unlinked Bot conversation -> deterministic notify, 0 parent wakes.
+        const unlinked = yield* runCase(1, false);
+        assert.lengthOf(unlinked.offeredWakes, 0);
+        assert.lengthOf(unlinked.parentProjection.runs, 1);
+        assert.equal(unlinked.parentProjection.subagents[0]?.result, "BOT_CHECK_OK");
+        assert.equal(
+          unlinked.parentProjection.subagents[0]?.completionDelivery?.state,
+          "delivered",
+        );
+        assert.equal(
+          unlinked.parentProjection.subagents[0]?.completionDelivery?.route,
+          "deterministic_notify",
+        );
+        const notices = unlinked.parentProjection.turnItems.flatMap((item) =>
+          item.type === "notification" && item.source.kind === "delegated_task" ? [item] : [],
+        );
+        assert.lengthOf(notices, 1);
+        assert.include(notices[0]?.detail ?? "", "BOT_CHECK_OK");
+
+        // Case 2: Same input with open linked BotUserTodo -> automatic fallback to parent wake.
+        const linked = yield* runCase(2, true);
+        assert.lengthOf(linked.offeredWakes, 1);
+        assert.equal(linked.parentProjection.subagents[0]?.result, "BOT_CHECK_OK");
+        assert.equal(linked.parentProjection.subagents[0]?.completionDelivery?.state, "claimed");
+        assert.isUndefined(linked.parentProjection.subagents[0]?.completionDelivery?.route);
+        assert.deepEqual(linked.parentProjection.runs[0]?.delegatedCompletion?.delivery?.taskIds, [
+          linked.taskId,
+        ]);
+
+        // Case 3: Pending deterministic notification intent with existing resultTransfer recovers once with 0 parent wakes and 0 duplicates.
+        offered.length = 0;
+        const recoveryParent = unlinked.parentProjection.thread.id;
+        const recoveryChild = unlinked.childThreadId;
+        const existingTask = unlinked.parentProjection.subagents[0]!;
+        const pendingItemId = TurnItemId.make("item:det-pending-recovery-notice");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:det-simulate-pending-intent"),
+              type: "subagent.updated",
+              threadId: recoveryParent,
+              runId: existingTask.runId!,
+              nodeId: existingTask.id,
+              driver: existingTask.driver,
+              occurredAt: now,
+              payload: {
+                ...existingTask,
+                completionDelivery: {
+                  state: "pending",
+                  observedByRunId: null,
+                  route: "deterministic_notify",
+                  notificationItemId: pendingItemId,
+                  ...(existingTask.completionDelivery?.sourceRunId === undefined
+                    ? {}
+                    : { sourceRunId: existingTask.completionDelivery.sourceRunId }),
+                },
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        assert.include(
+          yield* projections.getRecoveryThreadIds("delegated-completions"),
+          recoveryParent,
+        );
+        assert.isTrue(yield* projections.hasPendingDelegatedCompletion(recoveryChild));
+        yield* orchestrator.recoverDelegatedTask(recoveryChild);
+        assert.lengthOf(offered, 0);
+        const afterFirstRecover = yield* projections.getThreadProjection(recoveryParent);
+        assert.equal(afterFirstRecover.subagents[0]?.completionDelivery?.state, "delivered");
+        assert.equal(
+          afterFirstRecover.subagents[0]?.completionDelivery?.notificationItemId,
+          pendingItemId,
+        );
+        assert.lengthOf(
+          afterFirstRecover.turnItems.filter((item) => item.id === pendingItemId),
+          1,
+        );
+        assert.notInclude(
+          yield* projections.getRecoveryThreadIds("delegated-completions"),
+          recoveryParent,
+        );
+        assert.isFalse(yield* projections.hasPendingDelegatedCompletion(recoveryChild));
+
+        // Second recovery is a clean no-op: no duplicate notification, no wake.
+        yield* orchestrator.recoverDelegatedTask(recoveryChild);
+        assert.lengthOf(offered, 0);
+        const afterSecondRecover = yield* projections.getThreadProjection(recoveryParent);
+        assert.lengthOf(
+          afterSecondRecover.turnItems.filter((item) => item.id === pendingItemId),
+          1,
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );

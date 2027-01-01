@@ -27,6 +27,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  ORCHESTRATOR_MCP_DETERMINISTIC_NOTIFY_TASK_NEXT,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   OrchestratorMcpFailure,
   orchestratorMcpThreadMovedTo,
@@ -2634,13 +2635,22 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(task.completionDeliveryMode === undefined
+        ? {}
+        : { completionDeliveryMode: task.completionDeliveryMode }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) ||
       task.completionDelivery?.state === "disposed" ||
       (isQuietFollowup(task, childControls.thread) && !followupWakesParent(childControls, task))
         ? result
-        : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+        : {
+            ...result,
+            next:
+              task.completionDeliveryMode === "deterministic_notify"
+                ? ORCHESTRATOR_MCP_DETERMINISTIC_NOTIFY_TASK_NEXT
+                : ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+          };
     if (
       acknowledgeTerminal &&
       isTerminalTaskStatus(status) &&
@@ -2826,6 +2836,9 @@ const make = Effect.gen(function* () {
       hasPendingQuestion: false,
       pendingApproval: null,
       waitTimedOut,
+      ...(task.completionDeliveryMode === undefined
+        ? {}
+        : { completionDeliveryMode: task.completionDeliveryMode }),
     } satisfies OrchestratorMcpDelegateTaskResult;
   });
 
@@ -3597,6 +3610,12 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
+        if (input.completionDeliveryMode === "deterministic_notify") {
+          return yield* failure(
+            "invalid_request",
+            "completionDeliveryMode 'deterministic_notify' is only supported for local async delegated tasks.",
+          );
+        }
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
@@ -3608,6 +3627,12 @@ const make = Effect.gen(function* () {
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
+      }
+      if (input.completionDeliveryMode === "deterministic_notify" && input.mode === "wait") {
+        return yield* failure(
+          "invalid_request",
+          "completionDeliveryMode 'deterministic_notify' requires mode 'async'.",
+        );
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
@@ -3767,6 +3792,9 @@ const make = Effect.gen(function* () {
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
               completionWake: input.mode === "wait" ? "settled_only" : "always",
+              ...(input.completionDeliveryMode === undefined
+                ? {}
+                : { completionDeliveryMode: input.completionDeliveryMode }),
             })
             .pipe(
               Effect.mapError((error) =>

@@ -12,6 +12,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
+  OrchestrationV2DelegatedCompletionDeliveryMode,
   OrchestrationV2LinkedSender,
   OrchestrationV2Notification,
   OrchestrationV2RemoteTaskChild,
@@ -522,6 +523,7 @@ export const Thread = {
       readonly as?: ThreadId;
       readonly remoteChild?: OrchestrationV2RemoteTaskChild;
       readonly completionWake?: "always" | "settled_only";
+      readonly completionDeliveryMode?: OrchestrationV2DelegatedCompletionDeliveryMode;
     } = {},
   ): CommandBuilder => {
     const alias = options.as;
@@ -556,6 +558,9 @@ export const Thread = {
         return {
           ...request,
           type: "delegated_task.request" as const,
+          ...(options.completionDeliveryMode === undefined
+            ? {}
+            : { completionDeliveryMode: options.completionDeliveryMode }),
           runtimeMode: "full-access" as const,
           interactionMode: "default" as const,
           createdBy: "agent" as const,

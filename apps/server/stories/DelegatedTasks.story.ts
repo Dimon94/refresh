@@ -145,6 +145,145 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect.each(["within", "after"] as const)(
+    "delivers both idle-parent results when the second child finishes %s the batching window",
+    (timing) => {
+      const parent = Thread.ref("idle-batch-parent");
+      const sameTitle = Thread.ref("idle-batch-peer");
+      const peerChild = Thread.ref("idle-batch-peer-child");
+      const title = "Shared display name";
+      const renamed = "Renamed parent";
+      const first = Thread.ref("idle-batch-first");
+      const second = Thread.ref("idle-batch-second");
+      const batched = timing === "within";
+      return story(
+        Story.when(Thread.create(parent, { title })),
+        Story.when(Thread.send(parent, "compare two independent checks")),
+        Story.turnStarts(parent, "compare two independent checks"),
+        Story.when(Thread.delegate(parent, "first check", { as: first, completionWake: "always" })),
+        Story.turnStarts(first),
+        Story.when(
+          Thread.delegate(parent, "second check", { as: second, completionWake: "always" }),
+        ),
+        Story.turnStarts(second),
+        Story.emit(Provider.turnCompleted(parent)),
+        ...(batched
+          ? [
+              Story.when(Thread.create(sameTitle, { title })),
+              Story.when(Thread.send(sameTitle, "delegate a separate check")),
+              Story.turnStarts(sameTitle, "delegate a separate check"),
+              Story.when(
+                Thread.delegate(sameTitle, "peer check", {
+                  as: peerChild,
+                  completionWake: "always",
+                }),
+              ),
+              Story.turnStarts(peerChild),
+              Story.emit(Provider.turnCompleted(sameTitle)),
+            ]
+          : []),
+
+        Story.emit(Provider.assistantMessage(first, "FIRST_RESULT")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.runs(parent, ["completed"]),
+        Story.advance("137 millis"),
+        Story.runs(parent, ["completed"]),
+        ...(batched
+          ? [
+              Story.emit(Provider.assistantMessage(peerChild, "PEER_RESULT")),
+              Story.emit(Provider.turnCompleted(peerChild)),
+              Story.turnStarts(sameTitle, /PEER_RESULT/),
+              Story.emit(Provider.turnCompleted(sameTitle)),
+              Story.runs(parent, ["completed"]),
+              Story.projection(sameTitle, (p) => {
+                assert.equal(p.thread.title, title);
+                assert.deepEqual(
+                  p.subagents.map((task) => task.result),
+                  ["PEER_RESULT"],
+                );
+              }),
+              Story.when(Thread.updateMetadata(parent, { title: renamed })),
+              Story.call(Provider.applyThreadTitle, { threadId: parent, title: renamed }),
+              Story.succeed(Provider.applyThreadTitle),
+            ]
+          : [
+              Story.when(Thread.send(parent, "interactive message while the second child runs")),
+              Story.turnStarts(parent, "interactive message while the second child runs"),
+              Story.emit(Provider.turnCompleted(parent)),
+              Story.advance("113 millis"),
+              Story.turnStarts(parent, /FIRST_RESULT/),
+              Story.emit(Provider.turnCompleted(parent)),
+            ]),
+        Story.emit(Provider.assistantMessage(second, "SECOND_RESULT")),
+        Story.emit(Provider.turnCompleted(second)),
+
+        Story.turnStarts(parent, batched ? /FIRST_RESULT[\s\S]*SECOND_RESULT/ : /SECOND_RESULT/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(
+          parent,
+          batched
+            ? ["completed", "completed"]
+            : ["completed", "completed", "completed", "completed"],
+        ),
+        Story.projection(parent, (p) => {
+          assert.equal(p.thread.title, batched ? renamed : title);
+          assert.deepEqual(
+            p.subagents.map((task) => [task.result, task.completionDelivery?.state]),
+            [
+              ["FIRST_RESULT", "delivered"],
+              ["SECOND_RESULT", "delivered"],
+            ],
+          );
+          assert.equal(new Set(p.runs.map((run) => run.providerThreadId)).size, 1);
+        }),
+      );
+    },
+  );
+
+  it.effect("releases a failed sibling result while another sibling is still running", () => {
+    const parent = Thread.ref("urgent-batch-parent");
+    const first = Thread.ref("urgent-batch-first");
+    const blocked = Thread.ref("urgent-batch-blocked");
+    const slow = Thread.ref("urgent-batch-slow");
+    return story(
+      Story.runningTurn(parent, "run three independent checks"),
+      Story.when(Thread.delegate(parent, "first check", { as: first, completionWake: "always" })),
+      Story.turnStarts(first),
+      Story.when(
+        Thread.delegate(parent, "blocked check", { as: blocked, completionWake: "always" }),
+      ),
+      Story.turnStarts(blocked),
+      Story.when(Thread.delegate(parent, "slow check", { as: slow, completionWake: "always" })),
+      Story.turnStarts(slow),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.emit(Provider.assistantMessage(first, "FIRST_RESULT")),
+      Story.emit(Provider.turnCompleted(first)),
+      Story.advance("50 millis"),
+      Story.runs(parent, ["completed"]),
+      Story.emit(Provider.turnFailed(blocked, { message: "BLOCKED_RESULT" })),
+      Story.turnStarts(parent, /FIRST_RESULT[\s\S]*failed/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.advance("250 millis"),
+      Story.runs(parent, ["completed", "completed"]),
+
+      Story.emit(Provider.assistantMessage(slow, "SLOW_RESULT")),
+      Story.emit(Provider.turnCompleted(slow)),
+      Story.turnStarts(parent, /SLOW_RESULT/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.subagents.map((task) => [task.status, task.completionDelivery?.state]),
+          [
+            ["completed", "delivered"],
+            ["failed", "delivered"],
+            ["completed", "delivered"],
+          ],
+        );
+      }),
+    );
+  });
+
   it.effect(
     "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",
     () => {
@@ -1319,6 +1458,217 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, /LINTED/),
       Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+});
+
+describe("Spec: Deterministic Delegated Completion Notification", () => {
+  const story = Story.make({ name: "delegated-deterministic-notify" });
+
+  it.effect.each(["deterministic_notify", "wake_parent"] as const)(
+    "same-input comparison: %s controls whether an idle parent skips continuation",
+    (mode) => {
+      const parent = Thread.ref(`det-compare-parent-${mode}`);
+      const child = Thread.ref(`det-compare-child-${mode}`);
+      const deterministic = mode === "deterministic_notify";
+      return story(
+        Story.runningTurn(parent, "check deployment health"),
+        Story.when(
+          Thread.delegate(parent, "verify health endpoint", {
+            as: child,
+            completionWake: "always",
+            ...(deterministic ? { completionDeliveryMode: "deterministic_notify" } : {}),
+          }),
+        ),
+        Story.turnStarts(child, /verify health endpoint/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "HEALTH_OK_200")),
+        Story.emit(Provider.turnCompleted(child)),
+        ...(deterministic
+          ? [
+              Story.advance("1 second"),
+              Story.runs(parent, ["completed"]),
+              Story.projection(parent, (p) => {
+                const task = p.subagents[0];
+                assert.isDefined(task);
+                assert.equal(task.status, "completed");
+                assert.equal(task.result, "HEALTH_OK_200");
+                assert.equal(task.completionDeliveryMode, "deterministic_notify");
+                assert.equal(task.completionDelivery?.state, "delivered");
+                assert.equal(task.completionDelivery?.route, "deterministic_notify");
+                assert.isDefined(task.completionDelivery?.notificationItemId);
+                assert.isDefined(task.completionDelivery?.sourceRunId);
+                assert.isNull(p.runs[0]?.delegatedCompletion?.delivery ?? null);
+                const notices = p.turnItems.flatMap((item) =>
+                  item.type === "notification" && item.source.kind === "delegated_task"
+                    ? [item]
+                    : [],
+                );
+                assert.lengthOf(notices, 1);
+                const notice = notices[0]!;
+                assert.equal(notice.id, task.completionDelivery?.notificationItemId);
+                assert.equal(notice.status, "completed");
+                assert.equal(notice.outcome, "completed");
+                assert.include(notice.detail ?? "", "HEALTH_OK_200");
+                assert.isTrue(
+                  p.contextTransfers.some(
+                    (transfer) =>
+                      transfer.type === "subagent_result" &&
+                      transfer.sourceThreadId === task.childThreadId,
+                  ),
+                );
+              }),
+              // Restart recovery preserves the single notification without duplicating or waking parent.
+              Story.reconcile("startup"),
+              Story.advance("500 millis"),
+              Story.runs(parent, ["completed"]),
+              Story.projection(parent, (p) => {
+                const notices = p.turnItems.filter(
+                  (item) => item.type === "notification" && item.source.kind === "delegated_task",
+                );
+                assert.lengthOf(notices, 1);
+                assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+              }),
+              // Explicit acknowledgement still works and keeps deterministic route metadata.
+              Story.when(Thread.acknowledgeDelegated(parent, child)),
+              Story.projection(parent, (p) => {
+                const delivery = p.subagents[0]?.completionDelivery;
+                assert.equal(delivery?.state, "acknowledged");
+                assert.equal(delivery?.route, "deterministic_notify");
+                assert.isDefined(delivery?.notificationItemId);
+              }),
+            ]
+          : [
+              Story.turnStarts(parent, /HEALTH_OK_200/),
+              Story.emit(Provider.turnCompleted(parent)),
+              Story.runs(parent, ["completed", "completed"]),
+              Story.projection(parent, (p) => {
+                const task = p.subagents[0];
+                assert.isDefined(task);
+                assert.equal(task.result, "HEALTH_OK_200");
+                assert.isUndefined(task.completionDeliveryMode);
+                assert.equal(task.completionDelivery?.state, "delivered");
+                assert.isUndefined(task.completionDelivery?.route);
+              }),
+            ]),
+      );
+    },
+  );
+
+  it.effect.each(["failed", "permission_denied"] as const)(
+    "falls back to normal parent wake when deterministic_notify child ends with %s",
+    (reason) => {
+      const parent = Thread.ref(`det-fallback-parent-${reason}`);
+      const child = Thread.ref(`det-fallback-child-${reason}`);
+      return story(
+        Story.runningTurn(parent, "run check"),
+        Story.when(
+          Thread.delegate(parent, "inspect protected resource", {
+            as: child,
+            completionWake: "always",
+            completionDeliveryMode: "deterministic_notify",
+          }),
+        ),
+        Story.turnStarts(child, /inspect protected resource/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        ...(reason === "failed"
+          ? [
+              Story.emit(Provider.turnFailed(child, { message: "DEPLOY_FAILED" })),
+              Story.turnStarts(parent, /failed/),
+            ]
+          : [
+              Story.emit(Provider.assistantMessage(child, "BLOCKED_BY_POLICY")),
+              Story.emit(Provider.turnCompleted(child, { permissionDenied: true })),
+              Story.turnStarts(parent, /BLOCKED_BY_POLICY/),
+            ]),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDeliveryMode, "deterministic_notify");
+          assert.equal(task.completionDelivery?.state, "delivered");
+          assert.isUndefined(task.completionDelivery?.route);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "falls back to normal parent wake when a deterministic_notify task has an unfinished sibling",
+    () => {
+      const parent = Thread.ref("det-sibling-parent");
+      const first = Thread.ref("det-sibling-first");
+      const second = Thread.ref("det-sibling-second");
+      return story(
+        Story.runningTurn(parent, "run two checks"),
+        Story.when(
+          Thread.delegate(parent, "first check", {
+            as: first,
+            completionWake: "always",
+            completionDeliveryMode: "deterministic_notify",
+          }),
+        ),
+        Story.turnStarts(first),
+        Story.when(
+          Thread.delegate(parent, "second check", {
+            as: second,
+            completionWake: "always",
+          }),
+        ),
+        Story.turnStarts(second),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(first, "FIRST_DET_FALLBACK")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.advance("100 millis"),
+        Story.emit(Provider.assistantMessage(second, "SECOND_SIBLING")),
+        Story.emit(Provider.turnCompleted(second)),
+        Story.turnStarts(parent, /FIRST_DET_FALLBACK[\s\S]*SECOND_SIBLING/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.isUndefined(p.subagents[0]?.completionDelivery?.route);
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+          assert.equal(p.subagents[1]?.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect("falls back to normal parent wake when the parent turn has not ended normally", () => {
+    const parent = Thread.ref("det-active-parent");
+    const child = Thread.ref("det-active-child");
+    return story(
+      Story.runningTurn(parent, "keep working while child runs"),
+      Story.when(
+        Thread.delegate(parent, "quick check", {
+          as: child,
+          completionWake: "always",
+          completionDeliveryMode: "deterministic_notify",
+        }),
+      ),
+      Story.turnStarts(child),
+
+      // Child finishes while parent is still running -> falls back to steer/wake.
+      Story.emit(Provider.assistantMessage(child, "QUICK_CHECK_OK")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, {
+        threadId: parent,
+        text: /QUICK_CHECK_OK/,
+        delegatedCompletion: true,
+      }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /QUICK_CHECK_OK/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
+      Story.projection(parent, (p) => {
+        assert.isUndefined(p.subagents[0]?.completionDelivery?.route);
+        assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+      }),
     );
   });
 });

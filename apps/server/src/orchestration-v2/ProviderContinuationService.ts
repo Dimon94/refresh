@@ -1,10 +1,16 @@
-import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type MessageId,
+  type NodeId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -73,6 +79,10 @@ export const layer = Layer.effectDiscard(
     // The attempts of a delivery are shared by every request for it.
     const retryAttempts = new Map<string, number>();
     const delayedRetryKeys = new Set<string>();
+    const waitingBatches = new Map<
+      string,
+      { readonly siblingTaskIds: Set<NodeId>; readonly timer: Fiber.Fiber<void, never> }
+    >();
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
     const nextRetryDelay = (key: string) => {
@@ -168,8 +178,33 @@ export const layer = Layer.effectDiscard(
 
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
-        // The interrupted turn is already cancelled, so a result sent now would start in its place.
-        if (request.delegatedCompletion !== undefined) {
+        const completion = request.delegatedCompletion;
+        const retryKey =
+          completion === undefined ? undefined : delegatedCompletionRetryKey(request, completion);
+        if (retryKey !== undefined) {
+          if (delayedRetryKeys.has(retryKey)) return;
+          const batch = request.delegatedCompletionBatch;
+          const waiting = waitingBatches.get(retryKey);
+          if (waiting !== undefined) {
+            if (batch?.type !== "result") return;
+            waiting.siblingTaskIds.delete(batch.taskId);
+            if (!batch.urgent && waiting.siblingTaskIds.size > 0) return;
+            waitingBatches.delete(retryKey);
+            yield* Fiber.interrupt(waiting.timer);
+          } else if (batch?.type === "wait") {
+            const { delegatedCompletionBatch: _batch, ...readyRequest } = request;
+            const timer = yield* Effect.sleep(`${batch.delayMs} millis`).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  waitingBatches.delete(retryKey) ? requests.offer(readyRequest) : Effect.void,
+                ),
+              ),
+              Effect.forkScoped,
+            );
+            waitingBatches.set(retryKey, { siblingTaskIds: new Set(batch.siblingTaskIds), timer });
+            return;
+          }
+          // The interrupted turn is already cancelled, so a result sent now would start in its place.
           yield* outbox.awaitRestartContinuations(request.threadId);
         }
         const projection = yield* readContinuation(request);
@@ -178,20 +213,15 @@ export const layer = Layer.effectDiscard(
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
           });
-          if (request.delegatedCompletion !== undefined) {
-            retryAttempts.delete(delegatedCompletionRetryKey(request, request.delegatedCompletion));
-          }
+          if (retryKey !== undefined) retryAttempts.delete(retryKey);
           return yield* clearWake(request);
         }
-        if (request.delegatedCompletion !== undefined) {
-          const completion = request.delegatedCompletion;
-          const retryKey = delegatedCompletionRetryKey(request, completion);
+        if (completion !== undefined && retryKey !== undefined) {
           const delivery = currentDelegatedCompletionDelivery(projection, completion);
           if (delivery === undefined) {
             retryAttempts.delete(retryKey);
             return;
           }
-          if (delayedRetryKeys.has(retryKey)) return;
           const delayMs = request.delayMs;
           if (delayMs !== undefined && delayMs > 0) {
             delayedRetryKeys.add(retryKey);
@@ -220,7 +250,7 @@ export const layer = Layer.effectDiscard(
               createdBy: "agent",
               creationSource: "server",
               delegatedCompletion: {
-                parentRunId: request.delegatedCompletion.parentRunId,
+                parentRunId: completion.parentRunId,
                 generation: delivery.generation,
                 taskIds: delivery.taskIds,
               },

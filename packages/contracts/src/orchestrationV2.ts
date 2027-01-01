@@ -917,11 +917,31 @@ export const OrchestrationV2DelegatedCompletionTaskDeliveryState = Schema.Litera
 export type OrchestrationV2DelegatedCompletionTaskDeliveryState =
   typeof OrchestrationV2DelegatedCompletionTaskDeliveryState.Type;
 
+export const OrchestrationV2DelegatedCompletionDeliveryMode = Schema.Literals([
+  "wake_parent",
+  "deterministic_notify",
+]);
+export type OrchestrationV2DelegatedCompletionDeliveryMode =
+  typeof OrchestrationV2DelegatedCompletionDeliveryMode.Type;
+
+export const OrchestrationV2DelegatedCompletionDeliveryRoute = Schema.Literals([
+  "wake_parent",
+  "deterministic_notify",
+]);
+export type OrchestrationV2DelegatedCompletionDeliveryRoute =
+  typeof OrchestrationV2DelegatedCompletionDeliveryRoute.Type;
+
 export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
   /** Another task is delivering this answer. This task can take over if that wake is cancelled. */
   sharedRemoteResult: Schema.optional(Schema.Literal(true)),
+  /** Explicit delivery route committed with completion, independent of completionWake. */
+  route: Schema.optional(OrchestrationV2DelegatedCompletionDeliveryRoute),
+  /** Stable notification turn item id on the parent thread for deterministic_notify. */
+  notificationItemId: Schema.optional(TurnItemId),
+  /** Child run that produced the deterministic notification result, for recovery without child lookups. */
+  sourceRunId: Schema.optional(RunId),
 });
 export type OrchestrationV2DelegatedCompletionTaskDelivery =
   typeof OrchestrationV2DelegatedCompletionTaskDelivery.Type;
@@ -1259,6 +1279,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+  completionDeliveryMode: Schema.optional(OrchestrationV2DelegatedCompletionDeliveryMode),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
@@ -4305,6 +4326,7 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    completionDeliveryMode: Schema.optional(OrchestrationV2DelegatedCompletionDeliveryMode),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

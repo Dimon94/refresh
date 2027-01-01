@@ -8050,6 +8050,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE CASE WHEN json_valid(payload_json)
                   THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'
                   ELSE 0 END
+                UNION
+                SELECT thread_id FROM orchestration_v2_projection_subagents
+                WHERE origin = 'app_owned'
+                  AND completion_delivery_state = 'pending'
+                  AND CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.completionDelivery.route') = 'deterministic_notify'
+                    ELSE 0 END
               `;
             case "subagent-results":
               return sql`
@@ -10613,6 +10620,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         LEFT JOIN orchestration_v2_projection_runs AS owner ON owner.run_id = task.run_id
         WHERE task.child_thread_id = ${childThreadId} AND task.origin = 'app_owned'
           AND (json_extract(task.payload_json, '$.result') IS NULL
+            OR (task.completion_delivery_state = 'pending'
+              AND CASE WHEN json_valid(task.payload_json)
+                THEN json_extract(task.payload_json, '$.completionDelivery.route') = 'deterministic_notify'
+                ELSE 0 END)
             OR (task.completion_delivery_state = 'claimed'
               AND json_extract(owner.payload_json, '$.delegatedCompletion.disposition') = 'open'
               AND json_type(owner.payload_json, '$.delegatedCompletion.delivery') = 'object'))

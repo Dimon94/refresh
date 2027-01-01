@@ -55,6 +55,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as BotAwarenessService from "../bots/awareness/BotAwarenessService.ts";
 import * as BotDatabase from "../bots/BotDatabase.ts";
 import * as BotConversationPrompt from "../bots/conversations/BotConversationPrompt.ts";
+import * as BotUserTodosService from "../bots/todos/BotUserTodosService.ts";
 import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -245,6 +246,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       BackgroundCompactionService.layer,
+      BotUserTodosService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,

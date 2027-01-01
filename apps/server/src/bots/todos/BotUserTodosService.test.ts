@@ -1148,6 +1148,12 @@ describe("BotUserTodosService", () => {
               source_run_id: "run-recovered-new",
             }),
           );
+
+          // 10. hasOpenLinkedTask reports open linked delegated tasks and clears once completed.
+          expect(yield* todos.hasOpenLinkedTask(dm, "delegate:new-node")).toBe(true);
+          expect(yield* todos.hasOpenLinkedTask(dm, "delegate:unlinked-node")).toBe(false);
+          yield* todos.dismiss({ botId, id: crashTodo.id });
+          expect(yield* todos.hasOpenLinkedTask(dm, "delegate:new-node")).toBe(false);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

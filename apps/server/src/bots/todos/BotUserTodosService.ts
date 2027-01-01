@@ -779,6 +779,44 @@ export function makeBotUserTodos(
     return row === undefined ? null : toRecord(row);
   });
 
+  const hasOpenLinkedTask = Effect.fn("BotUserTodosService.hasOpenLinkedTask")(function* (
+    originThreadId: ThreadId,
+    linkedTaskId: string,
+  ) {
+    const parsedBotId = parseBotConversationThreadId(originThreadId)?.botId ?? null;
+    const rows = yield* sql<{ readonly present: number }>`
+      SELECT 1 AS present FROM bot_todo_links l JOIN bot_user_todos t ON t.id = l.todo_id
+      WHERE l.linked_task_id = ${linkedTaskId}
+        AND l.active = 1 AND l.revision = t.scope_revision
+        AND t.status IN ('in_progress', 'waiting', 'pending')
+        AND (
+          t.origin_thread_id = ${originThreadId}
+          OR (${parsedBotId} IS NOT NULL AND l.bot_id = ${parsedBotId})
+          OR EXISTS (
+            SELECT 1 FROM bot_thread_links btl
+            WHERE btl.bot_id = l.bot_id AND btl.thread_id = ${originThreadId}
+              AND btl.relation = 'conversation'
+          )
+        )
+      UNION ALL
+      SELECT 1 AS present FROM bot_user_todos t
+      WHERE t.linked_task_id = ${linkedTaskId} AND t.scope_revision = 1
+        AND NOT EXISTS (SELECT 1 FROM bot_todo_scopes s WHERE s.todo_id = t.id AND s.revision = 1)
+        AND t.status IN ('in_progress', 'waiting', 'pending')
+        AND (
+          t.origin_thread_id = ${originThreadId}
+          OR (${parsedBotId} IS NOT NULL AND t.bot_id = ${parsedBotId})
+          OR EXISTS (
+            SELECT 1 FROM bot_thread_links btl
+            WHERE btl.bot_id = t.bot_id AND btl.thread_id = ${originThreadId}
+              AND btl.relation = 'conversation'
+          )
+        )
+      LIMIT 1
+    `.pipe(Effect.orDie);
+    return rows.length > 0;
+  });
+
   const autoTrackDelegation = Effect.fn("BotUserTodosService.autoTrackDelegation")(function* (
     input: AutoTrackDelegationInput,
   ): Effect.fn.Return<BotUserTodo | null> {
@@ -1236,6 +1274,7 @@ export function makeBotUserTodos(
     subscribe,
     countOpen,
     findOpenByLinkedTask,
+    hasOpenLinkedTask,
     reserveDispatch,
     releaseDispatch,
     confirmAttachedDispatch,

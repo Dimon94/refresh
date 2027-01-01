@@ -16,6 +16,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
@@ -4813,6 +4814,242 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       assert.isTrue(prompt.startsWith("/echo-probe alpha"), JSON.stringify(prompt));
     });
   });
+
+  it.effect(
+    "delegate_task persists completionDeliveryMode, rejects wait/remote deterministic_notify, and preserves task_status/t3_thread_read readback and ACK",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const options = [{ id: "reasoningEffort", value: "medium" }];
+        const layerTest = layerIsolatedMcpEnvironment({
+          name: "mcp-deterministic-notify",
+          adapters: [makeStubAdapter(codexInstanceId, driver)],
+          settings: {
+            providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+          },
+          providers: [providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" })],
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const now = yield* DateTime.now;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("det-mcp:create"),
+            threadId: parentThreadId,
+            projectId,
+            title: "Deterministic MCP parent",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4", options },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("det-mcp:start"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("det-mcp:msg:1"),
+            text: "Delegate deterministic check",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+
+          const waitRejected = yield* service
+            .delegateTask(scope, {
+              task: "Cannot wait with deterministic_notify",
+              mode: "wait",
+              completionDeliveryMode: "deterministic_notify",
+            })
+            .pipe(Effect.flip);
+          assert.equal(waitRejected.code, "invalid_request");
+
+          const remoteRejected = yield* service
+            .delegateTask(scope, {
+              task: "Cannot run remotely with deterministic_notify",
+              mode: "async",
+              completionDeliveryMode: "deterministic_notify",
+              target: { environmentId: EnvironmentId.make("environment:mcp-providers-box") },
+            })
+            .pipe(Effect.flip);
+          assert.equal(remoteRejected.code, "invalid_request");
+
+          const delegated = yield* service.delegateTask(scope, {
+            task: "Check service health",
+            title: "Health check",
+            mode: "async",
+            completionDeliveryMode: "deterministic_notify",
+            clientRequestId: "det-mcp-1",
+          });
+          assert.equal(delegated.completionDeliveryMode, "deterministic_notify");
+          assert.isNotNull(delegated.childThreadId);
+          assert.include(delegated.next ?? "", "deterministic result notice");
+
+          // Finish parent turn normally, then finish child turn with original result.
+          const parentProj = yield* projections.getThreadProjection(parentThreadId);
+          const parentRun = parentProj.runs[0]!;
+          const parentProviderThread = parentProj.providerThreads[0]!;
+          const childThreadId = delegated.childThreadId!;
+          const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
+          const childMsgId = MessageId.make("det-mcp:child-reply");
+          yield* eventSink.write({
+            commandId: CommandId.make("command:runtime-reconcile:det-mcp-parent"),
+            events: [
+              {
+                id: EventId.make("event:det-mcp-parent-pt"),
+                type: "provider-thread.updated",
+                threadId: parentThreadId,
+                occurredAt: now,
+                payload: { ...parentProviderThread, status: "idle", updatedAt: now },
+              },
+              {
+                id: EventId.make("event:det-mcp-parent-done"),
+                type: "run.updated",
+                threadId: parentThreadId,
+                runId: parentRun.id,
+                occurredAt: now,
+                payload: { ...parentRun, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          yield* eventSink.write({
+            commandId: CommandId.make("command:runtime-reconcile:det-mcp-child"),
+            events: [
+              {
+                id: EventId.make("event:det-mcp-child-msg"),
+                type: "message.updated",
+                threadId: childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: {
+                  id: childMsgId,
+                  threadId: childThreadId,
+                  runId: childRun.id,
+                  nodeId: childRun.rootNodeId,
+                  role: "assistant",
+                  text: "MCP_ORIGINAL_RESULT_OK",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make("event:det-mcp-child-item"),
+                type: "turn-item.updated",
+                threadId: childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make("item:det-mcp-child-reply"),
+                  threadId: childThreadId,
+                  runId: childRun.id,
+                  nodeId: childRun.rootNodeId,
+                  providerThreadId: childRun.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 200,
+                  status: "completed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "assistant_message",
+                  messageId: childMsgId,
+                  text: "MCP_ORIGINAL_RESULT_OK",
+                  streaming: false,
+                },
+              },
+              {
+                id: EventId.make("event:det-mcp-child-done"),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: { ...childRun, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          yield* orchestrator.recoverDelegatedTask(childThreadId);
+
+          const afterComplete = yield* projections.getThreadProjection(parentThreadId);
+          assert.lengthOf(afterComplete.runs, 1);
+          assert.equal(afterComplete.subagents[0]?.completionDelivery?.state, "delivered");
+          assert.equal(
+            afterComplete.subagents[0]?.completionDelivery?.route,
+            "deterministic_notify",
+          );
+          const notificationItemId =
+            afterComplete.subagents[0]?.completionDelivery?.notificationItemId;
+          assert.isDefined(notificationItemId);
+
+          // Parent activity readback shows the deterministic notification with original result.
+          const parentActivity = yield* service.readThread(scope, {
+            threadId: parentThreadId,
+            view: "activity",
+          });
+          const noticeItem = parentActivity.items.find(
+            (item) => item.itemId === notificationItemId,
+          );
+          assert.isDefined(noticeItem);
+          assert.equal(noticeItem.type, "notification");
+          assert.include(noticeItem.text ?? "", "MCP_ORIGINAL_RESULT_OK");
+
+          // Start a later user turn on parent so task_status / t3_thread_read ACK records observedByRunId.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("det-mcp:turn2"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("det-mcp:msg:2"),
+            text: "Read child result",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          const turn2Run = (yield* projections.getThreadProjection(parentThreadId)).runs[1]!;
+
+          // t3_thread_read on child returns original assistant message and ACKs completionDelivery.
+          const childRead = yield* service.readThread(scope, {
+            threadId: childThreadId,
+            view: "messages",
+          });
+          assert.isTrue(
+            childRead.items.some((item) => item.text?.includes("MCP_ORIGINAL_RESULT_OK")),
+          );
+          const afterChildRead = yield* projections.getThreadProjection(parentThreadId);
+          assert.equal(afterChildRead.subagents[0]?.completionDelivery?.state, "acknowledged");
+          assert.equal(
+            afterChildRead.subagents[0]?.completionDelivery?.observedByRunId,
+            turn2Run.id,
+          );
+          assert.equal(
+            afterChildRead.subagents[0]?.completionDelivery?.route,
+            "deterministic_notify",
+          );
+          assert.equal(
+            afterChildRead.subagents[0]?.completionDelivery?.notificationItemId,
+            notificationItemId,
+          );
+
+          // task_status still returns persistent completionDeliveryMode, full summary, and transfer id.
+          const statusRead = yield* service.taskStatus(scope, delegated.taskId);
+          assert.equal(statusRead.status, "completed");
+          assert.equal(statusRead.completionDeliveryMode, "deterministic_notify");
+          assert.equal(statusRead.summary, "MCP_ORIGINAL_RESULT_OK");
+          assert.isNotNull(statusRead.resultContextTransferId);
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
 });
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {

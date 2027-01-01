@@ -901,6 +901,74 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "includes pending deterministic_notify subagents in delegated-completions recovery and clears them once delivered",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const parent = yield* createThread("det-recovery-parent");
+      const child = yield* createThread("det-recovery-child");
+      const parentRunId = RunId.make("run:det-recovery-parent:1");
+      const taskId = NodeId.make("node:det-recovery-task");
+      const notificationItemId = TurnItemId.make("item:det-recovery-notice");
+      const task = {
+        id: taskId,
+        threadId: parent,
+        runId: parentRunId,
+        parentNodeId: NodeId.make("node:det-recovery-root"),
+        origin: "app_owned" as const,
+        createdBy: "agent" as const,
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: child,
+        nativeTaskRef: null,
+        prompt: "Check health",
+        title: "Health check",
+        model: null,
+        completionWake: "always" as const,
+        completionDeliveryMode: "deterministic_notify" as const,
+        completionDelivery: {
+          state: "pending" as const,
+          observedByRunId: null,
+          route: "deterministic_notify" as const,
+          notificationItemId,
+        },
+        status: "completed" as const,
+        result: "HEALTH_OK_200",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      yield* projections.apply({
+        id: EventId.make("event:det-recovery-pending"),
+        type: "subagent.updated",
+        threadId: parent,
+        occurredAt: now,
+        payload: task,
+      });
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("delegated-completions"), [parent]);
+      assert.isTrue(yield* projections.hasPendingDelegatedCompletion(child));
+
+      yield* projections.apply({
+        id: EventId.make("event:det-recovery-delivered"),
+        type: "subagent.updated",
+        threadId: parent,
+        occurredAt: now,
+        payload: {
+          ...task,
+          completionDelivery: {
+            ...task.completionDelivery,
+            state: "delivered" as const,
+          },
+        },
+      });
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("delegated-completions"), []);
+      assert.isFalse(yield* projections.hasPendingDelegatedCompletion(child));
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("includes shared sessions and provider-owned background rosters in recovery", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;

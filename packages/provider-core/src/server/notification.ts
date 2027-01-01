@@ -197,7 +197,7 @@ function delegatedTaskReport(
   };
 }
 
-function delegatedCompletionNotification(
+export function delegatedCompletionNotification(
   completion: NonNullable<OrchestrationV2ConversationMessage["delegatedCompletion"]>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): OrchestrationV2Notification {

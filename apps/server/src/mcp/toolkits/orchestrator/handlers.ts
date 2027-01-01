@@ -76,18 +76,26 @@ const handlers = {
           ),
         );
       const standingRules = yield* botActiveStandingRules(scope.thread?.threadId);
-      const outcomeTodoId = yield* autoTrackBotDelegationOutcome({
-        callerThreadId: scope.thread?.threadId,
-        linkedTaskId: `delegate:${result.taskId}`,
-        title: input.title ?? input.task,
-        dedupeKey: todoDispatchKey ?? `delegate:${result.taskId}`,
-        scopeRevision: input.scopeRevision,
-        criterionId: input.criterionId,
-        ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
-        ...(input.trackOutcomeTitle === undefined
-          ? {}
-          : { trackOutcomeTitle: input.trackOutcomeTitle }),
-      });
+      const explicitOutcomeBinding =
+        input.outcomeTodoId !== undefined ||
+        input.scopeRevision !== undefined ||
+        input.criterionId !== undefined ||
+        input.trackOutcomeTitle !== undefined;
+      const outcomeTodoId =
+        input.completionDeliveryMode === "deterministic_notify" && !explicitOutcomeBinding
+          ? undefined
+          : yield* autoTrackBotDelegationOutcome({
+              callerThreadId: scope.thread?.threadId,
+              linkedTaskId: `delegate:${result.taskId}`,
+              title: input.title ?? input.task,
+              dedupeKey: todoDispatchKey ?? `delegate:${result.taskId}`,
+              scopeRevision: input.scopeRevision,
+              criterionId: input.criterionId,
+              ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
+              ...(input.trackOutcomeTitle === undefined
+                ? {}
+                : { trackOutcomeTitle: input.trackOutcomeTitle }),
+            });
       return {
         ...result,
         ...(standingRules === undefined ? {} : { standingRules }),

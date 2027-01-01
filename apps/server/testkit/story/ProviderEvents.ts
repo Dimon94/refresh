@@ -284,6 +284,7 @@ export const ProviderEvents = {
     options: {
       readonly retainRequests?: ReadonlyArray<string>;
       readonly childTurnsContinue?: true;
+      readonly permissionDenied?: true;
     } = {},
   ) =>
     builder(
@@ -304,6 +305,7 @@ export const ProviderEvents = {
               failure: null,
               threadDisposition: "reusable",
               ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
+              ...(options.permissionDenied === true ? { permissionDenied: true } : {}),
               ...retained(options.retainRequests),
             },
           ],

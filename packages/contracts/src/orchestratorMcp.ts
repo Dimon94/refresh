@@ -43,6 +43,7 @@ import {
   ThreadGroup,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2DelegatedCompletionDeliveryMode,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
@@ -215,6 +216,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
         "Default 'async'. 'wait' only if this turn needs the result. A question or approval ends the wait.",
     }),
   ),
+  completionDeliveryMode: Schema.optional(
+    OrchestrationV2DelegatedCompletionDeliveryMode.annotate({
+      description:
+        "Default 'wake_parent'. 'deterministic_notify' (local async only) records a deterministic notice without waking a parent turn when eligible; otherwise wakes parent.",
+    }),
+  ),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
     description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
   }),
@@ -298,6 +305,8 @@ export const orchestratorMcpThreadMovedTo = ({
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
   "Completion wakes this thread. Do not wait on it or poll it. Continue other work, and end your turn when none is left.";
+export const ORCHESTRATOR_MCP_DETERMINISTIC_NOTIFY_TASK_NEXT =
+  "Completion posts a deterministic result notice when eligible, or wakes this thread on fallback. Do not poll it.";
 // A string, not a literal: linked environments on other versions send their own wording.
 const OrchestratorMcpRunningTaskNext = Schema.String;
 
@@ -346,6 +355,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  completionDeliveryMode: Schema.optional(OrchestrationV2DelegatedCompletionDeliveryMode),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   standingRules: Schema.optional(Schema.Array(Schema.String)),
   outcomeTodoId: Schema.optional(BotUserTodoId),
