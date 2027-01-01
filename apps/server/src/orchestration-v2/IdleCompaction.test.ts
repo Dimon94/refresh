@@ -43,7 +43,11 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
+  BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS,
+  BOT_IDLE_COMPACTION_SOFT_CAP_TOKENS,
+  effectiveIdleCompactionThreshold,
   idleCompactionWindow,
+  isClaudePromptCacheExpired,
   isStaleReturnCompaction,
   type IdleCompactionRecords,
 } from "./IdleCompaction.ts";
@@ -425,6 +429,246 @@ describe("idleCompactionWindow", () => {
       lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
+  });
+
+  it("caps Bot conversation threads at the soft threshold across 1M windows, preserves warm <60K cache, and enforces hysteresis", () => {
+    const botThreadId = botConversationThreadId(BotId.make("bot-soft-cap"), 1);
+    const makeBotRecords = (options: {
+      readonly usedTokens: number;
+      readonly autoCompactThreshold?: number;
+      readonly cacheExpiresInMs?: number;
+      readonly compaction?: {
+        readonly runId: RunId;
+        readonly afterTokenCount?: number;
+        readonly rolledBack?: boolean;
+      };
+    }): IdleCompactionRecords => {
+      const base = records({
+        usedTokens: options.usedTokens,
+        ...(options.cacheExpiresInMs === undefined
+          ? {}
+          : { cacheExpiresInMs: options.cacheExpiresInMs }),
+      });
+      const latestRun = { ...base.runs[0]!, threadId: botThreadId };
+      const earlierRun =
+        options.compaction !== undefined && options.compaction.runId !== latestRun.id
+          ? {
+              ...latestRun,
+              id: options.compaction.runId,
+              ordinal: 0,
+              status: options.compaction.rolledBack
+                ? ("rolled_back" as const)
+                : ("completed" as const),
+            }
+          : undefined;
+      return {
+        ...base,
+        thread: { ...base.thread, id: botThreadId },
+        runs: earlierRun === undefined ? [latestRun] : [earlierRun, latestRun],
+        messages: base.messages.map((message) => ({ ...message, threadId: botThreadId })),
+        providerThreads: base.providerThreads.map((pt) => ({ ...pt, appThreadId: botThreadId })),
+        providerTurns: base.providerTurns.map((turn) => ({
+          ...turn,
+          tokenUsage: {
+            ...turn.tokenUsage!,
+            ...(options.autoCompactThreshold === undefined
+              ? {}
+              : { autoCompactThreshold: options.autoCompactThreshold }),
+          },
+        })),
+        turnItems:
+          options.compaction === undefined
+            ? []
+            : [
+                {
+                  id: TurnItemId.make("item-compaction-bot"),
+                  type: "compaction",
+                  threadId: botThreadId,
+                  runId: options.compaction.runId,
+                  nodeId: NodeId.make("root-node"),
+                  providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: "Context compacted",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  ...(options.compaction.afterTokenCount === undefined
+                    ? {}
+                    : { afterTokenCount: options.compaction.afterTokenCount }),
+                  startedAt: at(-2 * MINUTE_MS),
+                  completedAt: at(-2 * MINUTE_MS),
+                  updatedAt: at(-2 * MINUTE_MS),
+                },
+              ],
+      };
+    };
+
+    expect(
+      effectiveIdleCompactionThreshold(botThreadId, {
+        usedTokens: 70_000,
+        autoCompactThreshold: 967_000,
+        updatedAt: DateTime.formatIso(at()),
+      }),
+    ).toBe(BOT_IDLE_COMPACTION_SOFT_CAP_TOKENS);
+    expect(
+      effectiveIdleCompactionThreshold(botThreadId, {
+        usedTokens: 46_000,
+        autoCompactThreshold: 45_000,
+        updatedAt: DateTime.formatIso(at()),
+      }),
+    ).toBe(45_000);
+    expect(
+      effectiveIdleCompactionThreshold(threadId, {
+        usedTokens: 70_000,
+        autoCompactThreshold: 967_000,
+        updatedAt: DateTime.formatIso(at()),
+      }),
+    ).toBe(200_000);
+
+    // Below 60K warm cache: never compact (avoids expensive cache-write churn on small threads).
+    expect(
+      idleCompactionWindow(
+        makeBotRecords({
+          usedTokens: BOT_IDLE_COMPACTION_SOFT_CAP_TOKENS - 1,
+          autoCompactThreshold: 967_000,
+          cacheExpiresInMs: 60 * MINUTE_MS,
+        }),
+        NOW_MS,
+      ),
+    ).toBeNull();
+    // At/above 60K on a 1M window with warm cache: opens window right before cache expires.
+    const window = idleCompactionWindow(
+      makeBotRecords({
+        usedTokens: BOT_IDLE_COMPACTION_SOFT_CAP_TOKENS,
+        autoCompactThreshold: 967_000,
+        cacheExpiresInMs: 60 * MINUTE_MS,
+      }),
+      NOW_MS,
+    );
+    expect(window?.runId).toBe(runId);
+    expect(window?.startMs).toBe(NOW_MS + 58 * MINUTE_MS);
+    expect(window?.endMs).toBe(NOW_MS + 60 * MINUTE_MS);
+    // Expired cache never runs idle compaction.
+    expect(
+      idleCompactionWindow(
+        makeBotRecords({
+          usedTokens: 85_000,
+          autoCompactThreshold: 967_000,
+          cacheExpiresInMs: 0,
+        }),
+        NOW_MS,
+      ),
+    ).toBeNull();
+
+    // Hysteresis: after compaction down to 50K, <25K growth is blocked; >=25K growth triggers.
+    const prevRunId = RunId.make("run-prev");
+    expect(
+      idleCompactionWindow(
+        makeBotRecords({
+          usedTokens: 50_000 + BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS - 1,
+          autoCompactThreshold: 967_000,
+          cacheExpiresInMs: 60 * MINUTE_MS,
+          compaction: { runId: prevRunId, afterTokenCount: 50_000 },
+        }),
+        NOW_MS,
+      ),
+    ).toBeNull();
+    expect(
+      idleCompactionWindow(
+        makeBotRecords({
+          usedTokens: 50_000 + BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS,
+          autoCompactThreshold: 967_000,
+          cacheExpiresInMs: 60 * MINUTE_MS,
+          compaction: { runId: prevRunId, afterTokenCount: 50_000 },
+        }),
+        NOW_MS,
+      )?.runId,
+    ).toBe(runId);
+    // Missing afterTokenCount on latest run blocks immediate re-compaction; rolled-back compaction is ignored.
+    expect(
+      idleCompactionWindow(
+        makeBotRecords({
+          usedTokens: 90_000,
+          cacheExpiresInMs: 60 * MINUTE_MS,
+          compaction: { runId },
+        }),
+        NOW_MS,
+      ),
+    ).toBeNull();
+    expect(
+      idleCompactionWindow(
+        makeBotRecords({
+          usedTokens: 70_000,
+          cacheExpiresInMs: 60 * MINUTE_MS,
+          compaction: { runId: prevRunId, afterTokenCount: 60_000, rolledBack: true },
+        }),
+        NOW_MS,
+      )?.runId,
+    ).toBe(runId);
+  });
+
+  it("distinguishes warm vs expired Claude prompt cache boundaries", () => {
+    expect(
+      isClaudePromptCacheExpired(
+        {
+          usedTokens: 90_000,
+          promptCacheExpiresAt: DateTime.formatIso(at(1)),
+          updatedAt: DateTime.formatIso(at(-MINUTE_MS)),
+        },
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      isClaudePromptCacheExpired(
+        {
+          usedTokens: 90_000,
+          promptCacheExpiresAt: DateTime.formatIso(at(0)),
+          updatedAt: DateTime.formatIso(at(-MINUTE_MS)),
+        },
+        NOW_MS,
+      ),
+    ).toBe(true);
+    // Omitted promptCacheExpiresAt (e.g. 100% cache hit) falls back to TTL / 70m slack.
+    expect(
+      isClaudePromptCacheExpired(
+        {
+          usedTokens: 90_000,
+          promptCacheTtlMs: 5 * MINUTE_MS,
+          updatedAt: DateTime.formatIso(at(-4 * MINUTE_MS)),
+        },
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      isClaudePromptCacheExpired(
+        {
+          usedTokens: 90_000,
+          promptCacheTtlMs: 5 * MINUTE_MS,
+          updatedAt: DateTime.formatIso(at(-5 * MINUTE_MS)),
+        },
+        NOW_MS,
+      ),
+    ).toBe(true);
+    expect(
+      isClaudePromptCacheExpired(
+        {
+          usedTokens: 90_000,
+          updatedAt: DateTime.formatIso(at(-69 * MINUTE_MS)),
+        },
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      isClaudePromptCacheExpired(
+        {
+          usedTokens: 90_000,
+          updatedAt: DateTime.formatIso(at(-70 * MINUTE_MS)),
+        },
+        NOW_MS,
+      ),
+    ).toBe(true);
   });
 });
 
@@ -1246,5 +1490,134 @@ describe("IdleCompactionService", () => {
           CommandId.make(`server:idle-compact:${botThreadId}:${runId}`),
         ]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "runs soft-threshold idle compaction for Bot conversations under default onReturn mode, respects off, and enforces stored hysteresis",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const botThreadId = botConversationThreadId(BotId.make("bot-onreturn-soft"), 1);
+
+        const runScenario = (options: {
+          readonly mode: "onReturn" | "off";
+          readonly usedTokens: number;
+          readonly previousAfterTokens?: number;
+        }) =>
+          Effect.gen(function* () {
+            const base = records({
+              usedTokens: options.usedTokens,
+              cacheExpiresInMs: 2 * MINUTE_MS,
+            });
+            const botRun = { ...base.runs[0]!, threadId: botThreadId, ordinal: 2 };
+            const prevRunId = RunId.make("run-prev-compacted");
+            const botData: IdleCompactionRecords = {
+              ...base,
+              thread: { ...base.thread, id: botThreadId },
+              runs:
+                options.previousAfterTokens === undefined
+                  ? [botRun]
+                  : [{ ...botRun, id: prevRunId, ordinal: 1 }, botRun],
+              messages: base.messages.map((message) => ({ ...message, threadId: botThreadId })),
+              providerThreads: base.providerThreads.map((pt) => ({
+                ...pt,
+                appThreadId: botThreadId,
+              })),
+              providerTurns: base.providerTurns.map((turn) => ({
+                ...turn,
+                tokenUsage: {
+                  ...turn.tokenUsage!,
+                  autoCompactThreshold: 967_000,
+                },
+              })),
+              turnItems:
+                options.previousAfterTokens === undefined
+                  ? []
+                  : [
+                      {
+                        id: TurnItemId.make("prev-compaction"),
+                        type: "compaction",
+                        threadId: botThreadId,
+                        runId: prevRunId,
+                        nodeId: NodeId.make("root-node"),
+                        providerThreadId,
+                        providerTurnId: null,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: 1,
+                        status: "completed",
+                        title: "Context compacted",
+                        driver: ProviderDriverKind.make("claudeAgent"),
+                        afterTokenCount: options.previousAfterTokens,
+                        startedAt: at(-5 * MINUTE_MS),
+                        completedAt: at(-5 * MINUTE_MS),
+                        updatedAt: at(-5 * MINUTE_MS),
+                      },
+                    ],
+            };
+            const dispatched: Array<CommandId> = [];
+            const done = yield* Deferred.make<void>();
+            const tracer = Tracer.make({
+              span(spanOptions) {
+                const span = new Tracer.NativeSpan(spanOptions);
+                const end = span.end.bind(span);
+                span.end = (...args) => {
+                  end(...args);
+                  if (span.name === "IdleCompactionService.compactWhenDue") {
+                    Deferred.doneUnsafe(done, Effect.void);
+                  }
+                };
+                return span;
+              },
+            });
+            const runtimeLayer = makeIdleCompactionRuntime({
+              settings: { idleCompaction: options.mode },
+              onDispatch: (commandId) => {
+                dispatched.push(commandId);
+              },
+            });
+            yield* Effect.gen(function* () {
+              const sink = yield* EventSink.EventSinkV2;
+              yield* sink.write({
+                events: seedEventsFromRecords(botData, "bot-soft").map((ev) => ({
+                  ...ev,
+                  threadId: botThreadId,
+                })) as ReadonlyArray<OrchestrationV2DomainEvent>,
+              });
+              const service = yield* IdleCompactionService.make;
+              yield* service.start();
+              yield* Effect.yieldNow;
+              yield* sink.write({
+                events: [
+                  {
+                    id: EventId.make("bot-soft-completed"),
+                    type: "run.updated",
+                    threadId: botThreadId,
+                    runId,
+                    occurredAt: at(),
+                    payload: botRun,
+                  },
+                ],
+              });
+              yield* Deferred.await(done);
+            }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+            return dispatched;
+          });
+
+        // Default onReturn mode still compacts Bot conversation threads at 70K on 1M window.
+        expect(yield* runScenario({ mode: "onReturn", usedTokens: 70_000 })).toEqual([
+          CommandId.make(`server:idle-compact:${botThreadId}:${runId}`),
+        ]);
+        // Explicit off disables idle compaction for Bot conversations too.
+        expect(yield* runScenario({ mode: "off", usedTokens: 70_000 })).toEqual([]);
+        // Stored compaction at 55K blocks re-compaction at 70K (15K < 25K hysteresis).
+        expect(
+          yield* runScenario({ mode: "onReturn", usedTokens: 70_000, previousAfterTokens: 55_000 }),
+        ).toEqual([]);
+        // Once growth reaches >=25K (55K -> 80K), idle compaction runs again.
+        expect(
+          yield* runScenario({ mode: "onReturn", usedTokens: 80_000, previousAfterTokens: 55_000 }),
+        ).toEqual([CommandId.make(`server:idle-compact:${botThreadId}:${runId}`)]);
+      }),
   );
 });

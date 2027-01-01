@@ -2405,7 +2405,9 @@ export const layer: Layer.Layer<
                 (nativeThreadId == null
                   ? undefined
                   : yield* input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined);
-              const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold)
+              const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold, 0, {
+                threadId: input.run.threadId,
+              })
                 ? `${event.providerTurn.id}:${threshold}`
                 : undefined;
               crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;

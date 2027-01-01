@@ -1,17 +1,19 @@
 import { isBotRunPrompt, isBotConversationThread, isBotGroupThread } from "@t3tools/contracts/bots";
+import { flushBotConversationPreCompactNotes } from "../bots/conversations/BotCompaction.ts";
 import { BotConversationPrompt } from "../bots/conversations/BotConversationPrompt.ts";
 import {
   CommandId,
+  MessageId,
   RunId,
   RunAttemptId,
   NodeId,
   ThreadId,
   type CheckpointId,
-  type MessageId,
   type ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
+  IDLE_COMPACTION_TEXT,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   findProviderHandoffAtRewindBoundary,
@@ -21,10 +23,12 @@ import {
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
@@ -41,7 +45,9 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -49,6 +55,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -79,6 +86,7 @@ import {
   backgroundCompactionMatches,
   backgroundCompactionTokenCounts,
   providerThreadUsageByRun,
+  shouldPreCompactBotReceiptTurn,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
@@ -520,7 +528,14 @@ export const layer: Layer.Layer<
     const findRemovedWorktree = yield* makeFindRemovedWorktree();
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const preCompactEnv = {
+      projections: projectionStore,
+      serverConfig,
+      fs: fileSystem,
+      path,
+    };
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -940,6 +955,8 @@ export const layer: Layer.Layer<
       readonly sessionThreshold: number | undefined;
       readonly blocked: Effect.Effect<boolean>;
       readonly message: "compaction" | "other_slash" | "normal";
+      readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
+      readonly nowMs: number;
       readonly run: OrchestrationV2Run;
       readonly rootNode: OrchestrationV2ExecutionNode;
       readonly attempt: OrchestrationV2RunAttempt;
@@ -994,12 +1011,28 @@ export const layer: Layer.Layer<
             run.ordinal,
           )
         : [];
+      const botReceiptSoftCompactionDue = matches
+        ? shouldPreCompactBotReceiptTurn({
+            threadId: run.threadId,
+            driver: input.driver,
+            createdBy: input.createdBy,
+            message: input.message,
+            nowMs: input.nowMs,
+            usageByRun,
+            compactions,
+            providerThreadId: providerThread.id,
+            runId: run.id,
+            runs: input.projection.runs,
+            sessionThreshold: input.sessionThreshold,
+          })
+        : false;
       const reason = matches
         ? backgroundCompactionApplyReason({
             compaction,
             message: input.message,
             usageByRun,
             sessionThreshold: input.sessionThreshold,
+            botReceiptSoftCompactionDue,
           })
         : null;
       // Kept for a later turn only while it still fits the session and nothing asked to compact.
@@ -1111,6 +1144,278 @@ export const layer: Layer.Layer<
                 .release(compaction)
                 .pipe(Effect.andThen(input.discard?.(compaction.prepared) ?? Effect.void)),
       );
+    });
+
+    const BOT_RECEIPT_PRE_COMPACT_TIMEOUT = Duration.minutes(3);
+
+    /**
+     * Runs a best-effort native compaction before an async Bot receipt continuation when the
+     * thread exceeds its soft cap (and Claude's cache has already expired) with no ready
+     * background copy available. Failure or timeout falls back to the normal turn start.
+     */
+    const preCompactBeforeReceiptTurn = Effect.fn(
+      "orchestrationV2.providerTurnStart.preCompactBeforeReceiptTurn",
+    )(function* (input: {
+      readonly session: ProviderAdapter.ProviderAdapterSessionRuntime;
+      readonly compactThread: NonNullable<
+        ProviderAdapter.ProviderAdapterSessionRuntime["compactThread"]
+      >;
+      readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+      readonly sessionThreshold: number | undefined;
+      readonly blocked: Effect.Effect<boolean>;
+      readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
+      readonly nowMs: number;
+      readonly run: OrchestrationV2Run;
+      readonly rootNode: OrchestrationV2ExecutionNode;
+      readonly attempt: OrchestrationV2RunAttempt;
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly projection: Pick<
+        OrchestrationV2ThreadProjection,
+        "thread" | "runs" | "attempts" | "providerTurns" | "turnItems" | "contextHandoffs"
+      >;
+    }) {
+      const { session, run, rootNode, attempt, providerThread } = input;
+      const sourceNativeId = providerThread.nativeThreadRef?.nativeId;
+      if (sourceNativeId == null) return "unused" as const;
+      if (
+        input.projection.contextHandoffs.some(
+          (handoff) =>
+            handoff.toProviderThreadId === providerThread.id &&
+            handoff.delivery?.status === "pending" &&
+            handoff.delivery.nativeThreadId === sourceNativeId,
+        )
+      ) {
+        return "unused" as const;
+      }
+      if (yield* input.blocked) return "unused" as const;
+      const compactions = yield* projectionStore
+        .getThreadRecords(run.threadId, ["turnItems"], {
+          turnItemTypes: ["compaction"],
+          turnItemStatuses: ["completed"],
+        })
+        .pipe(
+          Effect.map((records) => records.turnItems),
+          Effect.orElseSucceed(() => input.projection.turnItems),
+        );
+      const usageByRun = providerThreadUsageByRun(
+        { ...input.projection, turnItems: compactions },
+        providerThread.id,
+        run.ordinal,
+      );
+      if (
+        !shouldPreCompactBotReceiptTurn({
+          threadId: run.threadId,
+          driver: session.driver,
+          createdBy: input.createdBy,
+          message: "normal",
+          nowMs: input.nowMs,
+          usageByRun,
+          compactions,
+          providerThreadId: providerThread.id,
+          runId: run.id,
+          runs: input.projection.runs,
+          sessionThreshold: input.sessionThreshold,
+        })
+      ) {
+        return "unused" as const;
+      }
+      const logContext = {
+        threadId: run.threadId,
+        runId: run.id,
+        providerThreadId: providerThread.id,
+        driver: session.driver,
+      };
+      yield* flushBotConversationPreCompactNotes({
+        threadId: run.threadId,
+        trigger: "background",
+        env: preCompactEnv,
+      });
+      const resumed = yield* Effect.result(
+        session.resumeThread({
+          providerThread,
+          threadId: run.threadId,
+          modelSelection: run.modelSelection,
+          runtimePolicy: input.runtimePolicy,
+          importedNativeSession: false,
+        }),
+      );
+      if (resumed._tag === "Failure") {
+        yield* Effect.logWarning("bot receipt pre-turn compaction resume skipped", {
+          ...logContext,
+          errorTag: resumed.failure._tag,
+        });
+        return "unused" as const;
+      }
+      const resumedThread = resumed.success;
+      const preCompactAttemptId = RunAttemptId.make(`${attempt.id}:pre-compact`);
+      const preCompactMessageId = MessageId.make(`pre-compact:${run.id}:${attempt.id}`);
+      const compactionResult = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const subscription =
+            session.subscribeEvents !== undefined
+              ? yield* Effect.acquireRelease(session.subscribeEvents(), (sub) =>
+                  sub.close.pipe(Effect.ignore),
+                )
+              : {
+                  events: session.events.pipe(Stream.catch(() => Stream.empty)),
+                  close: Effect.void,
+                };
+          let observedCompactionItem:
+            | Extract<OrchestrationV2TurnItem, { type: "compaction" }>
+            | undefined;
+          let observedPostTurnUsage: OrchestrationV2ProviderTurnTokenUsage | undefined;
+          let observedProviderThread: OrchestrationV2ProviderThread | undefined;
+          let observedProviderTurnId: ProviderTurnId | undefined;
+          let terminalStatus: "completed" | "failed" | "interrupted" | "cancelled" | undefined;
+          const outcomeFiber = yield* subscription.events.pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "compaction" &&
+                  event.turnItem.providerThreadId === providerThread.id
+                ) {
+                  observedCompactionItem = event.turnItem;
+                } else if (
+                  event.type === "provider_turn.updated" &&
+                  event.providerTurn.providerThreadId === providerThread.id
+                ) {
+                  if (event.providerTurn.runAttemptId === preCompactAttemptId) {
+                    observedProviderTurnId = event.providerTurn.id;
+                  }
+                  if (event.providerTurn.tokenUsage !== undefined) {
+                    observedPostTurnUsage = event.providerTurn.tokenUsage;
+                  }
+                } else if (
+                  event.type === "provider_thread.updated" &&
+                  event.providerThread.id === providerThread.id
+                ) {
+                  observedProviderThread = event.providerThread;
+                } else if (
+                  event.type === "turn.terminal" &&
+                  event.providerThreadId === providerThread.id &&
+                  event.runOrdinal === run.ordinal
+                ) {
+                  terminalStatus = event.status;
+                }
+              }),
+            ),
+            Stream.takeUntil(
+              (event) =>
+                event.type === "turn.terminal" &&
+                event.providerThreadId === providerThread.id &&
+                event.runOrdinal === run.ordinal,
+            ),
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const started = yield* Effect.result(
+            input.compactThread({
+              appThread: input.projection.thread,
+              threadId: run.threadId,
+              runId: run.id,
+              runOrdinal: run.ordinal,
+              nativeThreadHasTurns: true,
+              providerTurnOrdinal: nextProviderTurnOrdinal(
+                input.projection,
+                providerThread.id,
+                preCompactAttemptId,
+              ),
+              attemptId: preCompactAttemptId,
+              rootNodeId: rootNode.id,
+              providerThread: resumedThread,
+              message: {
+                messageId: preCompactMessageId,
+                text: IDLE_COMPACTION_TEXT,
+                attachments: [],
+                createdBy: "agent",
+                creationSource: "server",
+              },
+              modelSelection: run.modelSelection,
+              runtimePolicy: input.runtimePolicy,
+            }),
+          );
+          if (started._tag === "Failure") {
+            yield* Fiber.interrupt(outcomeFiber);
+            yield* Effect.logWarning("bot receipt pre-turn compaction start failed", {
+              ...logContext,
+              errorTag: started.failure._tag,
+            });
+            return undefined;
+          }
+          const completed = yield* Fiber.join(outcomeFiber).pipe(
+            Effect.timeoutOption(BOT_RECEIPT_PRE_COMPACT_TIMEOUT),
+          );
+          if (Option.isNone(completed)) {
+            yield* Fiber.interrupt(outcomeFiber);
+            if (observedProviderTurnId !== undefined) {
+              yield* session
+                .interruptTurn({
+                  providerThread: resumedThread,
+                  providerTurnId: observedProviderTurnId,
+                })
+                .pipe(Effect.ignore);
+            }
+            yield* Effect.logWarning("bot receipt pre-turn compaction timed out", logContext);
+            return undefined;
+          }
+          if (terminalStatus !== "completed") {
+            yield* Effect.logWarning("bot receipt pre-turn compaction did not complete", {
+              ...logContext,
+              terminalStatus,
+            });
+            return undefined;
+          }
+          return {
+            compactionItem: observedCompactionItem,
+            postTurnUsage: observedPostTurnUsage,
+            providerThread: observedProviderThread ?? resumedThread,
+          };
+        }),
+      );
+      if (compactionResult === undefined) return "unused" as const;
+      const now = yield* DateTime.now;
+      const compactedThread: OrchestrationV2ProviderThread = {
+        ...compactionResult.providerThread,
+        contextUsage: null,
+        status: "idle",
+        updatedAt: now,
+      };
+      const beforeTokenCount =
+        compactionResult.compactionItem?.beforeTokenCount ?? usageByRun.at(-1)?.usedTokens;
+      const afterTokenCount =
+        compactionResult.compactionItem?.afterTokenCount ??
+        compactionResult.postTurnUsage?.usedTokens;
+      const outcome = yield* writeBeforeStart({
+        run,
+        rootNode,
+        attempt,
+        turnItems: input.projection.turnItems,
+        signal: "bot-receipt-pre-compaction",
+        status: "starting",
+        now,
+        startedAt: now,
+        providerInstanceId: run.providerInstanceId,
+        itemProviderThreadId: providerThread.id,
+        item: {
+          type: "compaction",
+          title: "Context compacted",
+          driver: session.driver,
+          ...(compactionResult.compactionItem?.summary === undefined
+            ? {}
+            : { summary: compactionResult.compactionItem.summary }),
+          ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+          ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+        },
+        providerThreadUpdate: compactedThread,
+      });
+      yield* Effect.logInfo("bot receipt pre-turn compaction applied", {
+        ...logContext,
+        outcome,
+        beforeTokenCount,
+        afterTokenCount,
+      });
+      return outcome;
     });
 
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (
@@ -2059,24 +2364,25 @@ export const layer: Layer.Layer<
         if (!settled.committed) return EARLIER_TURN_ENDED;
         return CUT_TURN_SETTLED;
       }
-      const preparedCompaction =
-        session.applyPreparedCompaction === undefined ||
-        cutTurn !== undefined ||
-        abandonedTurn !== undefined ||
-        nativeForkTransfer !== undefined ||
-        handoffs.length > 0 ||
-        sideChatHandoff !== undefined ||
-        manualResume ||
-        run.freshContext === true ||
-        run.restartContinuationOfRunId !== undefined ||
-        attempt.reason === "steering_restart" ||
-        providerThread.status === "error" ||
-        projection.runs.some(
+      const eligibleForTurnStartCompaction =
+        cutTurn === undefined &&
+        abandonedTurn === undefined &&
+        nativeForkTransfer === undefined &&
+        handoffs.length === 0 &&
+        sideChatHandoff === undefined &&
+        !manualResume &&
+        run.freshContext !== true &&
+        run.restartContinuationOfRunId === undefined &&
+        attempt.reason !== "steering_restart" &&
+        providerThread.status !== "error" &&
+        !projection.runs.some(
           (other) =>
             other.id !== run.id &&
             other.providerThreadId === providerThread.id &&
             isActiveRun(other),
-        )
+        );
+      const preparedCompaction =
+        session.applyPreparedCompaction === undefined || !eligibleForTurnStartCompaction
           ? undefined
           : yield* backgroundCompactions.ready(providerThread.id);
       if (preparedCompaction !== undefined) {
@@ -2094,6 +2400,8 @@ export const layer: Layer.Layer<
             : isSlashCommandMessage(providerMessage)
               ? "other_slash"
               : "normal",
+          createdBy: providerMessage.createdBy,
+          nowMs: DateTime.toEpochMillis(yield* DateTime.now),
           run,
           rootNode,
           attempt,
@@ -2103,6 +2411,43 @@ export const layer: Layer.Layer<
         });
         if (applied === "settled" || applied === "stopped") return;
         if (applied === "switched") {
+          yield* baseline;
+          return CUT_TURN_SETTLED;
+        }
+      }
+      if (
+        eligibleForTurnStartCompaction &&
+        session.compactThread !== undefined &&
+        providerThread.nativeThreadRef?.nativeId != null &&
+        isBotConversationThread(run.threadId) &&
+        (providerMessage.createdBy === "agent" || providerMessage.createdBy === "system") &&
+        !isCompactionCommandMessage(providerMessage) &&
+        !isSlashCommandMessage(providerMessage)
+      ) {
+        const preCompacted = yield* preCompactBeforeReceiptTurn({
+          session,
+          compactThread: session.compactThread,
+          runtimePolicy: resolvedRuntimePolicy,
+          sessionThreshold: yield* (
+            session.compactionThreshold?.(providerThread.nativeThreadRef.nativeId) ??
+            Effect.undefined
+          ),
+          blocked:
+            session.hasPendingBackgroundWorkForThread?.(providerThread, {
+              includeSubagents: true,
+            }) ??
+            session.hasPendingBackgroundWork ??
+            Effect.succeed(false),
+          createdBy: providerMessage.createdBy,
+          nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+          run,
+          rootNode,
+          attempt,
+          providerThread,
+          projection: { ...projection, ...(yield* fullTurnRecords) },
+        });
+        if (preCompacted === "stopped") return;
+        if (preCompacted === "switched") {
           yield* baseline;
           return CUT_TURN_SETTLED;
         }

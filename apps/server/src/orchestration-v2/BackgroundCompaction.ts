@@ -1,19 +1,36 @@
-import type { ProviderSessionId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { isBotConversationThread } from "@t3tools/contracts/bots";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+
+import {
+  BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS,
+  isClaudePromptCacheExpired,
+} from "./IdleCompaction.ts";
 
 // Codex starts its own background compaction at 65% of its compaction point
 // (model_async_compact_threshold_percent), so other harnesses start there too.
 const BACKGROUND_COMPACTION_START_RATIO = 0.65;
+// Caps Bot conversation threads below 200K defaults and 1M context windows so long
+// conversations stay compact across async receipt continuations.
+export const BOT_CONVERSATION_SOFT_COMPACT_TOKENS = 80_000;
 
 /** What a background compaction was made from, kept to tell whether the session moved on since. */
 export interface BackgroundCompactionSource {
@@ -39,6 +56,32 @@ export interface PreparedBackgroundCompaction extends BackgroundCompactionSource
   readonly prepared: ProviderAdapter.ProviderAdapterPreparedCompaction;
 }
 
+export function effectiveBackgroundCompactionThreshold(
+  threadId: ThreadId | undefined,
+  providerThreshold: number | undefined,
+  lastCompactionAfterTokens?: number | undefined,
+): number | undefined {
+  if (threadId === undefined || !isBotConversationThread(threadId)) {
+    return providerThreshold;
+  }
+  const validProviderThreshold =
+    providerThreshold !== undefined && providerThreshold > 0 ? providerThreshold : undefined;
+  const softCap =
+    validProviderThreshold !== undefined
+      ? Math.min(BOT_CONVERSATION_SOFT_COMPACT_TOKENS, validProviderThreshold)
+      : BOT_CONVERSATION_SOFT_COMPACT_TOKENS;
+  if (lastCompactionAfterTokens === undefined) {
+    return softCap;
+  }
+  const hysteresisTarget = Math.max(
+    softCap,
+    lastCompactionAfterTokens + BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS,
+  );
+  return validProviderThreshold !== undefined
+    ? Math.min(validProviderThreshold, hysteresisTarget)
+    : hysteresisTarget;
+}
+
 /**
  * The session is close enough to the harness's own compaction point to prepare one beside it.
  * `sessionThreshold` is the point the session reports when its token usage does not.
@@ -47,13 +90,25 @@ export function shouldPrepareBackgroundCompaction(
   usage: OrchestrationV2ProviderTurnTokenUsage | undefined,
   sessionThreshold?: number,
   retainedTokens = 0,
+  options?: {
+    readonly threadId?: ThreadId | undefined;
+    readonly lastCompactionAfterTokens?: number | undefined;
+  },
 ): boolean {
-  const threshold = usage?.autoCompactThreshold ?? sessionThreshold;
+  const providerThreshold = usage?.autoCompactThreshold ?? sessionThreshold;
+  const threshold = effectiveBackgroundCompactionThreshold(
+    options?.threadId,
+    providerThreshold,
+    options?.lastCompactionAfterTokens,
+  );
+  if (usage === undefined || threshold === undefined) return false;
+  const effectiveRetained = Math.max(retainedTokens, options?.lastCompactionAfterTokens ?? 0);
+  if (threshold <= effectiveRetained) {
+    return usage.usedTokens >= threshold;
+  }
   return (
-    usage !== undefined &&
-    threshold !== undefined &&
-    usage.usedTokens - retainedTokens >=
-      BACKGROUND_COMPACTION_START_RATIO * (threshold - retainedTokens)
+    usage.usedTokens - effectiveRetained >=
+    BACKGROUND_COMPACTION_START_RATIO * (threshold - effectiveRetained)
   );
 }
 
@@ -203,10 +258,85 @@ export function backgroundCompactionTokenCounts(
 }
 
 /**
+ * Whether an async receipt continuation on a Bot conversation thread should compact before
+ * starting its turn: Claude only once its prompt cache has expired (cold read unavoidable),
+ * non-expiring drivers (e.g. Codex) whenever context exceeds the soft cap plus hysteresis growth.
+ */
+export function shouldPreCompactBotReceiptTurn(input: {
+  readonly threadId: ThreadId;
+  readonly driver: OrchestrationV2ProviderThread["driver"];
+  readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
+  readonly message: "compaction" | "other_slash" | "normal";
+  readonly nowMs: number;
+  readonly usageByRun: ReadonlyArray<OrchestrationV2ProviderTurnTokenUsage>;
+  readonly compactions: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly providerThreadId: ProviderThreadId;
+  readonly runId: RunId;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>;
+  readonly sessionThreshold?: number | undefined;
+}): boolean {
+  if (!isBotConversationThread(input.threadId)) return false;
+  if (input.createdBy !== "agent" && input.createdBy !== "system") return false;
+  if (input.message !== "normal") return false;
+
+  const latestUsage = input.usageByRun.at(-1);
+  if (latestUsage === undefined) return false;
+  if (input.driver === "claudeAgent" && !isClaudePromptCacheExpired(latestUsage, input.nowMs)) {
+    return false;
+  }
+
+  const rolledBackRunIds = new Set(
+    input.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const completedCompactions = input.compactions.filter(
+    (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
+      item.type === "compaction" &&
+      item.status === "completed" &&
+      item.providerThreadId === input.providerThreadId &&
+      (item.runId === null || !rolledBackRunIds.has(item.runId)),
+  );
+  // Prevent re-entry loops after CUT_TURN_SETTLED once this run has already compacted.
+  if (completedCompactions.some((item) => item.runId === input.runId)) {
+    return false;
+  }
+
+  const latestCompaction = completedCompactions.reduce<
+    Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined
+  >((latest, candidate) => {
+    if (latest === undefined) return candidate;
+    const latestAt = DateTime.toEpochMillis(latest.completedAt ?? latest.updatedAt);
+    const candidateAt = DateTime.toEpochMillis(candidate.completedAt ?? candidate.updatedAt);
+    return candidateAt > latestAt ||
+      (candidateAt === latestAt && candidate.ordinal >= latest.ordinal)
+      ? candidate
+      : latest;
+  }, undefined);
+
+  const providerThreshold = latestUsage.autoCompactThreshold ?? input.sessionThreshold;
+  const softThreshold = effectiveBackgroundCompactionThreshold(input.threadId, providerThreshold)!;
+  if (latestUsage.usedTokens < softThreshold) return false;
+
+  if (latestCompaction === undefined) return true;
+  if (latestCompaction.afterTokenCount !== undefined) {
+    return (
+      latestUsage.usedTokens - latestCompaction.afterTokenCount >=
+      BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS
+    );
+  }
+  if (input.usageByRun.length >= 2) {
+    return (
+      latestUsage.usedTokens - input.usageByRun[0]!.usedTokens >=
+      BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS
+    );
+  }
+  return latestUsage.usedTokens >= softThreshold + BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS;
+}
+
+/**
  * Why the starting run switches to the copy, `does_not_fit` once it never can, or null for later.
  * A bare /compact takes it, other slash commands never do, and other runs only when the last
- * run's growth would pass the compaction point. The copy plus the tail must stay below a known
- * point.
+ * run's growth would pass the compaction point (or a Bot receipt soft-compaction is due). The
+ * copy plus the tail must stay below a known point.
  */
 export function backgroundCompactionApplyReason(input: {
   readonly compaction: PreparedBackgroundCompaction;
@@ -214,16 +344,27 @@ export function backgroundCompactionApplyReason(input: {
   readonly message: "compaction" | "other_slash" | "normal";
   readonly usageByRun: ReadonlyArray<OrchestrationV2ProviderTurnTokenUsage>;
   readonly sessionThreshold?: number | undefined;
+  readonly botReceiptSoftCompactionDue?: boolean | undefined;
 }): "compaction_command" | "compaction_due" | "does_not_fit" | null {
   if (input.message === "other_slash") return null;
   const latest = input.usageByRun.at(-1);
   const threshold = latest?.autoCompactThreshold ?? input.sessionThreshold;
+  const counts =
+    input.compaction.prepared.afterTokenCount !== undefined
+      ? backgroundCompactionTokenCounts(input.compaction, latest)
+      : undefined;
   if (input.compaction.prepared.afterTokenCount !== undefined) {
-    const counts = backgroundCompactionTokenCounts(input.compaction, latest);
-    if (counts === undefined || threshold === undefined) return null;
-    if (counts.afterTokenCount >= threshold) return "does_not_fit";
+    if (counts === undefined) return null;
+    if (threshold === undefined && input.botReceiptSoftCompactionDue !== true) return null;
+    if (threshold !== undefined && counts.afterTokenCount >= threshold) return "does_not_fit";
   }
   if (input.message === "compaction") return "compaction_command";
+  if (
+    input.botReceiptSoftCompactionDue === true &&
+    (counts === undefined || counts.afterTokenCount < counts.beforeTokenCount)
+  ) {
+    return "compaction_due";
+  }
   const previous = input.usageByRun.at(-2);
   if (latest === undefined || previous === undefined || threshold === undefined) return null;
   const growth = Math.max(0, latest.usedTokens - previous.usedTokens);

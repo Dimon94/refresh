@@ -105,7 +105,8 @@ export const make = Effect.gen(function* () {
         const scheduled = run.freshContext
           ? null
           : yield* scheduledContinuation(threadId, run.userMessageId);
-        if (mode !== "beforeCacheExpires" && scheduled === null) return;
+        const isBotConversation = isBotConversationThread(threadId);
+        if (mode !== "beforeCacheExpires" && scheduled === null && !isBotConversation) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -138,7 +139,7 @@ export const make = Effect.gen(function* () {
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
         if (
           recordsMode === "off" ||
-          (recordsMode !== "beforeCacheExpires" && scheduled === null) ||
+          (recordsMode !== "beforeCacheExpires" && scheduled === null && !isBotConversation) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -157,8 +158,18 @@ export const make = Effect.gen(function* () {
           run = latestRun;
           continue;
         }
+        const completedCompactions = isBotConversation
+          ? (yield* projections.getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["completed"],
+            })).turnItems
+          : [];
+        const evaluationRecords =
+          completedCompactions.length === 0
+            ? records
+            : { ...records, turnItems: [...records.turnItems, ...completedCompactions] };
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(records, nowMs);
+        const window = idleCompactionWindow(evaluationRecords, nowMs);
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
@@ -172,7 +183,7 @@ export const make = Effect.gen(function* () {
           const nextRuns = tasks.flatMap((task) => nextRunInThreadMs(task, threadId) ?? []);
           compactNow = nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
         }
-        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
+        if (!compactNow && recordsMode !== "beforeCacheExpires" && !isBotConversation) return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;

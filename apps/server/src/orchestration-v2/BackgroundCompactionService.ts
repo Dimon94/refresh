@@ -6,10 +6,14 @@ import type {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -395,6 +399,8 @@ export const make = Effect.gen(function* () {
     // Native compaction invalidates the copy. Late usage from that turn can still
     // exceed the trigger, but preparing again would pay for a second summary.
     const compacted = new Set<ProviderTurnId>();
+    // Latest completed compaction afterTokenCount per provider thread (null = checked, none found).
+    const lastCompactionAfterTokens = new Map<ProviderThreadId, number | null>();
     // Where to ask for the compaction point when token usage leaves it out.
     const sessions = new Map<
       ProviderThreadId,
@@ -478,9 +484,22 @@ export const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "turn-item.updated" && event.payload.type === "compaction") {
-        const { providerTurnId, status } = event.payload;
+        const { providerTurnId, providerThreadId, status, afterTokenCount } = event.payload;
         if (providerTurnId !== null && (status === "running" || status === "completed")) {
           compacted.add(providerTurnId);
+        }
+        if (status === "completed" && providerThreadId !== null) {
+          if (afterTokenCount !== undefined) {
+            lastCompactionAfterTokens.set(providerThreadId, afterTokenCount);
+          } else {
+            lastCompactionAfterTokens.delete(providerThreadId);
+          }
+        }
+        return;
+      }
+      if (event.type === "run.updated" && event.payload.status === "rolled_back") {
+        if (event.payload.providerThreadId !== null) {
+          lastCompactionAfterTokens.delete(event.payload.providerThreadId);
         }
         return;
       }
@@ -522,15 +541,60 @@ export const make = Effect.gen(function* () {
           last.inputTokens === inputTokens)
       )
         return;
+      const providerThreshold =
+        usage.autoCompactThreshold === undefined
+          ? yield* sessionThreshold(event.threadId, event.payload.providerThreadId).pipe(
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
+      let lastAfterTokens: number | undefined;
+      if (isBotConversationThread(event.threadId)) {
+        if (lastCompactionAfterTokens.has(event.payload.providerThreadId)) {
+          lastAfterTokens =
+            lastCompactionAfterTokens.get(event.payload.providerThreadId) ?? undefined;
+        } else if (
+          shouldPrepareBackgroundCompaction(usage, providerThreshold, 0, {
+            threadId: event.threadId,
+          })
+        ) {
+          const records = yield* projections
+            .getThreadRecords(event.threadId, ["turnItems"], {
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["completed"],
+            })
+            .pipe(
+              Effect.orElseSucceed(() => ({
+                turnItems: [] as ReadonlyArray<OrchestrationV2TurnItem>,
+              })),
+            );
+          const latestCompaction = records.turnItems
+            .filter(
+              (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
+                item.type === "compaction" &&
+                item.status === "completed" &&
+                item.providerThreadId === event.payload.providerThreadId &&
+                item.afterTokenCount !== undefined,
+            )
+            .reduce<Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined>(
+              (latest, candidate) => {
+                if (latest === undefined) return candidate;
+                const latestAt = DateTime.toEpochMillis(latest.completedAt ?? latest.updatedAt);
+                const candidateAt = DateTime.toEpochMillis(
+                  candidate.completedAt ?? candidate.updatedAt,
+                );
+                return candidateAt >= latestAt ? candidate : latest;
+              },
+              undefined,
+            );
+          lastAfterTokens = latestCompaction?.afterTokenCount;
+          lastCompactionAfterTokens.set(event.payload.providerThreadId, lastAfterTokens ?? null);
+        }
+      }
       if (
-        !shouldPrepareBackgroundCompaction(
-          usage,
-          usage.autoCompactThreshold === undefined
-            ? yield* sessionThreshold(event.threadId, event.payload.providerThreadId).pipe(
-                Effect.orElseSucceed(() => undefined),
-              )
-            : undefined,
-        )
+        !shouldPrepareBackgroundCompaction(usage, providerThreshold, 0, {
+          threadId: event.threadId,
+          lastCompactionAfterTokens: lastAfterTokens,
+        })
       )
         return;
       const start = {

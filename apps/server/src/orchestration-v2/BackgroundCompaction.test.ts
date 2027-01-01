@@ -1,9 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointScopeId,
+  CommandId,
   EventId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -14,6 +17,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { BotId, botConversationThreadId } from "@t3tools/contracts/bots";
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
@@ -21,6 +25,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -31,22 +36,35 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { BOT_CONVERSATION_COMPACTION_INSTRUCTIONS } from "../bots/conversations/BotCompaction.ts";
+import {
+  BOT_CONVERSATION_COMPACTION_INSTRUCTIONS,
+  renderRecentConversationTail,
+} from "../bots/conversations/BotCompaction.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 import {
+  BOT_CONVERSATION_SOFT_COMPACT_TOKENS,
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
   backgroundCompactionTokenCounts,
+  effectiveBackgroundCompactionThreshold,
   invalidatesBackgroundCompaction,
   providerThreadUsageByRun,
+  shouldPreCompactBotReceiptTurn,
   shouldPrepareBackgroundCompaction,
   type BackgroundCompactionSource,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
+import * as EventSink from "./EventSink.ts";
+import { BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS } from "./IdleCompaction.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 
 const now = DateTime.makeUnsafe(Date.parse("2026-12-10T12:00:00.000Z"));
@@ -824,6 +842,953 @@ describe("BackgroundCompactionService", () => {
         expect(receivedInstructions.get(botThreadId)).toBe(
           BOT_CONVERSATION_COMPACTION_INSTRUCTIONS,
         );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "caps 1M-window background compaction preparation for Bot conversations and applies hysteresis after compaction",
+    () =>
+      Effect.gen(function* () {
+        const botThreadId = botConversationThreadId(BotId.make("bot-1m-window"), 1);
+        const botPtId = ProviderThreadId.make("pt-bot-1m");
+        const regularPtId = ProviderThreadId.make("pt-regular-1m");
+        const preparedThreads: Array<ThreadId> = [];
+
+        const service = yield* BackgroundCompactionService.make.pipe(
+          Effect.provideService(ProjectionStoreV2, {
+            getRun: (targetThreadId: ThreadId, id: RunId) =>
+              Effect.succeed(
+                run(1, {
+                  id,
+                  threadId: targetThreadId,
+                  providerThreadId: targetThreadId === botThreadId ? botPtId : regularPtId,
+                  status: "running",
+                  activeAttemptId: RunAttemptId.make(`attempt-${targetThreadId}`),
+                }),
+              ),
+            getThreadRecords: (targetThreadId: ThreadId, fields: ReadonlyArray<string>) =>
+              Effect.succeed({
+                ...(fields.includes("providerThreads")
+                  ? {
+                      providerThreads: [
+                        {
+                          ...providerThread,
+                          id: targetThreadId === botThreadId ? botPtId : regularPtId,
+                          appThreadId: targetThreadId,
+                          providerSessionId: ProviderSessionId.make(`session-${targetThreadId}`),
+                        },
+                      ],
+                    }
+                  : {}),
+                ...(fields.includes("turnItems") ? { turnItems: [] } : {}),
+              }),
+          } as never),
+          Effect.provideService(ProviderSessionManagerV2, {
+            get: () =>
+              Effect.succeedSome({
+                compactionRequiresUnpinnedHead: true,
+                prepareCompaction: (input: {
+                  readonly providerThread: OrchestrationV2ProviderThread;
+                }) =>
+                  Effect.sync(() => {
+                    preparedThreads.push(input.providerThread.appThreadId!);
+                    return {
+                      nativeThreadId: `copy-${preparedThreads.length}`,
+                      sourceNativeThreadId: "native-source",
+                      cutPoint: "cut-1",
+                      afterTokenCount: 18_000,
+                      tokensAtCut: 60_000,
+                    };
+                  }),
+              }),
+          } as never),
+          Effect.provideService(ServerSettingsService, {
+            streamChanges: Stream.never,
+            getSettings: Effect.succeed({ backgroundCompactionEnabled: true }),
+          } as never),
+        );
+
+        const queue = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        let processed: Deferred.Deferred<void> | undefined;
+        yield* service.start(
+          Stream.fromQueue(queue).pipe(
+            Stream.tap((ev) =>
+              ev.type === "turn-item.updated" &&
+              ev.payload.type === "assistant_message" &&
+              processed
+                ? Deferred.succeed(processed, undefined)
+                : Effect.void,
+            ),
+          ),
+        );
+        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+        const emit = (next: OrchestrationV2DomainEvent) =>
+          Effect.gen(function* () {
+            const done = (processed = yield* Deferred.make<void>());
+            yield* Queue.offerAll(queue, [
+              next,
+              event("turn-item.updated", { type: "assistant_message" }),
+            ]);
+            yield* Deferred.await(done);
+            yield* compactions.settled(botPtId);
+            yield* compactions.settled(regularPtId);
+          });
+
+        // 1M window (autoCompactThreshold = 967K): 60K skips regular thread, prepares Bot thread (>= 52K).
+        yield* emit({
+          ...event(
+            "provider-turn.updated",
+            {
+              id: ProviderTurnId.make("turn-regular-1m"),
+              providerThreadId: regularPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${threadId}`),
+              status: "running",
+              tokenUsage: {
+                ...usage(60_000, 1),
+                maxTokens: 1_000_000,
+                autoCompactThreshold: 967_000,
+              },
+            },
+            threadId,
+          ),
+          runId: RunId.make("run-regular-1m"),
+        } as OrchestrationV2DomainEvent);
+        expect(preparedThreads).toEqual([]);
+
+        yield* emit({
+          ...event(
+            "provider-turn.updated",
+            {
+              id: ProviderTurnId.make("turn-bot-1m"),
+              providerThreadId: botPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${botThreadId}`),
+              status: "running",
+              tokenUsage: {
+                ...usage(60_000, 1),
+                maxTokens: 1_000_000,
+                autoCompactThreshold: 967_000,
+              },
+            },
+            botThreadId,
+          ),
+          runId: RunId.make("run-bot-1m"),
+        } as OrchestrationV2DomainEvent);
+        expect(preparedThreads).toEqual([botThreadId]);
+
+        // After compaction lands with afterTokenCount = 65K, 75K is blocked by hysteresis (< 65K + 0.65*25K = 81_250).
+        yield* emit(
+          event(
+            "turn-item.updated",
+            {
+              id: TurnItemId.make("item-compacted-high"),
+              type: "compaction",
+              threadId: botThreadId,
+              runId: RunId.make("run-bot-1m"),
+              nodeId,
+              providerThreadId: botPtId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Context compacted",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              afterTokenCount: 65_000,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+            botThreadId,
+          ),
+        );
+        yield* emit({
+          ...event(
+            "provider-turn.updated",
+            {
+              id: ProviderTurnId.make("turn-bot-1m-2"),
+              providerThreadId: botPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${botThreadId}`),
+              status: "running",
+              tokenUsage: {
+                ...usage(75_000, 2),
+                maxTokens: 1_000_000,
+                autoCompactThreshold: 967_000,
+              },
+            },
+            botThreadId,
+          ),
+          runId: RunId.make("run-bot-1m"),
+        } as OrchestrationV2DomainEvent);
+        expect(preparedThreads).toEqual([botThreadId]);
+
+        yield* emit({
+          ...event(
+            "provider-turn.updated",
+            {
+              id: ProviderTurnId.make("turn-bot-1m-3"),
+              providerThreadId: botPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${botThreadId}`),
+              status: "running",
+              tokenUsage: {
+                ...usage(82_000, 3),
+                maxTokens: 1_000_000,
+                autoCompactThreshold: 967_000,
+              },
+            },
+            botThreadId,
+          ),
+          runId: RunId.make("run-bot-1m"),
+        } as OrchestrationV2DomainEvent);
+        expect(preparedThreads).toEqual([botThreadId, botThreadId]);
+      }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
+  );
+});
+
+describe("Bot soft threshold & pre-receipt compaction policy", () => {
+  const botThreadId = botConversationThreadId(BotId.make("bot-policy"), 1);
+  const nowMs = DateTime.toEpochMillis(now);
+
+  it("caps 1M windows for Bot conversations and applies hysteresis in threshold and prepare checks", () => {
+    expect(effectiveBackgroundCompactionThreshold(botThreadId, 967_000)).toBe(
+      BOT_CONVERSATION_SOFT_COMPACT_TOKENS,
+    );
+    expect(effectiveBackgroundCompactionThreshold(botThreadId, 67_000)).toBe(67_000);
+    expect(effectiveBackgroundCompactionThreshold(botThreadId, undefined)).toBe(
+      BOT_CONVERSATION_SOFT_COMPACT_TOKENS,
+    );
+    expect(effectiveBackgroundCompactionThreshold(threadId, 967_000)).toBe(967_000);
+    expect(effectiveBackgroundCompactionThreshold(botThreadId, 967_000, 65_000)).toBe(
+      65_000 + BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS,
+    );
+
+    const largeWindowUsage = {
+      ...usage(55_000, 1),
+      maxTokens: 1_000_000,
+      autoCompactThreshold: 967_000,
+    };
+    expect(shouldPrepareBackgroundCompaction(largeWindowUsage, undefined, 0, { threadId })).toBe(
+      false,
+    );
+    expect(
+      shouldPrepareBackgroundCompaction(largeWindowUsage, undefined, 0, { threadId: botThreadId }),
+    ).toBe(true);
+    // Hysteresis holds back re-preparing immediately after a high-baseline compaction.
+    expect(
+      shouldPrepareBackgroundCompaction({ ...largeWindowUsage, usedTokens: 78_000 }, undefined, 0, {
+        threadId: botThreadId,
+        lastCompactionAfterTokens: 65_000,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPrepareBackgroundCompaction({ ...largeWindowUsage, usedTokens: 82_000 }, undefined, 0, {
+        threadId: botThreadId,
+        lastCompactionAfterTokens: 65_000,
+      }),
+    ).toBe(true);
+  });
+
+  it("gates Bot receipt pre-turn compaction on driver cache expiry, soft cap, createdBy, hysteresis, and run idempotency", () => {
+    const expiredClaudeUsage: OrchestrationV2ProviderTurnTokenUsage = {
+      usedTokens: 85_000,
+      maxTokens: 1_000_000,
+      autoCompactThreshold: 967_000,
+      promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 1_000)),
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 65 * 60_000)),
+    };
+    const warmClaudeUsage: OrchestrationV2ProviderTurnTokenUsage = {
+      ...expiredClaudeUsage,
+      promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 10 * 60_000)),
+    };
+    const baseInput = {
+      threadId: botThreadId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      createdBy: "agent" as const,
+      message: "normal" as const,
+      nowMs,
+      usageByRun: [expiredClaudeUsage],
+      compactions: [] as ReadonlyArray<OrchestrationV2TurnItem>,
+      providerThreadId,
+      runId: RunId.make("run-3"),
+      runs: [run(1), run(2), run(3, { status: "starting" })],
+    };
+
+    // Cold Claude receipt >= 80K triggers for both agent and system.
+    expect(shouldPreCompactBotReceiptTurn(baseInput)).toBe(true);
+    expect(shouldPreCompactBotReceiptTurn({ ...baseInput, createdBy: "system" })).toBe(true);
+    // Warm Claude receipt never busts prompt cache.
+    expect(shouldPreCompactBotReceiptTurn({ ...baseInput, usageByRun: [warmClaudeUsage] })).toBe(
+      false,
+    );
+    // Below 80K never triggers.
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        ...baseInput,
+        usageByRun: [{ ...expiredClaudeUsage, usedTokens: 79_999 }],
+      }),
+    ).toBe(false);
+    // Human turns, non-Bot threads, and slash commands never trigger.
+    expect(shouldPreCompactBotReceiptTurn({ ...baseInput, createdBy: "user" })).toBe(false);
+    expect(shouldPreCompactBotReceiptTurn({ ...baseInput, threadId })).toBe(false);
+    expect(shouldPreCompactBotReceiptTurn({ ...baseInput, message: "other_slash" })).toBe(false);
+    expect(shouldPreCompactBotReceiptTurn({ ...baseInput, message: "compaction" })).toBe(false);
+
+    // Non-expiring driver (Codex) triggers at >= 80K without requiring promptCacheExpiresAt.
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        ...baseInput,
+        driver: ProviderDriverKind.make("codex"),
+        usageByRun: [
+          {
+            usedTokens: 85_000,
+            maxTokens: 400_000,
+            autoCompactThreshold: 258_000,
+            updatedAt: DateTime.formatIso(now),
+          },
+        ],
+      }),
+    ).toBe(true);
+
+    // Hysteresis blocks <25K growth since last compaction and allows >=25K growth.
+    const priorCompaction = (
+      afterTokenCount: number,
+      compactedRunId = RunId.make("run-2"),
+    ): OrchestrationV2TurnItem => ({
+      id: TurnItemId.make(`compact-${compactedRunId}`),
+      type: "compaction",
+      threadId: botThreadId,
+      runId: compactedRunId,
+      nodeId,
+      providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "Context compacted",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      afterTokenCount,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        ...baseInput,
+        compactions: [priorCompaction(65_000)],
+      }),
+    ).toBe(false);
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        ...baseInput,
+        usageByRun: [{ ...expiredClaudeUsage, usedTokens: 90_000 }],
+        compactions: [priorCompaction(65_000)],
+      }),
+    ).toBe(true);
+    // Same-run completed compaction guards against CUT_TURN_SETTLED re-entry loops.
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        ...baseInput,
+        compactions: [priorCompaction(20_000, RunId.make("run-3"))],
+      }),
+    ).toBe(false);
+
+    // backgroundCompactionApplyReason consumes shrinking ready copies when botReceiptSoftCompactionDue is true.
+    const highWindowUsage = [
+      { ...expiredClaudeUsage, usedTokens: 95_000, autoCompactThreshold: 967_000 },
+    ];
+    expect(
+      backgroundCompactionApplyReason({
+        compaction: {
+          ...compaction,
+          usedTokensAtCut: 90_000,
+          prepared: { ...compaction.prepared, afterTokenCount: 18_000, tokensAtCut: 90_000 },
+        },
+        message: "normal",
+        usageByRun: highWindowUsage,
+        botReceiptSoftCompactionDue: true,
+      }),
+    ).toBe("compaction_due");
+    // Non-shrinking copy is rejected so pre-turn compaction can fall back cleanly.
+    expect(
+      backgroundCompactionApplyReason({
+        compaction: {
+          ...compaction,
+          usedTokensAtCut: 20_000,
+          prepared: { ...compaction.prepared, afterTokenCount: 25_000, tokensAtCut: 20_000 },
+        },
+        message: "normal",
+        usageByRun: highWindowUsage,
+        botReceiptSoftCompactionDue: true,
+      }),
+    ).toBeNull();
+  });
+
+  it.effect(
+    "ProviderTurnStartService consumes ready background compaction or runs pre-turn compaction for Bot receipts while preserving recent conversation tail re-anchor",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(nowMs);
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "bot-receipt-turn-" });
+
+        const runTurnStartScenario = (options: {
+          readonly driver: "claudeAgent" | "codex";
+          readonly createdBy: "agent" | "system" | "user";
+          readonly cacheWarm?: boolean;
+          readonly hasReadyBackgroundCompaction?: boolean;
+          readonly previousCompactionAfterTokens?: number;
+        }) =>
+          Effect.gen(function* () {
+            const botId = BotId.make(`bot-e2e-${options.driver}-${options.createdBy}`);
+            const targetThreadId = botConversationThreadId(botId, 1);
+            const targetInstanceId = ProviderInstanceId.make(options.driver);
+            const targetDriver = ProviderDriverKind.make(options.driver);
+            const targetModelSelection = {
+              instanceId: targetInstanceId,
+              model: options.driver === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.4",
+            };
+            const targetPtId = ProviderThreadId.make(`pt-${options.driver}`);
+            const projectId = ProjectId.make("project-bot-e2e");
+            const prevRunId = RunId.make("run-1");
+            const prevAttemptId = RunAttemptId.make("attempt-1");
+            const prevNodeId = NodeId.make("node-1");
+            const prevMessageId = MessageId.make("msg-1");
+            const receiptMessageId = MessageId.make("msg-2");
+            const scopeId = CheckpointScopeId.make("scope-bot-e2e");
+
+            const calls = {
+              applyPrepared: 0,
+              compactThread: 0,
+              startTurnNativeIds: [] as Array<string | null | undefined>,
+            };
+
+            const turnFinished = yield* Deferred.make<void>();
+            const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            let openedSessionId: ProviderSessionId | undefined;
+
+            const adapter = {
+              instanceId: targetInstanceId,
+              driver: targetDriver,
+              getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+              planSelectionTransition: () =>
+                Effect.succeed({ type: "apply_on_next_turn" as const }),
+              openSession: (sessionInput: { readonly providerSessionId: ProviderSessionId }) =>
+                Effect.sync(() => {
+                  openedSessionId = sessionInput.providerSessionId;
+                  return {
+                    instanceId: targetInstanceId,
+                    driver: targetDriver,
+                    providerSessionId: sessionInput.providerSessionId,
+                    providerSession: {
+                      id: sessionInput.providerSessionId,
+                      driver: targetDriver,
+                      providerInstanceId: targetInstanceId,
+                      status: "ready" as const,
+                      capabilities: CodexProviderCapabilities,
+                      cwd: workspaceRoot,
+                      model: targetModelSelection.model,
+                      lastError: null,
+                      createdAt: now,
+                      updatedAt: now,
+                    },
+                    events: Stream.fromQueue(eventQueue),
+                    ensureThread: ({
+                      existingProviderThread,
+                    }: {
+                      readonly existingProviderThread?: OrchestrationV2ProviderThread;
+                    }) => Effect.succeed(existingProviderThread!),
+                    resumeThread: ({
+                      providerThread: pt,
+                    }: {
+                      readonly providerThread: OrchestrationV2ProviderThread;
+                    }) => Effect.succeed(pt),
+                    ...(options.hasReadyBackgroundCompaction
+                      ? {
+                          applyPreparedCompaction: ({
+                            providerThread: pt,
+                            prepared,
+                          }: {
+                            readonly providerThread: OrchestrationV2ProviderThread;
+                            readonly prepared: ProviderAdapter.ProviderAdapterPreparedCompaction;
+                          }) =>
+                            Effect.sync(() => {
+                              calls.applyPrepared++;
+                              return {
+                                ...pt,
+                                nativeThreadRef: {
+                                  driver: targetDriver,
+                                  nativeId: prepared.nativeThreadId,
+                                  strength: "strong" as const,
+                                },
+                              };
+                            }),
+                          discardPreparedCompaction: () => Effect.void,
+                        }
+                      : {}),
+                    compactThread: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
+                      Effect.gen(function* () {
+                        calls.compactThread++;
+                        const ptTurnId = ProviderTurnId.make(`compact-turn:${turnInput.attemptId}`);
+                        yield* Queue.offer(eventQueue, {
+                          type: "turn_item.updated",
+                          driver: targetDriver,
+                          turnItem: {
+                            id: TurnItemId.make(`compact-item:${turnInput.attemptId}`),
+                            threadId: turnInput.threadId,
+                            runId: turnInput.runId,
+                            nodeId: turnInput.rootNodeId,
+                            providerThreadId: turnInput.providerThread.id,
+                            providerTurnId: ptTurnId,
+                            nativeItemRef: null,
+                            parentItemId: null,
+                            ordinal: 1,
+                            type: "compaction",
+                            driver: targetDriver,
+                            status: "completed",
+                            title: "Context compacted",
+                            beforeTokenCount: 95_000,
+                            afterTokenCount: 19_000,
+                            startedAt: now,
+                            completedAt: now,
+                            updatedAt: now,
+                          },
+                        });
+                        yield* Queue.offer(eventQueue, {
+                          type: "turn.terminal",
+                          driver: targetDriver,
+                          providerThreadId: turnInput.providerThread.id,
+                          providerTurnId: ptTurnId,
+                          runOrdinal: turnInput.runOrdinal,
+                          status: "completed",
+                          failure: null,
+                          threadDisposition: "reusable",
+                        });
+                      }),
+                    startTurn: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
+                      Effect.gen(function* () {
+                        calls.startTurnNativeIds.push(
+                          turnInput.providerThread.nativeThreadRef?.nativeId,
+                        );
+                        const ptTurnId = ProviderTurnId.make(`turn:${turnInput.attemptId}`);
+                        yield* Queue.offer(eventQueue, {
+                          type: "turn.terminal",
+                          driver: targetDriver,
+                          providerThreadId: turnInput.providerThread.id,
+                          providerTurnId: ptTurnId,
+                          runOrdinal: turnInput.runOrdinal,
+                          status: "completed",
+                          failure: null,
+                          threadDisposition: "reusable",
+                        });
+                        yield* Deferred.succeed(turnFinished, undefined);
+                      }),
+                    steerTurn: () => Effect.void,
+                    interruptTurn: () => Effect.void,
+                    respondRuntimeRequest: () => Effect.void,
+                    close: () => Effect.void,
+                  };
+                }),
+            };
+
+            const runtimeLayer = ProviderReplayHarness.layerWithRegistry(
+              { name: `bot-receipt-${options.driver}-${options.createdBy}` },
+              ProviderAdapterRegistry.layerFromAdapters([adapter] as unknown as Parameters<
+                typeof ProviderAdapterRegistry.layerFromAdapters
+              >[0]),
+              {
+                databaseLayer: SqlitePersistence.layerMemory,
+                runEffectWorker: true,
+                settings: { backgroundCompactionEnabled: true },
+              },
+            );
+
+            return yield* Effect.gen(function* () {
+              const sink = yield* EventSink.EventSinkV2;
+              const orchestrator = yield* Orchestrator.OrchestratorV2;
+              const projections = yield* ProjectionStoreV2;
+              const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+              const sessions = yield* ProviderSessionManagerV2;
+
+              const providerSessionId = ProviderSessionId.make(`session-${options.driver}`);
+              const appThread: OrchestrationV2AppThread = {
+                id: targetThreadId,
+                projectId,
+                title: "Bot conversation",
+                createdBy: "user",
+                creationSource: "web",
+                providerInstanceId: targetInstanceId,
+                modelSelection: targetModelSelection,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                activeProviderThreadId: targetPtId,
+                lineage: {
+                  rootThreadId: targetThreadId,
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                },
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+                archivedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: now,
+                deletedAt: null,
+              };
+              const ptRow: OrchestrationV2ProviderThread = {
+                id: targetPtId,
+                driver: targetDriver,
+                providerInstanceId: targetInstanceId,
+                providerSessionId,
+                appThreadId: targetThreadId,
+                ownerNodeId: null,
+                nativeThreadRef: {
+                  driver: targetDriver,
+                  nativeId: "native-source",
+                  strength: "strong",
+                },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+                handoffIds: [],
+                forkedFrom: null,
+                pendingBackgroundTasks: [],
+                createdAt: now,
+                updatedAt: now,
+              };
+              const prevUsage: OrchestrationV2ProviderTurnTokenUsage = {
+                usedTokens: 95_000,
+                maxTokens: options.driver === "claudeAgent" ? 1_000_000 : 400_000,
+                autoCompactThreshold: options.driver === "claudeAgent" ? 967_000 : 258_000,
+                ...(options.driver === "claudeAgent"
+                  ? {
+                      promptCacheExpiresAt: DateTime.formatIso(
+                        DateTime.makeUnsafe(
+                          options.cacheWarm ? nowMs + 20 * 60_000 : nowMs - 60_000,
+                        ),
+                      ),
+                    }
+                  : {}),
+                updatedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 65 * 60_000)),
+              };
+
+              const seedEvents: Array<OrchestrationV2DomainEvent> = [
+                {
+                  id: EventId.make("ev-thread"),
+                  type: "thread.created",
+                  threadId: targetThreadId,
+                  occurredAt: now,
+                  payload: appThread,
+                },
+                {
+                  id: EventId.make("ev-pt"),
+                  type: "provider-thread.updated",
+                  threadId: targetThreadId,
+                  occurredAt: now,
+                  payload: ptRow,
+                },
+                {
+                  id: EventId.make("ev-scope"),
+                  type: "checkpoint-scope.created",
+                  threadId: targetThreadId,
+                  occurredAt: now,
+                  payload: {
+                    id: scopeId,
+                    threadId: targetThreadId,
+                    runId: prevRunId,
+                    nodeId: prevNodeId,
+                    parentScopeId: null,
+                    providerThreadId: targetPtId,
+                    kind: "root_run",
+                    ordinalWithinParent: 0,
+                    advancesAppRunCount: true,
+                    cwd: workspaceRoot,
+                    createdAt: now,
+                  },
+                },
+                {
+                  id: EventId.make("ev-msg-1"),
+                  type: "message.updated",
+                  threadId: targetThreadId,
+                  runId: prevRunId,
+                  occurredAt: now,
+                  payload: {
+                    id: prevMessageId,
+                    threadId: targetThreadId,
+                    runId: prevRunId,
+                    nodeId: prevNodeId,
+                    role: "user",
+                    text: "请记住：不要自动合入 PR #901。",
+                    attachments: [],
+                    streaming: false,
+                    createdBy: "user",
+                    creationSource: "web",
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make("ev-run-1"),
+                  type: "run.created",
+                  threadId: targetThreadId,
+                  runId: prevRunId,
+                  occurredAt: now,
+                  payload: {
+                    id: prevRunId,
+                    threadId: targetThreadId,
+                    ordinal: 1,
+                    providerInstanceId: targetInstanceId,
+                    modelSelection: targetModelSelection,
+                    providerThreadId: targetPtId,
+                    userMessageId: prevMessageId,
+                    rootNodeId: prevNodeId,
+                    activeAttemptId: prevAttemptId,
+                    status: "completed",
+                    requestedAt: now,
+                    startedAt: now,
+                    completedAt: now,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                },
+                {
+                  id: EventId.make("ev-attempt-1"),
+                  type: "run-attempt.created",
+                  threadId: targetThreadId,
+                  runId: prevRunId,
+                  occurredAt: now,
+                  payload: {
+                    id: prevAttemptId,
+                    runId: prevRunId,
+                    attemptOrdinal: 1,
+                    rootNodeId: prevNodeId,
+                    providerInstanceId: targetInstanceId,
+                    providerThreadId: targetPtId,
+                    providerTurnId: ProviderTurnId.make("pt-turn-1"),
+                    nativeThreadId: "native-source",
+                    reason: "initial",
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make("ev-turn-1"),
+                  type: "provider-turn.updated",
+                  threadId: targetThreadId,
+                  runId: prevRunId,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make("pt-turn-1"),
+                    providerThreadId: targetPtId,
+                    nodeId: prevNodeId,
+                    runAttemptId: prevAttemptId,
+                    nativeTurnRef: null,
+                    ordinal: 1,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                    tokenUsage: prevUsage,
+                  },
+                },
+                {
+                  id: EventId.make("ev-uitem-1"),
+                  type: "turn-item.updated",
+                  threadId: targetThreadId,
+                  runId: prevRunId,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make("uitem-1"),
+                    type: "user_message",
+                    threadId: targetThreadId,
+                    runId: prevRunId,
+                    nodeId: prevNodeId,
+                    providerThreadId: targetPtId,
+                    providerTurnId: ProviderTurnId.make("pt-turn-1"),
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1,
+                    status: "completed",
+                    title: null,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                    createdBy: "user",
+                    creationSource: "web",
+                    messageId: prevMessageId,
+                    inputIntent: "turn_start",
+                    text: "请记住：不要自动合入 PR #901。",
+                    attachments: [],
+                  },
+                },
+                ...(options.previousCompactionAfterTokens === undefined
+                  ? []
+                  : [
+                      {
+                        id: EventId.make("ev-prev-compact"),
+                        type: "turn-item.updated" as const,
+                        threadId: targetThreadId,
+                        runId: prevRunId,
+                        occurredAt: now,
+                        payload: {
+                          id: TurnItemId.make("prev-compact-item"),
+                          type: "compaction" as const,
+                          threadId: targetThreadId,
+                          runId: prevRunId,
+                          nodeId: prevNodeId,
+                          providerThreadId: targetPtId,
+                          providerTurnId: null,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: 2,
+                          status: "completed" as const,
+                          title: "Context compacted",
+                          driver: targetDriver,
+                          afterTokenCount: options.previousCompactionAfterTokens,
+                          startedAt: DateTime.makeUnsafe(nowMs - 10 * 60_000),
+                          completedAt: DateTime.makeUnsafe(nowMs - 10 * 60_000),
+                          updatedAt: DateTime.makeUnsafe(nowMs - 10 * 60_000),
+                        },
+                      },
+                    ]),
+              ];
+
+              yield* sink.write({ events: seedEvents });
+
+              if (options.hasReadyBackgroundCompaction) {
+                yield* sessions.open({
+                  threadId: targetThreadId,
+                  providerSessionId,
+                  modelSelection: targetModelSelection,
+                  runtimePolicy: {
+                    cwd: workspaceRoot,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                  },
+                });
+                const start = { appThreadId: targetThreadId, providerThreadId: targetPtId };
+                expect(yield* compactions.reserve(start)).toBe(true);
+                const bgSource: BackgroundCompactionSource = {
+                  ...start,
+                  providerSessionId: openedSessionId ?? providerSessionId,
+                  providerInstanceId: targetInstanceId,
+                  sourceNativeThreadId: "native-source",
+                  modelSelection: targetModelSelection,
+                  requiresUnpinnedHead: true,
+                  usedTokensAtCut: 90_000,
+                };
+                expect(yield* compactions.begin(start, bgSource)).toBe(true);
+                expect(
+                  yield* compactions.finish(
+                    bgSource,
+                    {
+                      nativeThreadId: "native-copy",
+                      sourceNativeThreadId: "native-source",
+                      cutPoint: "cut-uuid",
+                      afterTokenCount: 18_000,
+                      tokensAtCut: 90_000,
+                    },
+                    {},
+                  ),
+                ).toBe(true);
+              }
+
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`cmd-receipt-${options.driver}-${options.createdBy}`),
+                messageId: receiptMessageId,
+                threadId: targetThreadId,
+                text: "[Delegated Receipt] Worker completed build.",
+                attachments: [],
+                createdBy: options.createdBy,
+                creationSource: options.createdBy === "user" ? "web" : "server",
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* Deferred.await(turnFinished);
+              const projection = yield* projections.getThreadProjection(targetThreadId);
+              const latestCompaction = projection.turnItems.findLast(
+                (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
+                  item.type === "compaction" && item.status === "completed",
+              );
+              const recentTail =
+                latestCompaction === undefined
+                  ? undefined
+                  : renderRecentConversationTail({
+                      turnItems: projection.turnItems,
+                      latestCompactionItemId: latestCompaction.id,
+                      excludeMessageId: receiptMessageId,
+                    });
+              return { calls, latestCompaction, recentTail };
+            }).pipe(Effect.provide(runtimeLayer));
+          });
+
+        // 1. Cold Claude Bot receipt with ready background copy: consumes prepared copy first (no compactThread),
+        //    persists the completed compaction item ahead of the receipt turn, and starts on "native-copy".
+        const claudePrepared = yield* runTurnStartScenario({
+          driver: "claudeAgent",
+          createdBy: "agent",
+          cacheWarm: false,
+          hasReadyBackgroundCompaction: true,
+        });
+        expect(claudePrepared.calls.applyPrepared).toBe(1);
+        expect(claudePrepared.calls.compactThread).toBe(0);
+        expect(claudePrepared.calls.startTurnNativeIds).toEqual(["native-copy"]);
+        expect(claudePrepared.latestCompaction?.beforeTokenCount).toBe(95_000);
+        expect(claudePrepared.latestCompaction?.afterTokenCount).toBe(23_000);
+        expect(claudePrepared.recentTail).toContain("PR #901");
+
+        // 2. Codex Bot receipt (non-expiring cache, no prepared copy): runs compactThread once,
+        //    persists the compaction item, preserves recent tail ordering, and starts receipt turn without looping.
+        const codexFallback = yield* runTurnStartScenario({
+          driver: "codex",
+          createdBy: "system",
+        });
+        expect(codexFallback.calls.compactThread).toBe(1);
+        expect(codexFallback.calls.startTurnNativeIds).toEqual(["native-source"]);
+        expect(codexFallback.latestCompaction?.beforeTokenCount).toBe(95_000);
+        expect(codexFallback.latestCompaction?.afterTokenCount).toBe(19_000);
+        expect(codexFallback.recentTail).toContain("PR #901");
+
+        // 3. Warm Claude Bot receipt: preserves prompt cache (skips both prepared apply and pre-turn compactThread).
+        const claudeWarm = yield* runTurnStartScenario({
+          driver: "claudeAgent",
+          createdBy: "agent",
+          cacheWarm: true,
+          hasReadyBackgroundCompaction: true,
+        });
+        expect(claudeWarm.calls.applyPrepared).toBe(0);
+        expect(claudeWarm.calls.compactThread).toBe(0);
+        expect(claudeWarm.calls.startTurnNativeIds).toEqual(["native-source"]);
+
+        // 4. Human message on Codex at 95K: does not hijack human turn with pre-receipt compaction.
+        const codexHuman = yield* runTurnStartScenario({
+          driver: "codex",
+          createdBy: "user",
+        });
+        expect(codexHuman.calls.compactThread).toBe(0);
+
+        // 5. Codex Bot receipt blocked by hysteresis (last compaction 75K -> current 95K, growth 20K < 25K).
+        const codexHysteresis = yield* runTurnStartScenario({
+          driver: "codex",
+          createdBy: "agent",
+          previousCompactionAfterTokens: 75_000,
+        });
+        expect(codexHysteresis.calls.compactThread).toBe(0);
+
+        // 6. Cold Claude Bot receipt with NO ready background copy falls back to compactThread once.
+        const claudeColdFallback = yield* runTurnStartScenario({
+          driver: "claudeAgent",
+          createdBy: "agent",
+          cacheWarm: false,
+          hasReadyBackgroundCompaction: false,
+        });
+        expect(claudeColdFallback.calls.applyPrepared).toBe(0);
+        expect(claudeColdFallback.calls.compactThread).toBe(1);
+        expect(claudeColdFallback.latestCompaction?.afterTokenCount).toBe(19_000);
+        expect(claudeColdFallback.recentTail).toContain("PR #901");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

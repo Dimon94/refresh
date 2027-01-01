@@ -1,8 +1,10 @@
-import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isBotConversationThread } from "@t3tools/contracts/bots";
 import {
   isListedThreadLineage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
@@ -19,9 +21,15 @@ import { runOutcome } from "./RestartBackgroundNote.ts";
 // that a cold re-read is cheap, so compacting mostly loses context for little
 // saving.
 const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
+// Caps Bot conversations below 200K defaults and 1M context windows while avoiding
+// warm-cache compaction churn on small conversations (<60K).
+export const BOT_IDLE_COMPACTION_SOFT_CAP_TOKENS = 60_000;
+export const BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS = 25_000;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
+// Fallback TTL matching Claude's 1h cache plus slack when a 100%-cached turn omits promptCacheExpiresAt.
+const CLAUDE_CACHE_EXPIRY_FALLBACK_MS = 70 * 60_000;
 const CLAUDE_SESSION_CRON_TASK_PREFIX = "claude-session-cron:";
 
 // ScheduleWakeup and session crons live only in the Claude process without
@@ -62,6 +70,79 @@ export function isPromptCacheWarm(
 ): boolean {
   const endMs = promptCacheEndMs(latestTokenUsage(providerTurns, providerThreadId));
   return endMs !== null && nowMs < endMs;
+}
+
+/**
+ * Whether a Claude session's prompt cache has expired so the next turn will read cold anyway.
+ * Uses explicit `promptCacheExpiresAt` when reported, falling back to `updatedAt + TTL` for
+ * 100%-cache-hit turns that omit an explicit expiry timestamp.
+ */
+export function isClaudePromptCacheExpired(
+  usage: ReturnType<typeof latestTokenUsage>,
+  nowMs: number,
+): boolean {
+  if (usage === undefined) return false;
+  const endMs = promptCacheEndMs(usage);
+  if (endMs !== null) return nowMs >= endMs;
+  const updatedAtMs = Date.parse(usage.updatedAt);
+  if (!Number.isFinite(updatedAtMs)) return false;
+  return nowMs >= updatedAtMs + (usage.promptCacheTtlMs ?? CLAUDE_CACHE_EXPIRY_FALLBACK_MS);
+}
+
+export function effectiveIdleCompactionThreshold(
+  threadId: ThreadId,
+  usage: ReturnType<typeof latestTokenUsage>,
+): number {
+  if (!isBotConversationThread(threadId)) return MIN_CONTEXT_TOKENS;
+  const existingThreshold =
+    usage?.autoCompactThreshold !== undefined && usage.autoCompactThreshold > 0
+      ? Math.min(MIN_CONTEXT_TOKENS, usage.autoCompactThreshold)
+      : MIN_CONTEXT_TOKENS;
+  return Math.min(BOT_IDLE_COMPACTION_SOFT_CAP_TOKENS, existingThreshold);
+}
+
+function latestCompletedCompactionOnProviderThread(
+  records: Pick<IdleCompactionRecords, "runs" | "turnItems">,
+  providerThreadId: ProviderThreadId,
+): Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined {
+  const rolledBackRunIds = new Set(
+    records.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  return records.turnItems
+    .filter(
+      (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
+        item.type === "compaction" &&
+        item.status === "completed" &&
+        item.providerThreadId === providerThreadId &&
+        (item.runId === null || !rolledBackRunIds.has(item.runId)),
+    )
+    .reduce<Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined>(
+      (latest, candidate) => {
+        if (latest === undefined) return candidate;
+        const latestAt = DateTime.toEpochMillis(latest.completedAt ?? latest.updatedAt);
+        const candidateAt = DateTime.toEpochMillis(candidate.completedAt ?? candidate.updatedAt);
+        return candidateAt > latestAt ||
+          (candidateAt === latestAt && candidate.ordinal >= latest.ordinal)
+          ? candidate
+          : latest;
+      },
+      undefined,
+    );
+}
+
+function hasSatisfiedIdleCompactionHysteresis(input: {
+  readonly usedTokens: number;
+  readonly effectiveThreshold: number;
+  readonly latestRunId: IdleCompactionRecords["runs"][number]["id"];
+  readonly latestCompaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined;
+}): boolean {
+  const { usedTokens, effectiveThreshold, latestRunId, latestCompaction } = input;
+  if (latestCompaction === undefined) return true;
+  if (latestCompaction.afterTokenCount !== undefined) {
+    return usedTokens - latestCompaction.afterTokenCount >= BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS;
+  }
+  if (latestCompaction.runId === latestRunId) return false;
+  return usedTokens >= effectiveThreshold + BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS;
 }
 
 export type IdleCompactionRecords = Pick<
@@ -152,7 +233,22 @@ export function idleCompactionWindow(
   )
     return null;
   const usage = latestTokenUsage(providerTurns, providerThread.id);
-  if ((usage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  const threshold = effectiveIdleCompactionThreshold(thread.id, usage);
+  if (usage === undefined || usage.usedTokens < threshold) return null;
+  if (
+    isBotConversationThread(thread.id) &&
+    !hasSatisfiedIdleCompactionHysteresis({
+      usedTokens: usage.usedTokens,
+      effectiveThreshold: threshold,
+      latestRunId: latestRun.id,
+      latestCompaction: latestCompletedCompactionOnProviderThread(
+        { runs, turnItems },
+        providerThread.id,
+      ),
+    })
+  ) {
+    return null;
+  }
   const endMs = promptCacheEndMs(usage);
   if (endMs === null || nowMs >= endMs) return null;
   return {
