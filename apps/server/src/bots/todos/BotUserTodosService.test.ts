@@ -22,7 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as BotDatabase from "../BotDatabase.ts";
-import { handleBotTodoSyncEvent } from "./BotTodoSyncReactor.ts";
+import { handleBotTodoSyncEvent, recoverBotOutcomes } from "./BotTodoSyncReactor.ts";
 import * as BotUserTodosService from "./BotUserTodosService.ts";
 
 const BASE_MS = Date.UTC(2026, 11, 29, 10, 0, 0);
@@ -730,5 +730,425 @@ describe("BotUserTodosService", () => {
         });
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "covers reservation rollback, checklist preflight, replay dedupe, permissionDenied parity, explicit waiting, excerpt update, null-origin DM claim, cross-turn text, two-step send bind, and delegated readback",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const layer = yield* makeTodosLayer();
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          const todos = yield* BotUserTodosService.BotUserTodosService;
+          const botId = BotId.make("bot-compat-regression");
+          yield* insertBot(botId, "Compat Bot");
+          const dm = botConversationThreadId(botId, 1);
+          const otherDm = botConversationThreadId(botId, 2);
+
+          // 1. Null-origin Bot-level todo visible in DM, deduped on upsert, and claimed while other DM stays isolated.
+          const unassigned = yield* todos.upsert({
+            botId,
+            title: "Workbench unassigned task",
+            dedupeKey: "wb-unassigned",
+            status: "pending",
+          });
+          const otherDmTodo = yield* todos.upsert({
+            botId,
+            title: "Other DM task",
+            originThreadId: otherDm,
+            dedupeKey: "other-dm-task",
+            status: "pending",
+          });
+          const dmBlock = yield* todos.renderOpenTodosBlock(botId, undefined, {
+            originThreadId: dm,
+          });
+          expect(dmBlock).toContain(unassigned.id);
+          expect(dmBlock).not.toContain(otherDmTodo.id);
+          const dmList = yield* todos.list({ botId, originThreadId: dm });
+          expect(dmList.map((item) => item.id)).toEqual([unassigned.id]);
+          const claimed = yield* todos.upsert({
+            botId,
+            callerThreadId: dm,
+            title: "Workbench unassigned task",
+            dedupeKey: "wb-unassigned",
+            status: "in_progress",
+          });
+          expect(claimed.id).toBe(unassigned.id);
+          expect(claimed.originThreadId).toBe(dm);
+
+          // 2. Cross-turn clarification direct text delivery + P2-1 same-turn excerpt correction (A -> B).
+          const turn1Msg = MessageId.make("dm-turn-1");
+          const turn2Msg = MessageId.make("dm-turn-2");
+          const textTodo = yield* todos.upsert({
+            botId,
+            callerThreadId: dm,
+            callerMessageId: turn1Msg,
+            title: "Draft concise rollout checklist",
+            status: "waiting",
+          });
+          yield* todos.upsert({
+            botId,
+            id: textTodo.id,
+            callerThreadId: dm,
+            callerMessageId: turn2Msg,
+            title: "Draft concise rollout checklist",
+            status: "in_progress",
+          });
+          const turn2Delivery = delivery(
+            dm,
+            turn2Msg,
+            "run-turn-2",
+            "Final checklist B: canary 5% then 100%.",
+          );
+          yield* todos.complete({
+            botId,
+            id: textTodo.id,
+            originThreadId: dm,
+            run: turn2Delivery.run,
+            selfCheckExcerpt: "Draft excerpt A",
+            resultSummary: "Summary A",
+          });
+          yield* todos.complete({
+            botId,
+            id: textTodo.id,
+            originThreadId: dm,
+            run: turn2Delivery.run,
+            selfCheckExcerpt: "canary 5% then 100%",
+            resultSummary: "Summary B",
+          });
+          yield* todos.recordDelivery(turn2Delivery.run, turn2Delivery.message);
+          expect((yield* todos.list({ botId, id: textTodo.id }))[0]).toMatchObject({
+            status: "completed",
+            completedBy: "bot",
+            acceptance: "self_check",
+            resultSummary: "Summary B",
+          });
+
+          // 3. P1-5 checklist guard + P1-2 reservation rollback preserves active link A + crash recovery attaches B.
+          const scoped = yield* todos.upsert({
+            botId,
+            callerThreadId: dm,
+            title: "Run non-Git audit",
+            scopeReady: true,
+            criteria: [{ id: "audit", description: "Complete worker audit", required: true }],
+          });
+          const scopedRef = { botId, id: scoped.id, originThreadId: dm, scopeRevision: 1 };
+          const unguarded = yield* Effect.result(
+            todos.preflightDispatch({
+              botId,
+              originThreadId: dm,
+              outcomeTodoId: scoped.id,
+            }),
+          );
+          expect(unguarded._tag).toBe("Failure");
+          if (unguarded._tag === "Failure") {
+            expect(unguarded.failure.message).toContain("audit");
+          }
+
+          const dispatchA = yield* todos.preflightDispatch({
+            botId,
+            originThreadId: dm,
+            outcomeTodoId: scoped.id,
+            scopeRevision: 1,
+            criterionId: "audit",
+            dispatchKey: "delegate:req-a",
+            plannedLink: "delegate:task-a",
+          });
+          expect(dispatchA).not.toBeNull();
+          yield* todos.autoTrackDelegation({
+            botId,
+            callerThreadId: dm,
+            outcomeTodoId: scoped.id,
+            scopeRevision: 1,
+            criterionId: "audit",
+            title: scoped.title,
+            dedupeKey: "delegate:req-a",
+            linkedTaskId: "delegate:task-a",
+          });
+          // Reserve B then release on pre-dispatch failure: A must remain active and receive receipts.
+          const dispatchB = yield* todos.preflightDispatch({
+            botId,
+            originThreadId: dm,
+            outcomeTodoId: scoped.id,
+            scopeRevision: 1,
+            criterionId: "audit",
+            dispatchKey: "delegate:req-b-rejected",
+            plannedLink: "delegate:task-b-rejected",
+          });
+          expect(dispatchB).not.toBeNull();
+          yield* todos.releaseDispatch(dispatchB!);
+          yield* todos.syncLinkedTaskOutcome({
+            botId,
+            originThreadId: dm,
+            linkedTaskId: "delegate:task-a",
+            outcome: "completed",
+            sourceSequence: 10,
+          });
+          expect((yield* todos.getAcceptance(scopedRef))?.links).toMatchObject([
+            { dispatch_key: "delegate:req-a", active: 1, attached: 1, outcome: "completed" },
+          ]);
+
+          // 4. P1-1 trusted delegated readback verifies non-Git scoped criterion; revocation blocks re-pass of same evidenceId.
+          yield* todos.verifyDelegatedReadback(scopedRef, () => Effect.succeed(null));
+          const scopedFinal = delivery(dm, turn2Msg, "run-scoped-final", "Audit report delivered.");
+          expect(
+            (yield* Effect.result(todos.complete({ ...scopedRef, run: scopedFinal.run })))._tag,
+          ).toBe("Failure");
+          yield* todos.verifyDelegatedReadback(scopedRef, () =>
+            Effect.succeed({
+              evidenceId: "delegated-readback:delegate:task-a:r1",
+              sourceVersion: "delegate:task-a:r1",
+              method: "delegated_subagent_readback",
+            }),
+          );
+          yield* todos.complete({ ...scopedRef, run: scopedFinal.run });
+          yield* todos.recordDelivery(scopedFinal.run, scopedFinal.message);
+          expect((yield* todos.list({ botId, id: scoped.id }))[0]).toMatchObject({
+            status: "completed",
+            completedBy: "bot",
+            acceptance: "verified",
+          });
+          yield* todos.revokeAcceptance(
+            scopedRef,
+            "delegated-readback:delegate:task-a:r1",
+            "Artifact withdrawn",
+          );
+          expect((yield* todos.list({ botId, id: scoped.id }))[0]).toMatchObject({
+            status: "waiting",
+            completedBy: null,
+            acceptance: "unknown",
+          });
+          // Re-running readback with the same revoked evidenceId must NOT resurrect the pass.
+          yield* todos.verifyDelegatedReadback(scopedRef, () =>
+            Effect.succeed({
+              evidenceId: "delegated-readback:delegate:task-a:r1",
+              sourceVersion: "delegate:task-a:r1",
+              method: "delegated_subagent_readback",
+            }),
+          );
+          expect(
+            (yield* Effect.result(todos.complete({ ...scopedRef, run: scopedFinal.run })))._tag,
+          ).toBe("Failure");
+
+          // 5. P1-4 legacy delegate_task replay after receipt fills sourceRunId does not create a second Todo.
+          const legacyDelegated = yield* todos.autoTrackDelegation({
+            botId,
+            callerThreadId: dm,
+            linkedTaskId: "delegate:legacy-replay-1",
+            title: "Legacy async worker",
+            dedupeKey: "delegate:client-req-1",
+          });
+          expect(legacyDelegated).not.toBeNull();
+          yield* todos.syncLinkedTaskOutcome({
+            botId,
+            originThreadId: dm,
+            linkedTaskId: "delegate:legacy-replay-1",
+            outcome: "completed",
+            sourceRunId: "run-child-1",
+            sourceSequence: 1,
+          });
+          const replayed = yield* todos.autoTrackDelegation({
+            botId,
+            callerThreadId: dm,
+            linkedTaskId: "delegate:legacy-replay-1",
+            title: "Legacy async worker",
+            dedupeKey: "delegate:client-req-1",
+          });
+          expect(replayed?.id).toBe(legacyDelegated!.id);
+
+          // 6. Legacy empty-checklist delegated todo completes after trusted readback + persisted parent reply.
+          const legacyScope = {
+            botId,
+            id: legacyDelegated!.id,
+            originThreadId: dm,
+            scopeRevision: 1,
+          };
+          expect(
+            (yield* Effect.result(
+              todos.complete({
+                ...legacyScope,
+                run: delivery(dm, turn2Msg, "run-legacy-done", "Legacy report delivered.").run,
+              }),
+            ))._tag,
+          ).toBe("Failure");
+          yield* todos.verifyDelegatedReadback(legacyScope, () =>
+            Effect.succeed({
+              evidenceId: "delegated-readback:delegate:legacy-replay-1:run-child-1",
+              sourceVersion: "delegate:legacy-replay-1:run-child-1",
+              method: "delegated_subagent_readback",
+            }),
+          );
+          const legacyDelivery = delivery(
+            dm,
+            turn2Msg,
+            "run-legacy-done",
+            "Legacy report delivered.",
+          );
+          yield* todos.complete({ ...legacyScope, run: legacyDelivery.run });
+          yield* todos.recordDelivery(legacyDelivery.run, legacyDelivery.message);
+          expect((yield* todos.list({ botId, id: legacyDelegated!.id }))[0]).toMatchObject({
+            status: "completed",
+            completedBy: "bot",
+            acceptance: "verified",
+          });
+
+          // 7. User explicit waiting is preserved against late success receipt.
+          const waitTodo = yield* todos.upsert({
+            botId,
+            callerThreadId: dm,
+            title: "Await owner confirmation",
+            status: "in_progress",
+          });
+          yield* todos.autoTrackDelegation({
+            botId,
+            callerThreadId: dm,
+            outcomeTodoId: waitTodo.id,
+            linkedTaskId: "delegate:late-ok",
+            title: waitTodo.title,
+            dedupeKey: "delegate:late-ok",
+          });
+          yield* todos.upsert({
+            botId,
+            id: waitTodo.id,
+            title: waitTodo.title,
+            status: "waiting",
+          });
+          yield* todos.syncLinkedTaskOutcome({
+            botId,
+            originThreadId: dm,
+            linkedTaskId: "delegate:late-ok",
+            outcome: "completed",
+            sourceSequence: 5,
+          });
+          expect((yield* todos.list({ botId, id: waitTodo.id }))[0]?.status).toBe("waiting");
+
+          // 8. Two-step empty launch -> send binds run/message + P1-3 live/recovery parity for permissionDenied=true.
+          const childThread = ThreadId.make("thread-two-step-child");
+          const childMsg = MessageId.make("msg-first-send");
+          const childRun = RunId.make("run-two-step-1");
+          const twoStepTodo = yield* todos.upsert({
+            botId,
+            callerThreadId: dm,
+            title: "Two-step launched work",
+            status: "in_progress",
+          });
+          yield* todos.autoTrackDelegation({
+            botId,
+            callerThreadId: dm,
+            outcomeTodoId: twoStepTodo.id,
+            linkedTaskId: `thread:${childThread}`,
+            title: twoStepTodo.title,
+            dedupeKey: `launch:${childThread}`,
+          });
+          yield* todos.bindLaunchedThreadRun({
+            botId,
+            originThreadId: dm,
+            linkedTaskId: `thread:${childThread}`,
+            sourceRunId: childRun,
+            sourceMessageId: childMsg,
+          });
+          const targets = yield* todos.runTargets(childThread, childRun, childMsg);
+          expect(targets).toContainEqual({
+            kind: "launch",
+            bot_id: botId,
+            origin_thread_id: dm,
+          });
+          const deniedRun = {
+            id: childRun,
+            threadId: childThread,
+            userMessageId: childMsg,
+            status: "completed" as const,
+            permissionDenied: true,
+            completedAt: DateTime.makeUnsafe(BASE_MS + 10_000),
+          } as unknown as OrchestrationV2Run;
+          yield* TestClock.adjust("5 seconds");
+          yield* recoverBotOutcomes({
+            sql,
+            todos,
+            getThreadShell: () => Effect.succeed(null),
+            getSubagents: () => Effect.succeed([]),
+            readLinkedRun: (threadId, runId) =>
+              Effect.succeed(threadId === childThread && runId === childRun ? deniedRun : null),
+          });
+          expect(
+            (yield* todos.getAcceptance({
+              botId,
+              id: twoStepTodo.id,
+              originThreadId: dm,
+              scopeRevision: 1,
+            }))?.links[0]?.outcome,
+          ).toBe("failed");
+          expect((yield* todos.list({ botId, id: twoStepTodo.id }))[0]?.status).toBe("waiting");
+
+          // 9. P1-2 crash recovery attaches an unattached reservation with plannedLink, supersedes old link, and syncs receipt.
+          const crashTodo = yield* todos.upsert({
+            botId,
+            callerThreadId: dm,
+            title: "Crash recovery attach",
+            scopeReady: true,
+            criteria: [{ id: "work", description: "Finish delegated work", required: true }],
+          });
+          const crashScope = { botId, id: crashTodo.id, originThreadId: dm, scopeRevision: 1 };
+          yield* todos.preflightDispatch({
+            botId,
+            originThreadId: dm,
+            outcomeTodoId: crashTodo.id,
+            scopeRevision: 1,
+            criterionId: "work",
+            dispatchKey: "delegate:old-key",
+            plannedLink: "delegate:old-node",
+          });
+          yield* todos.autoTrackDelegation({
+            botId,
+            callerThreadId: dm,
+            outcomeTodoId: crashTodo.id,
+            scopeRevision: 1,
+            criterionId: "work",
+            title: crashTodo.title,
+            dedupeKey: "delegate:old-key",
+            linkedTaskId: "delegate:old-node",
+          });
+          yield* todos.preflightDispatch({
+            botId,
+            originThreadId: dm,
+            outcomeTodoId: crashTodo.id,
+            scopeRevision: 1,
+            criterionId: "work",
+            dispatchKey: "delegate:new-key",
+            plannedLink: "delegate:new-node",
+          });
+          yield* TestClock.adjust("5 seconds");
+          yield* recoverBotOutcomes({
+            sql,
+            todos,
+            getThreadShell: () => Effect.succeed(null),
+            getSubagents: () =>
+              Effect.succeed([
+                {
+                  id: NodeId.make("new-node"),
+                  threadId: dm,
+                  runId: RunId.make("run-recovered-new"),
+                  status: "completed",
+                  result: "Recovered subagent output",
+                  updatedAt: DateTime.makeUnsafe(BASE_MS + 20_000),
+                } as unknown as OrchestrationV2Subagent,
+              ]),
+          });
+          const crashLinks = (yield* todos.getAcceptance(crashScope))?.links ?? [];
+          expect(crashLinks).toContainEqual(
+            expect.objectContaining({ dispatch_key: "delegate:old-key", active: 0 }),
+          );
+          expect(crashLinks).toContainEqual(
+            expect.objectContaining({
+              dispatch_key: "delegate:new-key",
+              active: 1,
+              attached: 1,
+              outcome: "completed",
+              source_run_id: "run-recovered-new",
+            }),
+          );
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

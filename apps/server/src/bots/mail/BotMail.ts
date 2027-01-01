@@ -980,30 +980,37 @@ export const make = (deps: DelegatedTaskDeps) => {
       return yield* new BotNotFoundError({ botId: input.toBotId });
     if (!enabled.some((row) => row.id === fromBotId))
       return yield* invalid("The sending Bot is not enabled.");
-    if (input.scopeRevision !== undefined || input.criterionId !== undefined) {
-      if (
-        replyTo.kind !== "thread" ||
-        replyTo.threadId !== callerThreadId ||
-        input.outcomeTodoId === undefined ||
-        input.scopeRevision === undefined ||
-        input.criterionId === undefined ||
-        input.dispatchKey === undefined
-      ) {
-        return yield* invalid(
-          "An outcome dispatch requires the owning conversation, todo id, revision, criterion and dispatchKey.",
-        );
-      }
-      yield* userTodos.reserveDispatch({
-        botId: fromBotId,
-        id: input.outcomeTodoId,
-        originThreadId: callerThreadId,
-        scopeRevision: input.scopeRevision,
-        criterionId: input.criterionId,
-        dispatchKey: `mail:${input.dispatchKey}`,
-        dispatchTarget: input.toBotId,
-      });
-    }
-    return yield* deliver(fromBotId, replyTo, callerThreadId, input, SecureRandom.uuidV4Unsafe());
+    const mailId = SecureRandom.uuidV4Unsafe();
+    const reserved =
+      input.outcomeTodoId !== undefined ||
+      input.scopeRevision !== undefined ||
+      input.criterionId !== undefined
+        ? replyTo.kind !== "thread" || replyTo.threadId !== callerThreadId
+          ? input.scopeRevision !== undefined || input.criterionId !== undefined
+            ? yield* invalid(
+                "An outcome dispatch requires the owning conversation, todo id, revision, criterion and dispatchKey.",
+              )
+            : null
+          : yield* userTodos.preflightDispatch({
+              botId: fromBotId,
+              originThreadId: callerThreadId,
+              ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
+              ...(input.scopeRevision === undefined ? {} : { scopeRevision: input.scopeRevision }),
+              ...(input.criterionId === undefined ? {} : { criterionId: input.criterionId }),
+              ...(input.dispatchKey === undefined
+                ? {}
+                : { dispatchKey: `mail:${input.dispatchKey}` }),
+              dispatchTarget: input.toBotId,
+              plannedLink: `mail:${mailId}`,
+            })
+        : null;
+    return yield* deliver(fromBotId, replyTo, callerThreadId, input, mailId).pipe(
+      Effect.tapError((error) =>
+        reserved !== null && error._tag === "BotValidationError"
+          ? userTodos.releaseDispatch(reserved).pipe(Effect.orElseSucceed(() => undefined))
+          : Effect.void,
+      ),
+    );
   });
 
   const followUp = Effect.fn("DelegatedTasks.followUp")(

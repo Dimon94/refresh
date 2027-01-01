@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BOT_TODO_COMPLETE_MCP_TOOL,
   BOT_TODO_LIST_MCP_TOOL,
@@ -7,6 +7,7 @@ import {
   type BotId,
   BotRunTrigger,
   GLOBAL_STRUCTURED_MEMORY_SCOPE,
+  TaskReport,
   botStructuredMemoryScope,
   parseBotGroupThreadId,
   isBotGroupThread,
@@ -21,6 +22,7 @@ import {
   type RefreshBotsRequest,
 } from "@t3tools/contracts/bots";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -31,6 +33,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { isLockedMemoryError, memory, wakeScope } from "../../../bots/memory/BotMemory.ts";
 import { makeStructuredMemory } from "../../../bots/memory/StructuredMemoryService.ts";
 import { makeBotUserTodos } from "../../../bots/todos/BotUserTodosService.ts";
+import { terminalRunOutcome } from "../../../bots/todos/BotTodoSyncReactor.ts";
 import { ServerConfig } from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -357,6 +360,135 @@ export const layer = McpToolAccess.toLayer(
       );
       return Option.getOrUndefined(commit)?.commitSha;
     });
+    const decodeTaskReport = Schema.decodeUnknownOption(Schema.fromJsonString(TaskReport));
+    const readDelegatedArtifact = Effect.fn("mcp.botTodos.readDelegatedArtifact")(function* (
+      caller: { readonly botId: BotId; readonly threadId: ThreadId },
+      link: {
+        readonly linkedTaskId: string;
+        readonly sourceRunId: string | null;
+        readonly sourceMessageId: string | null;
+      },
+    ) {
+      const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+      if (link.linkedTaskId.startsWith("thread:")) {
+        if (Option.isNone(threads)) return null;
+        const childThreadId = ThreadId.make(link.linkedTaskId.slice("thread:".length));
+        const runRecords =
+          link.sourceRunId !== null
+            ? yield* threads.value
+                .getThreadRecords(childThreadId, ["runs", "messages"], {
+                  runIds: [RunId.make(link.sourceRunId)],
+                  messageRunIds: [RunId.make(link.sourceRunId)],
+                  messageRoles: ["assistant"],
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+            : link.sourceMessageId !== null
+              ? yield* threads.value
+                  .getThreadRecords(childThreadId, ["runs", "messages"], {
+                    runForMessageId: MessageId.make(link.sourceMessageId),
+                    messageRoles: ["assistant"],
+                  })
+                  .pipe(Effect.orElseSucceed(() => null))
+              : null;
+        if (
+          runRecords === null ||
+          runRecords.thread.deletedAt !== null ||
+          runRecords.thread.launchedFrom?.threadId !== caller.threadId ||
+          runRecords.thread.launchedFrom.environmentId !== undefined
+        ) {
+          return null;
+        }
+        const run = runRecords.runs[0];
+        if (
+          run === undefined ||
+          run.completedAt === null ||
+          terminalRunOutcome(run) !== "completed"
+        )
+          return null;
+        const message = runRecords.messages.findLast(
+          (entry) => entry.runId === run.id && !entry.streaming && entry.text.trim() !== "",
+        );
+        if (message === undefined) return null;
+        return {
+          evidenceId: `delegated-readback:thread:${childThreadId}:${run.id}:${message.id}`,
+          sourceVersion: `thread:${childThreadId}:${run.id}:${message.id}`,
+          method: "delegated_thread_readback",
+        };
+      }
+      if (link.linkedTaskId.startsWith("delegate:")) {
+        if (Option.isNone(threads)) return null;
+        const taskId = link.linkedTaskId.slice("delegate:".length);
+        const parentRecords = yield* threads.value
+          .getThreadRecords(caller.threadId, ["subagents"])
+          .pipe(Effect.orElseSucceed(() => null));
+        const subagent = parentRecords?.subagents.find(
+          (entry) =>
+            entry.id === taskId &&
+            entry.threadId === caller.threadId &&
+            (link.sourceRunId === null || entry.runId === link.sourceRunId),
+        );
+        if (subagent === undefined || subagent.status !== "completed") return null;
+        let hasDeliverable = Boolean(subagent.result?.trim());
+        let deliverableVersion = DateTime.formatIso(subagent.updatedAt);
+        if (!hasDeliverable && subagent.childThreadId !== null) {
+          const childRecords = yield* threads.value
+            .getThreadRecords(subagent.childThreadId, ["messages"], {
+              messageRoles: ["assistant"],
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          const childMessage = childRecords?.messages.findLast(
+            (entry) => !entry.streaming && entry.text.trim() !== "",
+          );
+          if (childMessage !== undefined) {
+            hasDeliverable = true;
+            deliverableVersion = childMessage.id;
+          }
+        }
+        if (!hasDeliverable) return null;
+        return {
+          evidenceId: `delegated-readback:delegate:${taskId}:${subagent.runId ?? ""}:${deliverableVersion}`,
+          sourceVersion: `delegate:${taskId}:${subagent.runId ?? ""}:${deliverableVersion}`,
+          method: "delegated_subagent_readback",
+        };
+      }
+      if (link.linkedTaskId.startsWith("mail:")) {
+        const mailId = link.linkedTaskId.slice("mail:".length);
+        const [row] = yield* db<{
+          run_id: string;
+          report_json: string | null;
+          failure_class: string | null;
+        }>`
+          SELECT d.run_id, d.report_json, d.failure_class FROM delegated_tasks d
+          LEFT JOIN delegated_task_senders s ON s.bot_id = d.from_bot_id
+          WHERE d.from_bot_id = ${caller.botId} AND d.id = ${mailId}
+            AND d.generation = COALESCE(s.generation, 0)
+            AND (${link.sourceRunId} IS NULL OR d.run_id = ${link.sourceRunId})
+            AND d.report_json IS NOT NULL
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        if (
+          row === undefined ||
+          row.report_json === null ||
+          row.failure_class === "quality_rejected"
+        )
+          return null;
+        const report = decodeTaskReport(row.report_json);
+        if (
+          Option.isNone(report) ||
+          report.value.status !== "completed" ||
+          report.value.gateVerdict === "block" ||
+          report.value.summary.trim() === ""
+        ) {
+          return null;
+        }
+        return {
+          evidenceId: `delegated-readback:mail:${mailId}:${row.run_id}`,
+          sourceVersion: `mail:${mailId}:${row.run_id}`,
+          method: "delegated_mail_readback",
+        };
+      }
+      return null;
+    });
     const completeTodo = Effect.fn("mcp.botTodos.complete")(function* (
       caller: { readonly botId: BotId; readonly threadId: ThreadId },
       request: BotTodoCompleteMcpInput & { readonly completedBy?: "bot" | "user" },
@@ -371,6 +503,9 @@ export const layer = McpToolAccess.toLayer(
       if (run !== undefined && request.completedBy !== "user") {
         yield* userTodos
           .verifyWorkspaceHead(scope, run.id, readWorkspaceHead(caller.threadId))
+          .pipe(Effect.mapError(mapValidationError));
+        yield* userTodos
+          .verifyDelegatedReadback(scope, (link) => readDelegatedArtifact(caller, link))
           .pipe(Effect.mapError(mapValidationError));
       }
       return yield* userTodos

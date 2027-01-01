@@ -815,8 +815,9 @@ const make = Effect.gen(function* () {
           ON bot_todo_links (todo_id, revision, criterion_id)
           WHERE active = 1 AND outcome IN ('failed', 'needs_input', 'cancelled', 'conflict')
       `;
+      yield* sql`DROP TRIGGER IF EXISTS bot_todo_apply_receipt`;
       yield* sql`
-        CREATE TRIGGER IF NOT EXISTS bot_todo_apply_receipt
+        CREATE TRIGGER bot_todo_apply_receipt
         AFTER UPDATE OF outcome ON bot_todo_links
         WHEN NEW.receipt_at IS NOT NULL
         BEGIN
@@ -831,9 +832,21 @@ const make = Effect.gen(function* () {
                   WHERE json_extract(c.value, '$.id') = l.criterion_id
                     AND json_extract(c.value, '$.required') = 1
                 ))
-            ) THEN 'waiting' ELSE 'in_progress' END,
+            ) THEN 'waiting'
+            WHEN status = 'waiting' AND recovery_reason IS NULL THEN 'waiting'
+            ELSE 'in_progress' END,
             result_summary = COALESCE(NEW.receipt_summary, result_summary),
-            recovery_reason = NULL,
+            recovery_reason = CASE WHEN EXISTS (
+              SELECT 1 FROM bot_todo_links l
+              JOIN bot_todo_scopes s ON s.todo_id = l.todo_id AND s.revision = l.revision
+              WHERE l.todo_id = NEW.todo_id AND l.revision = NEW.revision AND l.active = 1
+                AND l.outcome IN ('failed', 'needs_input', 'cancelled', 'conflict')
+                AND (s.criteria_json = '[]' OR EXISTS (
+                  SELECT 1 FROM json_each(s.criteria_json) c
+                  WHERE json_extract(c.value, '$.id') = l.criterion_id
+                    AND json_extract(c.value, '$.required') = 1
+                ))
+            ) THEN 'result_blocked' ELSE NULL END,
             updated_at = NEW.receipt_at
           WHERE id = NEW.todo_id AND scope_revision = NEW.revision
             AND status IN ('pending', 'in_progress', 'waiting');

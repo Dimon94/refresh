@@ -16,6 +16,8 @@ import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 import {
   autoTrackBotDelegationOutcome,
+  bindBotLaunchedThreadRun,
+  releaseBotDelegationOutcome,
   reserveBotDelegationOutcome,
   botActiveStandingRules,
   botThreadCaller,
@@ -47,7 +49,7 @@ const handlers = {
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const todoDispatchKey =
         input.clientRequestId === undefined ? undefined : `delegate:${input.clientRequestId}`;
-      yield* reserveBotDelegationOutcome({
+      const reserved = yield* reserveBotDelegationOutcome({
         callerThreadId: scope.thread?.threadId,
         outcomeTodoId: input.outcomeTodoId,
         scopeRevision: input.scopeRevision,
@@ -64,7 +66,15 @@ const handlers = {
                 }),
               })}`,
       });
-      const result = yield* service.delegateTask(scope, input);
+      const result = yield* service
+        .delegateTask(scope, input)
+        .pipe(
+          Effect.tapError((error) =>
+            error.code !== "orchestration_error"
+              ? releaseBotDelegationOutcome(reserved)
+              : Effect.void,
+          ),
+        );
       const standingRules = yield* botActiveStandingRules(scope.thread?.threadId);
       const outcomeTodoId = yield* autoTrackBotDelegationOutcome({
         callerThreadId: scope.thread?.threadId,
@@ -284,7 +294,16 @@ const handlers = {
               .pipe(Effect.mapError(botThreadFailure));
           }
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service.sendToThread(scope, input);
+          const sent = yield* service.sendToThread(scope, input);
+          if (bot !== null) {
+            yield* bindBotLaunchedThreadRun({
+              callerThreadId: scope.thread?.threadId,
+              threadId: input.threadId,
+              sourceRunId: sent.runId,
+              sourceMessageId: sent.messageId,
+            });
+          }
+          return sent;
         }),
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.

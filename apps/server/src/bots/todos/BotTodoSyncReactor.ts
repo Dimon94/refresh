@@ -16,6 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { runOutcome } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as BotDatabase from "../BotDatabase.ts";
@@ -61,13 +62,21 @@ const terminalOutcome = (status: string) => {
   }
 };
 
+export function terminalRunOutcome(
+  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork" | "permissionDenied">,
+): "completed" | "failed" | "cancelled" | null {
+  const effective = runOutcome(run);
+  if (effective === "completed" && run.permissionDenied === true) return "failed";
+  return terminalOutcome(effective);
+}
+
 export const handleBotTodoSyncEvent = Effect.fn("BotTodoSyncReactor.handleEvent")(function* (
   deps: BotTodoSyncDeps,
   event: OrchestrationV2DomainEvent,
 ) {
   if (event.type === "run.updated") {
     const run = event.payload;
-    const outcome = terminalOutcome(run.status);
+    const outcome = terminalRunOutcome(run);
     if (outcome === null || run.completedAt === null || run.id === undefined) return;
     const targets = yield* deps.todos.runTargets(event.threadId, run.id, run.userMessageId);
     const seenLaunches = targets.length > 1 ? new Set<string>() : undefined;
@@ -86,7 +95,7 @@ export const handleBotTodoSyncEvent = Effect.fn("BotTodoSyncReactor.handleEvent"
           botId: target.bot_id,
           originThreadId: target.origin_thread_id,
           linkedTaskId: `thread:${event.threadId}`,
-          outcome: run.permissionDenied === true ? "failed" : outcome,
+          outcome,
           readBack: false,
           sourceRunId: run.id,
           sourceSequence: DateTime.toEpochMillis(run.completedAt),
@@ -133,17 +142,30 @@ export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(functi
         outcome: "completed" | "failed" | "needs_input" | "cancelled",
         summary?: string | null,
         sequence?: number,
+        resolvedRunId?: string | null,
       ) =>
         deps.todos.syncLinkedTaskOutcome({
           botId: scope.botId,
           originThreadId: scope.originThreadId,
           linkedTaskId: id,
-          sourceRunId: link.source_run_id ?? undefined,
+          sourceRunId: link.source_run_id ?? resolvedRunId ?? undefined,
           sourceSequence: sequence,
           readBack: false,
           outcome,
           summary,
         });
+      const confirmAttached = (resolvedRunId: string | null) =>
+        link.attached === 0
+          ? deps.todos.confirmAttachedDispatch(
+              {
+                ...scope,
+                criterionId: link.criterion_id,
+                dispatchKey: link.dispatch_key,
+              },
+              id,
+              resolvedRunId,
+            )
+          : Effect.void;
       if (id.startsWith("delegate:")) {
         const subagents =
           indexedSubagents.get(scope.originThreadId) ??
@@ -154,9 +176,17 @@ export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(functi
             entry.id === id.slice("delegate:".length) &&
             (link.source_run_id === null || entry.runId === link.source_run_id),
         );
-        const outcome = child === undefined ? null : terminalOutcome(child.status);
-        if (child !== undefined && outcome !== null) {
-          yield* sync(outcome, child.result, DateTime.toEpochMillis(child.updatedAt));
+        if (child !== undefined) {
+          yield* confirmAttached(child.runId ?? null);
+          const outcome = terminalOutcome(child.status);
+          if (outcome !== null) {
+            yield* sync(
+              outcome,
+              child.result,
+              DateTime.toEpochMillis(child.updatedAt),
+              child.runId,
+            );
+          }
         }
       } else if (id.startsWith("thread:")) {
         const threadId = ThreadId.make(id.slice("thread:".length));
@@ -170,27 +200,40 @@ export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(functi
                   scope.originThreadId,
                 )
               : null;
-        const outcome = run === null ? null : terminalOutcome(run.status);
-        if (run?.completedAt != null && outcome !== null) {
-          yield* sync(outcome, null, DateTime.toEpochMillis(run.completedAt));
+        if (run !== null) {
+          yield* confirmAttached(run.id);
+          const outcome = terminalRunOutcome(run);
+          if (run.completedAt != null && outcome !== null) {
+            yield* sync(outcome, null, DateTime.toEpochMillis(run.completedAt), run.id);
+          }
         }
       } else if (id.startsWith("mail:")) {
-        const [row] = yield* deps.sql<{ report_json: string; failure_class: string | null }>`
-          SELECT d.report_json, d.failure_class FROM delegated_tasks d
+        const [row] = yield* deps.sql<{
+          run_id: string;
+          report_json: string | null;
+          failure_class: string | null;
+        }>`
+          SELECT d.run_id, d.report_json, d.failure_class FROM delegated_tasks d
           LEFT JOIN delegated_task_senders s ON s.bot_id = d.from_bot_id
           WHERE d.from_bot_id = ${scope.botId} AND d.id = ${id.slice("mail:".length)}
-            AND d.generation = COALESCE(s.generation, 0) AND d.run_id = ${link.source_run_id}
-            AND d.report_json IS NOT NULL
+            AND d.generation = COALESCE(s.generation, 0)
+            AND (${link.source_run_id} IS NULL OR d.run_id = ${link.source_run_id})
+          LIMIT 1
         `.pipe(Effect.orDie);
         if (row !== undefined) {
-          const report = decodeReport(row.report_json);
-          if (Option.isSome(report)) {
-            yield* sync(
-              row.failure_class === "quality_rejected" || report.value.gateVerdict === "block"
-                ? "failed"
-                : report.value.status,
-              report.value.summary,
-            );
+          yield* confirmAttached(row.run_id);
+          if (row.report_json !== null) {
+            const report = decodeReport(row.report_json);
+            if (Option.isSome(report)) {
+              yield* sync(
+                row.failure_class === "quality_rejected" || report.value.gateVerdict === "block"
+                  ? "failed"
+                  : report.value.status,
+                report.value.summary,
+                undefined,
+                row.run_id,
+              );
+            }
           }
         }
       }

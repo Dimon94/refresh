@@ -681,6 +681,30 @@ effectIt.live("DD-927 S20/S21 Bot delegation and memory via MCP", () =>
       });
       const checkedId = parseMcpResult(checked)?.result?.id as string | undefined;
       expect(checkedId, JSON.stringify(checked)).toBeTruthy();
+      const missingCriterionDispatch = yield* call("delegate_task", {
+        task: "Check deployment without scope binding",
+        outcomeTodoId: checkedId!,
+        clientRequestId: "mcp-missing-criterion",
+      });
+      expect(missingCriterionDispatch.isError).toBe(true);
+      expect(JSON.stringify(missingCriterionDispatch.content)).toContain("deployment");
+      const failedTargetDispatch = yield* call("delegate_task", {
+        task: "Check deployment against missing project",
+        outcomeTodoId: checkedId!,
+        scopeRevision: 1,
+        criterionId: "deployment",
+        clientRequestId: "mcp-bad-project",
+        target: { projectId: "nonexistent-project-id" },
+      });
+      expect(failedTargetDispatch.isError).toBe(true);
+      expect(
+        parseMcpResult(yield* call(BOT_TODO_LIST_MCP_TOOL, { id: checkedId! }))?.result,
+      ).toMatchObject([
+        {
+          id: checkedId,
+          acceptanceDetails: { links: [] },
+        },
+      ]);
       const mixed = yield* call(BOT_TODO_COMPLETE_MCP_TOOL, {
         id: checkedId!,
         scopeRevision: 1,

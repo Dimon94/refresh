@@ -20,6 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as BotUserTodosService from "../bots/todos/BotUserTodosService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { terminalRunOutcome } from "../bots/todos/BotTodoSyncReactor.ts";
 import { runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -107,7 +108,9 @@ const make = Effect.gen(function* () {
         timeoutMs: Duration.toMillis(remaining),
       });
       const run = result.timedOut ? undefined : (result.resultRun ?? result.run);
-      return run == null ? undefined : runOutcome(run);
+      if (run == null) return undefined;
+      const status = runOutcome(run);
+      return { status, todoOutcome: terminalRunOutcome(run) };
     }
     const caller = yield* readCaller(notice.callerId);
     if (caller === undefined) return undefined;
@@ -143,18 +146,33 @@ const make = Effect.gen(function* () {
       );
     return Option.match(result, {
       onNone: () => undefined,
-      onSome: (waited) => waited.resultRun?.status ?? waited.status,
+      onSome: (waited) => {
+        const status = waited.resultRun?.status ?? waited.status;
+        return {
+          status,
+          todoOutcome:
+            status === "completed"
+              ? ("completed" as const)
+              : status === "failed"
+                ? ("failed" as const)
+                : ("cancelled" as const),
+        };
+      },
     });
   });
 
   const deliver = Effect.fn("LaunchNotices.deliver")(function* (notice: StoredNotice) {
-    const status = yield* awaitEnd(notice);
-    if (status === undefined || (yield* readCaller(notice.callerId)) === undefined) return;
+    const ended = yield* awaitEnd(notice);
+    if (ended === undefined || (yield* readCaller(notice.callerId)) === undefined) return;
+    const { status, todoOutcome } = ended;
     const { environmentId, threadId } = notice;
     // Stable ids make a second delivery of the same notice a replay.
     const key = noticeKey(notice);
     const where = environmentId === null ? "" : ` environmentId ${environmentId}`;
     const botConversation = parseBotConversationThreadId(notice.callerId);
+    const effectiveOutcome =
+      todoOutcome ??
+      (status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled");
     const linkedTodo =
       environmentId === null && botConversation !== null && Option.isSome(userTodosOpt)
         ? yield* userTodosOpt.value
@@ -163,12 +181,11 @@ const make = Effect.gen(function* () {
               linkedTaskId: `thread:${threadId}`,
               originThreadId: notice.callerId,
               sourceRunId: notice.runId,
-              outcome:
-                status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled",
+              outcome: effectiveOutcome,
               summary:
-                status === "completed"
+                effectiveOutcome === "completed"
                   ? "Work session finished, awaiting Bot verification"
-                  : `Work session ${status}`,
+                  : `Work session ${effectiveOutcome === "failed" && status === "completed" ? "failed" : status}`,
             })
             .pipe(Effect.orElseSucceed(() => null))
         : null;

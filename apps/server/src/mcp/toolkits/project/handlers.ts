@@ -1,5 +1,6 @@
 import {
   autoTrackBotDelegationOutcome,
+  releaseBotDelegationOutcome,
   reserveBotDelegationOutcome,
   botActiveStandingRules,
   botThreadCaller,
@@ -596,14 +597,15 @@ const launchesThread = McpToolAccess.startsThreads(
       const launchedFrom = McpInvocationContext.callerThread(scope);
       const todoDispatchKey =
         input.clientRequestId === undefined ? undefined : `launch:${input.clientRequestId}`;
-      yield* reserveBotDelegationOutcome({
+      const hasInitialMessage = Boolean(input.message?.trim()) || attachments.length > 0;
+      const reserved = yield* reserveBotDelegationOutcome({
         callerThreadId: caller?.id,
         outcomeTodoId: input.outcomeTodoId,
         scopeRevision: input.scopeRevision,
         criterionId: input.criterionId,
         dispatchKey: todoDispatchKey,
         plannedLink: `thread:${threadId}`,
-        sourceMessageId: messageId,
+        ...(hasInitialMessage ? { sourceMessageId: messageId } : {}),
       });
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
@@ -620,7 +622,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
         workspaceStrategy: strategy ?? { type: "root" },
         // A blank message is no message: clients that fill every optional field send "".
-        ...(!input.message?.trim() && attachments.length === 0
+        ...(!hasInitialMessage
           ? {}
           : {
               initialMessage: {
@@ -668,6 +670,9 @@ const launchesThread = McpToolAccess.startsThreads(
           }
           return unavailable();
         }),
+        Effect.tapError((error) =>
+          error.code === "invalid_request" ? releaseBotDelegationOutcome(reserved) : Effect.void,
+        ),
       );
       const thread = result.projection.thread;
       const bot = yield* botThreadCaller(caller?.id);
@@ -696,6 +701,7 @@ const launchesThread = McpToolAccess.startsThreads(
             scopeRevision: input.scopeRevision,
             criterionId: input.criterionId,
             sourceRunId: run?.id,
+            ...(hasInitialMessage ? { sourceMessageId: messageId } : {}),
             ...(input.outcomeTodoId === undefined ? {} : { outcomeTodoId: input.outcomeTodoId }),
             ...(input.trackOutcomeTitle === undefined
               ? {}

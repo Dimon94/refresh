@@ -1,11 +1,12 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  isBotConversationThread,
+  parseBotConversationThreadId,
+  type BotId,
   type BotThreadNotLinkedError,
   type BotThreadRunningError,
   type BotUserTodoId,
 } from "@t3tools/contracts/bots";
-import { type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -13,6 +14,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { BotDatabase, BotUserTodoChanges } from "../../../bots/BotDatabase.ts";
 import { BotThreadGuard, BotUserTodosService } from "../../../bots/contract/services.ts";
 import { listActiveStandingRules } from "../../../bots/memory/StructuredMemoryService.ts";
+import type { OutcomeDispatch } from "../../../bots/todos/BotOutcomeAcceptance.ts";
 import { makeBotUserTodos } from "../../../bots/todos/BotUserTodosService.ts";
 
 export const botThreadCaller = Effect.fn("mcp.botThreadCaller")(function* (
@@ -48,6 +50,21 @@ const outcomeService = Effect.fn("mcp.botTodos.service")(function* () {
   return makeBotUserTodos(db.value, random.value, Option.getOrUndefined(changes));
 });
 
+const isBotOwningConversation = Effect.fn("mcp.isBotOwningConversation")(function* (
+  botId: BotId,
+  threadId: ThreadId,
+) {
+  if (parseBotConversationThreadId(threadId)?.botId === botId) return true;
+  const db = yield* Effect.serviceOption(BotDatabase);
+  if (Option.isNone(db)) return false;
+  const [row] = yield* db.value`
+    SELECT 1 FROM bot_thread_links
+    WHERE bot_id = ${botId} AND thread_id = ${threadId} AND relation = 'conversation'
+    LIMIT 1
+  `.pipe(Effect.orElseSucceed(() => []));
+  return row !== undefined;
+});
+
 export const reserveBotDelegationOutcome = Effect.fn("mcp.reserveBotDelegationOutcome")(
   function* (input: {
     readonly callerThreadId: ThreadId | undefined;
@@ -57,35 +74,44 @@ export const reserveBotDelegationOutcome = Effect.fn("mcp.reserveBotDelegationOu
     readonly dispatchKey?: string | undefined;
     readonly plannedLink?: string | undefined;
     readonly sourceMessageId?: MessageId | undefined;
-  }) {
-    if (input.scopeRevision === undefined && input.criterionId === undefined) return;
+  }): Effect.fn.Return<OutcomeDispatch | null, OrchestratorMcpFailure> {
+    if (
+      input.outcomeTodoId === undefined &&
+      input.scopeRevision === undefined &&
+      input.criterionId === undefined
+    ) {
+      return null;
+    }
     const { callerThreadId, outcomeTodoId, scopeRevision, criterionId, dispatchKey } = input;
     const bot = yield* botThreadCaller(callerThreadId);
     const service = yield* outcomeService();
+    const owningConversation =
+      callerThreadId !== undefined && bot !== null
+        ? yield* isBotOwningConversation(bot.botId, callerThreadId)
+        : false;
     if (
       callerThreadId === undefined ||
-      !isBotConversationThread(callerThreadId) ||
       bot === null ||
-      service === undefined ||
-      outcomeTodoId === undefined ||
-      scopeRevision === undefined ||
-      criterionId === undefined ||
-      dispatchKey === undefined
+      !owningConversation ||
+      service === undefined
     ) {
+      if (scopeRevision === undefined && criterionId === undefined) return null;
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message:
           "An outcome dispatch requires the owning conversation, todo id, revision, criterion and clientRequestId.",
       });
     }
-    yield* service
-      .reserveDispatch({
+    return yield* service
+      .preflightDispatch({
         botId: bot.botId,
         originThreadId: callerThreadId,
-        id: outcomeTodoId,
-        scopeRevision,
-        criterionId,
-        dispatchKey,
+        ...(outcomeTodoId === undefined ? {} : { outcomeTodoId }),
+        ...(scopeRevision === undefined ? {} : { scopeRevision }),
+        ...(criterionId === undefined ? {} : { criterionId }),
+        ...(dispatchKey === undefined ? {} : { dispatchKey }),
+        ...(input.plannedLink === undefined ? {} : { plannedLink: input.plannedLink }),
+        ...(input.sourceMessageId === undefined ? {} : { sourceMessageId: input.sourceMessageId }),
       })
       .pipe(
         Effect.mapError(
@@ -99,6 +125,40 @@ export const reserveBotDelegationOutcome = Effect.fn("mcp.reserveBotDelegationOu
   },
 );
 
+export const releaseBotDelegationOutcome = Effect.fn("mcp.releaseBotDelegationOutcome")(function* (
+  reserved: OutcomeDispatch | null,
+) {
+  if (reserved === null) return;
+  const service = yield* outcomeService();
+  if (service === undefined) return;
+  yield* service.releaseDispatch(reserved).pipe(Effect.orElseSucceed(() => undefined));
+});
+
+export const bindBotLaunchedThreadRun = Effect.fn("mcp.bindBotLaunchedThreadRun")(
+  function* (input: {
+    readonly callerThreadId: ThreadId | undefined;
+    readonly threadId: ThreadId;
+    readonly sourceRunId: RunId;
+    readonly sourceMessageId: MessageId;
+  }) {
+    const { callerThreadId } = input;
+    if (callerThreadId === undefined) return;
+    const bot = yield* botThreadCaller(callerThreadId);
+    if (bot === null || !(yield* isBotOwningConversation(bot.botId, callerThreadId))) return;
+    const service = yield* outcomeService();
+    if (service === undefined) return;
+    yield* service
+      .bindLaunchedThreadRun({
+        botId: bot.botId,
+        originThreadId: callerThreadId,
+        linkedTaskId: `thread:${input.threadId}`,
+        sourceRunId: input.sourceRunId,
+        sourceMessageId: input.sourceMessageId,
+      })
+      .pipe(Effect.orElseSucceed(() => undefined));
+  },
+);
+
 export const autoTrackBotDelegationOutcome = Effect.fn("mcp.autoTrackBotDelegationOutcome")(
   function* (input: {
     readonly callerThreadId: ThreadId | undefined;
@@ -109,13 +169,15 @@ export const autoTrackBotDelegationOutcome = Effect.fn("mcp.autoTrackBotDelegati
     readonly scopeRevision?: number | undefined;
     readonly criterionId?: string | undefined;
     readonly sourceRunId?: string | undefined;
+    readonly sourceMessageId?: MessageId | undefined;
     readonly trackOutcomeTitle?: string | undefined;
     readonly resultSummary?: string | undefined;
   }): Effect.fn.Return<BotUserTodoId | undefined> {
     const { callerThreadId } = input;
-    if (callerThreadId === undefined || !isBotConversationThread(callerThreadId)) return undefined;
+    if (callerThreadId === undefined) return undefined;
     const bot = yield* botThreadCaller(callerThreadId);
-    if (bot === null) return undefined;
+    if (bot === null || !(yield* isBotOwningConversation(bot.botId, callerThreadId)))
+      return undefined;
     const service = yield* outcomeService();
     if (service === undefined) return undefined;
     const tracked = yield* service.autoTrackDelegation({
