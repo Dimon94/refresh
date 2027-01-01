@@ -10794,6 +10794,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               sessionApprovals.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);
+              // Clear pending root start/compaction state before unsubscribing so a late
+              // turn/started cannot adopt an abandoned compaction or pollute a subsequent turn.
+              yield* Ref.update(pendingRootTurns, (current) => {
+                if (!current.has(nativeThreadId)) return current;
+                const next = new Map(current);
+                next.delete(nativeThreadId);
+                return next;
+              });
+              yield* Ref.update(threadsAwaitingContextRestore, (current) => {
+                if (!current.has(nativeThreadId)) return current;
+                const next = new Set(current);
+                next.delete(nativeThreadId);
+                return next;
+              });
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
@@ -10838,14 +10852,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* Deferred.fail(retry.unloaded, retryStopped);
                 yield* Deferred.await(retry.context.turnRetryPending);
               }
-              const interrupting = yield* Ref.get(interruptingNativeTurns);
               const completedAt = yield* DateTime.now;
               for (const context of (yield* Ref.get(activeTurns)).values()) {
-                if (
-                  context.providerThread.id !== unloadInput.providerThread.id ||
-                  !interrupting.has(context.nativeTurnId)
-                )
-                  continue;
+                if (context.providerThread.id !== unloadInput.providerThread.id) continue;
                 yield* finalizeCodexTurn({
                   context,
                   nativeTurnId: context.nativeTurnId,

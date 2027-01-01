@@ -9,7 +9,7 @@ import {
   NodeId,
   ThreadId,
   type CheckpointId,
-  ProviderTurnId,
+  type ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
@@ -1148,6 +1148,7 @@ export const layer: Layer.Layer<
 
     const BOT_RECEIPT_PRE_COMPACT_TIMEOUT = Duration.minutes(3);
     const BOT_RECEIPT_PRE_COMPACT_INTERRUPT_SETTLE_TIMEOUT = Duration.seconds(15);
+    const BOT_RECEIPT_PRE_COMPACT_UNLOAD_TIMEOUT = Duration.seconds(10);
 
     /**
      * Runs a best-effort native compaction before an async Bot receipt continuation when the
@@ -1355,7 +1356,10 @@ export const layer: Layer.Layer<
                   providerThread: resumedThread,
                   providerTurnId: observedProviderTurnId,
                 })
-                .pipe(Effect.ignore);
+                .pipe(
+                  Effect.timeoutOption(BOT_RECEIPT_PRE_COMPACT_INTERRUPT_SETTLE_TIMEOUT),
+                  Effect.ignore,
+                );
               const settledAfterInterrupt = yield* Fiber.join(outcomeFiber).pipe(
                 Effect.timeoutOption(BOT_RECEIPT_PRE_COMPACT_INTERRUPT_SETTLE_TIMEOUT),
               );
@@ -1369,40 +1373,20 @@ export const layer: Layer.Layer<
             }
             yield* subscription.close.pipe(Effect.ignore);
             yield* Fiber.interrupt(outcomeFiber);
-            const fallbackTurnId =
-              observedProviderTurnId ?? ProviderTurnId.make(`pre-compact:${preCompactAttemptId}`);
-            const restarted = yield* Effect.result(
-              session.interruptTurn({
-                providerThread: resumedThread,
-                providerTurnId: fallbackTurnId,
-                requestRuntimeRestart: true,
-              }),
-            );
-            if (restarted._tag === "Success") {
-              yield* providerSessions
-                .forgetLoadedProviderThread({
-                  providerSessionId: session.providerSessionId,
-                  threadId: run.threadId,
-                  providerThread: resumedThread,
-                  modelSelection: run.modelSelection,
-                  runtimePolicy: input.runtimePolicy,
-                })
-                .pipe(Effect.ignore);
-              yield* Effect.logWarning(
-                "bot receipt pre-turn compaction timed out; restarted provider runtime",
-                {
-                  ...logContext,
-                  observedProviderTurnId: observedProviderTurnId ?? null,
-                },
-              );
-              return { outcome: "unused" as const };
+            const sharedSession =
+              session.providerSession.capabilities.sessions
+                .supportsMultipleProviderThreadsPerSession === true;
+            if (sharedSession) {
+              return {
+                outcome: "isolate_shared_thread" as const,
+                observedProviderTurnId,
+              };
             }
             yield* Effect.logWarning(
-              "bot receipt pre-turn compaction timed out; releasing provider session for reopen",
+              "bot receipt pre-turn compaction timed out; releasing exclusive provider session for reopen",
               {
                 ...logContext,
                 observedProviderTurnId: observedProviderTurnId ?? null,
-                errorTag: restarted.failure._tag,
               },
             );
             return { outcome: "release_and_restart" as const };
@@ -1422,6 +1406,91 @@ export const layer: Layer.Layer<
           };
         }),
       );
+      if (compactionResult.outcome === "isolate_shared_thread") {
+        // Shared sessions (e.g. Codex) host sibling active threads: never unconditionally
+        // release the session. Isolate this thread via unloadThread first, then fall back to
+        // releaseUnlessBusy, and abort this turn start if other threads keep the session busy.
+        if (session.unloadThread !== undefined) {
+          const unloaded = yield* session
+            .unloadThread({
+              providerThread: resumedThread,
+              awaitClosed: true,
+            })
+            .pipe(Effect.timeoutOption(BOT_RECEIPT_PRE_COMPACT_UNLOAD_TIMEOUT), Effect.result);
+          if (unloaded._tag === "Success" && Option.isSome(unloaded.success)) {
+            yield* providerSessions
+              .forgetLoadedProviderThread({
+                providerSessionId: session.providerSessionId,
+                threadId: run.threadId,
+                providerThread: resumedThread,
+                modelSelection: run.modelSelection,
+                runtimePolicy: input.runtimePolicy,
+              })
+              .pipe(Effect.ignore);
+            yield* Effect.logWarning(
+              "bot receipt pre-turn compaction timed out; unloaded shared provider thread",
+              {
+                ...logContext,
+                observedProviderTurnId: compactionResult.observedProviderTurnId ?? null,
+              },
+            );
+            return "unused" as const;
+          }
+          yield* Effect.logWarning(
+            "bot receipt pre-turn compaction timed out; shared provider thread unload failed",
+            {
+              ...logContext,
+              observedProviderTurnId: compactionResult.observedProviderTurnId ?? null,
+              ...(unloaded._tag === "Failure"
+                ? { errorTag: unloaded.failure._tag }
+                : { timedOut: true }),
+            },
+          );
+        }
+        const released = yield* Effect.result(
+          providerSessions.releaseUnlessBusy({
+            providerSessionId: session.providerSessionId,
+            ownProviderThreadIds: [providerThread.id],
+            throughRunOrdinal: run.ordinal,
+            keepIf: providerSessions
+              .otherWorkingThreads({
+                providerSessionId: session.providerSessionId,
+                threadId: run.threadId,
+              })
+              .pipe(Effect.map((others) => others.length > 0)),
+            reason: "runtime_error",
+            detail: "Bot receipt pre-turn compaction timed out without terminal settlement.",
+          }),
+        );
+        if (released._tag === "Success" && released.success) {
+          yield* Effect.logWarning(
+            "bot receipt pre-turn compaction timed out; released idle shared provider session for reopen",
+            {
+              ...logContext,
+              observedProviderTurnId: compactionResult.observedProviderTurnId ?? null,
+            },
+          );
+          return "restarted" as const;
+        }
+        yield* providerSessions
+          .forgetLoadedProviderThread({
+            providerSessionId: session.providerSessionId,
+            threadId: run.threadId,
+            providerThread: resumedThread,
+            modelSelection: run.modelSelection,
+            runtimePolicy: input.runtimePolicy,
+          })
+          .pipe(Effect.ignore);
+        yield* Effect.logWarning(
+          "bot receipt pre-turn compaction timed out; aborting turn start while shared provider session serves other threads",
+          {
+            ...logContext,
+            observedProviderTurnId: compactionResult.observedProviderTurnId ?? null,
+            ...(released._tag === "Failure" ? { errorTag: released.failure._tag } : {}),
+          },
+        );
+        return "aborted" as const;
+      }
       if (compactionResult.outcome === "release_and_restart") {
         // Release after the scoped event subscription closes so no subscriber hangs on drain.
         yield* providerSessions
@@ -2510,12 +2579,28 @@ export const layer: Layer.Layer<
           projection: { ...projection, ...(yield* fullTurnRecords) },
         });
         if (preCompacted === "stopped") return;
+        if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+        if (preCompacted === "aborted") {
+          yield* settleStartFailure({
+            signal: "bot-receipt-pre-compaction-timeout",
+            title: "Pre-turn compaction timed out",
+            error: new ProviderTurnStartError({
+              runId: run.id,
+              cause:
+                "Bot receipt pre-turn compaction timed out and could not isolate the shared provider thread while other threads were active.",
+            }),
+            message:
+              "Pre-turn compaction timed out while other threads remained active on the shared provider session.",
+          });
+          return;
+        }
         if (preCompacted === "switched") {
           yield* baseline;
           return CUT_TURN_SETTLED;
         }
         if (preCompacted === "restarted") {
           const reopened = yield* Effect.result(openProviderSession);
+          if (!(yield* isCurrentAttemptInStatus("starting"))) return;
           if (reopened._tag === "Failure") {
             const failure = reopened.failure;
             const requiresSignIn =

@@ -3170,6 +3170,87 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   it.effect(
+    "unloadThread clears pendingRootTurns from a stalled compaction so late turn/started cannot pollute a subsequent turn or disrupt sibling threads",
+    () =>
+      Effect.gen(function* () {
+        const siblingStarted = yield* Deferred.make<void>();
+        const releaseSibling = yield* Deferred.make<void>();
+        let siblingTurnId: string | undefined;
+        let siblingNativeThreadId: string | undefined;
+
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "codex-unload-clears-pending-compaction",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller: ctrl }) =>
+              Effect.gen(function* () {
+                if (threadId === siblingNativeThreadId) {
+                  siblingTurnId = turnId;
+                  yield* Deferred.succeed(siblingStarted, undefined);
+                  yield* Deferred.await(releaseSibling);
+                }
+                yield* ctrl.emitTextTurn({ threadId, turnId, text: `Done ${threadId}` });
+              }),
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "thread/compact/start") {
+                // Accept compaction without emitting turn/started so pendingRootTurns stays populated.
+                return Effect.succeed({});
+              }
+              if (method === "thread/unsubscribe") {
+                const threadId = (params as { readonly threadId: string }).threadId;
+                return ctrl
+                  .schedule(ctrl.emitNotification("thread/closed", { threadId }))
+                  .pipe(Effect.as({ status: "unsubscribed" }));
+              }
+              return fallback();
+            },
+          },
+        });
+
+        const sibling = yield* harness.ensureThread({ threadId: ThreadId.make("thread-sibling") });
+        siblingNativeThreadId =
+          sibling.currentProviderThread().nativeThreadRef?.nativeId ?? undefined;
+        const siblingTurn = yield* sibling.startTurn("Keep running on sibling.");
+        yield* Deferred.await(siblingStarted);
+
+        const compactAttempt = yield* thread.compact("/compact");
+        const compactEventsBeforeUnload = harness
+          .eventsOf("provider_turn.updated")
+          .filter((e) => e.providerTurn.providerThreadId === thread.currentProviderThread().id);
+        assert.isEmpty(compactEventsBeforeUnload);
+
+        yield* harness.session.unloadThread!({
+          providerThread: thread.currentProviderThread(),
+          awaitClosed: true,
+        });
+
+        // A late turn/started from the abandoned compaction must not adopt the cleared pendingRootTurns entry.
+        yield* controller.emitTurnStarted({
+          threadId: nativeThreadId(),
+          turnId: "late-abandoned-compact-turn",
+        });
+        yield* Effect.yieldNow;
+        const phantomTurns = harness
+          .eventsOf("provider_turn.updated")
+          .filter(
+            (e) =>
+              e.providerTurn.providerThreadId === thread.currentProviderThread().id &&
+              e.providerTurn.runAttemptId === compactAttempt.attemptId,
+          );
+        assert.isEmpty(phantomTurns);
+
+        // Resuming and starting a fresh turn on the unloaded thread succeeds cleanly.
+        yield* thread.resume();
+        const freshTurn = yield* thread.startTurn("Fresh turn after unload");
+        assert.equal((yield* freshTurn.awaitTerminal()).status, "completed");
+
+        // Sibling thread on the same shared Codex session stayed active and finishes normally.
+        assert.isDefined(siblingTurnId);
+        yield* Deferred.succeed(releaseSibling, undefined);
+        assert.equal((yield* siblingTurn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "configures compact_prompt for Bot conversation threads while leaving normal code threads unchanged",
     () =>
       Effect.gen(function* () {
