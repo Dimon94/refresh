@@ -421,7 +421,8 @@ const make = Effect.gen(function* () {
           attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
           lease_owner TEXT,
           lease_expires_at TEXT,
-          next_attempt_at TEXT
+          next_attempt_at TEXT,
+          delivery_batch_key TEXT
         )
       `;
       // DD-951: the state CHECK cannot be altered in place, so databases written before
@@ -462,7 +463,8 @@ const make = Effect.gen(function* () {
             attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
             lease_owner TEXT,
             lease_expires_at TEXT,
-            next_attempt_at TEXT
+            next_attempt_at TEXT,
+            delivery_batch_key TEXT
           )
         `;
         const legacyMailColumns = yield* sql<{
@@ -483,6 +485,8 @@ const make = Effect.gen(function* () {
         yield* sql`ALTER TABLE delegated_tasks ADD COLUMN report_json TEXT`;
       if (!delegatedTaskColumns.some(({ name }) => name === "failure_class"))
         yield* sql`ALTER TABLE delegated_tasks ADD COLUMN failure_class TEXT`;
+      if (!delegatedTaskColumns.some(({ name }) => name === "delivery_batch_key"))
+        yield* sql`ALTER TABLE delegated_tasks ADD COLUMN delivery_batch_key TEXT`;
       yield* sql`UPDATE delegated_tasks SET root_task_id = id WHERE root_task_id IS NULL`;
       yield* sql`
         CREATE UNIQUE INDEX IF NOT EXISTS delegated_tasks_dedupe
@@ -503,6 +507,10 @@ const make = Effect.gen(function* () {
       yield* sql`
         CREATE INDEX IF NOT EXISTS delegated_tasks_by_to
           ON delegated_tasks (to_bot_id, created_at DESC)
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS delegated_tasks_by_batch_key
+          ON delegated_tasks (delivery_batch_key) WHERE delivery_batch_key IS NOT NULL
       `;
       yield* sql`DROP INDEX IF EXISTS bot_mail_dedupe`;
       yield* sql`DROP INDEX IF EXISTS bot_mail_by_from`;

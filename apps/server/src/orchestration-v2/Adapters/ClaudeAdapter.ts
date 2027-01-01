@@ -8564,7 +8564,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   tokenUsage,
                   autoCompactThresholds.get(context.nativeThreadId),
                   adoptedCompaction.inputTokens,
-                  { threadId: context.input.threadId },
+                  { threadId: context.input.threadId, driver: CLAUDE_PROVIDER },
                 )
               )
                 adoptedCompactions.delete(context.nativeThreadId);

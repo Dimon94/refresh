@@ -83,8 +83,8 @@ export function effectiveBackgroundCompactionThreshold(
 }
 
 /**
- * The session is close enough to the harness's own compaction point to prepare one beside it.
- * `sessionThreshold` is the point the session reports when its token usage does not.
+ * True when context nears the harness's compaction point. Claude Bot conversations stay on
+ * `providerThreshold` during active turns (warm 60K idle and cold >=80K receipt handle the soft cap).
  */
 export function shouldPrepareBackgroundCompaction(
   usage: OrchestrationV2ProviderTurnTokenUsage | undefined,
@@ -92,17 +92,27 @@ export function shouldPrepareBackgroundCompaction(
   retainedTokens = 0,
   options?: {
     readonly threadId?: ThreadId | undefined;
+    readonly driver?: OrchestrationV2ProviderThread["driver"] | undefined;
     readonly lastCompactionAfterTokens?: number | undefined;
   },
 ): boolean {
   const providerThreshold = usage?.autoCompactThreshold ?? sessionThreshold;
-  const threshold = effectiveBackgroundCompactionThreshold(
-    options?.threadId,
-    providerThreshold,
-    options?.lastCompactionAfterTokens,
-  );
+  const useSoftCap =
+    options?.threadId !== undefined &&
+    isBotConversationThread(options.threadId) &&
+    options.driver !== undefined &&
+    options.driver !== "claudeAgent";
+  const threshold = useSoftCap
+    ? effectiveBackgroundCompactionThreshold(
+        options.threadId,
+        providerThreshold,
+        options.lastCompactionAfterTokens,
+      )
+    : providerThreshold;
   if (usage === undefined || threshold === undefined) return false;
-  const effectiveRetained = Math.max(retainedTokens, options?.lastCompactionAfterTokens ?? 0);
+  const effectiveRetained = useSoftCap
+    ? Math.max(retainedTokens, options?.lastCompactionAfterTokens ?? 0)
+    : retainedTokens;
   if (threshold <= effectiveRetained) {
     return usage.usedTokens >= threshold;
   }

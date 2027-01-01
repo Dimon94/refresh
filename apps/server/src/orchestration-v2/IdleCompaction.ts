@@ -25,6 +25,9 @@ const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // warm-cache compaction churn on small conversations (<60K).
 export const BOT_IDLE_COMPACTION_SOFT_CAP_TOKENS = 60_000;
 export const BOT_COMPACTION_HYSTERESIS_GROWTH_TOKENS = 25_000;
+// Default idleCompaction="onReturn" auto-enables beforeCacheExpires for Bot conversations
+// only on long-TTL caches (e.g., 1h subscription cache), never on 5m API-key short caches.
+const BOT_AUTO_IDLE_COMPACTION_MIN_CACHE_TTL_MS = 15 * 60_000;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
@@ -87,6 +90,17 @@ export function isClaudePromptCacheExpired(
   const updatedAtMs = Date.parse(usage.updatedAt);
   if (!Number.isFinite(updatedAtMs)) return false;
   return nowMs >= updatedAtMs + (usage.promptCacheTtlMs ?? CLAUDE_CACHE_EXPIRY_FALLBACK_MS);
+}
+
+function isLongTtlPromptCache(usage: ReturnType<typeof latestTokenUsage>): boolean {
+  if (usage === undefined) return false;
+  if (usage.promptCacheTtlMs !== undefined) {
+    return usage.promptCacheTtlMs >= BOT_AUTO_IDLE_COMPACTION_MIN_CACHE_TTL_MS;
+  }
+  const endMs = promptCacheEndMs(usage);
+  const updatedAtMs = Date.parse(usage.updatedAt);
+  if (endMs === null || !Number.isFinite(updatedAtMs)) return false;
+  return endMs - updatedAtMs >= BOT_AUTO_IDLE_COMPACTION_MIN_CACHE_TTL_MS;
 }
 
 export function effectiveIdleCompactionThreshold(
@@ -180,6 +194,7 @@ export function idleCompactionWindow(
   readonly startMs: number;
   readonly endMs: number;
   readonly hasNativeBackgroundWork: boolean;
+  readonly longTtlCache: boolean;
 } | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
@@ -256,6 +271,7 @@ export function idleCompactionWindow(
     startMs: endMs - LEAD_MS,
     endMs,
     hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
+    longTtlCache: isLongTtlPromptCache(usage),
   };
 }
 

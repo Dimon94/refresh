@@ -123,7 +123,22 @@ export interface DelegatedTaskReceipt {
   readonly report: TaskReport;
   readonly executorName?: string;
   readonly outcomeTodoId?: BotUserTodoId | undefined;
+  readonly deliveryBatchKey?: string | null | undefined;
 }
+
+const fnv1a64 = (input: string, seed: bigint): string => {
+  let hash = seed;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= BigInt(input.charCodeAt(i));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, "0");
+};
+
+export const delegatedTaskBatchKey = (mailIds: ReadonlyArray<string>): string => {
+  const canonical = mailIds.toSorted().join("\0");
+  return `batch:${fnv1a64(canonical, 0xcbf29ce484222325n)}${fnv1a64(canonical, 0x84222325cbf29ce4n)}`;
+};
 
 // Delivery outcomes distinguish permanent targets (deleted group, unwritable thread,
 // deleted Bot) from transient ones: permanent errors fail the mail immediately, while
@@ -196,6 +211,7 @@ interface MailRow {
   readonly lease_owner: string | null;
   readonly lease_expires_at: string | null;
   readonly next_attempt_at: string | null;
+  readonly delivery_batch_key?: string | null;
 }
 
 export interface DelegatedTaskRecord {
@@ -488,14 +504,30 @@ export const make = (deps: DelegatedTaskDeps) => {
   const { sql, runs, bus, wake, delivery, lastAssistantText } = deps;
   const threadBatchWindowMs = Math.max(0, deps.threadBatchWindowMs ?? THREAD_BATCH_WINDOW_MS);
   const followUpLock = Semaphore.makeUnsafe(1);
-  const threadLocks = new Map<ThreadId, Semaphore.Semaphore>();
-  const threadLockFor = (threadId: ThreadId): Semaphore.Semaphore => {
-    const existing = threadLocks.get(threadId);
-    if (existing !== undefined) return existing;
-    const created = Semaphore.makeUnsafe(1);
-    threadLocks.set(threadId, created);
-    return created;
-  };
+  const threadLocks = new Map<ThreadId, { readonly lock: Semaphore.Semaphore; active: number }>();
+  const withThreadLock = <A, E, R>(
+    threadId: ThreadId,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        let entry = threadLocks.get(threadId);
+        if (entry === undefined) {
+          entry = { lock: Semaphore.makeUnsafe(1), active: 0 };
+          threadLocks.set(threadId, entry);
+        }
+        entry.active += 1;
+        return entry;
+      }),
+      (entry) => entry.lock.withPermits(1)(effect),
+      (entry) =>
+        Effect.sync(() => {
+          entry.active -= 1;
+          if (entry.active === 0 && threadLocks.get(threadId) === entry) {
+            threadLocks.delete(threadId);
+          }
+        }),
+    );
   const pendingThreadWindows = new Map<
     ThreadId,
     { readonly wake: Deferred.Deferred<void>; readonly done: Deferred.Deferred<void> }
@@ -1454,6 +1486,9 @@ export const make = (deps: DelegatedTaskDeps) => {
       report,
       executorName,
       ...(linkedTodo === null ? {} : { outcomeTodoId: linkedTodo.id }),
+      ...(claimed.delivery_batch_key == null
+        ? {}
+        : { deliveryBatchKey: claimed.delivery_batch_key }),
     } satisfies DelegatedTaskReceipt;
   });
 
@@ -1549,8 +1584,12 @@ export const make = (deps: DelegatedTaskDeps) => {
       const nowMs = yield* Clock.currentTimeMillis;
       const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
       const expiry = DateTime.formatIso(DateTime.makeUnsafe(nowMs + DELIVERY_LEASE_MS));
-      const candidates = yield* sql<{ id: string; attempts: number }>`
-        SELECT id, attempts FROM delegated_tasks
+      const deliverBatch = delivery.thread.deliverBatch;
+      const seedCandidates = yield* sql<{
+        readonly id: string;
+        readonly delivery_batch_key: string | null;
+      }>`
+        SELECT id, delivery_batch_key FROM delegated_tasks
         WHERE state = 'pending'
           AND reply_to_json = ${replyToJson}
           ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
@@ -1562,53 +1601,166 @@ export const make = (deps: DelegatedTaskDeps) => {
           )
         ORDER BY rowid ASC
       `.pipe(Effect.orDie);
-      if (candidates.length === 0) return;
-      const claimedItems: Array<{
-        readonly mailId: string;
-        readonly attempt: number;
-        readonly expiry: string;
-        readonly receipt: DelegatedTaskReceipt;
-      }> = [];
-      for (const candidate of candidates) {
-        const [claimed] = yield* claimAttempts(candidate.id, candidate.attempts, expiry);
-        if (claimed === undefined) continue;
-        claimedItems.push({
-          mailId: claimed.id,
-          attempt: claimed.attempts,
-          expiry,
-          receipt: yield* buildReceipt(claimed),
-        });
-      }
-      if (claimedItems.length === 0) return;
-      const deliverBatch = delivery.thread.deliverBatch;
-      if (claimedItems.length === 1 || deliverBatch === undefined) {
-        for (const item of claimedItems) {
-          const outcome = yield* delivery
-            .thread(item.receipt)
-            .pipe(
-              Effect.catchCause((cause) =>
-                Effect.logError("Delegated task delivery attempt failed", cause).pipe(
-                  Effect.as(deliveryTransient("delivery attempt raised")),
-                ),
-              ),
-            );
-          yield* finalizeClaim(item, outcome, yield* DateTime.now);
+      if (seedCandidates.length === 0) return;
+
+      const boundBatchKeys: Array<string> = [];
+      const seenBatchKeys = new Set<string>();
+      let hasUnbound = false;
+      for (const candidate of seedCandidates) {
+        if (candidate.delivery_batch_key !== null) {
+          if (!seenBatchKeys.has(candidate.delivery_batch_key)) {
+            seenBatchKeys.add(candidate.delivery_batch_key);
+            boundBatchKeys.push(candidate.delivery_batch_key);
+          }
+        } else {
+          hasUnbound = true;
         }
-        return;
       }
-      const outcome = yield* deliverBatch(claimedItems.map((item) => item.receipt)).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logError("Delegated task batch delivery attempt failed", cause).pipe(
-            Effect.as(deliveryTransient("delivery attempt raised")),
+
+      // Untraced: runs inside the attemptThreadBatchDelivery span per claimed group.
+      const deliverClaimedGroup = Effect.fnUntraced(function* (
+        claimedRows: ReadonlyArray<MailRow>,
+      ) {
+        if (claimedRows.length === 0) return;
+        const claimedItems: Array<{
+          readonly mailId: string;
+          readonly attempt: number;
+          readonly expiry: string;
+          readonly receipt: DelegatedTaskReceipt;
+        }> = [];
+        for (const claimed of claimedRows) {
+          claimedItems.push({
+            mailId: claimed.id,
+            attempt: claimed.attempts,
+            expiry,
+            receipt: yield* buildReceipt(claimed),
+          });
+        }
+        if (claimedItems.length === 1 || deliverBatch === undefined) {
+          for (const item of claimedItems) {
+            const outcome = yield* delivery
+              .thread(item.receipt)
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logError("Delegated task delivery attempt failed", cause).pipe(
+                    Effect.as(deliveryTransient("delivery attempt raised")),
+                  ),
+                ),
+              );
+            yield* finalizeClaim(item, outcome, yield* DateTime.now);
+          }
+          return;
+        }
+        const outcome = yield* deliverBatch(claimedItems.map((item) => item.receipt)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("Delegated task batch delivery attempt failed", cause).pipe(
+              Effect.as(deliveryTransient("delivery attempt raised")),
+            ),
           ),
-        ),
-      );
-      const finishAt = yield* DateTime.now;
-      for (const item of claimedItems) {
-        yield* finalizeClaim(item, outcome, finishAt);
+        );
+        const finishAt = yield* DateTime.now;
+        for (const item of claimedItems) {
+          yield* finalizeClaim(item, outcome, finishAt);
+        }
+      });
+
+      // Replay already-bound batches intact regardless of fromBotId so commandId stays 100% idempotent.
+      for (const batchKey of boundBatchKeys) {
+        const claimedBound = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const groupRows = yield* sql<MailRow>`
+                SELECT * FROM delegated_tasks
+                WHERE state = 'pending'
+                  AND reply_to_json = ${replyToJson}
+                  AND delivery_batch_key = ${batchKey}
+                ORDER BY rowid ASC
+              `;
+              if (groupRows.length === 0) return [] as ReadonlyArray<MailRow>;
+              const claimableRows = yield* sql<MailRow>`
+                SELECT * FROM delegated_tasks
+                WHERE state = 'pending'
+                  AND reply_to_json = ${replyToJson}
+                  AND delivery_batch_key = ${batchKey}
+                  AND (next_attempt_at IS NULL OR next_attempt_at <= ${nowIso})
+                  AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at <= ${nowIso})
+                  AND NOT EXISTS (
+                    SELECT 1 FROM delegated_task_senders s
+                    WHERE s.bot_id = delegated_tasks.from_bot_id AND s.paused = 1
+                  )
+                ORDER BY rowid ASC
+              `;
+              if (claimableRows.length !== groupRows.length) return [] as ReadonlyArray<MailRow>;
+              const claimed: Array<MailRow> = [];
+              for (const row of claimableRows) {
+                const [updated] = yield* sql<MailRow>`
+                  UPDATE delegated_tasks
+                  SET attempts = attempts + 1, lease_owner = ${instanceId}, lease_expires_at = ${expiry}
+                  WHERE id = ${row.id} AND state = 'pending' AND attempts = ${row.attempts}
+                    AND delivery_batch_key = ${batchKey}
+                  RETURNING *
+                `;
+                if (updated !== undefined) claimed.push(updated);
+              }
+              return claimed;
+            }),
+          )
+          .pipe(Effect.orDie);
+        yield* deliverClaimedGroup(claimedBound);
+      }
+
+      if (hasUnbound) {
+        const claimedUnbound = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const unboundRows = yield* sql<MailRow>`
+                SELECT * FROM delegated_tasks
+                WHERE state = 'pending'
+                  AND reply_to_json = ${replyToJson}
+                  AND delivery_batch_key IS NULL
+                  ${fromBotId === undefined ? sql`` : sql`AND from_bot_id = ${fromBotId}`}
+                  AND (next_attempt_at IS NULL OR next_attempt_at <= ${nowIso})
+                  AND (lease_owner IS NULL OR lease_expires_at IS NULL OR lease_expires_at <= ${nowIso})
+                  AND NOT EXISTS (
+                    SELECT 1 FROM delegated_task_senders s
+                    WHERE s.bot_id = delegated_tasks.from_bot_id AND s.paused = 1
+                  )
+                ORDER BY rowid ASC
+              `;
+              if (unboundRows.length === 0) return [] as ReadonlyArray<MailRow>;
+              const sharedBatchKey =
+                unboundRows.length > 1 && deliverBatch !== undefined
+                  ? delegatedTaskBatchKey(unboundRows.map((row) => row.id))
+                  : null;
+              const claimed: Array<MailRow> = [];
+              for (const row of unboundRows) {
+                const rowBatchKey = sharedBatchKey ?? `single:${row.id}`;
+                const [updated] = yield* sql<MailRow>`
+                  UPDATE delegated_tasks
+                  SET attempts = attempts + 1,
+                    lease_owner = ${instanceId},
+                    lease_expires_at = ${expiry},
+                    delivery_batch_key = ${rowBatchKey}
+                  WHERE id = ${row.id} AND state = 'pending' AND attempts = ${row.attempts}
+                    AND delivery_batch_key IS NULL
+                  RETURNING *
+                `;
+                if (updated !== undefined) claimed.push(updated);
+              }
+              return claimed;
+            }),
+          )
+          .pipe(Effect.orDie);
+        if (claimedUnbound.length > 0 && deliverBatch === undefined) {
+          for (const row of claimedUnbound) {
+            yield* deliverClaimedGroup([row]);
+          }
+        } else {
+          yield* deliverClaimedGroup(claimedUnbound);
+        }
       }
     },
-    (effect, threadId, _fromBotId?: BotId) => threadLockFor(threadId).withPermits(1)(effect),
+    (effect, threadId, _fromBotId?: BotId) => withThreadLock(threadId, effect),
   );
 
   const deliverThreadCoalesced = Effect.fn("DelegatedTasks.deliverThreadCoalesced")(function* (
@@ -1618,44 +1770,55 @@ export const make = (deps: DelegatedTaskDeps) => {
       return yield* attemptThreadBatchDelivery(threadId);
     }
     const replyToJson = encodeReplyTo({ kind: "thread", threadId });
-    const [runningSibling] = yield* sql<{ found: number }>`
-      SELECT 1 AS found FROM delegated_tasks
-      WHERE state = 'running' AND reply_to_json = ${replyToJson}
-      LIMIT 1
-    `.pipe(Effect.orDie);
-    const hasRunningSibling = runningSibling !== undefined;
+    // Synchronously reserve or join the window before the first yield so concurrent run.ended
+    // fibers cannot race past the check and overwrite each other.
     const existingWindow = pendingThreadWindows.get(threadId);
     if (existingWindow !== undefined) {
-      if (!hasRunningSibling) {
+      const [runningSibling] = yield* sql<{ found: number }>`
+        SELECT 1 AS found FROM delegated_tasks
+        WHERE state = 'running' AND reply_to_json = ${replyToJson}
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      if (runningSibling === undefined) {
         yield* Deferred.succeed(existingWindow.wake, undefined);
       }
       yield* Deferred.await(existingWindow.done);
       return yield* attemptThreadBatchDelivery(threadId);
     }
-    if (!hasRunningSibling) {
-      return yield* attemptThreadBatchDelivery(threadId);
-    }
-    const nowIso = DateTime.formatIso(yield* DateTime.now);
-    const [dueUnpaused] = yield* sql<{ found: number }>`
-      SELECT 1 AS found FROM delegated_tasks
-      WHERE state = 'pending' AND reply_to_json = ${replyToJson}
-        AND (next_attempt_at IS NULL OR next_attempt_at <= ${nowIso})
-        AND NOT EXISTS (
-          SELECT 1 FROM delegated_task_senders s
-          WHERE s.bot_id = delegated_tasks.from_bot_id AND s.paused = 1
-        )
-      LIMIT 1
-    `.pipe(Effect.orDie);
-    if (dueUnpaused === undefined) return;
     const window = {
-      wake: yield* Deferred.make<void>(),
-      done: yield* Deferred.make<void>(),
+      wake: Deferred.makeUnsafe<void>(),
+      done: Deferred.makeUnsafe<void>(),
     };
     pendingThreadWindows.set(threadId, window);
-    yield* Effect.raceFirst(
-      Deferred.await(window.wake),
-      Effect.sleep(Duration.millis(threadBatchWindowMs)),
-    ).pipe(
+    let flushNeeded = false;
+    yield* Effect.gen(function* () {
+      const [runningSibling] = yield* sql<{ found: number }>`
+        SELECT 1 AS found FROM delegated_tasks
+        WHERE state = 'running' AND reply_to_json = ${replyToJson}
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      if (runningSibling === undefined) {
+        flushNeeded = true;
+        return;
+      }
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const [dueUnpaused] = yield* sql<{ found: number }>`
+        SELECT 1 AS found FROM delegated_tasks
+        WHERE state = 'pending' AND reply_to_json = ${replyToJson}
+          AND (next_attempt_at IS NULL OR next_attempt_at <= ${nowIso})
+          AND NOT EXISTS (
+            SELECT 1 FROM delegated_task_senders s
+            WHERE s.bot_id = delegated_tasks.from_bot_id AND s.paused = 1
+          )
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      if (dueUnpaused === undefined) return;
+      flushNeeded = true;
+      yield* Effect.raceFirst(
+        Deferred.await(window.wake),
+        Effect.sleep(Duration.millis(threadBatchWindowMs)),
+      );
+    }).pipe(
       Effect.andThen(
         Effect.sync(() => {
           if (pendingThreadWindows.get(threadId) === window) {
@@ -1663,7 +1826,9 @@ export const make = (deps: DelegatedTaskDeps) => {
           }
         }),
       ),
-      Effect.andThen(attemptThreadBatchDelivery(threadId)),
+      Effect.andThen(
+        Effect.suspend(() => (flushNeeded ? attemptThreadBatchDelivery(threadId) : Effect.void)),
+      ),
       Effect.ensuring(
         Effect.sync(() => {
           if (pendingThreadWindows.get(threadId) === window) {

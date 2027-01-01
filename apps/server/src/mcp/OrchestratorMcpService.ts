@@ -2456,6 +2456,7 @@ const make = Effect.gen(function* () {
     waitTimedOut = false,
     acknowledgeTerminal = false,
     acknowledgementOperation = "task-status-acknowledge",
+    truncateSummary = false,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     yield* requireCapability(scope);
     const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
@@ -2472,7 +2473,7 @@ const make = Effect.gen(function* () {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
-      return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
+      return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal, truncateSummary);
     }
     const childControls = yield* threadManagement
       .getThreadRecords(
@@ -2635,12 +2636,16 @@ const make = Effect.gen(function* () {
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
-      summary: truncateTaskStatusSummary(derivedResult, summaryTarget),
+      summary: truncateSummary
+        ? truncateTaskStatusSummary(derivedResult, summaryTarget)
+        : derivedResult,
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,
       latestTerminalStatus:
         terminalStatus !== null && isTerminalTaskStatus(terminalStatus) ? terminalStatus : null,
-      latestTerminalSummary: truncateTaskStatusSummary(rawLatestTerminalSummary, summaryTarget),
+      latestTerminalSummary: truncateSummary
+        ? truncateTaskStatusSummary(rawLatestTerminalSummary, summaryTarget)
+        : rawLatestTerminalSummary,
       latestTerminalResultContextTransferId:
         latestTerminalResultContextTransferId === resultContextTransferId
           ? null
@@ -2783,6 +2788,7 @@ const make = Effect.gen(function* () {
     task: OrchestrationV2Subagent,
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
+    truncateSummary = false,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
@@ -2848,12 +2854,17 @@ const make = Effect.gen(function* () {
       model: task.model,
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
-      summary: truncateTaskStatusSummary(
-        task.result,
-        task.remoteChild === undefined
-          ? null
-          : { threadId: task.remoteChild.threadId, environmentId: task.remoteChild.environmentId },
-      ),
+      summary: truncateSummary
+        ? truncateTaskStatusSummary(
+            task.result,
+            task.remoteChild === undefined
+              ? null
+              : {
+                  threadId: task.remoteChild.threadId,
+                  environmentId: task.remoteChild.environmentId,
+                },
+          )
+        : task.result,
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
@@ -3871,7 +3882,7 @@ const make = Effect.gen(function* () {
     }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
-      return yield* readTask(scope, taskId, false, true);
+      return yield* readTask(scope, taskId, false, true, "task-status-acknowledge", true);
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");

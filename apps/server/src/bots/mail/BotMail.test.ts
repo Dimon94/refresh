@@ -3166,12 +3166,12 @@ it.effect(
           next_attempt_at: null,
         });
 
-        // After backoff, the surviving receipt retries independently and delivers cleanly.
+        // After backoff, the surviving receipt retries with its persisted batch commandId for Orchestrator idempotency.
         mode = "ok";
         yield* TestClock.adjust("10 seconds");
         yield* mail.reconcile(sender);
         expect(dispatched).toHaveLength(2);
-        expect(dispatched[1]!.commandId).toBe(`bot-mail-receipt:${fresh.taskId}`);
+        expect(dispatched[1]!.commandId).toBe(dispatched[0]!.commandId);
         const afterRetry = yield* sql<{ id: string; state: string }>`
           SELECT id, state FROM delegated_tasks
           WHERE id IN (${fresh.taskId}, ${exhausted.taskId})
@@ -3216,6 +3216,121 @@ it.effect(
           { id: m3.taskId, state: "pending", lease_owner: "other-worker" },
           { id: m4.taskId, state: "delivered", lease_owner: null },
         ]);
+      }),
+    ),
+);
+
+it.effect(
+  "persists delivery_batch_key across lease expiry, subset reconcile(fromBotId), and concurrent run.ended arrivals",
+  () =>
+    withBotDb(
+      Effect.gen(function* () {
+        const sql = yield* BotDatabase.BotDatabase;
+        const wake = yield* BotDatabase.DelegatedTaskWake;
+        const dispatched: Array<{
+          readonly commandId: string;
+          readonly messageId: string;
+          readonly text: string;
+        }> = [];
+        let failOnce = true;
+        const threadDeliver = makeThreadDelivery(((command: {
+          readonly commandId: string;
+          readonly messageId: string;
+          readonly text: string;
+        }) => {
+          dispatched.push(command);
+          if (failOnce) {
+            failOnce = false;
+            return Effect.fail(dispatchError(new Error("crash after commit before finalize")));
+          }
+          return Effect.void;
+        }) as never);
+        const mail = make({
+          sql,
+          runs: { requestWake: fakeRequestWake(sql, yield* SecureRandom.SecureRandom) },
+          bus: { subscribe: () => Stream.never, emit: () => Effect.die("unused") },
+          wake,
+          lastAssistantText: () => Effect.undefined,
+          delivery: {
+            group: () => Effect.succeed(deliveryOk),
+            thread: threadDeliver,
+            run: () => Effect.succeed(deliveryOk),
+          },
+        });
+
+        const senderA = botId("batch-idemp-a");
+        const senderB = botId("batch-idemp-b");
+        const workerA = botId("batch-idemp-worker-a");
+        const workerB = botId("batch-idemp-worker-b");
+        const workerC = botId("batch-idemp-worker-c");
+        const sharedCaller = threadId("batch-idemp-caller");
+        yield* insertBot(sql, senderA, { conversationThreadId: sharedCaller });
+        yield* insertBot(sql, senderB);
+        yield* insertBot(sql, workerA);
+        yield* insertBot(sql, workerB);
+        yield* insertBot(sql, workerC);
+
+        // Bind a two-item batch spanning senderA and senderB on the same thread; first attempt fails transiently.
+        const mailA = yield* mail.send(sharedCaller, { toBotId: workerA, text: "work A" });
+        const mailB = yield* mail.send(sharedCaller, { toBotId: workerB, text: "work B" });
+        yield* sql`UPDATE delegated_tasks SET from_bot_id = ${senderB} WHERE id = ${mailB.taskId}`.pipe(
+          Effect.orDie,
+        );
+        yield* mail.applyAction(senderA, { action: "pause" });
+        yield* mail.applyAction(senderB, { action: "pause" });
+        yield* endRun(sql, mailA.runId, "succeeded", { summary: "done A" });
+        yield* endRun(sql, mailB.runId, "succeeded", { summary: "done B" });
+        yield* mail.onRunEnded(mailA.runId);
+        yield* mail.onRunEnded(mailB.runId);
+        yield* mail.applyAction(senderA, { action: "resume" });
+        yield* mail.applyAction(senderB, { action: "resume" });
+        yield* mail.reconcile();
+        expect(dispatched).toHaveLength(1);
+        const boundCommandId = dispatched[0]!.commandId;
+        const boundMessageId = dispatched[0]!.messageId;
+        expect(boundCommandId).toMatch(/^bot-mail-receipt-batch:/);
+
+        // A third unbound mail arrives on the same thread before recovery; subset reconcile(senderA)
+        // must replay [mailA, mailB] intact with the exact same commandId/messageId and keep mailC separate.
+        const mailC = yield* mail.send(sharedCaller, { toBotId: workerC, text: "work C" });
+        yield* mail.applyAction(senderA, { action: "pause" });
+        yield* endRun(sql, mailC.runId, "succeeded", { summary: "done C" });
+        yield* mail.onRunEnded(mailC.runId);
+        yield* mail.applyAction(senderA, { action: "resume" });
+
+        yield* TestClock.adjust("10 seconds");
+        yield* mail.reconcile(senderA);
+        expect(dispatched).toHaveLength(3);
+        expect(dispatched[1]!.commandId).toBe(boundCommandId);
+        expect(dispatched[1]!.messageId).toBe(boundMessageId);
+        expect(dispatched[1]!.text).toContain("done A");
+        expect(dispatched[1]!.text).toContain("done B");
+        expect(dispatched[1]!.text).not.toContain("done C");
+        expect(dispatched[2]!.commandId).toBe(`bot-mail-receipt:${mailC.taskId}`);
+        expect(dispatched[2]!.text).toContain("done C");
+
+        // P2-3: Concurrent run.ended fibers on the same thread synchronously share one coalescing window without overwriting.
+        const concurrentCaller = threadId("batch-concurrent-caller");
+        const senderC = botId("batch-concurrent-sender");
+        yield* insertBot(sql, senderC, { conversationThreadId: concurrentCaller });
+        const conc1 = yield* mail.send(concurrentCaller, { toBotId: workerA, text: "conc 1" });
+        const conc2 = yield* mail.send(concurrentCaller, { toBotId: workerB, text: "conc 2" });
+        const conc3 = yield* mail.send(concurrentCaller, { toBotId: workerC, text: "conc 3" });
+        yield* endRun(sql, conc1.runId, "succeeded", { summary: "conc 1 done" });
+        yield* endRun(sql, conc2.runId, "succeeded", { summary: "conc 2 done" });
+        const f1 = yield* Effect.forkChild(mail.onRunEnded(conc1.runId));
+        const f2 = yield* Effect.forkChild(mail.onRunEnded(conc2.runId));
+        yield* TestClock.adjust("500 millis");
+        expect(dispatched).toHaveLength(3);
+        yield* endRun(sql, conc3.runId, "succeeded", { summary: "conc 3 done" });
+        const f3 = yield* Effect.forkChild(mail.onRunEnded(conc3.runId));
+        yield* Fiber.join(f1);
+        yield* Fiber.join(f2);
+        yield* Fiber.join(f3);
+        expect(dispatched).toHaveLength(4);
+        expect(dispatched[3]!.text).toContain("conc 1 done");
+        expect(dispatched[3]!.text).toContain("conc 2 done");
+        expect(dispatched[3]!.text).toContain("conc 3 done");
       }),
     ),
 );

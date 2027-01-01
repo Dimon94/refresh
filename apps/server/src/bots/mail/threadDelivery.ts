@@ -145,21 +145,38 @@ export const formatTaskReportBatch = (entries: ReadonlyArray<FormattedTaskReport
   return `**Task Reports (${entries.length})**\n\n${body}`;
 };
 
-const fnv1a64 = (input: string, seed: bigint): string => {
-  let hash = seed;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= BigInt(input.charCodeAt(i));
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+const resolveReceiptIds = (
+  receipts: ReadonlyArray<Mail.DelegatedTaskReceipt>,
+): { readonly commandId: CommandId; readonly messageId: MessageId } => {
+  const persistedBatchKey = receipts[0]?.deliveryBatchKey;
+  if (persistedBatchKey != null && persistedBatchKey.startsWith("batch:")) {
+    const hash = persistedBatchKey.slice("batch:".length);
+    return {
+      commandId: CommandId.make(`bot-mail-receipt-batch:${hash}`),
+      messageId: MessageId.make(`bot-mail-batch:${hash}`),
+    };
   }
-  return hash.toString(16).padStart(16, "0");
-};
-
-const batchReceiptKey = (receipts: ReadonlyArray<Mail.DelegatedTaskReceipt>): string => {
-  const canonical = receipts
-    .map((receipt) => receipt.mailId)
-    .toSorted()
-    .join("\0");
-  return `${fnv1a64(canonical, 0xcbf29ce484222325n)}${fnv1a64(canonical, 0x84222325cbf29ce4n)}`;
+  if (persistedBatchKey != null && persistedBatchKey.startsWith("single:")) {
+    const singleId = persistedBatchKey.slice("single:".length);
+    return {
+      commandId: CommandId.make(`bot-mail-receipt:${singleId}`),
+      messageId: MessageId.make(`bot-mail:${singleId}`),
+    };
+  }
+  if (receipts.length === 1) {
+    const only = receipts[0]!;
+    return {
+      commandId: CommandId.make(`bot-mail-receipt:${only.mailId}`),
+      messageId: MessageId.make(`bot-mail:${only.mailId}`),
+    };
+  }
+  const hash = Mail.delegatedTaskBatchKey(receipts.map((receipt) => receipt.mailId)).slice(
+    "batch:".length,
+  );
+  return {
+    commandId: CommandId.make(`bot-mail-receipt-batch:${hash}`),
+    messageId: MessageId.make(`bot-mail-batch:${hash}`),
+  };
 };
 
 const defaultExecutorName = (receipt: Mail.DelegatedTaskReceipt): Effect.Effect<string> =>
@@ -219,12 +236,13 @@ export const makeThreadDelivery = (
   ): Effect.Effect<Mail.DelegatedTaskDeliveryOutcome> => {
     const replyTo = receipt.replyTo;
     if (replyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
+    const { commandId, messageId } = resolveReceiptIds([receipt]);
     return Effect.flatMap(
       Effect.zip(resolveExecutorName(receipt), resolveEnvironmentId()),
       ([executorName, environmentId]) =>
         dispatchReceiptMessage({
-          commandId: CommandId.make(`bot-mail-receipt:${receipt.mailId}`),
-          messageId: MessageId.make(`bot-mail:${receipt.mailId}`),
+          commandId,
+          messageId,
           threadId: replyTo.threadId,
           text: formatTaskReport(receipt.report, executorName, {
             environmentId,
@@ -243,13 +261,13 @@ export const makeThreadDelivery = (
     if (receipts.length === 1) return deliverOne(receipts[0]!);
     const firstReplyTo = receipts[0]!.replyTo;
     if (firstReplyTo.kind !== "thread") return Effect.succeed(Mail.deliveryOk);
+    const { commandId, messageId } = resolveReceiptIds(receipts);
     return Effect.flatMap(
       Effect.zip(Effect.forEach(receipts, resolveExecutorName), resolveEnvironmentId()),
-      ([executorNames, environmentId]) => {
-        const key = batchReceiptKey(receipts);
-        return dispatchReceiptMessage({
-          commandId: CommandId.make(`bot-mail-receipt-batch:${key}`),
-          messageId: MessageId.make(`bot-mail-batch:${key}`),
+      ([executorNames, environmentId]) =>
+        dispatchReceiptMessage({
+          commandId,
+          messageId,
           threadId: firstReplyTo.threadId,
           text: formatTaskReportBatch(
             receipts.map((receipt, index) => ({
@@ -263,8 +281,7 @@ export const makeThreadDelivery = (
               },
             })),
           ),
-        });
-      },
+        }),
     );
   };
 

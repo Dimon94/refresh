@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -94,6 +95,7 @@ export interface LaunchNotice {
 
 interface StoredNotice extends LaunchNotice {
   readonly expiresAt: string;
+  readonly deliveryBatchKey?: string | null | undefined;
 }
 
 /**
@@ -288,9 +290,14 @@ const make = Effect.gen(function* () {
   };
 
   const deleteStoredNotices = (keys: ReadonlyArray<string>) =>
-    Effect.forEach(keys, (key) => sql`DELETE FROM launch_notices WHERE notice_key = ${key}`, {
-      discard: true,
-    }).pipe(
+    (keys.length === 0
+      ? Effect.void
+      : sql.withTransaction(
+          Effect.forEach(keys, (key) => sql`DELETE FROM launch_notices WHERE notice_key = ${key}`, {
+            discard: true,
+          }),
+        )
+    ).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
           for (const key of keys) trackedKeys.delete(key);
@@ -298,6 +305,23 @@ const make = Effect.gen(function* () {
       ),
       Effect.ignoreCause({ log: true }),
     );
+
+  const resolveLocalBatchIds = (
+    batchKey: string,
+  ): { readonly commandId: CommandId; readonly messageId: MessageId } => {
+    if (batchKey.startsWith("batch:")) {
+      const hash = batchKey.slice("batch:".length);
+      return {
+        commandId: CommandId.make(`server:launch-notice-batch:${hash}`),
+        messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}batch:${hash}`),
+      };
+    }
+    const singleKey = batchKey.startsWith("single:") ? batchKey.slice("single:".length) : batchKey;
+    return {
+      commandId: CommandId.make(`server:launch-notice:${singleKey}`),
+      messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}${singleKey}`),
+    };
+  };
 
   const deliverRemote = Effect.fn("LaunchNotices.deliverRemote")(function* (notice: StoredNotice) {
     const ended = yield* awaitEnd(notice);
@@ -329,18 +353,47 @@ const make = Effect.gen(function* () {
   const deliverLocalBatch = Effect.fn("LaunchNotices.deliverLocalBatch")(function* (
     callerId: ThreadId,
     initialEntries: ReadonlyArray<ReadyLocalNotice>,
+    persistedBatchKey?: string,
   ) {
     let entries = initialEntries;
+    if (entries.length === 0) return;
+    const batchKey =
+      persistedBatchKey ??
+      (entries.length === 1
+        ? `single:${noticeKey(entries[0]!.notice)}`
+        : `batch:${localBatchHash(entries.map((entry) => noticeKey(entry.notice)))}`);
+    if (persistedBatchKey === undefined) {
+      const keys = entries.map((entry) => noticeKey(entry.notice));
+      yield* sql
+        .withTransaction(
+          Effect.forEach(
+            keys,
+            (key) =>
+              sql`
+                UPDATE launch_notices
+                SET delivery_batch_key = ${batchKey}
+                WHERE notice_key = ${key} AND delivery_batch_key IS NULL
+              `,
+            { discard: true },
+          ),
+        )
+        .pipe(Effect.ignoreCause({ log: true }));
+    }
+    let attempt = 0;
     const dispatchOnce = Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const expired = entries.filter(
-        (entry) => !DateTime.isLessThan(now, DateTime.makeUnsafe(entry.notice.expiresAt)),
-      );
-      if (expired.length > 0) {
-        yield* deleteStoredNotices(expired.map((entry) => noticeKey(entry.notice)));
-        entries = entries.filter((entry) =>
-          DateTime.isLessThan(now, DateTime.makeUnsafe(entry.notice.expiresAt)),
+      const currentAttempt = attempt;
+      attempt += 1;
+      if (currentAttempt > 0) {
+        const now = yield* DateTime.now;
+        const expired = entries.filter(
+          (entry) => !DateTime.isLessThan(now, DateTime.makeUnsafe(entry.notice.expiresAt)),
         );
+        if (expired.length > 0) {
+          yield* deleteStoredNotices(expired.map((entry) => noticeKey(entry.notice)));
+          entries = entries.filter((entry) =>
+            DateTime.isLessThan(now, DateTime.makeUnsafe(entry.notice.expiresAt)),
+          );
+        }
       }
       if (entries.length === 0) return;
       if ((yield* readCaller(callerId)) === undefined) return;
@@ -357,14 +410,14 @@ const make = Effect.gen(function* () {
           linkedTodoId: linkedTodo?.id ?? null,
         });
       }
+      const { commandId, messageId } = resolveLocalBatchIds(batchKey);
       if (enriched.length === 1) {
         const only = enriched[0]!;
-        const key = noticeKey(only.notice);
         yield* threads.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`server:launch-notice:${key}`),
+          commandId,
           threadId: callerId,
-          messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}${key}`),
+          messageId,
           text: formatSingleNoticeText(only.notice, only.status, only.linkedTodoId),
           notification: {
             source: { kind: "system", launchedThreadId: only.notice.threadId },
@@ -379,13 +432,11 @@ const make = Effect.gen(function* () {
         });
         return;
       }
-      const keys = enriched.map((entry) => noticeKey(entry.notice));
-      const hash = localBatchHash(keys);
       yield* threads.dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make(`server:launch-notice-batch:${hash}`),
+        commandId,
         threadId: callerId,
-        messageId: MessageId.make(`${LAUNCH_NOTICE_MESSAGE_PREFIX}batch:${hash}`),
+        messageId,
         text: formatBatchNoticeText(enriched),
         notification: {
           source: { kind: "system", launchedThreadId: enriched[0]!.notice.threadId },
@@ -427,11 +478,18 @@ const make = Effect.gen(function* () {
 
   const flushLocalBatch = Effect.fn("LaunchNotices.flushLocalBatch")(function* (
     callerId: ThreadId,
-  ) {
+  ): Effect.fn.Return<void> {
+    const ownedBatch = localBatches.get(callerId);
+    if (ownedBatch === undefined) return;
     yield* Effect.gen(function* () {
       while (true) {
         const batch = localBatches.get(callerId);
-        if (batch === undefined || batch.ready.length === 0) return;
+        if (batch === undefined || batch !== ownedBatch) return;
+        if (batch.ready.length === 0) {
+          batch.flushing = false;
+          localBatches.delete(callerId);
+          return;
+        }
         const hasActiveSiblings = (activeLocalWatches.get(callerId)?.size ?? 0) > 0;
         if (hasActiveSiblings) {
           yield* Effect.raceFirst(
@@ -440,19 +498,33 @@ const make = Effect.gen(function* () {
           );
         }
         const entries = batch.ready.splice(0, batch.ready.length);
-        batch.wake = yield* Deferred.make<void>();
-        if (entries.length === 0) return;
+        if (entries.length === 0) {
+          batch.flushing = false;
+          localBatches.delete(callerId);
+          return;
+        }
+        batch.wake = Deferred.makeUnsafe<void>();
         yield* deliverLocalBatch(callerId, entries);
       }
     }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          const batch = localBatches.get(callerId);
-          if (batch === undefined) return;
-          batch.flushing = false;
-          if (batch.ready.length === 0) {
+      Effect.onExit((exit) =>
+        Effect.gen(function* () {
+          if (localBatches.get(callerId) !== ownedBatch) return;
+          if (ownedBatch.ready.length === 0) {
+            ownedBatch.flushing = false;
             localBatches.delete(callerId);
+            return;
           }
+          if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) {
+            ownedBatch.flushing = false;
+            return;
+          }
+          ownedBatch.flushing = true;
+          yield* flushLocalBatch(callerId).pipe(
+            withoutParentSpan,
+            Effect.forkIn(waits),
+            Effect.asVoid,
+          );
         }),
       ),
       Effect.ignoreCause({ log: true }),
@@ -469,7 +541,7 @@ const make = Effect.gen(function* () {
     if (batch === undefined) {
       batch = {
         ready: [],
-        wake: yield* Deferred.make<void>(),
+        wake: Deferred.makeUnsafe<void>(),
         flushing: false,
       };
       localBatches.set(callerId, batch);
@@ -483,6 +555,76 @@ const make = Effect.gen(function* () {
     if (allSiblingsDone) {
       yield* Deferred.succeed(batch.wake, undefined);
     }
+  });
+
+  const recoverBoundLocalBatch = Effect.fn("LaunchNotices.recoverBoundLocalBatch")(function* (
+    callerId: ThreadId,
+    batchKey: string,
+    group: ReadonlyArray<StoredNotice>,
+  ) {
+    const freshNotices: Array<StoredNotice> = [];
+    for (const notice of group) {
+      const key = noticeKey(notice);
+      if (trackedKeys.has(key)) continue;
+      trackedKeys.add(key);
+      freshNotices.push(notice);
+    }
+    if (freshNotices.length === 0) return;
+    const groupKeys = freshNotices.map(noticeKey);
+    yield* Effect.forEach(
+      freshNotices,
+      (notice) =>
+        awaitEnd(notice).pipe(
+          Effect.retry({
+            schedule: retryBackoff,
+            while: (error) =>
+              isRetryableNoticeError(error)
+                ? Effect.map(
+                    DateTime.now,
+                    DateTime.isLessThan(DateTime.makeUnsafe(notice.expiresAt)),
+                  )
+                : false,
+          }),
+          Effect.map((ended) => ({ notice, ended })),
+        ),
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.flatMap((results) => {
+        const ready: Array<ReadyLocalNotice> = [];
+        const timedOutKeys: Array<string> = [];
+        for (const result of results) {
+          if (result.ended === undefined) {
+            timedOutKeys.push(noticeKey(result.notice));
+          } else {
+            ready.push({
+              notice: result.notice,
+              status: result.ended.status,
+              todoOutcome: result.ended.todoOutcome,
+            });
+          }
+        }
+        return deleteStoredNotices(timedOutKeys).pipe(
+          Effect.andThen(
+            ready.length === 0 ? Effect.void : deliverLocalBatch(callerId, ready, batchKey),
+          ),
+        );
+      }),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.sync(() => {
+              for (const key of groupKeys) trackedKeys.delete(key);
+            }).pipe(Effect.andThen(Effect.interrupt))
+          : Effect.logWarning("A recovered launch notice batch was dropped", {
+              callerId,
+              batchKey,
+              threadIds: freshNotices.map((notice) => notice.threadId),
+              cause,
+            }).pipe(Effect.andThen(deleteStoredNotices(groupKeys))),
+      ),
+      withoutParentSpan,
+      Effect.forkIn(waits),
+      Effect.asVoid,
+    );
   });
 
   const follow = Effect.fn("LaunchNotices.follow")(function* (notice: StoredNotice) {
@@ -587,14 +729,47 @@ const make = Effect.gen(function* () {
     sql<StoredNotice>`
       SELECT caller_thread_id AS "callerId", environment_id AS "environmentId",
         thread_id AS "threadId", project_id AS "projectId", run_id AS "runId", link,
-        expires_at AS "expiresAt"
+        expires_at AS "expiresAt", delivery_batch_key AS "deliveryBatchKey"
       FROM launch_notices
     `.pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("Reading the pending launch notices failed; retrying", { cause }),
       ),
       Effect.retry(retryBackoff),
-      Effect.flatMap((pending) => Effect.forEach(pending, follow, { discard: true })),
+      Effect.flatMap((pending) =>
+        Effect.gen(function* () {
+          const boundGroups = new Map<
+            string,
+            {
+              readonly callerId: ThreadId;
+              readonly batchKey: string;
+              readonly notices: Array<StoredNotice>;
+            }
+          >();
+          const unbound: Array<StoredNotice> = [];
+          for (const notice of pending) {
+            if (notice.environmentId === null && notice.deliveryBatchKey != null) {
+              const groupId = `${notice.callerId}\0${notice.deliveryBatchKey}`;
+              let group = boundGroups.get(groupId);
+              if (group === undefined) {
+                group = {
+                  callerId: notice.callerId,
+                  batchKey: notice.deliveryBatchKey,
+                  notices: [],
+                };
+                boundGroups.set(groupId, group);
+              }
+              group.notices.push(notice);
+            } else {
+              unbound.push(notice);
+            }
+          }
+          for (const group of boundGroups.values()) {
+            yield* recoverBoundLocalBatch(group.callerId, group.batchKey, group.notices);
+          }
+          yield* Effect.forEach(unbound, follow, { discard: true });
+        }),
+      ),
       Effect.ignoreCause({ log: true }),
     ),
   );

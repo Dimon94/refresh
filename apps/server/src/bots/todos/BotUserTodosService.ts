@@ -149,7 +149,7 @@ function normalizeOutcomeTitle(raw: string, fallback = "Delegated task"): string
   return `${normalized.slice(0, MAX_TITLE_CHARS - 1).trimEnd()}…`;
 }
 
-export function clampOutcomeSummary(raw: string | null | undefined): string | null {
+function clampOutcomeSummary(raw: string | null | undefined): string | null {
   if (raw == null) return null;
   const normalized = normalizeSingleLine(raw);
   if (normalized.length === 0) return null;

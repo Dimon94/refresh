@@ -25,7 +25,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -846,13 +846,42 @@ describe("BackgroundCompactionService", () => {
   );
 
   it.effect(
-    "caps 1M-window background compaction preparation for Bot conversations and applies hysteresis after compaction",
+    "keeps Claude Bot conversations on native providerThreshold during warm turns while capping non-expiring drivers with rolled-back-safe hysteresis",
     () =>
       Effect.gen(function* () {
-        const botThreadId = botConversationThreadId(BotId.make("bot-1m-window"), 1);
-        const botPtId = ProviderThreadId.make("pt-bot-1m");
+        const claudeBotThreadId = botConversationThreadId(BotId.make("bot-1m-claude"), 1);
+        const codexBotThreadId = botConversationThreadId(BotId.make("bot-1m-codex"), 1);
+        const claudeBotPtId = ProviderThreadId.make("pt-bot-1m-claude");
+        const codexBotPtId = ProviderThreadId.make("pt-bot-1m-codex");
         const regularPtId = ProviderThreadId.make("pt-regular-1m");
         const preparedThreads: Array<ThreadId> = [];
+        const rolledBackRunId = RunId.make("run-rolled-back-compact");
+        let rolledBackCompactionSeed = false;
+
+        const ptFor = (targetThreadId: ThreadId): OrchestrationV2ProviderThread =>
+          targetThreadId === claudeBotThreadId
+            ? {
+                ...providerThread,
+                id: claudeBotPtId,
+                appThreadId: claudeBotThreadId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerSessionId: ProviderSessionId.make(`session-${claudeBotThreadId}`),
+              }
+            : targetThreadId === codexBotThreadId
+              ? {
+                  ...providerThread,
+                  id: codexBotPtId,
+                  appThreadId: codexBotThreadId,
+                  driver: ProviderDriverKind.make("codex"),
+                  providerSessionId: ProviderSessionId.make(`session-${codexBotThreadId}`),
+                }
+              : {
+                  ...providerThread,
+                  id: regularPtId,
+                  appThreadId: targetThreadId,
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  providerSessionId: ProviderSessionId.make(`session-${targetThreadId}`),
+                };
 
         const service = yield* BackgroundCompactionService.make.pipe(
           Effect.provideService(ProjectionStoreV2, {
@@ -861,7 +890,7 @@ describe("BackgroundCompactionService", () => {
                 run(1, {
                   id,
                   threadId: targetThreadId,
-                  providerThreadId: targetThreadId === botThreadId ? botPtId : regularPtId,
+                  providerThreadId: ptFor(targetThreadId).id,
                   status: "running",
                   activeAttemptId: RunAttemptId.make(`attempt-${targetThreadId}`),
                 }),
@@ -869,18 +898,49 @@ describe("BackgroundCompactionService", () => {
             getThreadRecords: (targetThreadId: ThreadId, fields: ReadonlyArray<string>) =>
               Effect.succeed({
                 ...(fields.includes("providerThreads")
+                  ? { providerThreads: [ptFor(targetThreadId)] }
+                  : {}),
+                ...(fields.includes("runs")
                   ? {
-                      providerThreads: [
-                        {
-                          ...providerThread,
-                          id: targetThreadId === botThreadId ? botPtId : regularPtId,
-                          appThreadId: targetThreadId,
-                          providerSessionId: ProviderSessionId.make(`session-${targetThreadId}`),
-                        },
-                      ],
+                      runs: rolledBackCompactionSeed
+                        ? [
+                            run(1, {
+                              id: rolledBackRunId,
+                              threadId: targetThreadId,
+                              providerThreadId: ptFor(targetThreadId).id,
+                              status: "rolled_back",
+                            }),
+                          ]
+                        : [],
                     }
                   : {}),
-                ...(fields.includes("turnItems") ? { turnItems: [] } : {}),
+                ...(fields.includes("turnItems")
+                  ? {
+                      turnItems: rolledBackCompactionSeed
+                        ? [
+                            {
+                              id: TurnItemId.make("item-rolled-back-compact"),
+                              type: "compaction",
+                              threadId: targetThreadId,
+                              runId: rolledBackRunId,
+                              nodeId,
+                              providerThreadId: ptFor(targetThreadId).id,
+                              providerTurnId: null,
+                              nativeItemRef: null,
+                              parentItemId: null,
+                              ordinal: 1,
+                              status: "completed",
+                              title: "Context compacted",
+                              driver: ProviderDriverKind.make("codex"),
+                              afterTokenCount: 70_000,
+                              startedAt: now,
+                              completedAt: now,
+                              updatedAt: now,
+                            },
+                          ]
+                        : [],
+                    }
+                  : {}),
               }),
           } as never),
           Effect.provideService(ProviderSessionManagerV2, {
@@ -930,11 +990,13 @@ describe("BackgroundCompactionService", () => {
               event("turn-item.updated", { type: "assistant_message" }),
             ]);
             yield* Deferred.await(done);
-            yield* compactions.settled(botPtId);
+            yield* compactions.settled(claudeBotPtId);
+            yield* compactions.settled(codexBotPtId);
             yield* compactions.settled(regularPtId);
           });
 
-        // 1M window (autoCompactThreshold = 967K): 60K skips regular thread, prepares Bot thread (>= 52K).
+        // P1-4: On 1M window (autoCompactThreshold = 967K), 60K skips BOTH regular threads AND Claude Bot conversations
+        // (no 52K warm-cache prepare churn or process pinning).
         yield* emit({
           ...event(
             "provider-turn.updated",
@@ -953,15 +1015,13 @@ describe("BackgroundCompactionService", () => {
           ),
           runId: RunId.make("run-regular-1m"),
         } as OrchestrationV2DomainEvent);
-        expect(preparedThreads).toEqual([]);
-
         yield* emit({
           ...event(
             "provider-turn.updated",
             {
-              id: ProviderTurnId.make("turn-bot-1m"),
-              providerThreadId: botPtId,
-              runAttemptId: RunAttemptId.make(`attempt-${botThreadId}`),
+              id: ProviderTurnId.make("turn-claude-bot-1m"),
+              providerThreadId: claudeBotPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${claudeBotThreadId}`),
               status: "running",
               tokenUsage: {
                 ...usage(60_000, 1),
@@ -969,45 +1029,67 @@ describe("BackgroundCompactionService", () => {
                 autoCompactThreshold: 967_000,
               },
             },
-            botThreadId,
+            claudeBotThreadId,
           ),
-          runId: RunId.make("run-bot-1m"),
+          runId: RunId.make("run-claude-bot-1m"),
         } as OrchestrationV2DomainEvent);
-        expect(preparedThreads).toEqual([botThreadId]);
+        expect(preparedThreads).toEqual([]);
 
-        // After compaction lands with afterTokenCount = 65K, 75K is blocked by hysteresis (< 65K + 0.65*25K = 81_250).
+        // P2-4: Non-expiring driver (Codex) ignores rolled-back compaction records when reading lastCompactionAfterTokens.
+        rolledBackCompactionSeed = true;
+        yield* emit({
+          ...event(
+            "provider-turn.updated",
+            {
+              id: ProviderTurnId.make("turn-codex-bot-1m"),
+              providerThreadId: codexBotPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${codexBotThreadId}`),
+              status: "running",
+              tokenUsage: {
+                ...usage(60_000, 1),
+                maxTokens: 1_000_000,
+                autoCompactThreshold: 967_000,
+              },
+            },
+            codexBotThreadId,
+          ),
+          runId: RunId.make("run-codex-bot-1m"),
+        } as OrchestrationV2DomainEvent);
+        expect(preparedThreads).toEqual([codexBotThreadId]);
+
+        // After a non-rolled-back compaction lands with afterTokenCount = 65K, 75K is blocked by hysteresis (< 65K + 0.65*25K = 81_250).
         yield* emit(
           event(
             "turn-item.updated",
             {
               id: TurnItemId.make("item-compacted-high"),
               type: "compaction",
-              threadId: botThreadId,
-              runId: RunId.make("run-bot-1m"),
+              threadId: codexBotThreadId,
+              runId: RunId.make("run-codex-bot-1m"),
               nodeId,
-              providerThreadId: botPtId,
+              providerThreadId: codexBotPtId,
               providerTurnId: null,
               nativeItemRef: null,
               parentItemId: null,
               ordinal: 1,
               status: "completed",
               title: "Context compacted",
-              driver: ProviderDriverKind.make("claudeAgent"),
+              driver: ProviderDriverKind.make("codex"),
               afterTokenCount: 65_000,
               startedAt: now,
               completedAt: now,
               updatedAt: now,
             },
-            botThreadId,
+            codexBotThreadId,
           ),
         );
         yield* emit({
           ...event(
             "provider-turn.updated",
             {
-              id: ProviderTurnId.make("turn-bot-1m-2"),
-              providerThreadId: botPtId,
-              runAttemptId: RunAttemptId.make(`attempt-${botThreadId}`),
+              id: ProviderTurnId.make("turn-codex-bot-1m-2"),
+              providerThreadId: codexBotPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${codexBotThreadId}`),
               status: "running",
               tokenUsage: {
                 ...usage(75_000, 2),
@@ -1015,19 +1097,19 @@ describe("BackgroundCompactionService", () => {
                 autoCompactThreshold: 967_000,
               },
             },
-            botThreadId,
+            codexBotThreadId,
           ),
-          runId: RunId.make("run-bot-1m"),
+          runId: RunId.make("run-codex-bot-1m"),
         } as OrchestrationV2DomainEvent);
-        expect(preparedThreads).toEqual([botThreadId]);
+        expect(preparedThreads).toEqual([codexBotThreadId]);
 
         yield* emit({
           ...event(
             "provider-turn.updated",
             {
-              id: ProviderTurnId.make("turn-bot-1m-3"),
-              providerThreadId: botPtId,
-              runAttemptId: RunAttemptId.make(`attempt-${botThreadId}`),
+              id: ProviderTurnId.make("turn-codex-bot-1m-3"),
+              providerThreadId: codexBotPtId,
+              runAttemptId: RunAttemptId.make(`attempt-${codexBotThreadId}`),
               status: "running",
               tokenUsage: {
                 ...usage(82_000, 3),
@@ -1035,11 +1117,11 @@ describe("BackgroundCompactionService", () => {
                 autoCompactThreshold: 967_000,
               },
             },
-            botThreadId,
+            codexBotThreadId,
           ),
-          runId: RunId.make("run-bot-1m"),
+          runId: RunId.make("run-codex-bot-1m"),
         } as OrchestrationV2DomainEvent);
-        expect(preparedThreads).toEqual([botThreadId, botThreadId]);
+        expect(preparedThreads).toEqual([codexBotThreadId, codexBotThreadId]);
       }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 });
@@ -1066,22 +1148,47 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
       maxTokens: 1_000_000,
       autoCompactThreshold: 967_000,
     };
+    const claudeDriver = ProviderDriverKind.make("claudeAgent");
+    const codexDriver = ProviderDriverKind.make("codex");
     expect(shouldPrepareBackgroundCompaction(largeWindowUsage, undefined, 0, { threadId })).toBe(
       false,
     );
+    // P1-4: Claude Bot conversations keep native providerThreshold during active turns (no 52K prepare).
     expect(
-      shouldPrepareBackgroundCompaction(largeWindowUsage, undefined, 0, { threadId: botThreadId }),
+      shouldPrepareBackgroundCompaction(largeWindowUsage, undefined, 0, {
+        threadId: botThreadId,
+        driver: claudeDriver,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPrepareBackgroundCompaction(
+        { ...largeWindowUsage, usedTokens: 630_000 },
+        undefined,
+        0,
+        {
+          threadId: botThreadId,
+          driver: claudeDriver,
+        },
+      ),
     ).toBe(true);
-    // Hysteresis holds back re-preparing immediately after a high-baseline compaction.
+    // Non-expiring drivers (e.g. Codex) apply the soft cap and hysteresis.
+    expect(
+      shouldPrepareBackgroundCompaction(largeWindowUsage, undefined, 0, {
+        threadId: botThreadId,
+        driver: codexDriver,
+      }),
+    ).toBe(true);
     expect(
       shouldPrepareBackgroundCompaction({ ...largeWindowUsage, usedTokens: 78_000 }, undefined, 0, {
         threadId: botThreadId,
+        driver: codexDriver,
         lastCompactionAfterTokens: 65_000,
       }),
     ).toBe(false);
     expect(
       shouldPrepareBackgroundCompaction({ ...largeWindowUsage, usedTokens: 82_000 }, undefined, 0, {
         threadId: botThreadId,
+        driver: codexDriver,
         lastCompactionAfterTokens: 65_000,
       }),
     ).toBe(true);
@@ -1790,5 +1897,471 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
         expect(claudeColdFallback.latestCompaction?.afterTokenCount).toBe(19_000);
         expect(claudeColdFallback.recentTail).toContain("PR #901");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    "timeout_settles_after_interrupt",
+    "timeout_escalates_restart",
+    "timeout_no_turn_id_reopens_session",
+    "fallback_usage_not_shrunk",
+    "fallback_usage_shrunk",
+  ] as const)("preCompactBeforeReceiptTurn edge scenario: %s", (mode) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({
+        prefix: `bot-precompact-${mode}-`,
+      });
+
+      const botId = BotId.make(`bot-edge-${mode}`);
+      const targetThreadId = botConversationThreadId(botId, 1);
+      const targetInstanceId = ProviderInstanceId.make("codex");
+      const targetDriver = ProviderDriverKind.make("codex");
+      const targetModelSelection = { instanceId: targetInstanceId, model: "gpt-5.4" };
+      const targetPtId = ProviderThreadId.make(`pt-edge-${mode}`);
+      const projectId = ProjectId.make("project-edge");
+      const prevRunId = RunId.make("run-edge-1");
+      const prevAttemptId = RunAttemptId.make("attempt-edge-1");
+      const prevNodeId = NodeId.make("node-edge-1");
+      const prevMessageId = MessageId.make("msg-edge-1");
+      const receiptMessageId = MessageId.make("msg-edge-2");
+      const scopeId = CheckpointScopeId.make("scope-edge-1");
+
+      const interruptCalls: Array<{
+        readonly providerTurnId: ProviderTurnId;
+        readonly requestRuntimeRestart?: boolean;
+      }> = [];
+      let openSessionCount = 0;
+      let startTurnCalls = 0;
+      const compactStarted = yield* Deferred.make<void>();
+      const interruptSent = yield* Deferred.make<void>();
+      const turnFinished = yield* Deferred.make<void>();
+      let activeEventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+      let observedCompactInput: ProviderAdapter.ProviderAdapterTurnInput | undefined;
+
+      const adapter = {
+        instanceId: targetInstanceId,
+        driver: targetDriver,
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: (sessionInput: { readonly providerSessionId: ProviderSessionId }) =>
+          Effect.gen(function* () {
+            openSessionCount += 1;
+            const eventQueue = (activeEventQueue =
+              yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>());
+            return {
+              instanceId: targetInstanceId,
+              driver: targetDriver,
+              providerSessionId: sessionInput.providerSessionId,
+              providerSession: {
+                id: sessionInput.providerSessionId,
+                driver: targetDriver,
+                providerInstanceId: targetInstanceId,
+                status: "ready" as const,
+                capabilities: CodexProviderCapabilities,
+                cwd: workspaceRoot,
+                model: targetModelSelection.model,
+                lastError: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+              events: Stream.fromQueue(eventQueue),
+              ensureThread: ({
+                existingProviderThread,
+              }: {
+                readonly existingProviderThread?: OrchestrationV2ProviderThread;
+              }) => Effect.succeed(existingProviderThread!),
+              resumeThread: ({
+                providerThread: pt,
+              }: {
+                readonly providerThread: OrchestrationV2ProviderThread;
+              }) => Effect.succeed(pt),
+              compactThread: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
+                Effect.gen(function* () {
+                  observedCompactInput = turnInput;
+                  const ptTurnId = ProviderTurnId.make(`compact-turn:${turnInput.attemptId}`);
+                  if (mode === "fallback_usage_not_shrunk" || mode === "fallback_usage_shrunk") {
+                    yield* Queue.offer(eventQueue, {
+                      type: "provider_turn.updated",
+                      driver: targetDriver,
+                      providerTurn: {
+                        id: ptTurnId,
+                        providerThreadId: turnInput.providerThread.id,
+                        nodeId: turnInput.rootNodeId,
+                        runAttemptId: turnInput.attemptId,
+                        nativeTurnRef: null,
+                        ordinal: turnInput.providerTurnOrdinal,
+                        status: "completed",
+                        startedAt: now,
+                        completedAt: now,
+                        tokenUsage: {
+                          usedTokens: mode === "fallback_usage_not_shrunk" ? 95_000 : 22_000,
+                          maxTokens: 400_000,
+                          autoCompactThreshold: 258_000,
+                          updatedAt: DateTime.formatIso(now),
+                        },
+                      },
+                    });
+                    yield* Queue.offer(eventQueue, {
+                      type: "turn_item.updated",
+                      driver: targetDriver,
+                      turnItem: {
+                        id: TurnItemId.make(`compact-item:${turnInput.attemptId}`),
+                        threadId: turnInput.threadId,
+                        runId: turnInput.runId,
+                        nodeId: turnInput.rootNodeId,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: ptTurnId,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: 1,
+                        type: "compaction",
+                        driver: targetDriver,
+                        status: "completed",
+                        title: "Context compacted",
+                        beforeTokenCount: 95_000,
+                        startedAt: now,
+                        completedAt: now,
+                        updatedAt: now,
+                      },
+                    });
+                    yield* Queue.offer(eventQueue, {
+                      type: "turn.terminal",
+                      driver: targetDriver,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: ptTurnId,
+                      runOrdinal: turnInput.runOrdinal,
+                      status: "completed",
+                      failure: null,
+                      threadDisposition: "reusable",
+                    });
+                    return;
+                  }
+                  if (mode !== "timeout_no_turn_id_reopens_session") {
+                    yield* Queue.offer(eventQueue, {
+                      type: "provider_turn.updated",
+                      driver: targetDriver,
+                      providerTurn: {
+                        id: ptTurnId,
+                        providerThreadId: turnInput.providerThread.id,
+                        nodeId: turnInput.rootNodeId,
+                        runAttemptId: turnInput.attemptId,
+                        nativeTurnRef: null,
+                        ordinal: turnInput.providerTurnOrdinal,
+                        status: "running",
+                        startedAt: now,
+                        completedAt: null,
+                      },
+                    });
+                  }
+                  yield* Deferred.succeed(compactStarted, undefined);
+                }),
+              startTurn: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
+                Effect.gen(function* () {
+                  startTurnCalls += 1;
+                  const ptTurnId = ProviderTurnId.make(`turn:${turnInput.attemptId}`);
+                  yield* Queue.offer(eventQueue, {
+                    type: "turn.terminal",
+                    driver: targetDriver,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId: ptTurnId,
+                    runOrdinal: turnInput.runOrdinal,
+                    status: "completed",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                  yield* Deferred.succeed(turnFinished, undefined);
+                }),
+              steerTurn: () => Effect.void,
+              interruptTurn: (interruptInput: ProviderAdapter.ProviderAdapterInterruptInput) =>
+                Effect.gen(function* () {
+                  interruptCalls.push({
+                    providerTurnId: interruptInput.providerTurnId,
+                    ...(interruptInput.requestRuntimeRestart === undefined
+                      ? {}
+                      : { requestRuntimeRestart: interruptInput.requestRuntimeRestart }),
+                  });
+                  yield* Deferred.succeed(interruptSent, undefined);
+                  if (mode === "timeout_no_turn_id_reopens_session") {
+                    return yield* new ProviderAdapter.ProviderAdapterInterruptError({
+                      driver: targetDriver,
+                      providerThreadId: interruptInput.providerThread.id,
+                      providerTurnId: interruptInput.providerTurnId,
+                    });
+                  }
+                }),
+              respondRuntimeRequest: () => Effect.void,
+              close: () => Effect.void,
+            };
+          }),
+      };
+
+      const runtimeLayer = ProviderReplayHarness.layerWithRegistry(
+        { name: `bot-edge-${mode}` },
+        ProviderAdapterRegistry.layerFromAdapters([adapter] as unknown as Parameters<
+          typeof ProviderAdapterRegistry.layerFromAdapters
+        >[0]),
+        {
+          databaseLayer: SqlitePersistence.layerMemory,
+          runEffectWorker: true,
+          settings: { backgroundCompactionEnabled: true },
+        },
+      );
+
+      const result = yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStoreV2;
+        const providerSessionId = ProviderSessionId.make(`session-edge-${mode}`);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev-thread"),
+              type: "thread.created",
+              threadId: targetThreadId,
+              occurredAt: now,
+              payload: {
+                id: targetThreadId,
+                projectId,
+                title: "Bot edge",
+                createdBy: "user",
+                creationSource: "web",
+                providerInstanceId: targetInstanceId,
+                modelSelection: targetModelSelection,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                activeProviderThreadId: targetPtId,
+                lineage: {
+                  rootThreadId: targetThreadId,
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                },
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+                archivedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: now,
+                deletedAt: null,
+              },
+            },
+            {
+              id: EventId.make("ev-pt"),
+              type: "provider-thread.updated",
+              threadId: targetThreadId,
+              occurredAt: now,
+              payload: {
+                id: targetPtId,
+                driver: targetDriver,
+                providerInstanceId: targetInstanceId,
+                providerSessionId,
+                appThreadId: targetThreadId,
+                ownerNodeId: null,
+                nativeThreadRef: {
+                  driver: targetDriver,
+                  nativeId: "native-edge",
+                  strength: "strong",
+                },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+                handoffIds: [],
+                forkedFrom: null,
+                pendingBackgroundTasks: [],
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("ev-scope"),
+              type: "checkpoint-scope.created",
+              threadId: targetThreadId,
+              occurredAt: now,
+              payload: {
+                id: scopeId,
+                threadId: targetThreadId,
+                runId: prevRunId,
+                nodeId: prevNodeId,
+                parentScopeId: null,
+                providerThreadId: targetPtId,
+                kind: "root_run",
+                ordinalWithinParent: 0,
+                advancesAppRunCount: true,
+                cwd: workspaceRoot,
+                createdAt: now,
+              },
+            },
+            {
+              id: EventId.make("ev-msg-1"),
+              type: "message.updated",
+              threadId: targetThreadId,
+              runId: prevRunId,
+              occurredAt: now,
+              payload: {
+                id: prevMessageId,
+                threadId: targetThreadId,
+                runId: prevRunId,
+                nodeId: prevNodeId,
+                role: "user",
+                text: "Initial context",
+                attachments: [],
+                streaming: false,
+                createdBy: "user",
+                creationSource: "web",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("ev-run-1"),
+              type: "run.created",
+              threadId: targetThreadId,
+              runId: prevRunId,
+              occurredAt: now,
+              payload: {
+                id: prevRunId,
+                threadId: targetThreadId,
+                ordinal: 1,
+                providerInstanceId: targetInstanceId,
+                modelSelection: targetModelSelection,
+                providerThreadId: targetPtId,
+                userMessageId: prevMessageId,
+                rootNodeId: prevNodeId,
+                activeAttemptId: prevAttemptId,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: EventId.make("ev-attempt-1"),
+              type: "run-attempt.created",
+              threadId: targetThreadId,
+              runId: prevRunId,
+              occurredAt: now,
+              payload: {
+                id: prevAttemptId,
+                runId: prevRunId,
+                attemptOrdinal: 1,
+                rootNodeId: prevNodeId,
+                providerInstanceId: targetInstanceId,
+                providerThreadId: targetPtId,
+                providerTurnId: ProviderTurnId.make("pt-edge-turn-1"),
+                nativeThreadId: "native-edge",
+                reason: "initial",
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("ev-turn-1"),
+              type: "provider-turn.updated",
+              threadId: targetThreadId,
+              runId: prevRunId,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("pt-edge-turn-1"),
+                providerThreadId: targetPtId,
+                nodeId: prevNodeId,
+                runAttemptId: prevAttemptId,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+                tokenUsage: {
+                  usedTokens: 95_000,
+                  maxTokens: 400_000,
+                  autoCompactThreshold: 258_000,
+                  updatedAt: DateTime.formatIso(now),
+                },
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`cmd-edge-${mode}`),
+          messageId: receiptMessageId,
+          threadId: targetThreadId,
+          text: "[Delegated Receipt] Build finished.",
+          attachments: [],
+          createdBy: "system",
+          creationSource: "server",
+          dispatchMode: { type: "start_immediately" },
+        });
+
+        if (mode === "timeout_settles_after_interrupt") {
+          yield* Deferred.await(compactStarted);
+          yield* TestClock.adjust("1 second");
+          yield* TestClock.adjust("3 minutes");
+          yield* Deferred.await(interruptSent);
+          expect(startTurnCalls).toBe(0);
+          yield* Queue.offer(activeEventQueue, {
+            type: "turn.terminal",
+            driver: targetDriver,
+            providerThreadId: targetPtId,
+            providerTurnId: ProviderTurnId.make(`compact-turn:${observedCompactInput!.attemptId}`),
+            runOrdinal: observedCompactInput!.runOrdinal,
+            status: "interrupted",
+            failure: null,
+            threadDisposition: "reusable",
+          });
+        } else if (mode === "timeout_escalates_restart") {
+          yield* Deferred.await(compactStarted);
+          yield* TestClock.adjust("1 second");
+          yield* TestClock.adjust("3 minutes");
+          yield* Deferred.await(interruptSent);
+          expect(startTurnCalls).toBe(0);
+          yield* TestClock.adjust("1 second");
+          yield* TestClock.adjust("15 seconds");
+        } else if (mode === "timeout_no_turn_id_reopens_session") {
+          yield* Deferred.await(compactStarted);
+          yield* TestClock.adjust("1 second");
+          yield* TestClock.adjust("3 minutes");
+          yield* Deferred.await(interruptSent);
+        }
+
+        yield* Deferred.await(turnFinished);
+        const projection = yield* projections.getThreadProjection(targetThreadId);
+        const latestCompaction = projection.turnItems.findLast(
+          (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
+            item.type === "compaction" && item.status === "completed",
+        );
+        return { interruptCalls, openSessionCount, startTurnCalls, latestCompaction };
+      }).pipe(Effect.provide(runtimeLayer));
+
+      if (mode === "timeout_settles_after_interrupt") {
+        expect(result.startTurnCalls).toBe(1);
+        expect(result.openSessionCount).toBe(1);
+        expect(result.interruptCalls).toHaveLength(1);
+        expect(result.interruptCalls[0]!.requestRuntimeRestart).toBeUndefined();
+      } else if (mode === "timeout_escalates_restart") {
+        expect(result.startTurnCalls).toBe(1);
+        expect(result.interruptCalls).toHaveLength(2);
+        expect(result.interruptCalls[0]!.requestRuntimeRestart).toBeUndefined();
+        expect(result.interruptCalls[1]!.requestRuntimeRestart).toBe(true);
+      } else if (mode === "timeout_no_turn_id_reopens_session") {
+        expect(result.startTurnCalls).toBe(1);
+        expect(result.interruptCalls).toHaveLength(1);
+        expect(result.interruptCalls[0]!.requestRuntimeRestart).toBe(true);
+        expect(result.openSessionCount).toBe(2);
+      } else if (mode === "fallback_usage_not_shrunk") {
+        expect(result.latestCompaction?.beforeTokenCount).toBe(95_000);
+        expect(result.latestCompaction?.afterTokenCount).toBeUndefined();
+      } else {
+        expect(result.latestCompaction?.beforeTokenCount).toBe(95_000);
+        expect(result.latestCompaction?.afterTokenCount).toBe(22_000);
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

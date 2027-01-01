@@ -1493,15 +1493,16 @@ describe("IdleCompactionService", () => {
   );
 
   it.effect(
-    "runs soft-threshold idle compaction for Bot conversations under default onReturn mode, respects off, and enforces stored hysteresis",
+    "runs soft-threshold idle compaction for Bot conversations under default onReturn mode only for long-TTL caches, respects off, and enforces stored hysteresis",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const botThreadId = botConversationThreadId(BotId.make("bot-onreturn-soft"), 1);
 
         const runScenario = (options: {
-          readonly mode: "onReturn" | "off";
+          readonly mode: "onReturn" | "beforeCacheExpires" | "off";
           readonly usedTokens: number;
+          readonly promptCacheTtlMs?: number;
           readonly previousAfterTokens?: number;
         }) =>
           Effect.gen(function* () {
@@ -1528,6 +1529,7 @@ describe("IdleCompactionService", () => {
                 tokenUsage: {
                   ...turn.tokenUsage!,
                   autoCompactThreshold: 967_000,
+                  promptCacheTtlMs: options.promptCacheTtlMs ?? 60 * MINUTE_MS,
                 },
               })),
               turnItems:
@@ -1604,10 +1606,30 @@ describe("IdleCompactionService", () => {
             return dispatched;
           });
 
-        // Default onReturn mode still compacts Bot conversation threads at 70K on 1M window.
-        expect(yield* runScenario({ mode: "onReturn", usedTokens: 70_000 })).toEqual([
-          CommandId.make(`server:idle-compact:${botThreadId}:${runId}`),
-        ]);
+        // Default onReturn mode compacts Bot conversations at 70K for 1h subscription caches (>=15m TTL).
+        expect(
+          yield* runScenario({
+            mode: "onReturn",
+            usedTokens: 70_000,
+            promptCacheTtlMs: 60 * MINUTE_MS,
+          }),
+        ).toEqual([CommandId.make(`server:idle-compact:${botThreadId}:${runId}`)]);
+        // P2-4: 5-minute API-key short cache must NOT auto-trigger beforeCacheExpires under default onReturn mode.
+        expect(
+          yield* runScenario({
+            mode: "onReturn",
+            usedTokens: 70_000,
+            promptCacheTtlMs: 5 * MINUTE_MS,
+          }),
+        ).toEqual([]);
+        // Explicit beforeCacheExpires mode still honors the user setting even on 5m caches.
+        expect(
+          yield* runScenario({
+            mode: "beforeCacheExpires",
+            usedTokens: 70_000,
+            promptCacheTtlMs: 5 * MINUTE_MS,
+          }),
+        ).toEqual([CommandId.make(`server:idle-compact:${botThreadId}:${runId}`)]);
         // Explicit off disables idle compaction for Bot conversations too.
         expect(yield* runScenario({ mode: "off", usedTokens: 70_000 })).toEqual([]);
         // Stored compaction at 55K blocks re-compaction at 70K (15K < 25K hysteresis).

@@ -2407,6 +2407,7 @@ export const layer: Layer.Layer<
                   : yield* input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined);
               const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold, 0, {
                 threadId: input.run.threadId,
+                driver: input.session.driver,
               })
                 ? `${event.providerTurn.id}:${threshold}`
                 : undefined;

@@ -183,7 +183,9 @@ export const make = Effect.gen(function* () {
           const nextRuns = tasks.flatMap((task) => nextRunInThreadMs(task, threadId) ?? []);
           compactNow = nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
         }
-        if (!compactNow && recordsMode !== "beforeCacheExpires" && !isBotConversation) return;
+        const autoBeforeCacheExpiresForBot = isBotConversation && window.longTtlCache;
+        if (!compactNow && recordsMode !== "beforeCacheExpires" && !autoBeforeCacheExpiresForBot)
+          return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;

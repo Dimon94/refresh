@@ -1671,4 +1671,41 @@ describe("Spec: Deterministic Delegated Completion Notification", () => {
       }),
     );
   });
+
+  it.effect(
+    "falls back to normal parent wake when a newer completed run exists after the delegating parent run",
+    () => {
+      const parent = Thread.ref("det-newer-run-parent");
+      const child = Thread.ref("det-newer-run-child");
+      return story(
+        Story.runningTurn(parent, "kick off background check"),
+        Story.when(
+          Thread.delegate(parent, "long check", {
+            as: child,
+            completionWake: "always",
+            completionDeliveryMode: "deterministic_notify",
+          }),
+        ),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // A newer completed run finishes on the parent before the delegated child ends.
+        Story.when(Thread.send(parent, "quick follow-up while child runs")),
+        Story.turnStarts(parent, /quick follow-up/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+
+        // Now the child completes -> latestRun.id !== parentRun.id, so it must fall back to normal parent wake.
+        Story.emit(Provider.assistantMessage(child, "LATE_CHILD_AFTER_NEWER_RUN")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /LATE_CHILD_AFTER_NEWER_RUN/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.isUndefined(p.subagents[0]?.completionDelivery?.route);
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
 });

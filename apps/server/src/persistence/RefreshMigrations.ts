@@ -15,6 +15,11 @@ const refreshMigrationEntries = [
     "ScheduledTaskSkipIfRunning",
     () => import("./RefreshMigrations/002_ScheduledTaskSkipIfRunning.ts"),
   ],
+  [
+    3,
+    "LaunchNoticesDeliveryBatchKey",
+    () => import("./RefreshMigrations/003_LaunchNoticesDeliveryBatchKey.ts"),
+  ],
 ] as const;
 
 export const refreshMigrationManifest = refreshMigrationEntries.map(

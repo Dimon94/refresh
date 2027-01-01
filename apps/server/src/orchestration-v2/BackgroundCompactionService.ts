@@ -8,6 +8,8 @@ import type {
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -404,9 +406,13 @@ export const make = Effect.gen(function* () {
     // Where to ask for the compaction point when token usage leaves it out.
     const sessions = new Map<
       ProviderThreadId,
-      { readonly providerSessionId: ProviderSessionId; readonly nativeThreadId: string }
+      {
+        readonly providerSessionId: ProviderSessionId;
+        readonly nativeThreadId: string;
+        readonly driver: OrchestrationV2ProviderThread["driver"];
+      }
     >();
-    const sessionThreshold = Effect.fnUntraced(function* (
+    const resolveSessionTarget = Effect.fnUntraced(function* (
       threadId: ThreadId,
       providerThreadId: ProviderThreadId,
     ) {
@@ -422,9 +428,21 @@ export const make = Effect.gen(function* () {
         );
         const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
         if (providerThread?.providerSessionId == null || nativeThreadId == null) return undefined;
-        target = { providerSessionId: providerThread.providerSessionId, nativeThreadId };
+        target = {
+          providerSessionId: providerThread.providerSessionId,
+          nativeThreadId,
+          driver: providerThread.driver,
+        };
         sessions.set(providerThreadId, target);
       }
+      return target;
+    });
+    const sessionThreshold = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      providerThreadId: ProviderThreadId,
+    ) {
+      const target = yield* resolveSessionTarget(threadId, providerThreadId);
+      if (target === undefined) return undefined;
       const session = yield* providerSessions.get(target.providerSessionId);
       if (Option.isNone(session) || session.value.prepareCompaction === undefined) {
         unsupported.set(providerThreadId, target.providerSessionId);
@@ -547,52 +565,73 @@ export const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => undefined),
             )
           : undefined;
+      let driver: OrchestrationV2ProviderThread["driver"] | undefined;
       let lastAfterTokens: number | undefined;
       if (isBotConversationThread(event.threadId)) {
-        if (lastCompactionAfterTokens.has(event.payload.providerThreadId)) {
-          lastAfterTokens =
-            lastCompactionAfterTokens.get(event.payload.providerThreadId) ?? undefined;
-        } else if (
-          shouldPrepareBackgroundCompaction(usage, providerThreshold, 0, {
-            threadId: event.threadId,
-          })
-        ) {
-          const records = yield* projections
-            .getThreadRecords(event.threadId, ["turnItems"], {
-              turnItemTypes: ["compaction"],
-              turnItemStatuses: ["completed"],
+        const target = yield* resolveSessionTarget(
+          event.threadId,
+          event.payload.providerThreadId,
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        driver = target?.driver;
+        if (driver !== undefined && driver !== "claudeAgent") {
+          if (lastCompactionAfterTokens.has(event.payload.providerThreadId)) {
+            lastAfterTokens =
+              lastCompactionAfterTokens.get(event.payload.providerThreadId) ?? undefined;
+          } else if (
+            shouldPrepareBackgroundCompaction(usage, providerThreshold, 0, {
+              threadId: event.threadId,
+              driver,
             })
-            .pipe(
-              Effect.orElseSucceed(() => ({
-                turnItems: [] as ReadonlyArray<OrchestrationV2TurnItem>,
-              })),
+          ) {
+            const records = yield* projections
+              .getThreadRecords(event.threadId, ["runs", "turnItems"], {
+                runStatuses: ["rolled_back"],
+                turnItemTypes: ["compaction"],
+                turnItemStatuses: ["completed"],
+              })
+              .pipe(
+                Effect.orElseSucceed(() => ({
+                  runs: [] as ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>,
+                  turnItems: [] as ReadonlyArray<OrchestrationV2TurnItem>,
+                })),
+              );
+            const rolledBackRunIds = new Set(
+              (records.runs ?? [])
+                .filter((candidate) => candidate.status === "rolled_back")
+                .map((candidate) => candidate.id),
             );
-          const latestCompaction = records.turnItems
-            .filter(
-              (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
-                item.type === "compaction" &&
-                item.status === "completed" &&
-                item.providerThreadId === event.payload.providerThreadId &&
-                item.afterTokenCount !== undefined,
-            )
-            .reduce<Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined>(
-              (latest, candidate) => {
-                if (latest === undefined) return candidate;
-                const latestAt = DateTime.toEpochMillis(latest.completedAt ?? latest.updatedAt);
-                const candidateAt = DateTime.toEpochMillis(
-                  candidate.completedAt ?? candidate.updatedAt,
-                );
-                return candidateAt >= latestAt ? candidate : latest;
-              },
-              undefined,
-            );
-          lastAfterTokens = latestCompaction?.afterTokenCount;
-          lastCompactionAfterTokens.set(event.payload.providerThreadId, lastAfterTokens ?? null);
+            const latestCompaction = records.turnItems
+              .filter(
+                (item): item is Extract<OrchestrationV2TurnItem, { type: "compaction" }> =>
+                  item.type === "compaction" &&
+                  item.status === "completed" &&
+                  item.providerThreadId === event.payload.providerThreadId &&
+                  item.afterTokenCount !== undefined &&
+                  (item.runId === null || !rolledBackRunIds.has(item.runId)),
+              )
+              .reduce<Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined>(
+                (latest, candidate) => {
+                  if (latest === undefined) return candidate;
+                  const latestAt = DateTime.toEpochMillis(latest.completedAt ?? latest.updatedAt);
+                  const candidateAt = DateTime.toEpochMillis(
+                    candidate.completedAt ?? candidate.updatedAt,
+                  );
+                  return candidateAt > latestAt ||
+                    (candidateAt === latestAt && candidate.ordinal >= latest.ordinal)
+                    ? candidate
+                    : latest;
+                },
+                undefined,
+              );
+            lastAfterTokens = latestCompaction?.afterTokenCount;
+            lastCompactionAfterTokens.set(event.payload.providerThreadId, lastAfterTokens ?? null);
+          }
         }
       }
       if (
         !shouldPrepareBackgroundCompaction(usage, providerThreshold, 0, {
           threadId: event.threadId,
+          driver,
           lastCompactionAfterTokens: lastAfterTokens,
         })
       )

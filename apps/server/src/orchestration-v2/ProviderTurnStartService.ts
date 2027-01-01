@@ -9,7 +9,7 @@ import {
   NodeId,
   ThreadId,
   type CheckpointId,
-  type ProviderTurnId,
+  ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
@@ -1147,6 +1147,7 @@ export const layer: Layer.Layer<
     });
 
     const BOT_RECEIPT_PRE_COMPACT_TIMEOUT = Duration.minutes(3);
+    const BOT_RECEIPT_PRE_COMPACT_INTERRUPT_SETTLE_TIMEOUT = Duration.seconds(15);
 
     /**
      * Runs a best-effort native compaction before an async Bot receipt continuation when the
@@ -1336,18 +1337,18 @@ export const layer: Layer.Layer<
             }),
           );
           if (started._tag === "Failure") {
+            yield* subscription.close.pipe(Effect.ignore);
             yield* Fiber.interrupt(outcomeFiber);
             yield* Effect.logWarning("bot receipt pre-turn compaction start failed", {
               ...logContext,
               errorTag: started.failure._tag,
             });
-            return undefined;
+            return { outcome: "unused" as const };
           }
           const completed = yield* Fiber.join(outcomeFiber).pipe(
             Effect.timeoutOption(BOT_RECEIPT_PRE_COMPACT_TIMEOUT),
           );
           if (Option.isNone(completed)) {
-            yield* Fiber.interrupt(outcomeFiber);
             if (observedProviderTurnId !== undefined) {
               yield* session
                 .interruptTurn({
@@ -1355,25 +1356,84 @@ export const layer: Layer.Layer<
                   providerTurnId: observedProviderTurnId,
                 })
                 .pipe(Effect.ignore);
+              const settledAfterInterrupt = yield* Fiber.join(outcomeFiber).pipe(
+                Effect.timeoutOption(BOT_RECEIPT_PRE_COMPACT_INTERRUPT_SETTLE_TIMEOUT),
+              );
+              if (Option.isSome(settledAfterInterrupt)) {
+                yield* Effect.logWarning(
+                  "bot receipt pre-turn compaction timed out and settled after interrupt",
+                  logContext,
+                );
+                return { outcome: "unused" as const };
+              }
             }
-            yield* Effect.logWarning("bot receipt pre-turn compaction timed out", logContext);
-            return undefined;
+            yield* subscription.close.pipe(Effect.ignore);
+            yield* Fiber.interrupt(outcomeFiber);
+            const fallbackTurnId =
+              observedProviderTurnId ?? ProviderTurnId.make(`pre-compact:${preCompactAttemptId}`);
+            const restarted = yield* Effect.result(
+              session.interruptTurn({
+                providerThread: resumedThread,
+                providerTurnId: fallbackTurnId,
+                requestRuntimeRestart: true,
+              }),
+            );
+            if (restarted._tag === "Success") {
+              yield* providerSessions
+                .forgetLoadedProviderThread({
+                  providerSessionId: session.providerSessionId,
+                  threadId: run.threadId,
+                  providerThread: resumedThread,
+                  modelSelection: run.modelSelection,
+                  runtimePolicy: input.runtimePolicy,
+                })
+                .pipe(Effect.ignore);
+              yield* Effect.logWarning(
+                "bot receipt pre-turn compaction timed out; restarted provider runtime",
+                {
+                  ...logContext,
+                  observedProviderTurnId: observedProviderTurnId ?? null,
+                },
+              );
+              return { outcome: "unused" as const };
+            }
+            yield* Effect.logWarning(
+              "bot receipt pre-turn compaction timed out; releasing provider session for reopen",
+              {
+                ...logContext,
+                observedProviderTurnId: observedProviderTurnId ?? null,
+                errorTag: restarted.failure._tag,
+              },
+            );
+            return { outcome: "release_and_restart" as const };
           }
           if (terminalStatus !== "completed") {
             yield* Effect.logWarning("bot receipt pre-turn compaction did not complete", {
               ...logContext,
               terminalStatus,
             });
-            return undefined;
+            return { outcome: "unused" as const };
           }
           return {
+            outcome: "completed" as const,
             compactionItem: observedCompactionItem,
             postTurnUsage: observedPostTurnUsage,
             providerThread: observedProviderThread ?? resumedThread,
           };
         }),
       );
-      if (compactionResult === undefined) return "unused" as const;
+      if (compactionResult.outcome === "release_and_restart") {
+        // Release after the scoped event subscription closes so no subscriber hangs on drain.
+        yield* providerSessions
+          .release({
+            providerSessionId: session.providerSessionId,
+            reason: "runtime_error",
+            detail: "Bot receipt pre-turn compaction timed out without terminal settlement.",
+          })
+          .pipe(Effect.ignore);
+        return "restarted" as const;
+      }
+      if (compactionResult.outcome !== "completed") return compactionResult.outcome;
       const now = yield* DateTime.now;
       const compactedThread: OrchestrationV2ProviderThread = {
         ...compactionResult.providerThread,
@@ -1383,9 +1443,14 @@ export const layer: Layer.Layer<
       };
       const beforeTokenCount =
         compactionResult.compactionItem?.beforeTokenCount ?? usageByRun.at(-1)?.usedTokens;
+      const fallbackAfterTokenCount =
+        compactionResult.postTurnUsage !== undefined &&
+        beforeTokenCount !== undefined &&
+        compactionResult.postTurnUsage.usedTokens < beforeTokenCount
+          ? compactionResult.postTurnUsage.usedTokens
+          : undefined;
       const afterTokenCount =
-        compactionResult.compactionItem?.afterTokenCount ??
-        compactionResult.postTurnUsage?.usedTokens;
+        compactionResult.compactionItem?.afterTokenCount ?? fallbackAfterTokenCount;
       const outcome = yield* writeBeforeStart({
         run,
         rootNode,
@@ -2175,32 +2240,30 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
-      const sessionResult = yield* Effect.result(
-        providerSessions.open({
-          threadId: projection.thread.id,
-          initialTurnAllowsPromptSuggestions: canSuggestPrompt({
-            appThread: projection.thread,
-            message,
-            resume: manualResume,
-            restartContinuationOfRunId: run.restartContinuationOfRunId,
-          }),
-          providerSessionId,
-          modelSelection: run.modelSelection,
-          runtimePolicy: resolvedRuntimePolicy,
-          expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
-          ...(existingSessionProjection === undefined
-            ? {}
-            : { resumeFromSession: existingSessionProjection }),
-          ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
-          ...(requireExistingSession ? { requireExistingSession } : {}),
-          ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-            ? {}
-            : {
-                initialProviderItemIdentityVersion:
-                  providerThread.nativeMetadata.itemIdentityVersion,
-              }),
+      const openProviderSession = providerSessions.open({
+        threadId: projection.thread.id,
+        initialTurnAllowsPromptSuggestions: canSuggestPrompt({
+          appThread: projection.thread,
+          message,
+          resume: manualResume,
+          restartContinuationOfRunId: run.restartContinuationOfRunId,
         }),
-      );
+        providerSessionId,
+        modelSelection: run.modelSelection,
+        runtimePolicy: resolvedRuntimePolicy,
+        expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+        ...(existingSessionProjection === undefined
+          ? {}
+          : { resumeFromSession: existingSessionProjection }),
+        ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
+        ...(requireExistingSession ? { requireExistingSession } : {}),
+        ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+          ? {}
+          : {
+              initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
+            }),
+      });
+      const sessionResult = yield* Effect.result(openProviderSession);
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
         const requiresSignIn =
@@ -2219,7 +2282,7 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const session = sessionResult.success;
+      let session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
@@ -2450,6 +2513,30 @@ export const layer: Layer.Layer<
         if (preCompacted === "switched") {
           yield* baseline;
           return CUT_TURN_SETTLED;
+        }
+        if (preCompacted === "restarted") {
+          const reopened = yield* Effect.result(openProviderSession);
+          if (reopened._tag === "Failure") {
+            const failure = reopened.failure;
+            const requiresSignIn =
+              "cause" in failure &&
+              isProviderAdapterOpenSessionError(failure.cause) &&
+              failure.cause.requiresSignIn === true;
+            const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
+            if (input.willRetry === true && !requiresSignIn && !workspaceMissing) {
+              return yield* failure;
+            }
+            yield* settleStartFailure({
+              signal: "provider-session-open-failure",
+              title: "Provider session failed to open",
+              error: failure,
+              ...(workspaceMissing
+                ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
+                : {}),
+            });
+            return;
+          }
+          session = reopened.success;
         }
       }
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (

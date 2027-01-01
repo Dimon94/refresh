@@ -1773,6 +1773,122 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     thread: { title: "Child" },
   });
 
+  it.effect(
+    "preserves full inline summary for delegate_task(mode=wait) while truncating task_status at 4000 chars",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+        const subscribed = yield* Deferred.make<void>();
+        const childRunId = RunId.make("run:mcp-wait-json-child");
+        const childRootId = NodeId.make("node:mcp-wait-json-root");
+        const structuredPayload = JSON.stringify({
+          ok: true,
+          items: Array.from({ length: 120 }, (_, index) => ({
+            id: index,
+            note: `structured-entry-${"v".repeat(50)}-${index}`,
+          })),
+        });
+        assert.isAbove(
+          structuredPayload.length,
+          OrchestratorMcpService.DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS,
+        );
+        let ready = false;
+        const task = () =>
+          makeSubagent({
+            id: taskId,
+            threadId: parentThreadId,
+            runId: parentRunId,
+            parentNodeId,
+            providerInstanceId: codexInstanceId,
+            childThreadId,
+            model: "gpt-5.4",
+            status: ready ? "completed" : "running",
+            result: ready ? structuredPayload : null,
+          });
+        const child = () =>
+          makeThreadProjection(childThreadId, {
+            thread: { title: "Structured Child" },
+            runs: [
+              makeRun({
+                id: childRunId,
+                threadId: childThreadId,
+                ordinal: 1,
+                status: ready ? "completed" : "running",
+                startedAt: DateTime.makeUnsafe(0),
+                completedAt: ready ? DateTime.makeUnsafe(1) : null,
+              }),
+            ],
+            nodes: [
+              makeExecutionNode({
+                id: childRootId,
+                threadId: childThreadId,
+                runId: childRunId,
+              }),
+            ],
+          });
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const waiting = yield* service
+            .delegateTask(scope, { task: "Produce structured JSON.", mode: "wait" })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(subscribed);
+          ready = true;
+          yield* Queue.offer(events, subagentUpdatedEvent(2, task()));
+          const waitResult = yield* Fiber.join(waiting);
+          assert.equal(waitResult.status, "completed");
+          assert.equal(waitResult.summary, structuredPayload);
+          assert.deepEqual(JSON.parse(waitResult.summary!), JSON.parse(structuredPayload));
+
+          const statusResult = yield* service.taskStatus(scope, taskId);
+          assert.isNotNull(statusResult.summary);
+          assert.isBelow(statusResult.summary!.length, 4_500);
+          assert.include(
+            statusResult.summary!,
+            `[Summary truncated: showing first ${OrchestratorMcpService.DEFAULT_TASK_STATUS_SUMMARY_MAX_CHARS} of ${structuredPayload.length} chars.`,
+          );
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: [
+                providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+              ],
+              adapterInstanceIds: [codexInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(false),
+                  assertProviderInstanceEnabled: () => Effect.void,
+                  isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                  getThreadRecords: (threadId) =>
+                    Effect.sync(() =>
+                      threadId === parentThreadId ? parentProjection([task()]) : child(),
+                    ),
+                  getThreadEventSequence: () => Effect.succeed(0),
+                  delegatedTaskResultPending: () => Effect.succeed(false),
+                  streamStoredEventsFrom: (input) =>
+                    input?.threadId === parentThreadId && input.eventType === "subagent.updated"
+                      ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                          Stream.drain,
+                          Stream.concat(Stream.fromQueue(events)),
+                        )
+                      : Stream.never,
+                  dispatch: () =>
+                    Effect.succeed({
+                      sequence: 1,
+                      storedEvents: [subagentUpdatedEvent(1, task())],
+                    }),
+                }),
+            }),
+          ),
+        );
+      }),
+  );
+
   it.effect.each([
     "parent completion",
     "nested child completion",

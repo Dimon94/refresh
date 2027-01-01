@@ -18950,13 +18950,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const candidates = yield* projectionStore
       .getThreadRecords(input.parentThreadId, ["runs", "providerThreads", "subagents"], {
         runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+        includeLatestRun: true,
         ...(parentRun.providerThreadId === null
           ? {}
           : { providerThreadIds: [parentRun.providerThreadId] }),
         subagentRunIds: [parentRun.id],
       })
       .pipe(Effect.orElseSucceed(() => undefined));
-    if (candidates === undefined || candidates.runs.length > 0) return false;
+    if (candidates === undefined) return false;
+    const hasActiveOrQueuedRun = candidates.runs.some(
+      (candidate) =>
+        candidate.status === "queued" ||
+        candidate.status === "preparing" ||
+        candidate.status === "starting" ||
+        candidate.status === "running" ||
+        candidate.status === "waiting",
+    );
+    const latestRun = candidates.runs.reduce<OrchestrationV2Run | undefined>(
+      (latest, candidate) =>
+        latest === undefined || candidate.ordinal > latest.ordinal ? candidate : latest,
+      undefined,
+    );
+    if (hasActiveOrQueuedRun || latestRun?.id !== parentRun.id) return false;
     if (
       parentRun.providerThreadId !== null &&
       !candidates.providerThreads.some(
