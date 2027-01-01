@@ -652,7 +652,7 @@ const make = Effect.gen(function* () {
           FROM bot_thread_links
           WHERE bot_id = ${input.botId}
             AND relation IN ('launched', 'handed_to')
-          ORDER BY at DESC
+          ORDER BY at DESC, thread_id DESC
           LIMIT 40
         `.pipe(Effect.orDie),
           sql<InboxRow>`

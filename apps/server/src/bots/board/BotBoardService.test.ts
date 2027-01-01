@@ -665,6 +665,55 @@ describe("BotBoardService", () => {
       ),
   );
 
+  it.effect(
+    "orders tied thread links deterministically by thread_id DESC when projecting top 40",
+    () =>
+      withBoard((projection) =>
+        Effect.gen(function* () {
+          yield* seedBots();
+          const sql = yield* BotDatabase.BotDatabase;
+          const board = yield* BotBoardService.BotBoardService;
+          const tiedAt = isoAt(-30_000);
+
+          for (let index = 0; index < 41; index++) {
+            const suffix = String(index).padStart(2, "0");
+            const threadId = ThreadId.make(`thread-tied-${suffix}`);
+            const relation = index % 2 === 0 ? "launched" : "handed_to";
+            yield* sql`
+            INSERT INTO bot_thread_links (bot_id, thread_id, relation, at)
+            VALUES (${primaryBotId}, ${threadId}, ${relation}, ${tiedAt})
+          `;
+            projection.shells.set(
+              threadId,
+              makeShell(threadId, {
+                title: `Tied work ${suffix}`,
+                status: index === 40 ? "waiting" : "running",
+                ...(index === 40
+                  ? {
+                      pendingRuntimeRequest: {
+                        id: RuntimeRequestId.make("req-tied-40"),
+                        kind: "permission",
+                        createdAt: utcAt(-5_000),
+                      },
+                    }
+                  : {}),
+                updatedAt: utcAt(-5_000),
+              }),
+            );
+          }
+
+          const snap = yield* board.snapshot({ botId: primaryBotId });
+          const linkedIds = snap.items
+            .map((item) => item.linkedThreadId)
+            .filter((id): id is ThreadId => id !== null);
+          expect(linkedIds).toHaveLength(40);
+          expect(linkedIds).toContain(ThreadId.make("thread-tied-40"));
+          expect(linkedIds).not.toContain(ThreadId.make("thread-tied-00"));
+          expect(snap.counts.needsAction).toBe(1);
+        }),
+      ),
+  );
+
   it.effect("ensures TopicBus layer resolves with BotBoardService", () =>
     withBoard(() =>
       Effect.gen(function* () {

@@ -487,7 +487,6 @@ export const scanBotHomeSkills = Effect.fn("BotHomeFiles.scanBotHomeSkills")(fun
 
 export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
   input: SyncBotHomeInput,
-  onMemorySeeded: Effect.Effect<void> = Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -513,7 +512,6 @@ export const syncBotHome = Effect.fn("BotHomeFiles.syncBotHome")(function* (
   const claudePath = path.join(homeDir, "CLAUDE.md");
 
   yield* seedIfMissing(path.join(homeDir, "MEMORY.md"), "# Memory\n");
-  yield* onMemorySeeded;
   yield* seedIfMissing(path.join(homeDir, "HEARTBEAT.md"), BOT_HEARTBEAT_TEMPLATE);
   yield* seedIfMissing(soulPath, initialSoul);
   const existingSoul = yield* readOptionalFileString(soulPath);
