@@ -1,20 +1,24 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, IsoDateTime, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  BotGroupId,
   BotId,
+  BotRunId,
   BotUserTodoId,
   botConversationThreadId,
+  botGroupThreadId,
+  type Bot,
+  type BotRun,
   type BotUserTodo,
 } from "@t3tools/contracts/bots";
-import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { fakeTimers, render } from "../../test/render";
-import { BotOutcomeTodosPanel } from "./BotOutcomeTodosSection";
+import { BotOutcomeTodosPanel, BotOutcomeTodosSection } from "./BotOutcomeTodosSection";
 import { botEnvironment } from "./state";
 
 const envId = EnvironmentId.make("local");
@@ -44,12 +48,39 @@ function makeTodo(
   };
 }
 
-it("renders active, carried-over, and today-completed outcomes, hides yesterday completions, and supports manual toggle + history reopen", async () => {
+function mockBotReadOnlyAtoms(options: {
+  readonly todos: readonly BotUserTodo[];
+  readonly history?: readonly BotUserTodo[];
+  readonly bots?: readonly Bot[];
+  readonly runningRuns?: readonly BotRun[];
+}) {
+  const todosAtom = Atom.make(AsyncResult.success<readonly BotUserTodo[]>(options.todos));
+  const historyAtom = Atom.make(AsyncResult.success<readonly BotUserTodo[]>(options.history ?? []));
+  const botsAtom = Atom.make(AsyncResult.success<readonly Bot[]>(options.bots ?? []));
+  const runningRunsAtom = Atom.make(
+    AsyncResult.success<readonly BotRun[]>(options.runningRuns ?? []),
+  );
+  vi.spyOn(botEnvironment.todos, "subscribe").mockReturnValue(todosAtom);
+  vi.spyOn(botEnvironment.todos, "history").mockReturnValue(historyAtom);
+  vi.spyOn(botEnvironment, "list").mockReturnValue(botsAtom);
+  vi.spyOn(botEnvironment, "runningRuns").mockReturnValue(runningRunsAtom);
+  return { todosAtom, historyAtom };
+}
+
+it("renders read-only outcomes without human mutation controls and navigates to target conversations on click", async () => {
   using _timers = fakeTimers();
   vi.setSystemTime(FIXED_NOW_MS);
   onTestFinished(() => {
     vi.restoreAllMocks();
   });
+
+  const currentConversationId = botConversationThreadId(botId, 2);
+  const historicalConversationId = botConversationThreadId(botId, 1);
+  const delegatedThreadId = ThreadId.make("thread-worker-101");
+  const projectThreadId = ThreadId.make("thread-release-notes");
+  const groupId = BotGroupId.make("group-ops");
+  const groupThreadId = botGroupThreadId(groupId, botId, 1);
+  const archivedThreadId = ThreadId.make("thread-audit-yesterday");
 
   const initialTodos: BotUserTodo[] = [
     makeTodo({
@@ -57,18 +88,22 @@ it("renders active, carried-over, and today-completed outcomes, hides yesterday 
       title: "Compare Q1 competitor pricing",
       status: "in_progress",
       resultSummary: "Auditing 4 annual plans",
+      originThreadId: currentConversationId,
+      linkedTaskId: `thread:${delegatedThreadId}`,
     }),
     makeTodo({
       id: "todo-waiting",
       title: "Confirm 0.9 release notes",
       status: "waiting",
       resultSummary: "Decide whether to keep Beta label",
+      originThreadId: projectThreadId,
     }),
     makeTodo({
       id: "todo-carried",
       title: "Check mobile dark sidebar contrast",
       status: "pending",
       createdAt: FIXED_YESTERDAY_ISO,
+      originThreadId: null,
     }),
     makeTodo({
       id: "todo-done-today",
@@ -77,6 +112,15 @@ it("renders active, carried-over, and today-completed outcomes, hides yesterday 
       resultSummary: "14 commits landed, check:changed green",
       completedAt: FIXED_TODAY_ISO,
       completedBy: "bot",
+      originThreadId: historicalConversationId,
+    }),
+    makeTodo({
+      id: "todo-group",
+      title: "Coordinate incident triage",
+      status: "completed",
+      completedAt: FIXED_TODAY_ISO,
+      completedBy: "bot",
+      originThreadId: groupThreadId,
     }),
     makeTodo({
       id: "todo-done-yesterday",
@@ -85,45 +129,25 @@ it("renders active, carried-over, and today-completed outcomes, hides yesterday 
       resultSummary: "Completed yesterday",
       completedAt: FIXED_YESTERDAY_ISO,
       completedBy: "bot",
+      originThreadId: archivedThreadId,
     }),
   ];
 
-  const todosAtom = Atom.make(AsyncResult.success<readonly BotUserTodo[]>(initialTodos));
-  const historyAtom = Atom.make(
-    AsyncResult.success<readonly BotUserTodo[]>([initialTodos[3]!, initialTodos[4]!]),
-  );
+  mockBotReadOnlyAtoms({
+    todos: initialTodos,
+    history: [initialTodos[3]!, initialTodos[5]!],
+  });
 
-  vi.spyOn(botEnvironment.todos, "subscribe").mockReturnValue(todosAtom);
-  vi.spyOn(botEnvironment.todos, "history").mockReturnValue(historyAtom);
-  vi.spyOn(botEnvironment.todos.toggle, "permissionAtom").mockReturnValue(Atom.make(true));
-  vi.spyOn(botEnvironment.todos.upsert, "permissionAtom").mockReturnValue(Atom.make(true));
+  const toggleSpy = vi.spyOn(botEnvironment.todos.toggle, "run");
+  const upsertSpy = vi.spyOn(botEnvironment.todos.upsert, "run");
 
   const registry = AtomRegistry.make();
-  const toggleCalls: Array<{ id: BotUserTodoId; completed: boolean }> = [];
-  vi.spyOn(botEnvironment.todos.toggle, "run").mockImplementation((_reg, value) =>
-    Effect.sync(() => {
-      toggleCalls.push({ id: value.input.id, completed: value.input.completed });
-      const current = AsyncResult.getOrElse(registry.get(todosAtom), () => []);
-      const updated = current.map((item) =>
-        item.id === value.input.id
-          ? {
-              ...item,
-              status: value.input.completed ? ("completed" as const) : ("pending" as const),
-              completedAt: value.input.completed ? FIXED_TODAY_ISO : null,
-              completedBy: value.input.completed ? ("user" as const) : null,
-            }
-          : item,
-      );
-      registry.set(todosAtom, AsyncResult.success(updated));
-      return updated.find((item) => item.id === value.input.id)!;
-    }),
-  );
-
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <BotOutcomeTodosPanel environmentId={envId} threadId={botConversationThreadId(botId, 1)} />
+      <BotOutcomeTodosPanel environmentId={envId} threadId={currentConversationId} />
     </RegistryContext.Provider>,
   );
+  const navigateSpy = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
 
   await expect.element(screen.getByText("Compare Q1 competitor pricing")).toBeVisible();
   await expect.element(screen.getByText("Confirm 0.9 release notes")).toBeVisible();
@@ -131,25 +155,131 @@ it("renders active, carried-over, and today-completed outcomes, hides yesterday 
   await expect.element(screen.getByText("Yesterday")).toBeVisible();
   await expect.element(screen.getByText("Merge upstream v0.42")).toBeVisible();
   await expect.element(screen.getByText("Hides tomorrow")).toBeVisible();
-
   expect(screen.container.textContent).not.toContain("Yesterday archived task");
 
+  // No manual mutation controls exist anywhere in the sidebar panel.
+  expect(screen.container.querySelector("[data-bot-todos-add-trigger]")).toBeNull();
+  expect(screen.container.querySelector("[data-bot-todos-add-form]")).toBeNull();
+
+  // Unlinked item renders as pure read-only (not a button) and never navigates or mutates.
+  const unlinkedRow = screen.container.querySelector('[data-bot-todo-row="todo-carried"]')!;
+  expect(unlinkedRow.querySelector("button")).toBeNull();
+  expect(unlinkedRow.querySelector('[data-bot-todo-readonly="true"]')).not.toBeNull();
+
+  // Same-origin item with a linked worker thread jumps straight to the linked thread.
   await userEvent.click(
-    screen.getByRole("button", { name: /Mark "Compare Q1 competitor pricing"/ }),
+    screen.getByRole("button", { name: 'Open conversation for "Compare Q1 competitor pricing"' }),
   );
-  expect(toggleCalls).toEqual([{ id: BotUserTodoId.make("todo-active"), completed: true }]);
+  expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: envId, threadId: delegatedThreadId },
+  });
 
-  await userEvent.click(screen.getByRole("button", { name: /Reopen "Merge upstream v0.42"/ }));
-  expect(toggleCalls).toEqual([
-    { id: BotUserTodoId.make("todo-active"), completed: true },
-    { id: BotUserTodoId.make("todo-done-today"), completed: false },
-  ]);
+  // Project-origin item jumps to its origin thread.
+  await userEvent.click(
+    screen.getByRole("button", { name: 'Open conversation for "Confirm 0.9 release notes"' }),
+  );
+  expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: envId, threadId: projectThreadId },
+  });
 
+  // Historical bot conversation item jumps to the Bot workbench with threadId search param.
+  await userEvent.click(
+    screen.getByRole("button", { name: 'Open conversation for "Merge upstream v0.42"' }),
+  );
+  expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: "/bots/$environmentId/$botId",
+    params: { environmentId: envId, botId },
+    search: { threadId: historicalConversationId },
+  });
+
+  // Bot group origin jumps to the bot group route.
+  await userEvent.click(
+    screen.getByRole("button", { name: 'Open conversation for "Coordinate incident triage"' }),
+  );
+  expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: "/bot-groups/$environmentId/$groupId",
+    params: { environmentId: envId, groupId },
+  });
+
+  // History dialog is read-only (no Reopen buttons) and clicking an archived row navigates + closes dialog.
   await userEvent.click(screen.getByRole("button", { name: "Completed history" }));
-  await expect.element(screen.getByText("Yesterday archived task")).toBeVisible();
+  await expect.element(page.getByText("Yesterday archived task")).toBeVisible();
+  expect(page.getByRole("button", { name: "Reopen" }).query()).toBeNull();
+
+  await userEvent.click(
+    page.getByRole("button", { name: 'Open conversation for "Yesterday archived task"' }),
+  );
+  expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: envId, threadId: archivedThreadId },
+  });
+
+  // Zero mutation RPCs were ever invoked.
+  expect(toggleSpy).not.toHaveBeenCalled();
+  expect(upsertSpy).not.toHaveBeenCalled();
 });
 
-it("respects prefers-reduced-motion without throwing during state transitions", async () => {
+it("falls back to linked background run thread or bot main conversation when originThreadId is null", async () => {
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+
+  const mainThreadId = botConversationThreadId(botId, 3);
+  const runId = BotRunId.make("run-42");
+  const runThreadId = ThreadId.make("thread-bg-run-42");
+
+  mockBotReadOnlyAtoms({
+    todos: [
+      makeTodo({
+        id: "todo-run",
+        title: "Nightly benchmark sweep",
+        status: "in_progress",
+        originThreadId: null,
+        linkedRunId: runId,
+      }),
+      makeTodo({
+        id: "todo-main",
+        title: "Weekly digest summary",
+        status: "pending",
+        originThreadId: null,
+      }),
+    ],
+    bots: [{ id: botId, conversationThreadId: mainThreadId } as unknown as Bot],
+    runningRuns: [
+      { id: runId, botId, threadState: "opened", threadId: runThreadId } as unknown as BotRun,
+    ],
+  });
+
+  const registry = AtomRegistry.make();
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <BotOutcomeTodosSection environmentId={envId} botId={botId} />
+    </RegistryContext.Provider>,
+  );
+  const navigateSpy = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+  await userEvent.click(
+    screen.getByRole("button", { name: 'Open conversation for "Nightly benchmark sweep"' }),
+  );
+  expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: "/bots/$environmentId/$botId",
+    params: { environmentId: envId, botId },
+    search: { threadId: runThreadId },
+  });
+
+  await userEvent.click(
+    screen.getByRole("button", { name: 'Open conversation for "Weekly digest summary"' }),
+  );
+  expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: "/bots/$environmentId/$botId",
+    params: { environmentId: envId, botId },
+    search: {},
+  });
+});
+
+it("renders clean read-only empty state and respects prefers-reduced-motion", async () => {
   const originalMatchMedia = window.matchMedia;
   onTestFinished(() => {
     window.matchMedia = originalMatchMedia;
@@ -166,19 +296,7 @@ it("respects prefers-reduced-motion without throwing during state transitions", 
     dispatchEvent: vi.fn(),
   }));
 
-  const todosAtom = Atom.make(
-    AsyncResult.success<readonly BotUserTodo[]>([
-      makeTodo({
-        id: "todo-rm",
-        title: "Reduced motion task",
-        status: "in_progress",
-      }),
-    ]),
-  );
-  vi.spyOn(botEnvironment.todos, "subscribe").mockReturnValue(todosAtom);
-  vi.spyOn(botEnvironment.todos.toggle, "permissionAtom").mockReturnValue(Atom.make(true));
-  vi.spyOn(botEnvironment.todos.upsert, "permissionAtom").mockReturnValue(Atom.make(true));
-
+  mockBotReadOnlyAtoms({ todos: [] });
   const registry = AtomRegistry.make();
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
@@ -186,83 +304,7 @@ it("respects prefers-reduced-motion without throwing during state transitions", 
     </RegistryContext.Provider>,
   );
 
-  await expect.element(screen.getByText("Reduced motion task")).toBeVisible();
-});
-
-it("renders native empty state when 0 todos exist and supports manual + add via Enter and live check-off", async () => {
-  using _timers = fakeTimers();
-  vi.setSystemTime(FIXED_NOW_MS);
-  onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
-
-  const todosAtom = Atom.make(AsyncResult.success<readonly BotUserTodo[]>([]));
-  vi.spyOn(botEnvironment.todos, "subscribe").mockReturnValue(todosAtom);
-  vi.spyOn(botEnvironment.todos.toggle, "permissionAtom").mockReturnValue(Atom.make(true));
-  vi.spyOn(botEnvironment.todos.upsert, "permissionAtom").mockReturnValue(Atom.make(true));
-
-  const registry = AtomRegistry.make();
-  const upsertCalls: Array<{ title: string; status?: string | undefined }> = [];
-  vi.spyOn(botEnvironment.todos.upsert, "run").mockImplementation((_reg, value) =>
-    Effect.sync(() => {
-      upsertCalls.push({ title: value.input.title, status: value.input.status });
-      const created = makeTodo({
-        id: "todo-manual-1",
-        title: value.input.title,
-        status: value.input.status ?? "pending",
-      });
-      const current = AsyncResult.getOrElse(registry.get(todosAtom), () => []);
-      registry.set(todosAtom, AsyncResult.success([...current, created]));
-      return created;
-    }),
-  );
-  vi.spyOn(botEnvironment.todos.toggle, "run").mockImplementation((_reg, value) =>
-    Effect.sync(() => {
-      const current = AsyncResult.getOrElse(registry.get(todosAtom), () => []);
-      const updated = current.map((item) =>
-        item.id === value.input.id
-          ? {
-              ...item,
-              status: value.input.completed ? ("completed" as const) : ("pending" as const),
-              completedAt: value.input.completed ? FIXED_TODAY_ISO : null,
-              completedBy: value.input.completed ? ("user" as const) : null,
-            }
-          : item,
-      );
-      registry.set(todosAtom, AsyncResult.success(updated));
-      return updated.find((item) => item.id === value.input.id)!;
-    }),
-  );
-
-  await using screen = await render(
-    <RegistryContext.Provider value={registry}>
-      <BotOutcomeTodosPanel environmentId={envId} threadId={botConversationThreadId(botId, 1)} />
-    </RegistryContext.Provider>,
-  );
-
-  // Empty state stays visible instead of vanishing.
   await expect.element(screen.getByText("Outcomes")).toBeVisible();
   await expect.element(screen.getByText("No outcomes yet")).toBeVisible();
-
-  // Open inline quick-add, cancel with Escape, reopen and submit via Enter.
-  await userEvent.click(screen.getByRole("button", { name: "Add outcome" }));
-  const input = screen.getByRole("textbox", { name: "Outcome title" });
-  await expect.element(input).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(screen.getByText("No outcomes yet")).toBeVisible();
-
-  await userEvent.click(screen.getByRole("button", { name: "Add outcome" }));
-  await userEvent.fill(
-    screen.getByRole("textbox", { name: "Outcome title" }),
-    "Review PR #42 visual diff",
-  );
-  await userEvent.keyboard("{Enter}");
-
-  expect(upsertCalls).toEqual([{ title: "Review PR #42 visual diff", status: "pending" }]);
-  await expect.element(screen.getByText("Review PR #42 visual diff")).toBeVisible();
-
-  // Check it off live.
-  await userEvent.click(screen.getByRole("button", { name: /Mark "Review PR #42 visual diff"/ }));
-  await expect.element(screen.getByText("Done today")).toBeVisible();
-  await expect.element(screen.getByText("1/1")).toBeVisible();
+  expect(screen.container.querySelector("[data-bot-todos-add-trigger]")).toBeNull();
 });

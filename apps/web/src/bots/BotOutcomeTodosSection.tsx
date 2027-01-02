@@ -1,30 +1,32 @@
 import { useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  buildOpenedBotRunThreadMap,
   formatLocalDayKey,
   projectBotOutcomeTodos,
+  resolveBotOutcomeTodoTarget,
   subscribeLocalDayBoundary,
   type BotOutcomeTodoItem,
+  type BotOutcomeTodoTarget,
 } from "@t3tools/client-runtime/state/bot-todos";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { resolveBotActiveThreadId } from "@t3tools/client-runtime/state/bots";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   parseBotConversationThreadId,
+  parseBotGroupThreadId,
+  type Bot,
   type BotId,
+  type BotRun,
+  type BotRunId,
   type BotUserTodo,
   type BotUserTodoId,
 } from "@t3tools/contracts/bots";
+import { useNavigate } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useGT, useLocale, useMessages } from "gt-react";
-import { CheckIcon, ChevronDownIcon, CircleIcon, PlusIcon, XIcon } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import * as Atom from "effect/reactivity/Atom";
+import { useGT, useLocale } from "gt-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
 import { Button } from "../components/ui/button";
@@ -36,22 +38,41 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
-import { toastManager } from "../components/ui/toast";
 import { useOwnerWindow } from "../lib/ownerWindow";
+import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
-import { useAtomCommand } from "../state/use-atom-command";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useQuietThreadShells } from "../state/entities";
 import { textDirection } from "../textDirection";
 import { botEnvironment } from "./state";
 
 const EMPTY_TODOS: ReadonlyArray<BotUserTodo> = [];
+const EMPTY_BOTS: ReadonlyArray<Bot> = [];
+const EMPTY_RUNS: ReadonlyArray<BotRun> = [];
 const MAX_VISIBLE_COMPLETED = 5;
 const HISTORY_LIMIT = 50;
+const LOADING_DELAY_MS = 250;
+const NO_RUNS_ATOM = Atom.make<AsyncResult.AsyncResult<readonly BotRun[], unknown> | null>(null);
 
 function prefersReducedMotion(win: Window): boolean {
   return (
     typeof win.matchMedia === "function" &&
     win.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
+}
+
+function useDelayedLoading(loading: boolean, win: Window): boolean {
+  const [elapsed, setElapsed] = useState(false);
+  if (!loading && elapsed) {
+    setElapsed(false);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- delays loading indicator by 250ms so fast local RPC responses do not flash
+  useEffect(() => {
+    if (!loading) return;
+    const timer = win.setTimeout(() => setElapsed(true), LOADING_DELAY_MS);
+    return () => win.clearTimeout(timer);
+  }, [loading, win]);
+  return loading && elapsed;
 }
 
 function formatClockTime(iso: string | null, locale: string): string {
@@ -88,7 +109,7 @@ export function BotOutcomeTodosPanel(props: {
     <BotOutcomeTodosSection
       environmentId={props.environmentId}
       botId={conversation.botId}
-      originThreadId={props.threadId}
+      currentThreadId={props.threadId}
       compact={props.compact ?? false}
     />
   );
@@ -97,28 +118,24 @@ export function BotOutcomeTodosPanel(props: {
 export function BotOutcomeTodosSection({
   environmentId,
   botId,
-  originThreadId,
+  currentThreadId,
   compact = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
-  readonly originThreadId?: ThreadId;
+  readonly currentThreadId?: ThreadId;
   readonly compact?: boolean;
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const m = useMessages();
+  const navigate = useNavigate();
   const ownerWindow = useOwnerWindow();
   const ownerDocument = ownerWindow.document;
 
   const [dayKey, setDayKey] = useState(() => formatLocalDayKey(Date.now()));
   const [collapsed, setCollapsed] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [draftTitle, setDraftTitle] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [showAllCompleted, setShowAllCompleted] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [busyId, setBusyId] = useState<BotUserTodoId | null>(null);
   const [recentlyCompletedId, setRecentlyCompletedId] = useState<BotUserTodoId | null>(null);
 
   const listContainerRef = useRef<HTMLDivElement | null>(null);
@@ -138,11 +155,52 @@ export function BotOutcomeTodosSection({
   const todosResult = useAtomValue(
     botEnvironment.todos.subscribe({ environmentId, input: { botId } }),
   );
+  const botsResult = useAtomValue(botEnvironment.list({ environmentId, input: {} }));
+  const runningRunsResult = useAtomValue(botEnvironment.runningRuns({ environmentId, input: {} }));
+  const allShells = useQuietThreadShells();
+
+  const isLoading = todosResult._tag === "Initial";
+  const isFailure = todosResult._tag === "Failure";
+  const showLoading = useDelayedLoading(isLoading, ownerWindow);
   const todos = AsyncResult.getOrElse(todosResult, () => EMPTY_TODOS);
-  const canToggle = useAtomValue(botEnvironment.todos.toggle.permissionAtom(environmentId));
-  const canUpsert = useAtomValue(botEnvironment.todos.upsert.permissionAtom(environmentId));
-  const toggleCommand = useAtomCommand(botEnvironment.todos.toggle, { reportFailure: false });
-  const upsertCommand = useAtomCommand(botEnvironment.todos.upsert, { reportFailure: false });
+
+  const envShells = allShells.filter((shell) => shell.environmentId === environmentId);
+  const shellById = new Map(envShells.map((shell) => [shell.id, shell] as const));
+  const bots = AsyncResult.getOrElse(botsResult, () => EMPTY_BOTS);
+  const bot = bots.find((candidate) => candidate.id === botId);
+  const botMainThreadId =
+    bot === undefined
+      ? null
+      : (resolveBotActiveThreadId(bot, envShells) ??
+        (bot.conversationThreadId !== null &&
+        !envShells.some(
+          (shell) =>
+            shell.id === bot.conversationThreadId &&
+            (shell.deletedAt !== null || shell.archivedAt !== null),
+        )
+          ? bot.conversationThreadId
+          : null));
+
+  const runningRuns = AsyncResult.getOrElse(runningRunsResult, () => EMPTY_RUNS).filter(
+    (run) => run.botId === botId,
+  );
+  const runningRunThreadMap = buildOpenedBotRunThreadMap(runningRuns);
+  const needsHistoricalRunLookup = todos.some(
+    (item) => item.linkedRunId !== null && !runningRunThreadMap.has(item.linkedRunId),
+  );
+  const historicalRunsResult = useAtomValue(
+    needsHistoricalRunLookup
+      ? botEnvironment.runs({ environmentId, input: { botId, page: { limit: HISTORY_LIMIT } } })
+      : NO_RUNS_ATOM,
+  );
+  const historicalRuns =
+    historicalRunsResult === null
+      ? EMPTY_RUNS
+      : AsyncResult.getOrElse(historicalRunsResult, () => EMPTY_RUNS);
+  const runThreadIdByRunId: ReadonlyMap<BotRunId, ThreadId> =
+    historicalRuns.length === 0
+      ? runningRunThreadMap
+      : buildOpenedBotRunThreadMap([...historicalRuns, ...runningRuns]);
 
   const projection = projectBotOutcomeTodos(todos, { dayKey });
   const totalVisible = projection.totalVisibleCount;
@@ -194,67 +252,56 @@ export function BotOutcomeTodosSection({
     prevRectsRef.current = nextRects;
   });
 
-  const handleToggle = async (todo: BotUserTodo) => {
-    if (!canToggle || busyId === todo.id) return;
-    const nextCompleted = todo.status !== "completed";
-    setBusyId(todo.id);
-    const result = await toggleCommand({
-      environmentId,
-      input: { botId, id: todo.id, completed: nextCompleted },
+  const resolveTarget = (todo: BotUserTodo): BotOutcomeTodoTarget | null =>
+    resolveBotOutcomeTodoTarget(todo, {
+      currentThreadId,
+      botMainThreadId,
+      runThreadIdByRunId,
     });
-    setBusyId(null);
-    if (!AsyncResult.isSuccess(result)) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not update outcome`,
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
-      });
-    }
-  };
 
-  const handleOpenAdd = () => {
-    if (!canUpsert) return;
-    setCollapsed(false);
-    setAdding(true);
-  };
-
-  const handleCancelAdd = () => {
-    setAdding(false);
-    setDraftTitle("");
-  };
-
-  const handleSubmitAdd = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const title = draftTitle.trim();
-    if (!canUpsert || submitting || title.length === 0) return;
-    setSubmitting(true);
-    const result = await upsertCommand({
-      environmentId,
-      input: {
-        botId,
-        title,
-        status: "pending",
-        ...(originThreadId === undefined ? {} : { originThreadId }),
-      },
-    });
-    setSubmitting(false);
-    if (!AsyncResult.isSuccess(result)) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not add outcome`,
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+  const openTargetConversation = (target: BotOutcomeTodoTarget) => {
+    const { threadId, source } = target;
+    const botConversation = parseBotConversationThreadId(threadId);
+    if (botConversation !== null) {
+      const isActiveMain =
+        botConversation.botId === botId && botMainThreadId !== null && threadId === botMainThreadId;
+      void navigate({
+        to: "/bots/$environmentId/$botId",
+        params: { environmentId, botId: botConversation.botId },
+        search: isActiveMain ? {} : { threadId },
       });
       return;
     }
-    setDraftTitle("");
-    setAdding(false);
+
+    const botGroup = parseBotGroupThreadId(threadId);
+    if (botGroup !== null) {
+      void navigate({
+        to: "/bot-groups/$environmentId/$groupId",
+        params: { environmentId, groupId: botGroup.groupId },
+      });
+      return;
+    }
+
+    if (source === "linked_run") {
+      void navigate({
+        to: "/bots/$environmentId/$botId",
+        params: { environmentId, botId },
+        search: { threadId },
+      });
+      return;
+    }
+
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const shell = shellById.get(threadId) ?? null;
+    const routeRef = resolveThreadOpenRoute(threadRef, shell, ownerWindow !== window);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: routeRef.environmentId, threadId: routeRef.threadId },
+    });
   };
 
-  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      handleCancelAdd();
-    }
+  const handleRetryLoad = () => {
+    appAtomRegistry.refresh(botEnvironment.todos.subscribe({ environmentId, input: { botId } }));
   };
 
   const countLabel = totalVisible > 0 ? `${projection.completedTodayCount}/${totalVisible}` : null;
@@ -304,161 +351,131 @@ export function BotOutcomeTodosSection({
       headingId="thread-details-bot-todos-heading"
       title={gt`Outcomes`}
       actions={
-        <>
-          {canUpsert ? (
-            <Button
-              variant="ghost-muted"
-              size="micro"
-              data-bot-todos-add-trigger
-              aria-label={gt`Add outcome`}
-              aria-expanded={adding}
-              onClick={() => {
-                if (adding) handleCancelAdd();
-                else handleOpenAdd();
-              }}
-            >
-              <PlusIcon aria-hidden className="size-3 shrink-0" />
-            </Button>
-          ) : null}
-          {countLabel ? (
-            <Button
-              variant="ghost-muted"
-              size="micro"
-              aria-expanded={!collapsed}
-              aria-label={
-                collapsed
-                  ? gt`Expand outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
-                  : gt`Collapse outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
-              }
-              onClick={() => setCollapsed((value) => !value)}
-            >
-              <span className="text-2xs font-medium tabular-nums">{countLabel}</span>
-              <ChevronDownIcon
-                aria-hidden
-                className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
-              />
-            </Button>
-          ) : null}
-        </>
+        countLabel ? (
+          <Button
+            variant="ghost-muted"
+            size="micro"
+            aria-expanded={!collapsed}
+            aria-label={
+              collapsed
+                ? gt`Expand outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
+                : gt`Collapse outcomes, ${{ done: projection.completedTodayCount }} of ${{ total: totalVisible }} completed`
+            }
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            <span className="text-2xs font-medium tabular-nums">{countLabel}</span>
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
+            />
+          </Button>
+        ) : null
       }
       data-thread-bot-todos-panel
     >
       {collapsed ? null : (
         <div ref={listContainerRef} className="max-h-72 overflow-y-auto">
-          {adding ? (
-            <form
-              onSubmit={(event) => void handleSubmitAdd(event)}
-              className="mx-1.5 mb-1.5 flex items-center gap-1 rounded-lg border border-border/70 bg-background/50 px-2 py-1 focus-within:border-ring/60"
-              data-bot-todos-add-form
+          {isFailure ? (
+            <div
+              className="flex items-center justify-between gap-2 px-2.5 py-1 text-xs text-muted-foreground"
+              role="alert"
+              data-bot-todos-error
             >
-              <input
-                type="text"
-                autoFocus
-                maxLength={120}
-                value={draftTitle}
-                disabled={submitting}
-                onChange={(event) => setDraftTitle(event.target.value)}
-                onKeyDown={handleInputKeyDown}
-                placeholder={gt`Add an outcome…`}
-                aria-label={gt`Outcome title`}
-                data-bot-todos-add-input
-                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-hidden"
-              />
-              <Button
-                type="submit"
-                variant="ghost-muted"
-                size="micro"
-                disabled={submitting || draftTitle.trim().length === 0}
-                aria-label={gt`Save outcome`}
-                data-bot-todos-add-submit
-              >
-                <CheckIcon aria-hidden className="size-3 shrink-0" />
+              <span>{gt`Could not load outcomes`}</span>
+              <Button variant="ghost-muted" size="micro" onClick={handleRetryLoad}>
+                {gt`Retry`}
               </Button>
-              <Button
-                type="button"
-                variant="ghost-muted"
-                size="micro"
-                disabled={submitting}
-                aria-label={gt`Cancel adding outcome`}
-                onClick={handleCancelAdd}
+            </div>
+          ) : isLoading ? (
+            showLoading ? (
+              <p
+                className="px-2.5 py-1 text-xs text-muted-foreground/65"
+                role="status"
+                data-bot-todos-loading
               >
-                <XIcon aria-hidden className="size-3 shrink-0" />
-              </Button>
-            </form>
-          ) : null}
-
-          {projection.active.length > 0 ? (
-            <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-bot-todos-active>
-              {projection.active.map((item) => (
-                <ActiveOutcomeRow
-                  key={item.todo.id}
-                  item={item}
-                  canToggle={canToggle}
-                  busy={busyId === item.todo.id}
-                  onToggle={() => void handleToggle(item.todo)}
-                />
-              ))}
-            </ul>
-          ) : null}
-
-          {projection.completedToday.length > 0 ? (
+                {gt`Loading…`}
+              </p>
+            ) : null
+          ) : (
             <>
-              <div
-                className={cn(
-                  "mx-2.5 flex items-center justify-between text-3xs text-muted-foreground/60 select-none",
-                  projection.active.length > 0
-                    ? "mt-1.5 border-t border-border/65 pt-1.5 pb-0.5"
-                    : "pb-0.5",
-                )}
-              >
-                <span>{gt`Done today`}</span>
-                <span>{gt`Hides tomorrow`}</span>
-              </div>
-              <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-bot-todos-completed>
-                {visibleCompleted.map((todo) => (
-                  <CompletedOutcomeRow
-                    key={todo.id}
-                    todo={todo}
-                    locale={locale}
-                    canToggle={canToggle}
-                    busy={busyId === todo.id}
-                    animateCheck={recentlyCompletedId === todo.id}
-                    onToggle={() => void handleToggle(todo)}
-                  />
-                ))}
-              </ul>
-              {extraCompletedCount > 0 ? (
-                <div className="px-1.5 pt-0.5">
+              {projection.active.length > 0 ? (
+                <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-bot-todos-active>
+                  {projection.active.map((item) => {
+                    const target = resolveTarget(item.todo);
+                    return (
+                      <ActiveOutcomeRow
+                        key={item.todo.id}
+                        item={item}
+                        target={target}
+                        onOpenTarget={openTargetConversation}
+                      />
+                    );
+                  })}
+                </ul>
+              ) : null}
+
+              {projection.completedToday.length > 0 ? (
+                <>
+                  <div
+                    className={cn(
+                      "mx-2.5 flex items-center justify-between text-3xs text-muted-foreground/60 select-none",
+                      projection.active.length > 0
+                        ? "mt-1.5 border-t border-border/65 pt-1.5 pb-0.5"
+                        : "pb-0.5",
+                    )}
+                  >
+                    <span>{gt`Done today`}</span>
+                    <span>{gt`Hides tomorrow`}</span>
+                  </div>
+                  <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-bot-todos-completed>
+                    {visibleCompleted.map((todo) => {
+                      const target = resolveTarget(todo);
+                      return (
+                        <CompletedOutcomeRow
+                          key={todo.id}
+                          todo={todo}
+                          locale={locale}
+                          animateCheck={recentlyCompletedId === todo.id}
+                          target={target}
+                          onOpenTarget={openTargetConversation}
+                        />
+                      );
+                    })}
+                  </ul>
+                  {extraCompletedCount > 0 ? (
+                    <div className="px-1.5 pt-0.5">
+                      <Button
+                        variant="ghost-muted"
+                        size="micro"
+                        onClick={() => setShowAllCompleted(true)}
+                      >
+                        {gt`Show ${{ count: extraCompletedCount }} more`}
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+
+              {totalVisible === 0 ? (
+                <p className="px-2.5 py-1 text-xs text-muted-foreground/65" data-bot-todos-empty>
+                  {hiddenCompletedCount > 0 ? gt`No active outcomes` : gt`No outcomes yet`}
+                </p>
+              ) : null}
+
+              {hasAnyTodos ? (
+                <div className="px-1.5 pt-1">
                   <Button
                     variant="ghost-muted"
                     size="micro"
-                    onClick={() => setShowAllCompleted(true)}
+                    data-bot-todos-history-trigger
+                    onClick={() => setHistoryOpen(true)}
                   >
-                    {gt`Show ${{ count: extraCompletedCount }} more`}
+                    {gt`Completed history`}
                   </Button>
                 </div>
               ) : null}
             </>
-          ) : null}
-
-          {totalVisible === 0 && !adding ? (
-            <p className="px-2.5 py-1 text-xs text-muted-foreground/65" data-bot-todos-empty>
-              {hiddenCompletedCount > 0 ? gt`No active outcomes` : gt`No outcomes yet`}
-            </p>
-          ) : null}
-
-          {hasAnyTodos ? (
-            <div className="px-1.5 pt-1">
-              <Button
-                variant="ghost-muted"
-                size="micro"
-                data-bot-todos-history-trigger
-                onClick={() => setHistoryOpen(true)}
-              >
-                {gt`Completed history`}
-              </Button>
-            </div>
-          ) : null}
+          )}
         </div>
       )}
 
@@ -467,24 +484,32 @@ export function BotOutcomeTodosSection({
         onOpenChange={setHistoryOpen}
         environmentId={environmentId}
         botId={botId}
-        canToggle={canToggle}
-        busyId={busyId}
-        onReopen={(todo) => void handleToggle(todo)}
+        currentThreadId={currentThreadId}
+        botMainThreadId={botMainThreadId}
+        runThreadIdByRunId={runThreadIdByRunId}
+        onOpenTarget={(target) => {
+          setHistoryOpen(false);
+          openTargetConversation(target);
+        }}
       />
     </ThreadDetailsSection>
   );
 }
 
+const INTERACTIVE_ROW_CLASS =
+  "group/todo-row flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-lg bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.035] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.08]";
+
+const READONLY_ROW_CLASS =
+  "flex w-full min-w-0 items-start gap-2 rounded-lg px-2.5 py-1.5 text-left";
+
 function ActiveOutcomeRow({
   item,
-  canToggle,
-  busy,
-  onToggle,
+  target,
+  onOpenTarget,
 }: {
   readonly item: BotOutcomeTodoItem;
-  readonly canToggle: boolean;
-  readonly busy: boolean;
-  readonly onToggle: () => void;
+  readonly target: BotOutcomeTodoTarget | null;
+  readonly onOpenTarget: (target: BotOutcomeTodoTarget) => void;
 }) {
   const gt = useGT();
   const { todo, carriedOverDays } = item;
@@ -499,54 +524,75 @@ function ActiveOutcomeRow({
             ? gt`${{ days: carriedOverDays }}d ago`
             : null;
 
-  return (
-    <li data-bot-todo-row={todo.id} data-bot-todo-status={todo.status}>
-      <button
-        type="button"
-        disabled={!canToggle || busy}
-        onClick={onToggle}
-        aria-label={gt`Mark "${{ title: todo.title }}" as completed`}
-        className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-lg bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.035] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-70 dark:hover:bg-white/[0.08]"
-      >
-        <span aria-hidden className="relative flex h-4 w-3.5 shrink-0 items-center justify-center">
-          {todo.status === "in_progress" ? (
-            <>
-              <span className="absolute size-2.5 rounded-full bg-info/60 opacity-0 motion-safe:animate-status-ping" />
-              <span className="size-1.5 rounded-full bg-info ring-2 ring-info/20 motion-safe:animate-status-pulse" />
-            </>
-          ) : todo.status === "waiting" ? (
-            <span className="size-1.5 rounded-full bg-warning" />
-          ) : (
-            <CircleIcon className="size-3.5 text-muted-foreground/45" />
-          )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-baseline justify-between gap-1.5">
-            <span
-              dir={textDirection(todo.title)}
-              className={cn(
-                "min-w-0 flex-1 truncate text-xs",
-                todo.status === "in_progress"
-                  ? "font-medium text-foreground/90"
-                  : "font-normal text-foreground/80",
-              )}
-            >
-              {todo.title}
-            </span>
+  const content = (
+    <>
+      <span aria-hidden className="relative flex h-4 w-3.5 shrink-0 items-center justify-center">
+        {todo.status === "in_progress" ? (
+          <>
+            <span className="absolute size-2.5 rounded-full bg-info/60 opacity-0 motion-safe:animate-status-ping" />
+            <span className="size-1.5 rounded-full bg-info ring-2 ring-info/20 motion-safe:animate-status-pulse" />
+          </>
+        ) : todo.status === "waiting" ? (
+          <span className="size-1.5 rounded-full bg-warning" />
+        ) : (
+          <CircleIcon className="size-3.5 text-muted-foreground/45" />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center justify-between gap-1.5">
+          <span
+            dir={textDirection(todo.title)}
+            className={cn(
+              "min-w-0 flex-1 truncate text-xs",
+              todo.status === "in_progress"
+                ? "font-medium text-foreground/90"
+                : "font-normal text-foreground/80",
+            )}
+          >
+            {todo.title}
+          </span>
+          <span className="flex shrink-0 items-center gap-0.5">
             {tag ? (
-              <span className="shrink-0 text-3xs text-muted-foreground/60 tabular-nums">{tag}</span>
+              <span className="text-3xs text-muted-foreground/60 tabular-nums">{tag}</span>
+            ) : null}
+            {target !== null ? (
+              <ChevronRightIcon
+                aria-hidden
+                className="size-3 text-muted-foreground/45 transition-all motion-reduce:transition-none group-hover/todo-row:translate-x-0.5 group-hover/todo-row:text-foreground/75 group-focus-visible/todo-row:text-foreground/75"
+              />
             ) : null}
           </span>
-          {todo.resultSummary ? (
-            <span
-              dir={textDirection(todo.resultSummary)}
-              className="mt-0.5 block truncate text-2xs text-muted-foreground/75"
-            >
-              {todo.resultSummary}
-            </span>
-          ) : null}
         </span>
-      </button>
+        {todo.resultSummary ? (
+          <span
+            dir={textDirection(todo.resultSummary)}
+            className="mt-0.5 block truncate text-2xs text-muted-foreground/75"
+          >
+            {todo.resultSummary}
+          </span>
+        ) : null}
+      </span>
+    </>
+  );
+
+  return (
+    <li data-bot-todo-row={todo.id} data-bot-todo-status={todo.status}>
+      {target !== null ? (
+        <button
+          type="button"
+          onClick={() => onOpenTarget(target)}
+          aria-label={gt`Open conversation for "${{ title: todo.title }}"`}
+          data-bot-todo-target-thread={target.threadId}
+          data-bot-todo-target-source={target.source}
+          className={INTERACTIVE_ROW_CLASS}
+        >
+          {content}
+        </button>
+      ) : (
+        <div data-bot-todo-readonly="true" className={READONLY_ROW_CLASS}>
+          {content}
+        </div>
+      )}
     </li>
   );
 }
@@ -554,66 +600,83 @@ function ActiveOutcomeRow({
 function CompletedOutcomeRow({
   todo,
   locale,
-  canToggle,
-  busy,
   animateCheck,
-  onToggle,
+  target,
+  onOpenTarget,
 }: {
   readonly todo: BotUserTodo;
   readonly locale: string;
-  readonly canToggle: boolean;
-  readonly busy: boolean;
   readonly animateCheck: boolean;
-  readonly onToggle: () => void;
+  readonly target: BotOutcomeTodoTarget | null;
+  readonly onOpenTarget: (target: BotOutcomeTodoTarget) => void;
 }) {
   const gt = useGT();
   const timeLabel = formatClockTime(todo.completedAt, locale);
 
-  return (
-    <li data-bot-todo-row={todo.id} data-bot-todo-status="completed">
-      <button
-        type="button"
-        disabled={!canToggle || busy}
-        onClick={onToggle}
-        aria-label={gt`Reopen "${{ title: todo.title }}"`}
-        className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-lg bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.035] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-70 dark:hover:bg-white/[0.08]"
+  const content = (
+    <>
+      <span
+        aria-hidden
+        className="flex h-4 w-3.5 shrink-0 items-center justify-center text-success"
       >
-        <span
-          aria-hidden
-          className="flex h-4 w-3.5 shrink-0 items-center justify-center text-success"
-        >
-          <CheckIcon
-            className={cn(
-              "size-3.5",
-              animateCheck &&
-                "[&_path]:[stroke-dasharray:24] [&_path]:motion-safe:animate-check-draw",
-            )}
-          />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-baseline justify-between gap-1.5">
-            <span
-              dir={textDirection(todo.title)}
-              className="min-w-0 flex-1 truncate text-xs text-muted-foreground/60"
-            >
-              {todo.title}
-            </span>
+        <CheckIcon
+          className={cn(
+            "size-3.5",
+            animateCheck &&
+              "[&_path]:[stroke-dasharray:24] [&_path]:motion-safe:animate-check-draw",
+          )}
+        />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center justify-between gap-1.5">
+          <span
+            dir={textDirection(todo.title)}
+            className="min-w-0 flex-1 truncate text-xs text-muted-foreground/60"
+          >
+            {todo.title}
+          </span>
+          <span className="flex shrink-0 items-center gap-0.5">
             {timeLabel ? (
-              <span className="shrink-0 text-3xs text-muted-foreground/60 tabular-nums">
-                {timeLabel}
-              </span>
+              <span className="text-3xs text-muted-foreground/60 tabular-nums">{timeLabel}</span>
+            ) : null}
+            {target !== null ? (
+              <ChevronRightIcon
+                aria-hidden
+                className="size-3 text-muted-foreground/40 transition-all motion-reduce:transition-none group-hover/todo-row:translate-x-0.5 group-hover/todo-row:text-foreground/70 group-focus-visible/todo-row:text-foreground/70"
+              />
             ) : null}
           </span>
-          {todo.resultSummary ? (
-            <span
-              dir={textDirection(todo.resultSummary)}
-              className="mt-0.5 block truncate text-2xs text-muted-foreground/65"
-            >
-              {todo.resultSummary}
-            </span>
-          ) : null}
         </span>
-      </button>
+        {todo.resultSummary ? (
+          <span
+            dir={textDirection(todo.resultSummary)}
+            className="mt-0.5 block truncate text-2xs text-muted-foreground/65"
+          >
+            {todo.resultSummary}
+          </span>
+        ) : null}
+      </span>
+    </>
+  );
+
+  return (
+    <li data-bot-todo-row={todo.id} data-bot-todo-status="completed">
+      {target !== null ? (
+        <button
+          type="button"
+          onClick={() => onOpenTarget(target)}
+          aria-label={gt`Open conversation for "${{ title: todo.title }}"`}
+          data-bot-todo-target-thread={target.threadId}
+          data-bot-todo-target-source={target.source}
+          className={INTERACTIVE_ROW_CLASS}
+        >
+          {content}
+        </button>
+      ) : (
+        <div data-bot-todo-readonly="true" className={READONLY_ROW_CLASS}>
+          {content}
+        </div>
+      )}
     </li>
   );
 }
@@ -623,17 +686,19 @@ function BotOutcomeHistoryDialog({
   onOpenChange,
   environmentId,
   botId,
-  canToggle,
-  busyId,
-  onReopen,
+  currentThreadId,
+  botMainThreadId,
+  runThreadIdByRunId,
+  onOpenTarget,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
-  readonly canToggle: boolean;
-  readonly busyId: BotUserTodoId | null;
-  readonly onReopen: (todo: BotUserTodo) => void;
+  readonly currentThreadId?: ThreadId | undefined;
+  readonly botMainThreadId: ThreadId | null;
+  readonly runThreadIdByRunId: ReadonlyMap<BotRunId, ThreadId>;
+  readonly onOpenTarget: (target: BotOutcomeTodoTarget) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -653,9 +718,10 @@ function BotOutcomeHistoryDialog({
               environmentId={environmentId}
               botId={botId}
               locale={locale}
-              canToggle={canToggle}
-              busyId={busyId}
-              onReopen={onReopen}
+              currentThreadId={currentThreadId}
+              botMainThreadId={botMainThreadId}
+              runThreadIdByRunId={runThreadIdByRunId}
+              onOpenTarget={onOpenTarget}
             />
           ) : null}
         </DialogPanel>
@@ -668,16 +734,18 @@ function BotOutcomeHistoryList({
   environmentId,
   botId,
   locale,
-  canToggle,
-  busyId,
-  onReopen,
+  currentThreadId,
+  botMainThreadId,
+  runThreadIdByRunId,
+  onOpenTarget,
 }: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
   readonly locale: string;
-  readonly canToggle: boolean;
-  readonly busyId: BotUserTodoId | null;
-  readonly onReopen: (todo: BotUserTodo) => void;
+  readonly currentThreadId?: ThreadId | undefined;
+  readonly botMainThreadId: ThreadId | null;
+  readonly runThreadIdByRunId: ReadonlyMap<BotRunId, ThreadId>;
+  readonly onOpenTarget: (target: BotOutcomeTodoTarget) => void;
 }) {
   const gt = useGT();
   const historyResult = useAtomValue(
@@ -685,6 +753,27 @@ function BotOutcomeHistoryList({
   );
   if (historyResult._tag === "Initial") {
     return <p className="py-4 text-center text-xs text-muted-foreground">{gt`Loading…`}</p>;
+  }
+  if (historyResult._tag === "Failure") {
+    return (
+      <div className="flex flex-col items-center gap-2 py-4 text-center" role="alert">
+        <p className="text-xs text-muted-foreground">{gt`Could not load outcomes`}</p>
+        <Button
+          variant="ghost-muted"
+          size="micro"
+          onClick={() =>
+            appAtomRegistry.refresh(
+              botEnvironment.todos.history({
+                environmentId,
+                input: { botId, limit: HISTORY_LIMIT },
+              }),
+            )
+          }
+        >
+          {gt`Retry`}
+        </Button>
+      </div>
+    );
   }
   const items = AsyncResult.getOrElse(historyResult, () => EMPTY_TODOS);
   if (items.length === 0) {
@@ -694,37 +783,63 @@ function BotOutcomeHistoryList({
   }
   return (
     <ul className="m-0 flex list-none flex-col divide-y divide-border/50 p-0">
-      {items.map((todo) => (
-        <li key={todo.id} className="flex items-start gap-2.5 py-2.5 first:pt-0 last:pb-0">
-          <CheckIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success" />
-          <div className="min-w-0 flex-1">
-            <p dir={textDirection(todo.title)} className="text-xs font-medium text-foreground/90">
-              {todo.title}
-            </p>
-            {todo.resultSummary ? (
-              <p
-                dir={textDirection(todo.resultSummary)}
-                className="mt-0.5 text-2xs text-muted-foreground"
-              >
-                {todo.resultSummary}
+      {items.map((todo) => {
+        const target = resolveBotOutcomeTodoTarget(todo, {
+          currentThreadId,
+          botMainThreadId,
+          runThreadIdByRunId,
+        });
+        const body = (
+          <>
+            <CheckIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success" />
+            <div className="min-w-0 flex-1">
+              <p dir={textDirection(todo.title)} className="text-xs font-medium text-foreground/90">
+                {todo.title}
               </p>
+              {todo.resultSummary ? (
+                <p
+                  dir={textDirection(todo.resultSummary)}
+                  className="mt-0.5 text-2xs text-muted-foreground"
+                >
+                  {todo.resultSummary}
+                </p>
+              ) : null}
+              <p className="mt-0.5 text-3xs text-muted-foreground/70 tabular-nums">
+                {formatHistoryDate(todo.completedAt, locale)}
+              </p>
+            </div>
+            {target !== null ? (
+              <ChevronRightIcon
+                aria-hidden
+                className="mt-1 size-3.5 shrink-0 text-muted-foreground/45 transition-all motion-reduce:transition-none group-hover/todo-row:translate-x-0.5 group-hover/todo-row:text-foreground/75 group-focus-visible/todo-row:text-foreground/75"
+              />
             ) : null}
-            <p className="mt-0.5 text-3xs text-muted-foreground/70 tabular-nums">
-              {formatHistoryDate(todo.completedAt, locale)}
-            </p>
-          </div>
-          {canToggle ? (
-            <Button
-              variant="ghost-muted"
-              size="micro"
-              disabled={busyId === todo.id}
-              onClick={() => onReopen(todo)}
-            >
-              {gt`Reopen`}
-            </Button>
-          ) : null}
-        </li>
-      ))}
+          </>
+        );
+
+        return (
+          <li key={todo.id} className="py-1.5 first:pt-0 last:pb-0">
+            {target !== null ? (
+              <button
+                type="button"
+                onClick={() => onOpenTarget(target)}
+                aria-label={gt`Open conversation for "${{ title: todo.title }}"`}
+                data-bot-todo-history-target-thread={target.threadId}
+                className="group/todo-row flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-black/[0.035] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.08]"
+              >
+                {body}
+              </button>
+            ) : (
+              <div
+                data-bot-todo-history-readonly="true"
+                className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5 text-left"
+              >
+                {body}
+              </div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

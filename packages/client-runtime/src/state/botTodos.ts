@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Local calendar-day rollover clock for React hooks, outside an Effect runtime.
 
-import type { BotUserTodo } from "@t3tools/contracts/bots";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BotRun, BotRunId, BotUserTodo } from "@t3tools/contracts/bots";
 
 export interface VisibilityDocument {
   readonly visibilityState: DocumentVisibilityState;
@@ -22,6 +23,75 @@ export interface BotOutcomeTodosProjection {
   readonly completedTodayCount: number;
   readonly totalVisibleCount: number;
   readonly hasInProgress: boolean;
+}
+
+export type BotOutcomeTodoTargetSource = "origin" | "linked_thread" | "linked_run" | "bot_main";
+
+export interface BotOutcomeTodoTarget {
+  readonly threadId: ThreadId;
+  readonly source: BotOutcomeTodoTargetSource;
+}
+
+const LINKED_THREAD_PREFIX = "thread:";
+
+export function parseBotTodoLinkedThreadId(linkedTaskId: string | null): ThreadId | null {
+  if (linkedTaskId === null || !linkedTaskId.startsWith(LINKED_THREAD_PREFIX)) return null;
+  const raw = linkedTaskId.slice(LINKED_THREAD_PREFIX.length).trim();
+  return raw.length > 0 ? ThreadId.make(raw) : null;
+}
+
+export function buildOpenedBotRunThreadMap(
+  runs: ReadonlyArray<Pick<BotRun, "id" | "threadState" | "threadId">>,
+): ReadonlyMap<BotRunId, ThreadId> {
+  const map = new Map<BotRunId, ThreadId>();
+  for (const run of runs) {
+    if (run.threadState === "opened" && run.threadId !== null) {
+      map.set(run.id, run.threadId);
+    }
+  }
+  return map;
+}
+
+/**
+ * Resolves the conversation/thread a human jumps to when clicking an outcome row.
+ * Priority: `originThreadId` -> `linkedTaskId` (`thread:<id>`) -> opened `linkedRunId` -> Bot main conversation.
+ * When already viewing `originThreadId` and a distinct linked thread/run exists, prefers that linked session.
+ */
+export function resolveBotOutcomeTodoTarget(
+  todo: Pick<BotUserTodo, "originThreadId" | "linkedTaskId" | "linkedRunId">,
+  options?: {
+    readonly currentThreadId?: ThreadId | null | undefined;
+    readonly botMainThreadId?: ThreadId | null | undefined;
+    readonly runThreadIdByRunId?: ReadonlyMap<BotRunId, ThreadId> | undefined;
+  },
+): BotOutcomeTodoTarget | null {
+  const linkedThreadId = parseBotTodoLinkedThreadId(todo.linkedTaskId);
+  const linkedRunThreadId =
+    todo.linkedRunId === null ? null : (options?.runThreadIdByRunId?.get(todo.linkedRunId) ?? null);
+  const currentThreadId = options?.currentThreadId ?? null;
+
+  if (todo.originThreadId !== null) {
+    if (currentThreadId !== null && todo.originThreadId === currentThreadId) {
+      if (linkedThreadId !== null && linkedThreadId !== currentThreadId) {
+        return { threadId: linkedThreadId, source: "linked_thread" };
+      }
+      if (linkedRunThreadId !== null && linkedRunThreadId !== currentThreadId) {
+        return { threadId: linkedRunThreadId, source: "linked_run" };
+      }
+    }
+    return { threadId: todo.originThreadId, source: "origin" };
+  }
+
+  if (linkedThreadId !== null) {
+    return { threadId: linkedThreadId, source: "linked_thread" };
+  }
+  if (linkedRunThreadId !== null) {
+    return { threadId: linkedRunThreadId, source: "linked_run" };
+  }
+  if (options?.botMainThreadId != null) {
+    return { threadId: options.botMainThreadId, source: "bot_main" };
+  }
+  return null;
 }
 
 const DEFAULT_LOCAL_DAY_FORMATTER = new Intl.DateTimeFormat("en-CA");

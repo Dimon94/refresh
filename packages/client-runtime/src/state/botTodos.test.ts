@@ -1,14 +1,17 @@
 // oxlint-disable effecttsgo/global-date -- Tests local calendar-day rollover arithmetic with explicit local Date fixtures.
 
-import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
-import { BotId, BotUserTodoId, type BotUserTodo } from "@t3tools/contracts/bots";
+import { IsoDateTime, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotId, BotRunId, BotUserTodoId, type BotUserTodo } from "@t3tools/contracts/bots";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  buildOpenedBotRunThreadMap,
   daysBetweenLocalDayKeys,
   formatLocalDayKey,
   msUntilNextLocalMidnight,
+  parseBotTodoLinkedThreadId,
   projectBotOutcomeTodos,
+  resolveBotOutcomeTodoTarget,
   subscribeLocalDayBoundary,
 } from "./botTodos.ts";
 
@@ -171,5 +174,102 @@ describe("botTodos client-runtime projection", () => {
 
     unsubscribe();
     expect(listeners.size).toBe(0);
+  });
+
+  it("resolves conversation targets in priority order: origin -> linked thread -> linked run -> bot main -> null", () => {
+    const originThreadId = ThreadId.make("bot-conversation:bot-1:1");
+    const otherCurrentThreadId = ThreadId.make("bot-conversation:bot-1:2");
+    const linkedThreadId = ThreadId.make("thread-worker-42");
+    const runId = BotRunId.make("run-7");
+    const runThreadId = ThreadId.make("thread-run-7");
+    const botMainThreadId = ThreadId.make("bot-conversation:bot-1:3");
+    const runThreadIdByRunId = buildOpenedBotRunThreadMap([
+      { id: runId, threadState: "opened", threadId: runThreadId },
+      { id: BotRunId.make("run-closed"), threadState: "not_started", threadId: null },
+    ]);
+
+    expect(parseBotTodoLinkedThreadId("thread:thread-worker-42")).toBe(linkedThreadId);
+    expect(parseBotTodoLinkedThreadId("delegate:sub-1")).toBeNull();
+    expect(parseBotTodoLinkedThreadId("mail:mail-1")).toBeNull();
+    expect(parseBotTodoLinkedThreadId("thread:   ")).toBeNull();
+    expect(parseBotTodoLinkedThreadId(null)).toBeNull();
+
+    // 1. Prefers originThreadId when viewing a different thread
+    expect(
+      resolveBotOutcomeTodoTarget(
+        makeTodo({
+          id: "t-origin",
+          originThreadId,
+          linkedTaskId: `thread:${linkedThreadId}`,
+          linkedRunId: runId,
+        }),
+        { currentThreadId: otherCurrentThreadId, botMainThreadId, runThreadIdByRunId },
+      ),
+    ).toEqual({ threadId: originThreadId, source: "origin" });
+
+    // 2. When already viewing originThreadId and a distinct linked thread exists, jumps to the linked thread
+    expect(
+      resolveBotOutcomeTodoTarget(
+        makeTodo({
+          id: "t-same-origin-linked-thread",
+          originThreadId,
+          linkedTaskId: `thread:${linkedThreadId}`,
+        }),
+        { currentThreadId: originThreadId, botMainThreadId, runThreadIdByRunId },
+      ),
+    ).toEqual({ threadId: linkedThreadId, source: "linked_thread" });
+
+    // 3. When already viewing originThreadId and a distinct opened linked run exists, jumps to the run thread
+    expect(
+      resolveBotOutcomeTodoTarget(
+        makeTodo({
+          id: "t-same-origin-linked-run",
+          originThreadId,
+          linkedRunId: runId,
+        }),
+        { currentThreadId: originThreadId, botMainThreadId, runThreadIdByRunId },
+      ),
+    ).toEqual({ threadId: runThreadId, source: "linked_run" });
+
+    // 4. When already viewing originThreadId with no other link, keeps originThreadId
+    expect(
+      resolveBotOutcomeTodoTarget(makeTodo({ id: "t-same-origin-only", originThreadId }), {
+        currentThreadId: originThreadId,
+        botMainThreadId,
+        runThreadIdByRunId,
+      }),
+    ).toEqual({ threadId: originThreadId, source: "origin" });
+
+    // 5. Falls back to linkedTaskId thread:<id> when originThreadId is null
+    expect(
+      resolveBotOutcomeTodoTarget(
+        makeTodo({ id: "t-linked-only", linkedTaskId: `thread:${linkedThreadId}` }),
+        { botMainThreadId, runThreadIdByRunId },
+      ),
+    ).toEqual({ threadId: linkedThreadId, source: "linked_thread" });
+
+    // 6. Falls back to opened linkedRunId thread when origin and linkedTaskId are absent/non-thread
+    expect(
+      resolveBotOutcomeTodoTarget(
+        makeTodo({ id: "t-run-only", linkedTaskId: "delegate:sub-1", linkedRunId: runId }),
+        { botMainThreadId, runThreadIdByRunId },
+      ),
+    ).toEqual({ threadId: runThreadId, source: "linked_run" });
+
+    // 7. Falls back to botMainThreadId when no explicit thread/run exists
+    expect(
+      resolveBotOutcomeTodoTarget(makeTodo({ id: "t-bot-main" }), {
+        botMainThreadId,
+        runThreadIdByRunId,
+      }),
+    ).toEqual({ threadId: botMainThreadId, source: "bot_main" });
+
+    // 8. Returns null when no conversation is associated at all (pure read-only item)
+    expect(
+      resolveBotOutcomeTodoTarget(makeTodo({ id: "t-unlinked" }), {
+        botMainThreadId: null,
+        runThreadIdByRunId,
+      }),
+    ).toBeNull();
   });
 });
