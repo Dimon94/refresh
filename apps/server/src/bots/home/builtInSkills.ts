@@ -25,7 +25,7 @@ Before filling tool parameters for \`delegate_task\`, \`t3_thread_launch\`, \`pl
 Assess scope before launching execution:
 
 - **Direct execute** (single concern, clear scope, 1-2 files, or straightforward reversible ops):
-  - Use \`delegate_task\` for lightweight research, analysis, or isolated helper reasoning.
+  - Use \`delegate_task\` for lightweight research, analysis, or isolated helper reasoning. For a single local async child task that only needs its final status/result recorded as a notice without waking the parent Bot for further synthesis or todo verification, pass \`completionDeliveryMode: "deterministic_notify"\`.
   - Use \`t3_thread_launch\` (with \`projectId\` from \`t3_project_list\` and \`notifyOnCompletion: true\`) for project coding, bug fixes, or multi-step workspace work.
   - Use \`plugin_delegated_task_send\` (with stable \`dispatchKey\`) for peer Bot delegation.
 - **Plan-first** (3+ files, cross-cutting architecture, ambiguous acceptance criteria, or high blast radius):

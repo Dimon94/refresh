@@ -782,6 +782,7 @@ export interface AcpAdapterFlavor {
     readonly compact: (
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
+      instructions?: string,
     ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   };
   readonly runtimeHarness?: string;
@@ -1108,6 +1109,15 @@ function isCompactionMessage(message: ProviderAdapter.ProviderAdapterTurnMessage
 /** `/compact`, optionally followed by preservation instructions that some agents accept. */
 function isCompactCommand(message: ProviderAdapter.ProviderAdapterTurnMessage): boolean {
   return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
+}
+
+function isManagedCompactionTurn(
+  turnInput: Pick<ProviderAdapter.ProviderAdapterTurnInput, "message" | "compactionInstructions">,
+): boolean {
+  return (
+    isCompactionMessage(turnInput.message) ||
+    (turnInput.compactionInstructions !== undefined && isCompactCommand(turnInput.message))
+  );
 }
 
 function negotiatedCapabilities(
@@ -11231,7 +11241,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const now = yield* DateTime.now;
           if (
             compactsContext &&
-            isCompactionMessage(context.input.message) &&
+            isManagedCompactionTurn(context.input) &&
             settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
@@ -12701,8 +12711,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             // Checked after activation: a loaded session advertises its own commands.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
+            const isCompactionTurn = isManagedCompactionTurn(turnInput);
             const sessionCommandNames =
-              flavor.compactViaAdvertisedCommand === true && isCompactionMessage(turnInput.message)
+              flavor.compactViaAdvertisedCommand === true && isCompactionTurn
                 ? yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
                     Stream.map((names) => names.get(requestedSessionId)),
                     Stream.filter((names) => names !== undefined),
@@ -12712,7 +12723,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   )
                 : Option.none<ReadonlySet<string>>();
             if (
-              isCompactionMessage(turnInput.message) &&
+              isCompactionTurn &&
               ((flavor.compactViaAdvertisedCommand === true &&
                 !Option.exists(sessionCommandNames, (names) => names.has("compact"))) ||
                 (flavor.compactSession !== undefined &&
@@ -13151,9 +13162,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 promptDispatched,
               ).pipe(Effect.forkIn(sessionScope));
             }
-            const compactSession = isCompactionMessage(turnInput.message)
-              ? flavor.compactSession
-              : undefined;
+            const compactSession = isCompactionTurn ? flavor.compactSession : undefined;
             const initialAppContext =
               promptParts !== null && promptParts.appContextEntries.length > 0
                 ? {
@@ -13175,7 +13184,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
-                      Effect.andThen(compactSession.compact(runtime, requestedSessionId)),
+                      Effect.andThen(
+                        compactSession.compact(
+                          runtime,
+                          requestedSessionId,
+                          turnInput.compactionInstructions,
+                        ),
+                      ),
                       Effect.as({
                         stopReason: "end_turn",
                       } satisfies EffectAcpSchema.PromptResponse),
@@ -13836,9 +13851,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 compactThread: Effect.fn("AcpAdapter.compactThread")(function* (
                   turnInput: ProviderAdapter.ProviderAdapterTurnInput,
                 ) {
+                  const instructions = turnInput.compactionInstructions?.trim();
+                  const text =
+                    instructions !== undefined && instructions.length > 0
+                      ? `/compact ${instructions}`
+                      : "/compact";
                   return yield* startTurn({
                     ...turnInput,
-                    message: { ...turnInput.message, text: "/compact" },
+                    message: { ...turnInput.message, text },
                   });
                 }),
               }

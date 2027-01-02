@@ -266,6 +266,8 @@ describe("BotHomeFiles", () => {
         expect(byDir.get("bot-dispatch")).toContain("parallelGroup");
         expect(byDir.get("bot-dispatch")).toContain("stageSkill");
         expect(byDir.get("bot-dispatch")).toContain("autonomyMode");
+        expect(byDir.get("bot-dispatch")).toContain("deterministic_notify");
+        expect(byDir.get("bot-dispatch")).toContain("completionDeliveryMode");
         expect(byDir.get("bot-reflect")).toContain("Encode Lessons in Structure");
         expect(byDir.get("bot-reflect")).toContain("memory_confirm");
         expect(byDir.get("bot-meditate")).toContain("Early-Exit Gate");

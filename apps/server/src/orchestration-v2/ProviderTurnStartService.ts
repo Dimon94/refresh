@@ -1,5 +1,8 @@
 import { isBotRunPrompt, isBotConversationThread, isBotGroupThread } from "@t3tools/contracts/bots";
-import { flushBotConversationPreCompactNotes } from "../bots/conversations/BotCompaction.ts";
+import {
+  botConversationCompactionInstructions,
+  flushBotConversationPreCompactNotes,
+} from "../bots/conversations/BotCompaction.ts";
 import { BotConversationPrompt } from "../bots/conversations/BotConversationPrompt.ts";
 import {
   CommandId,
@@ -1006,7 +1009,7 @@ export const layer: Layer.Layer<
         : [];
       const usageByRun = matches
         ? providerThreadUsageByRun(
-            { ...input.projection, turnItems: compactions },
+            { ...input.projection, providerThreads: [providerThread], turnItems: compactions },
             providerThread.id,
             run.ordinal,
           )
@@ -1200,7 +1203,7 @@ export const layer: Layer.Layer<
           Effect.orElseSucceed(() => input.projection.turnItems),
         );
       const usageByRun = providerThreadUsageByRun(
-        { ...input.projection, turnItems: compactions },
+        { ...input.projection, providerThreads: [providerThread], turnItems: compactions },
         providerThread.id,
         run.ordinal,
       );
@@ -1311,6 +1314,7 @@ export const layer: Layer.Layer<
             Stream.runDrain,
             Effect.forkChild({ startImmediately: true }),
           );
+          const compactionInstructions = botConversationCompactionInstructions(run.threadId);
           const started = yield* Effect.result(
             input.compactThread({
               appThread: input.projection.thread,
@@ -1333,6 +1337,7 @@ export const layer: Layer.Layer<
                 createdBy: "agent",
                 creationSource: "server",
               },
+              ...(compactionInstructions === undefined ? {} : { compactionInstructions }),
               modelSelection: run.modelSelection,
               runtimePolicy: input.runtimePolicy,
             }),
@@ -1512,11 +1517,14 @@ export const layer: Layer.Layer<
       };
       const beforeTokenCount =
         compactionResult.compactionItem?.beforeTokenCount ?? usageByRun.at(-1)?.usedTokens;
+      const postCompactTokens =
+        compactionResult.postTurnUsage?.usedTokens ??
+        compactionResult.providerThread.contextUsage?.usedTokens;
       const fallbackAfterTokenCount =
-        compactionResult.postTurnUsage !== undefined &&
+        postCompactTokens !== undefined &&
         beforeTokenCount !== undefined &&
-        compactionResult.postTurnUsage.usedTokens < beforeTokenCount
-          ? compactionResult.postTurnUsage.usedTokens
+        postCompactTokens < beforeTokenCount
+          ? postCompactTokens
           : undefined;
       const afterTokenCount =
         compactionResult.compactionItem?.afterTokenCount ?? fallbackAfterTokenCount;
@@ -4283,6 +4291,9 @@ export const layer: Layer.Layer<
               ),
             );
           });
+          const compactionInstructions =
+            turnInput.compactionInstructions ??
+            (compact ? botConversationCompactionInstructions(projection.thread.id) : undefined);
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -4294,6 +4305,7 @@ export const layer: Layer.Layer<
                 ))
               : start({
                   ...(prompted ? contextInput : startInput),
+                  ...(compactionInstructions === undefined ? {} : { compactionInstructions }),
                   message: {
                     ...turnInput.message,
                     text,

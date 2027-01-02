@@ -1398,6 +1398,77 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("forwards compactionInstructions in /compact prompts and clears context usage", () =>
+    Effect.gen(function* () {
+      const commandsReady = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        flavor: {
+          compactViaAdvertisedCommand: true,
+          onAvailableCommandsUpdate: () => Deferred.succeed(commandsReady, undefined),
+        },
+        runtime: {
+          onStart: Effect.fn("focusedCompact.onStart")(function* (ctrl) {
+            yield* ctrl.emitAvailableCommands([{ name: "compact", description: "Compact" }]);
+            return acpStartResult();
+          }),
+        },
+      });
+      yield* Deferred.await(commandsReady);
+      const instructions = "Keep user constraints and active task IDs; drop raw tool JSON.";
+      const input = {
+        ...(yield* acp.turnInputFor(
+          { ...acp.thread.currentProviderThread(), contextUsage: { usedTokens: 95_000 } },
+          "/compact",
+        )),
+        compactionInstructions: instructions,
+      };
+      assert.isTrue(Exit.isSuccess(yield* Effect.exit(acp.harness.session.compactThread!(input))));
+      yield* acp.harness.awaitEventOf("turn.terminal");
+      assert.deepEqual(promptTextBlocks(acp.controller().prompts().at(-1)), [
+        { type: "text", text: `/compact ${instructions}` },
+      ]);
+      assert.isTrue(
+        acp.eventsOf("provider_thread.updated").some((e) => e.providerThread.contextUsage === null),
+      );
+      const compactions = acp.harness
+        .turnItems()
+        .filter((i) => i.type === "compaction" && i.status === "completed");
+      assert.lengthOf(compactions, 1);
+      assert.equal(compactions[0]?.title, "Context compacted");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("passes compactionInstructions to flavor.compactSession when supported", () =>
+    Effect.gen(function* () {
+      const receivedInstructions: Array<string | undefined> = [];
+      const acp = yield* openAcpHarness({
+        flavor: {
+          compactSession: {
+            supported: () => true,
+            compact: (_runtime, _sessionId, instructions) =>
+              Effect.sync(() => {
+                receivedInstructions.push(instructions);
+              }),
+          },
+        },
+      });
+      const instructions = "Keep open todos and user preferences.";
+      const input = {
+        ...(yield* acp.turnInputFor(
+          { ...acp.thread.currentProviderThread(), contextUsage: { usedTokens: 90_000 } },
+          "/compact",
+        )),
+        compactionInstructions: instructions,
+      };
+      assert.isTrue(Exit.isSuccess(yield* Effect.exit(acp.harness.session.compactThread!(input))));
+      yield* acp.harness.awaitEventOf("turn.terminal");
+      assert.deepEqual(receivedInstructions, [instructions]);
+      assert.isTrue(
+        acp.eventsOf("provider_thread.updated").some((e) => e.providerThread.contextUsage === null),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { active: "plan", target: "compact", allowed: true },
     // regression: #39880 omp advertises a loaded session's commands shortly after session/load.

@@ -45,6 +45,7 @@ import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
+import { botConversationCompactionInstructions } from "../bots/conversations/BotCompaction.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -2937,6 +2938,13 @@ export const layer: Layer.Layer<
         const compact =
           input.message.attachments.length === 0 &&
           input.message.text.trim().toLowerCase() === "/compact";
+        const compactionInstructions = compact
+          ? botConversationCompactionInstructions(input.run.threadId)
+          : undefined;
+        const compactTurnInput =
+          compactionInstructions === undefined
+            ? turnInput
+            : { ...turnInput, compactionInstructions };
         const { message: _message, ...resumeInput } = turnInput;
         const startTurn =
           input.resume === true
@@ -2954,7 +2962,7 @@ export const layer: Layer.Layer<
                 }),
               ))
             : compact
-              ? (input.session.compactThread?.(turnInput) ??
+              ? (input.session.compactThread?.(compactTurnInput) ??
                 Effect.fail(
                   new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver: input.session.driver,

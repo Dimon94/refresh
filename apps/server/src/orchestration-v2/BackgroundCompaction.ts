@@ -201,13 +201,19 @@ export function backgroundCompactionMatches(
 
 /**
  * The last reported usage of each earlier run on the provider thread, oldest run first. Only runs
- * still in the history count, and none from before its latest compaction.
+ * still in the history count, and none from before its latest compaction. Drivers that only record
+ * thread-level `contextUsage` (e.g. Antigravity / ACP) fall back to that snapshot when no prior
+ * post-compaction turn reported `tokenUsage`.
  */
 export function providerThreadUsageByRun(
   projection: Pick<
     OrchestrationV2ThreadProjection,
     "runs" | "attempts" | "providerTurns" | "turnItems"
-  >,
+  > & {
+    readonly providerThreads?:
+      | ReadonlyArray<Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt">>
+      | undefined;
+  },
   providerThreadId: ProviderThreadId,
   beforeRunOrdinal: number,
 ): ReadonlyArray<OrchestrationV2ProviderTurnTokenUsage> {
@@ -216,19 +222,29 @@ export function providerThreadUsageByRun(
       run.status === "rolled_back" ? [] : [[run.id, run.ordinal] as const],
     ),
   );
-  const compactedAt = Math.max(
-    -Infinity,
-    ...projection.turnItems.flatMap((item) => {
-      const ordinal = item.runId === null ? undefined : ordinalOf.get(item.runId);
-      return item.type === "compaction" &&
-        item.status === "completed" &&
-        item.providerThreadId === providerThreadId &&
-        ordinal !== undefined &&
-        ordinal < beforeRunOrdinal
-        ? [ordinal]
-        : [];
-    }),
-  );
+  let compactedAt = -Infinity;
+  let latestCompactionAtMs = -Infinity;
+  for (const item of projection.turnItems) {
+    const ordinal = item.runId === null ? undefined : ordinalOf.get(item.runId);
+    if (
+      item.type === "compaction" &&
+      item.status === "completed" &&
+      item.providerThreadId === providerThreadId &&
+      ordinal !== undefined &&
+      ordinal < beforeRunOrdinal
+    ) {
+      const completedAt = item.completedAt ?? item.updatedAt;
+      const completedAtMs =
+        completedAt === undefined ? -Infinity : DateTime.toEpochMillis(completedAt);
+      if (
+        ordinal > compactedAt ||
+        (ordinal === compactedAt && completedAtMs > latestCompactionAtMs)
+      ) {
+        compactedAt = ordinal;
+        latestCompactionAtMs = completedAtMs;
+      }
+    }
+  }
   const runOrdinalByAttempt = new Map(
     projection.attempts.flatMap((attempt) => {
       const ordinal = ordinalOf.get(attempt.runId);
@@ -251,9 +267,52 @@ export function providerThreadUsageByRun(
       latestByRun.set(ordinal, usage);
     }
   }
-  return [...latestByRun.entries()]
-    .toSorted(([left], [right]) => left - right)
-    .map(([, usage]) => usage);
+  if (latestByRun.size > 0) {
+    return [...latestByRun.entries()]
+      .toSorted(([left], [right]) => left - right)
+      .map(([, usage]) => usage);
+  }
+  const providerThread = projection.providerThreads?.find(
+    (candidate) => candidate.id === providerThreadId,
+  );
+  const contextUsage = providerThread?.contextUsage;
+  if (providerThread === undefined || contextUsage == null || contextUsage.usedTokens <= 0) {
+    return [];
+  }
+  const hasEligiblePriorRun = projection.runs.some(
+    (run) =>
+      run.status !== "rolled_back" &&
+      run.providerThreadId === providerThreadId &&
+      run.ordinal < beforeRunOrdinal &&
+      run.ordinal >= compactedAt,
+  );
+  if (!hasEligiblePriorRun) return [];
+  if (
+    Number.isFinite(latestCompactionAtMs) &&
+    DateTime.toEpochMillis(providerThread.updatedAt) < latestCompactionAtMs
+  ) {
+    return [];
+  }
+  return [
+    {
+      usedTokens: contextUsage.usedTokens,
+      ...(contextUsage.maxTokens === undefined ? {} : { maxTokens: contextUsage.maxTokens }),
+      ...(contextUsage.inputTokens === undefined ? {} : { inputTokens: contextUsage.inputTokens }),
+      ...(contextUsage.cachedInputTokens === undefined
+        ? {}
+        : { cachedInputTokens: contextUsage.cachedInputTokens }),
+      ...(contextUsage.outputTokens === undefined
+        ? {}
+        : { outputTokens: contextUsage.outputTokens }),
+      ...(contextUsage.reasoningOutputTokens === undefined
+        ? {}
+        : { reasoningOutputTokens: contextUsage.reasoningOutputTokens }),
+      ...(contextUsage.autoCompactThreshold === undefined
+        ? {}
+        : { autoCompactThreshold: contextUsage.autoCompactThreshold }),
+      updatedAt: DateTime.formatIso(providerThread.updatedAt),
+    },
+  ];
 }
 
 export function backgroundCompactionTokenCounts(

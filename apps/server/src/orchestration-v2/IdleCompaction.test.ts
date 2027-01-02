@@ -1614,7 +1614,8 @@ describe("IdleCompactionService", () => {
             promptCacheTtlMs: 60 * MINUTE_MS,
           }),
         ).toEqual([CommandId.make(`server:idle-compact:${botThreadId}:${runId}`)]);
-        // P2-4: 5-minute API-key short cache must NOT auto-trigger beforeCacheExpires under default onReturn mode.
+        // P2-4: 5-minute API-key short cache must NOT auto-trigger beforeCacheExpires under default onReturn mode
+        // even when paused 3 minutes (startMs = endMs - 2m).
         expect(
           yield* runScenario({
             mode: "onReturn",
@@ -1622,6 +1623,24 @@ describe("IdleCompactionService", () => {
             promptCacheTtlMs: 5 * MINUTE_MS,
           }),
         ).toEqual([]);
+        const botShortCacheData = records({ usedTokens: 70_000, cacheExpiresInMs: 5 * MINUTE_MS });
+        botShortCacheData.thread = {
+          ...botShortCacheData.thread,
+          id: botThreadId,
+          lineage: { rootThreadId: botThreadId, parentThreadId: null, relationshipToParent: null },
+        };
+        botShortCacheData.providerTurns = [
+          {
+            ...botShortCacheData.providerTurns[0]!,
+            tokenUsage: {
+              ...botShortCacheData.providerTurns[0]!.tokenUsage!,
+              promptCacheTtlMs: 5 * MINUTE_MS,
+              promptCacheExpiresAt: DateTime.formatIso(at(2 * MINUTE_MS)),
+              updatedAt: DateTime.formatIso(at(-3 * MINUTE_MS)),
+            },
+          },
+        ];
+        expect(idleCompactionWindow(botShortCacheData, NOW_MS)?.longTtlCache).toBe(false);
         // Explicit beforeCacheExpires mode still honors the user setting even on 5m caches.
         expect(
           yield* runScenario({

@@ -373,17 +373,30 @@ export {
 const CLAUDE_AGENT_SDK_QUERY_PROTOCOL = "claude-agent-sdk.query" as const;
 
 interface ClaudeCacheCreation {
-  readonly ephemeral_1h_input_tokens: number;
-  readonly ephemeral_5m_input_tokens: number;
+  readonly ephemeral_1h_input_tokens?: number | null | undefined;
+  readonly ephemeral_5m_input_tokens?: number | null | undefined;
 }
 
 function claudePromptCacheTtlMs(
   cacheCreation: ClaudeCacheCreation | null | undefined,
 ): number | undefined {
   if (!cacheCreation) return undefined;
-  if (cacheCreation.ephemeral_1h_input_tokens > 0) return 60 * 60_000;
-  if (cacheCreation.ephemeral_5m_input_tokens > 0) return 5 * 60_000;
+  if ((optionalClaudeUsageTokenCount(cacheCreation.ephemeral_1h_input_tokens) ?? 0) > 0) {
+    return 60 * 60_000;
+  }
+  if ((optionalClaudeUsageTokenCount(cacheCreation.ephemeral_5m_input_tokens) ?? 0) > 0) {
+    return 5 * 60_000;
+  }
   return undefined;
+}
+
+function mergeClaudeCacheCreation(
+  current: ClaudeCacheCreation | null | undefined,
+  delta: ClaudeCacheCreation | null | undefined,
+): ClaudeCacheCreation | null | undefined {
+  if (claudePromptCacheTtlMs(delta) !== undefined) return delta;
+  if (claudePromptCacheTtlMs(current) !== undefined) return current;
+  return delta ?? current;
 }
 
 // Claude caps the window at the model's context, so a setting at or above it never applies.
@@ -443,7 +456,13 @@ function claudeProviderTurnTokenUsage(
   const inputTokens = claudeMessageInputTokens(sample);
   const outputTokens = optionalClaudeUsageTokenCount(sample.output_tokens) ?? 0;
   const cachedInputTokens = optionalClaudeUsageTokenCount(sample.cache_read_input_tokens) ?? 0;
-  const promptCacheTtlMs = claudePromptCacheTtlMs(usage.cache_creation);
+  const sampleCacheCreation =
+    "cache_creation" in sample
+      ? (sample as { readonly cache_creation?: ClaudeCacheCreation | null | undefined })
+          .cache_creation
+      : undefined;
+  const promptCacheTtlMs =
+    claudePromptCacheTtlMs(sampleCacheCreation) ?? claudePromptCacheTtlMs(usage.cache_creation);
   // The cache lifetime starts with the request, not when its response ends.
   const promptCacheExpiresAt =
     promptCacheTtlMs === undefined || requestedAt === undefined
@@ -470,9 +489,11 @@ function mergeClaudeStreamUsage(
   current: ClaudeMessageUsage,
   delta: ClaudeMessageUsage,
 ): ClaudeMessageUsage {
+  const cacheCreation = mergeClaudeCacheCreation(current.cache_creation, delta.cache_creation);
   return {
     ...current,
     iterations: delta.iterations ?? current.iterations,
+    ...(cacheCreation === undefined ? {} : { cache_creation: cacheCreation }),
     input_tokens:
       optionalClaudeUsageTokenCount(delta.input_tokens) ??
       optionalClaudeUsageTokenCount(current.input_tokens) ??
@@ -14879,12 +14900,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 claudeMessageInputTokens(stream.usage) <= 0 &&
                 claudeMessageInputTokens(snapshotUsage) > 0
               ) {
+                const cacheCreation = mergeClaudeCacheCreation(
+                  stream.usage.cache_creation,
+                  snapshotUsage.cache_creation,
+                );
                 stream.usage = {
                   ...snapshotUsage,
+                  ...(cacheCreation === undefined ? {} : { cache_creation: cacheCreation }),
                   output_tokens: Math.max(
                     optionalClaudeUsageTokenCount(snapshotUsage.output_tokens) ?? 0,
                     optionalClaudeUsageTokenCount(stream.usage.output_tokens) ?? 0,
                   ),
+                };
+                yield* emitContextUsage(context, stream.usage);
+              } else if (
+                stream.usage !== null &&
+                claudePromptCacheTtlMs(stream.usage.cache_creation) === undefined &&
+                claudePromptCacheTtlMs(snapshotUsage.cache_creation) !== undefined
+              ) {
+                stream.usage = {
+                  ...stream.usage,
+                  cache_creation: snapshotUsage.cache_creation,
                 };
                 yield* emitContextUsage(context, stream.usage);
               }
@@ -19546,9 +19582,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           resumeTurn: (input) => startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn,
           compactThread: (turnInput) => {
-            const compactionInstructions = botConversationCompactionInstructions(
-              turnInput.threadId,
-            );
+            const compactionInstructions =
+              turnInput.compactionInstructions ??
+              botConversationCompactionInstructions(turnInput.threadId);
             return startTurn({
               ...turnInput,
               message: {

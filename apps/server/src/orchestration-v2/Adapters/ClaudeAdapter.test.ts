@@ -8374,6 +8374,173 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect(
+    "extracts promptCacheTtlMs and promptCacheExpiresAt when cache_creation arrives in message_delta or assistant snapshots without misclassifying 5m short caches",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+
+        const latestTokenUsage = () =>
+          h.harness
+            .eventsOf("provider_turn.updated")
+            .flatMap((event) =>
+              event.providerTurn.tokenUsage === undefined ? [] : [event.providerTurn.tokenUsage],
+            )
+            .at(-1);
+
+        // 1. Streaming proxy shape: message_start has zero usage without cache_creation,
+        //    message_delta carries real input/cache counters plus 1h cache_creation.
+        yield* h.startTurn("turn 1");
+        yield* h.claude.emitAll([
+          {
+            type: "stream_event",
+            uuid: "s-start-1",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            event: {
+              type: "message_start",
+              message: {
+                id: "msg-delta-1h",
+                type: "message",
+                role: "assistant",
+                model: "claude-opus-5-6",
+                content: [],
+                usage: { input_tokens: 0, output_tokens: 0 },
+              },
+            },
+          } as unknown as SDKMessage,
+          {
+            type: "stream_event",
+            uuid: "s-delta-1",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            event: {
+              type: "message_delta",
+              delta: { stop_reason: "end_turn", stop_sequence: null },
+              usage: {
+                input_tokens: 3_163,
+                cache_creation_input_tokens: 126_823,
+                cache_read_input_tokens: 18_119,
+                output_tokens: 1_030,
+                cache_creation: {
+                  ephemeral_1h_input_tokens: 126_823,
+                  ephemeral_5m_input_tokens: 0,
+                },
+              },
+            },
+          } as unknown as SDKMessage,
+          F.result({ result: "ok 1" }),
+        ]);
+        yield* h.awaitTerminal(1);
+        const turn1Usage = latestTokenUsage();
+        assert.equal(turn1Usage?.usedTokens, 149_135);
+        assert.equal(turn1Usage?.promptCacheTtlMs, 60 * 60_000);
+        assert.isString(turn1Usage?.promptCacheExpiresAt);
+
+        // 2. message_start + message_delta omit cache_creation, assistant snapshot backfills 1h cache_creation
+        //    while preserving message_start requestedAt for promptCacheExpiresAt.
+        yield* h.startTurn("turn 2");
+        yield* h.claude.emitAll([
+          {
+            type: "stream_event",
+            uuid: "s-start-2",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            event: {
+              type: "message_start",
+              message: {
+                id: "msg-assistant-1h",
+                type: "message",
+                role: "assistant",
+                model: "claude-opus-5-6",
+                content: [],
+                usage: {
+                  input_tokens: 100,
+                  cache_creation_input_tokens: 80_000,
+                  cache_read_input_tokens: 5_000,
+                  output_tokens: 1,
+                },
+              },
+            },
+          } as unknown as SDKMessage,
+          {
+            type: "assistant",
+            uuid: "a-2",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              id: "msg-assistant-1h",
+              role: "assistant",
+              model: "claude-opus-5-6",
+              content: [{ type: "text", text: "done" }],
+              usage: {
+                input_tokens: 100,
+                cache_creation_input_tokens: 80_000,
+                cache_read_input_tokens: 5_000,
+                output_tokens: 250,
+                cache_creation: {
+                  ephemeral_1h_input_tokens: 80_000,
+                  ephemeral_5m_input_tokens: 0,
+                },
+              },
+            },
+          } as unknown as SDKMessage,
+          F.result({ result: "done" }),
+        ]);
+        yield* h.awaitTerminal(2);
+        const turn2Usage = latestTokenUsage();
+        assert.equal(turn2Usage?.promptCacheTtlMs, 60 * 60_000);
+        assert.isString(turn2Usage?.promptCacheExpiresAt);
+
+        // 3. 5-minute API-key short cache records 300_000ms TTL (never promoted to 1h).
+        yield* h.startTurn("turn 3");
+        yield* h.claude.emitAll([
+          {
+            type: "stream_event",
+            uuid: "s-start-3",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            event: {
+              type: "message_start",
+              message: {
+                id: "msg-5m",
+                type: "message",
+                role: "assistant",
+                model: "claude-opus-5-6",
+                content: [],
+                usage: { input_tokens: 0, output_tokens: 0 },
+              },
+            },
+          } as unknown as SDKMessage,
+          {
+            type: "stream_event",
+            uuid: "s-delta-3",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            event: {
+              type: "message_delta",
+              delta: { stop_reason: "end_turn", stop_sequence: null },
+              usage: {
+                input_tokens: 500,
+                cache_creation_input_tokens: 65_000,
+                cache_read_input_tokens: 0,
+                output_tokens: 100,
+                cache_creation: {
+                  ephemeral_1h_input_tokens: 0,
+                  ephemeral_5m_input_tokens: 65_000,
+                },
+              },
+            },
+          } as unknown as SDKMessage,
+          F.result({ result: "ok 3" }),
+        ]);
+        yield* h.awaitTerminal(3);
+        const turn3Usage = latestTokenUsage();
+        assert.equal(turn3Usage?.promptCacheTtlMs, 5 * 60_000);
+        assert.isString(turn3Usage?.promptCacheExpiresAt);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "sends conversation-preserving compaction focus during Claude background prepareCompaction for Bot conversation threads",
     () =>
       Effect.gen(function* () {

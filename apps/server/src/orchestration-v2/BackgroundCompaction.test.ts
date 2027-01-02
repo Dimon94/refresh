@@ -428,6 +428,110 @@ describe("providerThreadUsageByRun", () => {
       ] as never),
     ).toEqual([40_000, 50_000]);
   });
+
+  it("falls back to providerThread.contextUsage when turns omit tokenUsage (e.g. Antigravity)", () => {
+    const agThreadId = ProviderThreadId.make("pt-antigravity");
+    const agRuns = [
+      { ...run(1), providerThreadId: agThreadId },
+      { ...run(2), providerThreadId: agThreadId },
+      { ...run(3, { status: "starting" }), providerThreadId: agThreadId },
+    ];
+    const agAttempts = agRuns.map((source) => ({
+      id: source.activeAttemptId!,
+      runId: source.id,
+    })) as never;
+    const agTurns = [
+      {
+        id: ProviderTurnId.make("ag-t1"),
+        providerThreadId: agThreadId,
+        nodeId,
+        runAttemptId: RunAttemptId.make("attempt-1"),
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+      },
+    ];
+    const agProviderThread = {
+      id: agThreadId,
+      contextUsage: { usedTokens: 172_901, maxTokens: 1_048_576 },
+      updatedAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 10_000),
+    };
+
+    expect(
+      providerThreadUsageByRun(
+        {
+          runs: agRuns,
+          attempts: agAttempts,
+          providerTurns: agTurns,
+          turnItems: [],
+          providerThreads: [agProviderThread],
+        },
+        agThreadId,
+        3,
+      ),
+    ).toEqual([
+      {
+        usedTokens: 172_901,
+        maxTokens: 1_048_576,
+        updatedAt: DateTime.formatIso(agProviderThread.updatedAt),
+      },
+    ]);
+
+    // Zero or null contextUsage, rolled-back-only history, or stale contextUsage older than a compaction returns empty.
+    expect(
+      providerThreadUsageByRun(
+        {
+          runs: agRuns,
+          attempts: agAttempts,
+          providerTurns: agTurns,
+          turnItems: [],
+          providerThreads: [{ ...agProviderThread, contextUsage: { usedTokens: 0 } }],
+        },
+        agThreadId,
+        3,
+      ),
+    ).toEqual([]);
+    expect(
+      providerThreadUsageByRun(
+        {
+          runs: [
+            { ...run(1, { status: "rolled_back" }), providerThreadId: agThreadId },
+            { ...run(2, { status: "starting" }), providerThreadId: agThreadId },
+          ],
+          attempts: agAttempts,
+          providerTurns: agTurns,
+          turnItems: [],
+          providerThreads: [agProviderThread],
+        },
+        agThreadId,
+        2,
+      ),
+    ).toEqual([]);
+    expect(
+      providerThreadUsageByRun(
+        {
+          runs: agRuns,
+          attempts: agAttempts,
+          providerTurns: agTurns,
+          turnItems: [
+            {
+              type: "compaction",
+              status: "completed",
+              runId: RunId.make("run-2"),
+              providerThreadId: agThreadId,
+              completedAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 20_000),
+              updatedAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 20_000),
+            },
+          ] as never,
+          providerThreads: [agProviderThread],
+        },
+        agThreadId,
+        3,
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("BackgroundCompactions", () => {
@@ -1351,7 +1455,7 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
         const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "bot-receipt-turn-" });
 
         const runTurnStartScenario = (options: {
-          readonly driver: "claudeAgent" | "codex";
+          readonly driver: "claudeAgent" | "codex" | "antigravity";
           readonly createdBy: "agent" | "system" | "user";
           readonly cacheWarm?: boolean;
           readonly hasReadyBackgroundCompaction?: boolean;
@@ -1364,7 +1468,12 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
             const targetDriver = ProviderDriverKind.make(options.driver);
             const targetModelSelection = {
               instanceId: targetInstanceId,
-              model: options.driver === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.4",
+              model:
+                options.driver === "claudeAgent"
+                  ? "claude-opus-5-5"
+                  : options.driver === "antigravity"
+                    ? "gemini-4-neon"
+                    : "gpt-5.4",
             };
             const targetPtId = ProviderThreadId.make(`pt-${options.driver}`);
             const projectId = ProjectId.make("project-bot-e2e");
@@ -1378,6 +1487,7 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
             const calls = {
               applyPrepared: 0,
               compactThread: 0,
+              compactInstructions: [] as Array<string | undefined>,
               startTurnNativeIds: [] as Array<string | null | undefined>,
             };
 
@@ -1447,6 +1557,7 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
                     compactThread: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
                       Effect.gen(function* () {
                         calls.compactThread++;
+                        calls.compactInstructions.push(turnInput.compactionInstructions);
                         const ptTurnId = ProviderTurnId.make(`compact-turn:${turnInput.attemptId}`);
                         yield* Queue.offer(eventQueue, {
                           type: "turn_item.updated",
@@ -1575,6 +1686,9 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
                 handoffIds: [],
                 forkedFrom: null,
                 pendingBackgroundTasks: [],
+                ...(options.driver === "antigravity"
+                  ? { contextUsage: { usedTokens: 172_901, maxTokens: 1_048_576 } }
+                  : {}),
                 createdAt: now,
                 updatedAt: now,
               };
@@ -1710,7 +1824,7 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
                     status: "completed",
                     startedAt: now,
                     completedAt: now,
-                    tokenUsage: prevUsage,
+                    ...(options.driver === "antigravity" ? {} : { tokenUsage: prevUsage }),
                   },
                 },
                 {
@@ -1906,8 +2020,31 @@ describe("Bot soft threshold & pre-receipt compaction policy", () => {
         });
         expect(claudeColdFallback.calls.applyPrepared).toBe(0);
         expect(claudeColdFallback.calls.compactThread).toBe(1);
+        expect(claudeColdFallback.calls.compactInstructions).toEqual([
+          BOT_CONVERSATION_COMPACTION_INSTRUCTIONS,
+        ]);
         expect(claudeColdFallback.latestCompaction?.afterTokenCount).toBe(19_000);
         expect(claudeColdFallback.recentTail).toContain("PR #901");
+
+        // 7. Antigravity Bot receipt with no providerTurns[].tokenUsage falls back to providerThread.contextUsage
+        //    (172_901 >= 80K), runs pre-turn compaction with BOT_CONVERSATION_COMPACTION_INSTRUCTIONS, and enforces 25K hysteresis.
+        const agFallback = yield* runTurnStartScenario({
+          driver: "antigravity",
+          createdBy: "agent",
+        });
+        expect(agFallback.calls.compactThread).toBe(1);
+        expect(agFallback.calls.compactInstructions).toEqual([
+          BOT_CONVERSATION_COMPACTION_INSTRUCTIONS,
+        ]);
+        expect(agFallback.latestCompaction?.afterTokenCount).toBe(19_000);
+        expect(agFallback.recentTail).toContain("PR #901");
+
+        const agHysteresis = yield* runTurnStartScenario({
+          driver: "antigravity",
+          createdBy: "agent",
+          previousCompactionAfterTokens: 155_000,
+        });
+        expect(agHysteresis.calls.compactThread).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
