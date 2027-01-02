@@ -253,37 +253,38 @@ export function InboxConversationCard({
     setAlreadyDecidedAttempt(false);
     inFlightRef.current = true;
     setSubmittingKind(input.kind);
-    try {
-      const result = await submitDecision({
-        environmentId,
-        input: { messageId: item.message.id, decision: input },
-      });
-      if (AsyncResult.isSuccess(result)) {
-        setRejecting(false);
-        setReason("");
-        setReasonCode(undefined);
-        return;
-      }
-      if (isAtomCommandInterrupted(result)) return;
-      if (isAlreadyDecidedRpcError(squashAtomCommandFailure(result))) {
-        setAlreadyDecidedAttempt(true);
-        setRejecting(false);
-        const refreshThreadId = threadId ?? card?.anchorThreadId ?? null;
-        if (refreshThreadId !== null) {
-          appAtomRegistry.refresh(
-            inboxEnvironment.forThread({
-              environmentId,
-              input: { threadId: refreshThreadId },
-            }),
-          );
-        }
-        return;
-      }
-      setFailedDecision(input);
-    } finally {
+    const result = await submitDecision({
+      environmentId,
+      input: { messageId: item.message.id, decision: input },
+    }).catch((error: unknown) => {
       inFlightRef.current = false;
       setSubmittingKind(null);
+      throw error;
+    });
+    inFlightRef.current = false;
+    setSubmittingKind(null);
+    if (AsyncResult.isSuccess(result)) {
+      setRejecting(false);
+      setReason("");
+      setReasonCode(undefined);
+      return;
     }
+    if (isAtomCommandInterrupted(result)) return;
+    if (isAlreadyDecidedRpcError(squashAtomCommandFailure(result))) {
+      setAlreadyDecidedAttempt(true);
+      setRejecting(false);
+      const refreshThreadId = threadId ?? card?.anchorThreadId ?? null;
+      if (refreshThreadId !== null) {
+        appAtomRegistry.refresh(
+          inboxEnvironment.forThread({
+            environmentId,
+            input: { threadId: refreshThreadId },
+          }),
+        );
+      }
+      return;
+    }
+    setFailedDecision(input);
   }
 
   return (

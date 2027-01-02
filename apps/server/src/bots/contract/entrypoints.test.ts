@@ -57,6 +57,7 @@ const botTables = [
   "bot_group_turns",
   "bot_groups",
   "bot_mentions",
+  "bot_proactive_check_ins",
   "bot_runs",
   "bot_structured_memories",
   "bot_thread_links",
