@@ -13,6 +13,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import { refreshMigrationManifest } from "./RefreshMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const makeRecordingSqliteClientLayer = () => {
@@ -76,6 +77,49 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
         (config) => config.filename === dbPath && config.writerWorker === true && !config.readonly,
       ),
     ).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("runs pending Refresh migrations when upstream migrations are already at head", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-refresh-upgrade-" });
+    const dbPath = path.join(tempDir, "statev2.sqlite");
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL;`;
+      yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(launch_notices)`;
+      assert.isFalse(columns.some((column) => column.name === "delivery_batch_key"));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.isTrue(SqlitePersistence.lastSetup.migrated);
+      const refreshRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM refresh_sql_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        refreshRows.map((row) => [row.migration_id, row.name] as const),
+        refreshMigrationManifest,
+      );
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(launch_notices)`;
+      assert.isTrue(columns.some((column) => column.name === "delivery_batch_key"));
+    }).pipe(
+      Effect.provide(
+        SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+      ),
+    );
+
+    yield* Effect.sync(() => {
+      assert.isFalse(SqlitePersistence.lastSetup.migrated);
+    }).pipe(
+      Effect.provide(
+        SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+      ),
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -183,6 +227,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       assert.deepEqual(yield* fs.readFile(dbPath), main);
       assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
     }).pipe(Effect.provide(layerT3Home)),
+  );
+
+  it.effect("does not run pending Refresh migrations while a running server owns the home", () =>
+    Effect.gen(function* () {
+      yield* migrateTo(BUILD_MIGRATION_HEAD);
+      yield* ownT3Home();
+
+      const opened = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig),
+        Effect.result,
+      );
+
+      assert.equal(opened._tag, "Failure");
+      if (opened._tag === "Failure") {
+        assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 
   it.effect("opens a current Refresh home while a running server owns it", () =>
