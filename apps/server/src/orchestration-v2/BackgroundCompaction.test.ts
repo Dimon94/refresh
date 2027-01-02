@@ -532,6 +532,242 @@ describe("providerThreadUsageByRun", () => {
       ),
     ).toEqual([]);
   });
+
+  it("blocks duplicate compaction after a no-post_tokens compaction while still triggering Antigravity after a post-compaction turn", () => {
+    const botThreadId = botConversationThreadId(BotId.make("bot-no-double-compact"), 1);
+    const claudePtId = ProviderThreadId.make("pt-claude-no-post");
+    const claudeRuns = [
+      { ...run(1), threadId: botThreadId, providerThreadId: claudePtId },
+      { ...run(2), threadId: botThreadId, providerThreadId: claudePtId },
+      {
+        ...run(3, { status: "starting", completedAt: null }),
+        threadId: botThreadId,
+        providerThreadId: claudePtId,
+      },
+    ];
+    const claudeAttempts = claudeRuns.map((source) => ({
+      id: source.activeAttemptId!,
+      runId: source.id,
+    })) as never;
+    const compactionTime = DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 10_000);
+    const staleThreadUpdatedAt = DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 15_000);
+    const compactionItem = {
+      id: TurnItemId.make("compact-no-post"),
+      threadId: botThreadId,
+      runId: RunId.make("run-2"),
+      nodeId,
+      providerThreadId: claudePtId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "compaction" as const,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      status: "completed" as const,
+      title: "Context compacted",
+      beforeTokenCount: 110_000,
+      startedAt: compactionTime,
+      completedAt: compactionTime,
+      updatedAt: compactionTime,
+    };
+    // Run 1 reported 110K on providerTurns[].tokenUsage; Run 2 compacted without post_tokens.
+    // Even if providerThread.contextUsage still carries 110K with a newer updatedAt, Run 3 must not compact again.
+    const claudeUsageAfterCompact = providerThreadUsageByRun(
+      {
+        runs: claudeRuns,
+        attempts: claudeAttempts,
+        providerTurns: [
+          {
+            id: ProviderTurnId.make("claude-t1"),
+            providerThreadId: claudePtId,
+            nodeId,
+            runAttemptId: RunAttemptId.make("attempt-1"),
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+            tokenUsage: usage(110_000, 1),
+          },
+          {
+            id: ProviderTurnId.make("claude-t2"),
+            providerThreadId: claudePtId,
+            nodeId,
+            runAttemptId: RunAttemptId.make("attempt-2"),
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: compactionTime,
+            completedAt: compactionTime,
+          },
+        ],
+        turnItems: [compactionItem],
+        providerThreads: [
+          {
+            id: claudePtId,
+            contextUsage: { usedTokens: 110_000, maxTokens: 200_000 },
+            updatedAt: staleThreadUpdatedAt,
+          },
+        ],
+      },
+      claudePtId,
+      3,
+    );
+    expect(claudeUsageAfterCompact).toEqual([]);
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        threadId: botThreadId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        createdBy: "agent",
+        message: "normal",
+        nowMs: DateTime.toEpochMillis(now) + 20 * 60_000,
+        usageByRun: claudeUsageAfterCompact,
+        compactions: [compactionItem],
+        providerThreadId: claudePtId,
+        runId: RunId.make("run-3"),
+        runs: claudeRuns,
+      }),
+    ).toBe(false);
+
+    // Antigravity (no providerTurns[].tokenUsage): compaction run itself (ordinal === compactedAt)
+    // is never treated as a post-compaction run, so Run 3 immediately after Run 2 does not re-compact.
+    const agPtId = ProviderThreadId.make("pt-ag-post-compact");
+    const agCompactionItem = {
+      ...compactionItem,
+      id: TurnItemId.make("ag-compact-2"),
+      providerThreadId: agPtId,
+      driver: ProviderDriverKind.make("antigravity"),
+    };
+    const agBeforeNewTurnRuns = [
+      { ...run(1), threadId: botThreadId, providerThreadId: agPtId },
+      { ...run(2), threadId: botThreadId, providerThreadId: agPtId },
+      {
+        ...run(3, { status: "starting", completedAt: null }),
+        threadId: botThreadId,
+        providerThreadId: agPtId,
+      },
+    ];
+    const agBeforeNewTurn = providerThreadUsageByRun(
+      {
+        runs: agBeforeNewTurnRuns,
+        attempts: agBeforeNewTurnRuns.map((source) => ({
+          id: source.activeAttemptId!,
+          runId: source.id,
+        })) as never,
+        providerTurns: [
+          {
+            id: ProviderTurnId.make("ag-t1"),
+            providerThreadId: agPtId,
+            nodeId,
+            runAttemptId: RunAttemptId.make("attempt-1"),
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        ],
+        turnItems: [agCompactionItem],
+        providerThreads: [
+          {
+            id: agPtId,
+            contextUsage: { usedTokens: 110_000, maxTokens: 1_048_576 },
+            updatedAt: staleThreadUpdatedAt,
+          },
+        ],
+      },
+      agPtId,
+      3,
+    );
+    expect(agBeforeNewTurn).toEqual([]);
+
+    // Once Antigravity finishes at least 1 new turn after compaction (Run 3) and reaches >= 80K,
+    // Run 4 async receipt still triggers pre-compaction normally.
+    const agAfterNewTurnRuns = [
+      { ...run(1), threadId: botThreadId, providerThreadId: agPtId },
+      { ...run(2), threadId: botThreadId, providerThreadId: agPtId },
+      { ...run(3), threadId: botThreadId, providerThreadId: agPtId },
+      {
+        ...run(4, { status: "starting", completedAt: null }),
+        threadId: botThreadId,
+        providerThreadId: agPtId,
+      },
+    ];
+    const agAfterNewTurnUsage = providerThreadUsageByRun(
+      {
+        runs: agAfterNewTurnRuns,
+        attempts: agAfterNewTurnRuns.map((source) => ({
+          id: source.activeAttemptId!,
+          runId: source.id,
+        })) as never,
+        providerTurns: [
+          {
+            id: ProviderTurnId.make("ag-t1"),
+            providerThreadId: agPtId,
+            nodeId,
+            runAttemptId: RunAttemptId.make("attempt-1"),
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+          {
+            id: ProviderTurnId.make("ag-t3"),
+            providerThreadId: agPtId,
+            nodeId,
+            runAttemptId: RunAttemptId.make("attempt-3"),
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: staleThreadUpdatedAt,
+            completedAt: staleThreadUpdatedAt,
+          },
+        ],
+        turnItems: [agCompactionItem],
+        providerThreads: [
+          {
+            id: agPtId,
+            contextUsage: { usedTokens: 85_000, maxTokens: 1_048_576 },
+            updatedAt: staleThreadUpdatedAt,
+          },
+        ],
+      },
+      agPtId,
+      4,
+    );
+    expect(agAfterNewTurnUsage.map((entry) => entry.usedTokens)).toEqual([85_000]);
+    // With a known post-compaction baseline (20K -> 85K, growth >= 25K hysteresis), 85K (>= 80K) triggers.
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        threadId: botThreadId,
+        driver: ProviderDriverKind.make("antigravity"),
+        createdBy: "agent",
+        message: "normal",
+        nowMs: DateTime.toEpochMillis(now) + 20 * 60_000,
+        usageByRun: agAfterNewTurnUsage,
+        compactions: [{ ...agCompactionItem, afterTokenCount: 20_000 }],
+        providerThreadId: agPtId,
+        runId: RunId.make("run-4"),
+        runs: agAfterNewTurnRuns,
+      }),
+    ).toBe(true);
+    // Without afterTokenCount, hysteresis requires softThreshold + 25K (105K).
+    expect(
+      shouldPreCompactBotReceiptTurn({
+        threadId: botThreadId,
+        driver: ProviderDriverKind.make("antigravity"),
+        createdBy: "agent",
+        message: "normal",
+        nowMs: DateTime.toEpochMillis(now) + 20 * 60_000,
+        usageByRun: [{ ...agAfterNewTurnUsage[0]!, usedTokens: 110_000 }],
+        compactions: [agCompactionItem],
+        providerThreadId: agPtId,
+        runId: RunId.make("run-4"),
+        runs: agAfterNewTurnRuns,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("BackgroundCompactions", () => {

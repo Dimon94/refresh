@@ -1414,7 +1414,9 @@ describe("AcpAdapter", () => {
         },
       });
       yield* Deferred.await(commandsReady);
-      const instructions = "Keep user constraints and active task IDs; drop raw tool JSON.";
+      const instructions = "Keep user constraints\n  and active task IDs;\r\ndrop   raw tool JSON.";
+      const normalizedInstructions =
+        "Keep user constraints and active task IDs; drop raw tool JSON.";
       const input = {
         ...(yield* acp.turnInputFor(
           { ...acp.thread.currentProviderThread(), contextUsage: { usedTokens: 95_000 } },
@@ -1425,7 +1427,7 @@ describe("AcpAdapter", () => {
       assert.isTrue(Exit.isSuccess(yield* Effect.exit(acp.harness.session.compactThread!(input))));
       yield* acp.harness.awaitEventOf("turn.terminal");
       assert.deepEqual(promptTextBlocks(acp.controller().prompts().at(-1)), [
-        { type: "text", text: `/compact ${instructions}` },
+        { type: "text", text: `/compact ${normalizedInstructions}` },
       ]);
       assert.isTrue(
         acp.eventsOf("provider_thread.updated").some((e) => e.providerThread.contextUsage === null),

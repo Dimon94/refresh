@@ -6569,6 +6569,7 @@ interface ActiveClaudeTurnContext {
     usage: ClaudeMessageUsage | null;
   } | null;
   compactionTokens: number | undefined;
+  clearContextUsage: boolean;
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
   readonly streamToolBlocks: Map<
     number,
@@ -12665,6 +12666,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const providerThread: OrchestrationV2ProviderThread = {
                   ...input.context.input.providerThread,
                   providerSessionId: session.id,
+                  ...(input.context.clearContextUsage ? { contextUsage: null } : {}),
                   ...(clearConversationHead ? { nativeConversationHeadRef: null } : {}),
                   ...(goalsByNativeThread.has(nativeThreadId)
                     ? { goal: goalsByNativeThread.get(nativeThreadId) ?? null }
@@ -14675,6 +14677,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // A failed or interrupted attempt leaves the retained context in place.
             adoptedCompactions.delete(context.nativeThreadId);
+            const postTokens = message.compact_metadata.post_tokens;
+            const afterTokenCount =
+              typeof postTokens === "number" && Number.isFinite(postTokens) && postTokens > 0
+                ? Math.round(postTokens)
+                : undefined;
+            if (afterTokenCount === undefined) {
+              context.clearContextUsage = true;
+              const remembered = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
+                context.nativeThreadId,
+              );
+              if (remembered !== undefined && remembered.contextUsage != null) {
+                yield* rememberProviderThread({ ...remembered, contextUsage: null });
+              }
+            }
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
@@ -14693,11 +14709,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
-            const postTokens = message.compact_metadata.post_tokens;
-            const afterTokenCount =
-              typeof postTokens === "number" && Number.isFinite(postTokens) && postTokens > 0
-                ? Math.round(postTokens)
-                : undefined;
             context.compactionTokens = afterTokenCount;
             if (afterTokenCount !== undefined) yield* emitContextUsage(context, afterTokenCount);
             yield* emitProviderEvent({
@@ -18041,6 +18052,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               },
               streamUsage: null,
               compactionTokens: undefined,
+              clearContextUsage: false,
               toolCalls: new Map(),
               streamToolBlocks: new Map(),
               compaction: null,

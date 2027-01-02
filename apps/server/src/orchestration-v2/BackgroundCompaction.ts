@@ -202,8 +202,8 @@ export function backgroundCompactionMatches(
 /**
  * The last reported usage of each earlier run on the provider thread, oldest run first. Only runs
  * still in the history count, and none from before its latest compaction. Drivers that only record
- * thread-level `contextUsage` (e.g. Antigravity / ACP) fall back to that snapshot when no prior
- * post-compaction turn reported `tokenUsage`.
+ * thread-level `contextUsage` (e.g. Antigravity / ACP) fall back to that snapshot only when the
+ * thread has never recorded turn-level `tokenUsage` and has an ended run after its latest compaction.
  */
 export function providerThreadUsageByRun(
   projection: Pick<
@@ -272,6 +272,10 @@ export function providerThreadUsageByRun(
       .toSorted(([left], [right]) => left - right)
       .map(([, usage]) => usage);
   }
+  const hasAnyTurnTokenUsage = projection.providerTurns.some(
+    (turn) => turn.providerThreadId === providerThreadId && turn.tokenUsage !== undefined,
+  );
+  if (hasAnyTurnTokenUsage) return [];
   const providerThread = projection.providerThreads?.find(
     (candidate) => candidate.id === providerThreadId,
   );
@@ -281,10 +285,13 @@ export function providerThreadUsageByRun(
   }
   const hasEligiblePriorRun = projection.runs.some(
     (run) =>
-      run.status !== "rolled_back" &&
+      (run.status === "completed" ||
+        run.status === "interrupted" ||
+        run.status === "failed" ||
+        run.status === "cancelled") &&
       run.providerThreadId === providerThreadId &&
       run.ordinal < beforeRunOrdinal &&
-      run.ordinal >= compactedAt,
+      (Number.isFinite(compactedAt) ? run.ordinal > compactedAt : true),
   );
   if (!hasEligiblePriorRun) return [];
   if (

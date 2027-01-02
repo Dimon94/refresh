@@ -247,6 +247,49 @@ export const recoverBotOutcomes = Effect.fn("BotTodoSyncReactor.recover")(functi
   return scopes.length;
 });
 
+export const readBotTodoDelivery = Effect.fn("BotTodoSyncReactor.readDelivery")(function* (
+  threads: Pick<
+    Effect.Success<typeof ThreadManagementService.ThreadManagementService>,
+    "getThreadRecords"
+  >,
+  threadId: ThreadId,
+  runId: RunId,
+) {
+  const records = yield* threads
+    .getThreadRecords(threadId, ["runs", "messages"], {
+      runIds: [runId],
+      messageRunIds: [runId],
+      messageRoles: ["assistant"],
+    })
+    .pipe(Effect.orElseSucceed(() => null));
+  const run = records?.runs[0];
+  const message = records?.messages.findLast(
+    (entry) => !entry.streaming && entry.text.trim() !== "",
+  );
+  if (
+    run?.completedAt == null ||
+    message === undefined ||
+    records?.thread.archivedAt != null ||
+    records?.thread.deletedAt != null
+  )
+    return null;
+  const latest = yield* threads
+    .getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+    })
+    .pipe(Effect.orElseSucceed(() => null));
+  const input = latest?.messages.findLast(
+    (entry) => entry.runId !== null && entry.createdBy === "user",
+  );
+  if (
+    latest === null ||
+    (input !== undefined &&
+      DateTime.toEpochMillis(input.createdAt) > DateTime.toEpochMillis(run.completedAt))
+  )
+    return null;
+  return { run, message };
+});
+
 export const botTodoSyncReactorLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const threadsOpt = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
@@ -284,40 +327,7 @@ export const botTodoSyncReactorLayer = Layer.effectDiscard(
           Effect.map((records) => records.runs[0] ?? null),
           Effect.orElseSucceed(() => null),
         ),
-      readDelivery: Effect.fn("BotTodoSyncReactor.readDelivery")(function* (threadId, runId) {
-        const records = yield* threads
-          .getThreadRecords(threadId, ["runs", "messages"], {
-            runIds: [runId],
-            messageRunIds: [runId],
-            messageRoles: ["assistant"],
-          })
-          .pipe(Effect.orElseSucceed(() => null));
-        const run = records?.runs[0];
-        const message = records?.messages.findLast(
-          (entry) => !entry.streaming && entry.text.trim() !== "",
-        );
-        if (
-          run?.completedAt == null ||
-          message === undefined ||
-          records?.thread.archivedAt != null ||
-          records?.thread.deletedAt != null
-        )
-          return null;
-        const latest = yield* threads
-          .getThreadRecords(threadId, ["messages"], {
-            messageRoles: ["user"],
-            recentMessageLimit: 1,
-          })
-          .pipe(Effect.orElseSucceed(() => null));
-        const input = latest?.messages.at(-1);
-        if (
-          latest === null ||
-          (input?.createdBy === "user" &&
-            DateTime.toEpochMillis(input.createdAt) > DateTime.toEpochMillis(run.completedAt))
-        )
-          return null;
-        return { run, message };
-      }),
+      readDelivery: (threadId, runId) => readBotTodoDelivery(threads, threadId, runId),
     };
     yield* forkParked(
       Stream.runForEach(threads.streamDomainEvents, (event) =>

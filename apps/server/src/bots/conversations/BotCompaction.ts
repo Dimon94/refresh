@@ -40,7 +40,7 @@ export function botConversationCompactionInstructions(threadId: ThreadId): strin
 }
 
 export function formatCompactionCommand(instructions?: string): string {
-  const focus = instructions?.trim();
+  const focus = instructions?.replace(/\s+/g, " ").trim();
   return focus && focus.length > 0 ? `${IDLE_COMPACTION_TEXT} ${focus}` : IDLE_COMPACTION_TEXT;
 }
 

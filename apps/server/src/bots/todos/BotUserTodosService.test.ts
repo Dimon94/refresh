@@ -22,7 +22,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as BotDatabase from "../BotDatabase.ts";
-import { handleBotTodoSyncEvent, recoverBotOutcomes } from "./BotTodoSyncReactor.ts";
+import {
+  handleBotTodoSyncEvent,
+  readBotTodoDelivery,
+  recoverBotOutcomes,
+} from "./BotTodoSyncReactor.ts";
 import * as BotUserTodosService from "./BotUserTodosService.ts";
 
 const BASE_MS = Date.UTC(2026, 11, 29, 10, 0, 0);
@@ -1154,6 +1158,139 @@ describe("BotUserTodosService", () => {
           expect(yield* todos.hasOpenLinkedTask(dm, "delegate:unlinked-node")).toBe(false);
           yield* todos.dismiss({ botId, id: crashTodo.id });
           expect(yield* todos.hasOpenLinkedTask(dm, "delegate:new-node")).toBe(false);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "ignores runless BotSideReply user messages in readBotTodoDelivery while still blocking on real follow-up user runs",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(BASE_MS);
+        const layer = yield* makeTodosLayer();
+        yield* Effect.gen(function* () {
+          const sql = yield* BotDatabase.BotDatabase;
+          const todos = yield* BotUserTodosService.BotUserTodosService;
+          const botId = BotId.make("bot-side-reply-delivery");
+          yield* insertBot(botId, "SideReplyBot");
+          const dm = botConversationThreadId(botId, 1);
+          const originMessageId = MessageId.make("msg-origin-1");
+          const delivered = delivery(
+            dm,
+            originMessageId,
+            "run-delivery-1",
+            "Final verification report delivered.",
+          );
+
+          const todo = yield* todos.upsert({
+            botId,
+            callerThreadId: dm,
+            callerMessageId: originMessageId,
+            title: "Deliver verification report",
+            status: "in_progress",
+          });
+          yield* todos.complete({
+            botId,
+            id: todo.id,
+            originThreadId: dm,
+            run: delivered.run,
+            selfCheckExcerpt: "Final verification report delivered.",
+            resultSummary: "Verification report delivered",
+          });
+
+          let userMessages: Array<OrchestrationV2ConversationMessage> = [
+            {
+              id: originMessageId,
+              threadId: dm,
+              runId: delivered.run.id,
+              role: "user",
+              text: "请完成验证报告",
+              streaming: false,
+              createdBy: "user",
+              createdAt: DateTime.makeUnsafe(BASE_MS + 1_000),
+            } as OrchestrationV2ConversationMessage,
+            // User asked "进度" after run completion; BotSideReply recorded it with runId === null.
+            {
+              id: MessageId.make("msg-side-reply-1"),
+              threadId: dm,
+              runId: null,
+              role: "user",
+              text: "进度",
+              streaming: false,
+              createdBy: "user",
+              createdAt: DateTime.makeUnsafe(BASE_MS + 7_000),
+            } as OrchestrationV2ConversationMessage,
+          ];
+          const fakeThreads = {
+            getThreadRecords: (
+              _threadId: ThreadId,
+              fields: ReadonlyArray<string>,
+              filter?: { readonly messageRoles?: ReadonlyArray<string> },
+            ) =>
+              Effect.succeed(
+                fields.includes("runs")
+                  ? {
+                      thread: { id: dm, archivedAt: null, deletedAt: null },
+                      runs: [delivered.run],
+                      messages: [delivered.message],
+                    }
+                  : {
+                      thread: { id: dm, archivedAt: null, deletedAt: null },
+                      runs: [],
+                      messages: filter?.messageRoles?.includes("user") ? userMessages : [],
+                    },
+              ),
+          } as never;
+
+          const resolved = yield* readBotTodoDelivery(fakeThreads, dm, delivered.run.id);
+          expect(resolved).toEqual(delivered);
+
+          yield* handleBotTodoSyncEvent(
+            {
+              sql,
+              todos,
+              getThreadShell: () => Effect.succeed(null),
+              getSubagents: () => Effect.succeed([]),
+              readDelivery: (threadId, runId) => readBotTodoDelivery(fakeThreads, threadId, runId),
+            },
+            {
+              type: "run.updated",
+              threadId: dm,
+              payload: delivered.run,
+            } as unknown as OrchestrationV2DomainEvent,
+          );
+          expect((yield* todos.list({ botId, id: todo.id }))[0]).toMatchObject({
+            status: "completed",
+            completedBy: "bot",
+            acceptance: "self_check",
+          });
+
+          // A real user follow-up (runId !== null) after completion still blocks stale delivery,
+          // even if followed by another runless BotSideReply message.
+          userMessages = [
+            ...userMessages,
+            {
+              id: MessageId.make("msg-real-followup"),
+              threadId: dm,
+              runId: RunId.make("run-followup-2"),
+              role: "user",
+              text: "再补充一组数据",
+              streaming: false,
+              createdBy: "user",
+              createdAt: DateTime.makeUnsafe(BASE_MS + 8_000),
+            } as OrchestrationV2ConversationMessage,
+            {
+              id: MessageId.make("msg-side-reply-2"),
+              threadId: dm,
+              runId: null,
+              role: "user",
+              text: "在吗",
+              streaming: false,
+              createdBy: "user",
+              createdAt: DateTime.makeUnsafe(BASE_MS + 9_000),
+            } as OrchestrationV2ConversationMessage,
+          ];
+          expect(yield* readBotTodoDelivery(fakeThreads, dm, delivered.run.id)).toBeNull();
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

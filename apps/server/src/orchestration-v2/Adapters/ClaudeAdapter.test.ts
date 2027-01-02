@@ -8374,6 +8374,37 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect(
+    "clears stale pre-compaction providerThread.contextUsage when compact_boundary omits post_tokens",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const baseInput = yield* h.buildTurnInput("/compact");
+        const input = {
+          ...baseInput,
+          providerThread: {
+            ...baseInput.providerThread,
+            contextUsage: { usedTokens: 110_000, maxTokens: 200_000 },
+          },
+        };
+        yield* h.runtime.compactThread!(input);
+        yield* h.claude.emitAll([
+          F.compactBoundary({ trigger: "manual", pre_tokens: 110_000 }),
+          F.result({ result: "Compacted conversation." }),
+        ]);
+        yield* h.awaitTerminal(1);
+        const compaction = h.harness.turnItems().find((i) => i.type === "compaction");
+        assert.deepInclude(compaction, {
+          beforeTokenCount: 110_000,
+          status: "completed",
+        });
+        assert.isUndefined(compaction?.afterTokenCount);
+        const terminalThreadUpdate = h.harness.eventsOf("provider_thread.updated").at(-1);
+        assert.isDefined(terminalThreadUpdate);
+        assert.isNull(terminalThreadUpdate?.providerThread.contextUsage);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "extracts promptCacheTtlMs and promptCacheExpiresAt when cache_creation arrives in message_delta or assistant snapshots without misclassifying 5m short caches",
     () =>
       Effect.gen(function* () {

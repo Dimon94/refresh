@@ -1111,6 +1111,11 @@ function isCompactCommand(message: ProviderAdapter.ProviderAdapterTurnMessage): 
   return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
 }
 
+function normalizeCompactionInstructions(instructions: string | undefined): string | undefined {
+  const normalized = instructions?.replace(/\s+/g, " ").trim();
+  return normalized !== undefined && normalized.length > 0 ? normalized : undefined;
+}
+
 function isManagedCompactionTurn(
   turnInput: Pick<ProviderAdapter.ProviderAdapterTurnInput, "message" | "compactionInstructions">,
 ): boolean {
@@ -13188,7 +13193,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         compactSession.compact(
                           runtime,
                           requestedSessionId,
-                          turnInput.compactionInstructions,
+                          normalizeCompactionInstructions(turnInput.compactionInstructions),
                         ),
                       ),
                       Effect.as({
@@ -13851,11 +13856,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 compactThread: Effect.fn("AcpAdapter.compactThread")(function* (
                   turnInput: ProviderAdapter.ProviderAdapterTurnInput,
                 ) {
-                  const instructions = turnInput.compactionInstructions?.trim();
-                  const text =
-                    instructions !== undefined && instructions.length > 0
-                      ? `/compact ${instructions}`
-                      : "/compact";
+                  const instructions = normalizeCompactionInstructions(
+                    turnInput.compactionInstructions,
+                  );
+                  const text = instructions !== undefined ? `/compact ${instructions}` : "/compact";
                   return yield* startTurn({
                     ...turnInput,
                     message: { ...turnInput.message, text },
